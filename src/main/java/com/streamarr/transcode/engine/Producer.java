@@ -660,9 +660,7 @@ public final class Producer {
       return;
     }
 
-    var completed =
-        new Completed(
-            assembler.droppedLateAudioSampleCount(), new SourceEnd(List.of(), Optional.empty()));
+    var completed = new Completed(new SourceEnd(List.of(), Optional.empty()));
     if (!tryDecide(completed)) {
       return;
     }
@@ -1108,7 +1106,7 @@ public final class Producer {
             ProducerFailure.NO_MEDIA_SEGMENT, "FFmpeg exited cleanly without a media segment");
       }
 
-      return new Completed(assembler.droppedLateAudioSampleCount(), sourceEnd);
+      return new Completed(sourceEnd);
     }
   }
 
