@@ -101,9 +101,7 @@ final class SingleFfmpegProcess implements FfmpegProcess {
       return Optional.empty();
     }
 
-    return Optional.of(
-        new Failed(
-            ProducerFailure.PROCESS_EXITED_WITH_ERROR, errorOutput.exitDetail("FFmpeg", exitCode)));
+    return Optional.of(errorOutput.exitFailure("FFmpeg", exitCode));
   }
 
   @Override
