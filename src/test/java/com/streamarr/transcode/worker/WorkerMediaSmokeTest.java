@@ -129,6 +129,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -11684,15 +11685,26 @@ class WorkerMediaSmokeTest {
                       .setJob(asTheServerSendsIt(job)))
               .build());
 
-      var failure =
-          controlPlane
-              .completed
-              .handle((_, _) -> Optional.ofNullable(controlPlane.failed.getNow(null)))
-              .get(JOB_LIMIT.toSeconds(), TimeUnit.SECONDS);
+      var failure = awaitTheAttemptsEnd(controlPlane);
       return new EndedExecution(
           failure.map(JobAttemptFailed::getFailure),
           new MediaUploads(List.copyOf(controlPlane.names), Map.copyOf(controlPlane.segments)));
     }
+  }
+
+  // The control plane fails the completion when the worker reports a failure, after it has taken
+  // the failure, and when the stream itself fails, which is no outcome of the attempt.
+  private static Optional<JobAttemptFailed> awaitTheAttemptsEnd(MediaControlPlane controlPlane)
+      throws Exception {
+    try {
+      controlPlane.completed.get(JOB_LIMIT.toSeconds(), TimeUnit.SECONDS);
+    } catch (ExecutionException e) {
+      if (!controlPlane.failed.isDone()) {
+        throw e;
+      }
+    }
+
+    return Optional.ofNullable(controlPlane.failed.getNow(null));
   }
 
   // An attempt's uploads, and the failure that it reported in place of a completion.
