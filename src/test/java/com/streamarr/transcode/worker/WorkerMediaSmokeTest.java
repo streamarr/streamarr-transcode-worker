@@ -9115,7 +9115,10 @@ class WorkerMediaSmokeTest {
     return job;
   }
 
-  // 40 s of H.264 at the rate with keyframes about 20 s apart, beside AAC, in MPEG-TS.
+  // 40 s of H.264 at the rate with keyframes about 20 s apart, beside AAC, in MPEG-TS. At 1 fps
+  // libx264's lookahead holds the video back for tens of seconds, and the muxer would stop waiting
+  // for it after 10 s and store the audio up to 15.7 s ahead of the video beside it. A seek to a
+  // keyframe's byte position would then skip the audio before it. The muxer waits instead.
   private static synchronized Path sparseKeyframeSourceAt(int numerator, int denominator)
       throws Exception {
     var source =
@@ -9146,6 +9149,8 @@ class WorkerMediaSmokeTest {
             "keyint=" + keyint + ":min-keyint=" + keyint + ":scenecut=0",
             "-c:a",
             "aac",
+            "-max_interleave_delta",
+            "0",
             "-f",
             "mpegts"),
         source);
