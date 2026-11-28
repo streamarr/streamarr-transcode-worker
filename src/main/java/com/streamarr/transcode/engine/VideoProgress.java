@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import java.util.Optional;
+
 /**
  * Tracks how far a job attempt's video has arrived, by the decode end of its latest video sample.
  * FFmpeg writes no sign that a stream has ended before the whole input ends, so once the audio ends
@@ -12,24 +14,42 @@ package com.streamarr.transcode.engine;
  * reordering delay, two frames for libx264, which is two seconds at one frame per second. So the
  * video leads the audio beside it by that delay, and a segment waits for the video to run past its
  * end by the margin plus the most the video has led an audio sample that arrived beside it.
+ *
+ * <p>The video shows that lead only once an audio sample arrives behind it. An encoder's lookahead
+ * can hold its first frames back long enough that the audio runs ahead of the video to the first
+ * segment's end, so an encode leads by no less than libx264's delay and the frame it writes,
+ * counted in frames of the rate it forces on its output. libx264 delays the decode times by its
+ * B-frames even where forced keyframes leave it no frame to reorder. A copy's sample durations do
+ * not show how far its source's encoder shifted its decode times, so a copy whose audio runs ahead
+ * of it, and an encoder that delays by more than libx264, can still close a segment, or stop at the
+ * advertised end, before its last audio arrives.
  */
 final class VideoProgress {
 
   // In the recorded outputs an audio sample trails the video written before it by at most 0.162 s,
-  // apart from encoded audio that ends long before the video: the muxer stops holding the video for
-  // it 10 s after its last packet, the encoder's last frames come out only once the whole input has
-  // ended, and the assembler drops the samples that arrive after their segment was delivered.
+  // apart from encoded audio that ends long before the video in a recording made from one input:
+  // the muxer stops holding the video for it 10 s after its last packet, and the encoder's last
+  // frames come out only once the whole input has ended. No margin short of the whole output
+  // covers that audio, and the assembler fails an attempt whose audio arrives after its segment.
   private static final long MARGIN_SECONDS = 1;
+  // The two frames by which libx264 delays the decode times and the frame it writes.
+  private static final long FRAMES_OF_AN_ENCODES_LEAD = 3;
 
   private final SegmentIntervals intervals;
+  private final Optional<OutputFrameRate> encodedFrameRate;
   // Before any video sample, no segment's end has passed.
   private long endTicks = Long.MIN_VALUE;
   private long timescale = 1;
   // The most the video's decode end has run ahead of an audio sample that arrived after it.
   private long leadTicks;
 
-  VideoProgress(SegmentIntervals intervals) {
+  /**
+   * @param encodedFrameRate the frame rate an attempt that encodes video forces on its output;
+   *     empty when the attempt copies the video
+   */
+  VideoProgress(SegmentIntervals intervals, Optional<OutputFrameRate> encodedFrameRate) {
     this.intervals = intervals;
+    this.encodedFrameRate = encodedFrameRate;
   }
 
   /**
@@ -64,7 +84,18 @@ final class VideoProgress {
    */
   boolean hasPassed(long number) {
     var end = intervals.endOf(number, timescale);
-    return end.isPresent() && endTicks >= end.getAsLong() + MARGIN_SECONDS * timescale + leadTicks;
+    return end.isPresent()
+        && endTicks
+            >= end.getAsLong() + MARGIN_SECONDS * timescale + Math.max(leadTicks, leastLead());
+  }
+
+  private long leastLead() {
+    return encodedFrameRate
+        .map(
+            rate ->
+                Math.ceilDiv(
+                    FRAMES_OF_AN_ENCODES_LEAD * timescale * rate.denominator(), rate.numerator()))
+        .orElse(0L);
   }
 
   private long inVideoTicks(long presentationTime, long audioTimescale) {

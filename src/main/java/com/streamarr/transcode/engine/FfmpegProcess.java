@@ -33,7 +33,7 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
       @NonNull Duration gracePeriod) {
     ProcessStarter starter = command -> started(launcher, command, jobAttemptId);
     return switch (pipeline) {
-      case FfmpegPipeline.SingleProcess(var command) ->
+      case FfmpegPipeline.SingleProcess(var command, _) ->
           new SingleFfmpegProcess(starter.start(command), gracePeriod);
       case FfmpegPipeline.RpuMovingPipe pipe ->
           PipedFfmpegProcesses.start(starter, pipe, gracePeriod);
@@ -59,6 +59,19 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
 
   /** Every FFmpeg process of the attempt, which a pause stops together. */
   List<Process> processes();
+
+  /**
+   * The FFmpeg process of the attempt that reads the source's audio and writes the attempt's
+   * output: the encoding FFmpeg when two FFmpegs move a profile 5 source's RPUs.
+   */
+  Process audioReadingProcess();
+
+  /**
+   * Whether the reads of {@link #audioReadingProcess()} can still show that the attempt works: not
+   * once the FFmpeg that copies a profile 5 source's video for it has exited with an error, after
+   * which those reads scan only the source's audio.
+   */
+  boolean canReadsShowProgress();
 
   Duration gracePeriod();
 

@@ -202,6 +202,18 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
   }
 
   @Override
+  public Process audioReadingProcess() {
+    return encode;
+  }
+
+  // The encoding FFmpeg may hold the copy back while it reads the audio's input, so the transfer
+  // finds that the copying FFmpeg failed only once the encoding FFmpeg takes the copy again.
+  @Override
+  public boolean canReadsShowProgress() {
+    return copy.isAlive() || copy.exitValue() == 0;
+  }
+
+  @Override
   public Duration gracePeriod() {
     return gracePeriod;
   }

@@ -976,14 +976,24 @@ public final class TranscodeWorker implements AutoCloseable {
                                 keyframeSearchProgress(pending.job().getJobAttemptId(), bytes))));
     activeAttempts
         .values()
-        .forEach(
-            attempt ->
-                attempt
-                    .producer()
-                    .takeAdvancedOutputEnd()
-                    .ifPresent(
-                        end ->
-                            tryReport(jobAttemptProgress(attempt.job().getJobAttemptId(), end))));
+        .forEach(attempt -> advancedProgressOf(attempt).ifPresent(this::tryReport));
+  }
+
+  // FFmpeg writes nothing while an attempt's audio input reads ahead, so the bytes that it has read
+  // are the attempt's progress then, and the server restarts its stall clock for them as it does
+  // for output. The producer stops counting them once FFmpeg stops reading.
+  private static Optional<EstablishWorkerSessionRequest> advancedProgressOf(ActiveAttempt attempt) {
+    var outputEnd = attempt.producer().takeAdvancedOutputEnd();
+    var bytesRead = attempt.producer().takeAdvancedBytesRead();
+    if (outputEnd.isEmpty() && bytesRead.isEmpty()) {
+      return Optional.empty();
+    }
+
+    var progress = JobAttemptProgress.newBuilder().setJobAttemptId(attempt.job().getJobAttemptId());
+    outputEnd.ifPresent(end -> progress.setOutputEnd(protoDuration(end)));
+    bytesRead.ifPresent(progress::setFfmpegBytesRead);
+    return Optional.of(
+        EstablishWorkerSessionRequest.newBuilder().setJobAttemptProgress(progress).build());
   }
 
   // The search for the keyframe that an encode reads from ends before its producer starts.
@@ -994,16 +1004,6 @@ public final class TranscodeWorker implements AutoCloseable {
             JobAttemptProgress.newBuilder()
                 .setJobAttemptId(jobAttemptId)
                 .setKeyframeSearchBytesRead(bytesRead))
-        .build();
-  }
-
-  private static EstablishWorkerSessionRequest jobAttemptProgress(
-      Uuid jobAttemptId, Duration outputEnd) {
-    return EstablishWorkerSessionRequest.newBuilder()
-        .setJobAttemptProgress(
-            JobAttemptProgress.newBuilder()
-                .setJobAttemptId(jobAttemptId)
-                .setOutputEnd(protoDuration(outputEnd)))
         .build();
   }
 
@@ -1044,25 +1044,10 @@ public final class TranscodeWorker implements AutoCloseable {
 
   private static EstablishWorkerSessionRequest reportOf(VariantJob job, AttemptOutcome outcome) {
     return switch (outcome) {
-      case Completed(var droppedLateAudioSampleCount, var sourceEnd) ->
-          completion(job, droppedLateAudioSampleCount, sourceEnd);
+      case Completed(var sourceEnd) -> jobAttemptCompleted(job.getJobAttemptId(), sourceEnd);
       case Failed(var reason, var detail) -> transcodeFailure(job, reason, detail);
       case Stopped _ -> jobAttemptStopped(job.getJobAttemptId());
     };
-  }
-
-  private static EstablishWorkerSessionRequest completion(
-      VariantJob job, long droppedLateAudioSampleCount, SourceEnd sourceEnd) {
-    if (droppedLateAudioSampleCount > 0) {
-      log.info(
-          "Variant {} of stream session {} dropped {} audio samples that arrived after their media"
-              + " segment was delivered",
-          job.getVariant().getVariantLabel(),
-          fromProto(job.getStreamSessionId()),
-          droppedLateAudioSampleCount);
-    }
-
-    return jobAttemptCompleted(job.getJobAttemptId(), sourceEnd);
   }
 
   private static EstablishWorkerSessionRequest transcodeFailure(
@@ -1099,6 +1084,7 @@ public final class TranscodeWorker implements AutoCloseable {
           TRUNCATED_OUTPUT,
           SKIPPED_SEGMENT_NUMBER,
           SHORT_VIDEO_SAMPLE,
+          AUDIO_ARRIVED_AFTER_ITS_SEGMENT,
           MALFORMED_OUTPUT,
           OUTPUT_UNREADABLE,
           ENCODER_STALLED,
