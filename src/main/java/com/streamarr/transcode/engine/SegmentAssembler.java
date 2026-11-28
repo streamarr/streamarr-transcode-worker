@@ -54,8 +54,9 @@ final class SegmentAssembler {
    * @param maximumSegmentBytes the largest media segment the assembler delivers, and the most bytes
    *     of fragments it holds for one
    * @param encodedFrameRate the frame rate an attempt that encodes video forces on its output, so
-   *     that the assembler refuses a fragment holding a video sample shorter than half a frame;
-   *     empty when the attempt copies the video, whose sample durations follow the source
+   *     that the assembler refuses a fragment holding a video sample shorter than half a frame, and
+   *     that the video holds a segment open for the frames a reordering encoder delays; empty when
+   *     the attempt copies the video, whose sample durations follow the source
    * @param videoDecision the video that the initialization segment must declare
    * @param requiresSoundTrack whether the initialization segment must declare a sound track
    * @param paddedAudioEnd the advertised end of an attempt that pads its audio with silence, at or
@@ -82,7 +83,7 @@ final class SegmentAssembler {
     }
 
     this.audio = new AudioSampleQueue(intervals, startSequenceNumber, paddedAudioEnd);
-    this.video = new VideoProgress(intervals);
+    this.video = new VideoProgress(intervals, encodedFrameRate);
     this.maximumSegmentBytes = maximumSegmentBytes;
     this.encodedFrameRate = encodedFrameRate;
     this.videoDecision = videoDecision;

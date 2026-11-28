@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import java.util.Optional;
+
 /**
  * Tracks how far a job attempt's video has arrived, by the decode end of its latest video sample.
  * FFmpeg writes no sign that a stream has ended before the whole input ends, so once the audio ends
@@ -15,10 +17,10 @@ package com.streamarr.transcode.engine;
  *
  * <p>The video shows that lead only once an audio sample arrives behind it. An encoder's lookahead
  * can hold its first frames back long enough that the audio runs ahead of the video to the first
- * segment's end, so a video that reorders its frames, encoded or copied, leads by no less than
- * libx264's delay and the frame it writes, counted in the first of its frames that presents out of
- * decode order. A copy whose source's encoder delays its decode times by more, by frames longer
- * than that first one, or without ever presenting a frame out of decode order, can still close a
+ * segment's end, so an encode that reorders its frames leads by no less than libx264's delay and
+ * the frame it writes, counted in frames of the rate it forces on its output. A copy's sample
+ * durations do not show how far its source's encoder shifted its decode times, so a copy whose
+ * audio runs ahead of it, and an encoder that delays by more than libx264, can still close a
  * segment, or stop at the advertised end, before its last audio arrives.
  */
 final class VideoProgress {
@@ -33,20 +35,23 @@ final class VideoProgress {
   private static final long FRAMES_OF_A_REORDERING_LEAD = 3;
 
   private final SegmentIntervals intervals;
+  private final Optional<OutputFrameRate> encodedFrameRate;
   // Before any video sample, no segment's end has passed.
   private long endTicks = Long.MIN_VALUE;
   private long timescale = 1;
   // The most the video's decode end has run ahead of an audio sample that arrived after it.
   private long leadTicks;
   private long latestPresentationTime = Long.MIN_VALUE;
-  // The duration of the first video sample that presented before one decoded ahead of it, 0 until
-  // one has. The frames at the video's start fix the muxer's shift of its decode times, so later
-  // frames, shorter or held for long, leave it as it was. A sample's duration is its decode
-  // interval, which a picture held after a reordered one can stretch to minutes.
-  private long firstReorderedFrameTicks;
+  // Whether a video sample presented before one that decoded ahead of it.
+  private boolean reorders;
 
-  VideoProgress(SegmentIntervals intervals) {
+  /**
+   * @param encodedFrameRate the frame rate an attempt that encodes video forces on its output;
+   *     empty when the attempt copies the video
+   */
+  VideoProgress(SegmentIntervals intervals, Optional<OutputFrameRate> encodedFrameRate) {
     this.intervals = intervals;
+    this.encodedFrameRate = encodedFrameRate;
   }
 
   /**
@@ -71,10 +76,7 @@ final class VideoProgress {
     }
 
     for (var sample : fragment.videoSamples()) {
-      if (firstReorderedFrameTicks == 0 && sample.presentationTime() < latestPresentationTime) {
-        firstReorderedFrameTicks = sample.duration();
-      }
-
+      reorders |= sample.presentationTime() < latestPresentationTime;
       latestPresentationTime = Math.max(latestPresentationTime, sample.presentationTime());
     }
 
@@ -89,10 +91,22 @@ final class VideoProgress {
    */
   boolean hasPassed(long number) {
     var end = intervals.endOf(number, timescale);
-    var leastLead = FRAMES_OF_A_REORDERING_LEAD * firstReorderedFrameTicks;
     return end.isPresent()
         && endTicks
-            >= end.getAsLong() + MARGIN_SECONDS * timescale + Math.max(leadTicks, leastLead);
+            >= end.getAsLong() + MARGIN_SECONDS * timescale + Math.max(leadTicks, leastLead());
+  }
+
+  private long leastLead() {
+    if (!reorders) {
+      return 0;
+    }
+
+    return encodedFrameRate
+        .map(
+            rate ->
+                Math.ceilDiv(
+                    FRAMES_OF_A_REORDERING_LEAD * timescale * rate.denominator(), rate.numerator()))
+        .orElse(0L);
   }
 
   private long inVideoTicks(long presentationTime, long audioTimescale) {
