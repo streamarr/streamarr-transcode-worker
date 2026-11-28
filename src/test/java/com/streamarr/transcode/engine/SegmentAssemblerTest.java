@@ -195,6 +195,32 @@ class SegmentAssemblerTest {
         .isEqualTo(videoTicksAt(31_000) + 3 * frameTicks);
   }
 
+  // A copy whose frames shorten from 1 s to 40 ms at segment 5's start. The muxer's shift of the
+  // video's decode times stays the two frames of 1 s that B-frames reordered before, so segment 4's
+  // last audio sample still arrives once the video's decode end is at 32 s.
+  @Test
+  @DisplayName(
+      "Should close a media segment with all of its audio when the frames of a video that reorders"
+          + " its frames shorten after it")
+  void shouldCloseAMediaSegmentWithAllOfItsAudioWhenTheFramesOfAReorderingVideoShortenAfterIt()
+      throws IOException {
+    var fortyMilliseconds = videoTicksAt(40);
+    var output =
+        outputOf(
+            audioOnly(audioTicksAt(24_000), FIVE_POINT_NINE_SECONDS_OF_AUDIO),
+            framesOf(reorderedFrames(videoTicksAt(24_000), VIDEO_TICKS_PER_SECOND, 6)),
+            framesOf(reorderedFrames(videoTicksAt(30_000), fortyMilliseconds, 50)),
+            audioOnly(audioTicksAt(29_900), A_TENTH_OF_A_SECOND_OF_AUDIO),
+            framesOf(reorderedFrames(videoTicksAt(32_000), fortyMilliseconds, 10)),
+            audioOnly(audioTicksAt(30_000), A_TENTH_OF_A_SECOND_OF_AUDIO));
+
+    var closed = assembleEvery(assemblerFromSegment4(), output);
+
+    assertThat(audioStartsOf(output, closed.get(1)))
+        .as("segment 4 holds 24 s to 30 s")
+        .containsExactly(audioTicksAt(24_000), audioTicksAt(29_900));
+  }
+
   private static SegmentAssembler assemblerFromSegment4() {
     return SegmentAssembler.builder()
         .intervals(SegmentIntervals.onPlainGrid(6))

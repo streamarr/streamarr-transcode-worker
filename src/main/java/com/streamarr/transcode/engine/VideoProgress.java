@@ -15,8 +15,10 @@ package com.streamarr.transcode.engine;
  *
  * <p>The video shows that lead only once an audio sample arrives behind it. An encoder's lookahead
  * can hold its first frames back long enough that the audio runs ahead of the video to the first
- * segment's end, so a video that reorders its frames leads by no less than libx264's delay and the
- * frame it writes.
+ * segment's end, so a video that reorders its frames, encoded or copied, leads by no less than
+ * libx264's delay and the frame it writes, counted in its longest frame. A copy whose source's
+ * encoder delays its decode times by more, or without ever presenting a frame out of decode order,
+ * can still close a segment, or stop at the advertised end, before its last audio arrives.
  */
 final class VideoProgress {
 
@@ -38,7 +40,8 @@ final class VideoProgress {
   private long latestPresentationTime = Long.MIN_VALUE;
   // Whether a video sample presented before one that decoded ahead of it.
   private boolean reorders;
-  private long frameTicks;
+  // The muxer's shift stays what the frames before were worth once a video's frames shorten.
+  private long longestFrameTicks;
 
   VideoProgress(SegmentIntervals intervals) {
     this.intervals = intervals;
@@ -68,11 +71,11 @@ final class VideoProgress {
     for (var sample : fragment.videoSamples()) {
       reorders |= sample.presentationTime() < latestPresentationTime;
       latestPresentationTime = Math.max(latestPresentationTime, sample.presentationTime());
+      longestFrameTicks = Math.max(longestFrameTicks, sample.duration());
     }
 
     var last = fragment.videoSamples().getLast();
     endTicks = last.decodeTime() + last.duration();
-    frameTicks = last.duration();
     timescale = fragment.tracks().video().orElseThrow().timescale();
   }
 
@@ -92,7 +95,7 @@ final class VideoProgress {
       return 0;
     }
 
-    return FRAMES_OF_A_REORDERING_LEAD * frameTicks;
+    return FRAMES_OF_A_REORDERING_LEAD * longestFrameTicks;
   }
 
   private long inVideoTicks(long presentationTime, long audioTimescale) {
