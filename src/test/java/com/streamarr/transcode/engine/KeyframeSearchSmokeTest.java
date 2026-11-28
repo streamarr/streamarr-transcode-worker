@@ -556,8 +556,7 @@ class KeyframeSearchSmokeTest {
       Map<Integer, String> timeBases,
       List<Map<String, String>> packets) {
 
-    // ffprobe's compact lines, such as "packet|stream_index=0|pts=133500|...". A stream inside a
-    // program repeats under a "program" line, which the stream's own line already gives.
+    // ffprobe's compact lines, such as "packet|stream_index=0|pts=133500|...".
     static ProbedSource of(List<String> lines) {
       var start = BigDecimal.ZERO;
       var streamTypes = new HashMap<Integer, String>();
@@ -573,7 +572,9 @@ class KeyframeSearchSmokeTest {
             timeBases.put(index, fields.get("time_base"));
           }
           case "packet" -> packets.add(fields);
-          default -> {}
+          default -> {
+            // Other sections, including program-level stream duplicates, are not needed.
+          }
         }
       }
 
@@ -643,7 +644,7 @@ class KeyframeSearchSmokeTest {
     }
 
     private BigDecimal presentationOrDecodeTimeOf(Map<String, String> packet) {
-      return "N/A".equals(packet.get("pts")) ? timeOf(packet, "dts") : timeOf(packet, "pts");
+      return timeOf(packet, "N/A".equals(packet.get("pts")) ? "dts" : "pts");
     }
 
     // The field's ticks of the packet's time base, in seconds to 1e-15 s.

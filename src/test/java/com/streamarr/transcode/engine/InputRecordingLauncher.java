@@ -138,7 +138,7 @@ final class InputRecordingLauncher implements ProcessLauncher {
           if (!errorOutputEnded.await(1, TimeUnit.MINUTES)) {
             throw new IOException("FFmpeg's error output did not end within a minute");
           }
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
           Thread.currentThread().interrupt();
           throw new InterruptedIOException("Interrupted while the error output was read");
         }

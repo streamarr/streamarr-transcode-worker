@@ -720,7 +720,7 @@ class KeyframeReadPositionTest {
     var check =
         ScriptedProcess.builder()
             .output(
-                "#tb 0: 1/1000\n0, %d, %d, 1, 500, 0x0a1b2c3d\n"
+                "#tb 0: 1/1000%n0, %d, %d, 1, 500, 0x0a1b2c3d%n"
                     .formatted(picture, picture)
                     .getBytes(StandardCharsets.US_ASCII))
             .pauseAfter(0)
