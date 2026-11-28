@@ -1597,8 +1597,9 @@ class FfmpegCommandBuilderTest {
             .readFromLastKeyframePresentingAtOrBefore(Optional.of(Duration.ofMillis(29_500)))
             .build();
 
-    assertThatThrownBy(() -> builder.buildPipeline(job(request, "libx264")))
-        .isInstanceOf(IllegalStateException.class);
+    var job = job(request, "libx264");
+
+    assertThatThrownBy(() -> builder.buildPipeline(job)).isInstanceOf(IllegalStateException.class);
   }
 
   @ParameterizedTest

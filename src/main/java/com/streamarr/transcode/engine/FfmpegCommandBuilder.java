@@ -33,6 +33,9 @@ public class FfmpegCommandBuilder {
   private static final String PROFILE_OPTION = "-profile:v";
   private static final String LEVEL_OPTION = "-level:v";
   private static final String PRESET_OPTION = "-preset";
+  private static final String COPY_TIMESTAMPS = "-copyts";
+  private static final String START_AT_ZERO = "-start_at_zero";
+  private static final String COPY_INITIAL_NON_KEYFRAMES = "-copyinkf";
   // The planar 10-bit 4:2:0 format that the software encoders and the Dolby Vision reshape take.
   private static final String PLANAR_TEN_BIT_PIXEL_FORMAT = "yuv420p10le";
   // The filter that converts each frame into the pixel format named after it.
@@ -141,13 +144,13 @@ public class FfmpegCommandBuilder {
       List.of("-f", FRAMECRC, STANDARD_OUTPUT);
   // A keyframe scan's options before its seek: its times lie on the attempt's zero-based timeline.
   private static final List<String> KEYFRAME_SCAN_OPTIONS =
-      List.of("-nostdin", "-v", "quiet", "-copyts", "-start_at_zero");
+      List.of("-nostdin", "-v", "quiet", COPY_TIMESTAMPS, START_AT_ZERO);
   // A first picture check reads q on its standard input. FFmpeg reads that input when its main
   // thread wakes to report progress, by default every 0.5 s, and at most once every 100 ms. Waking
   // every 10 ms makes FFmpeg act on q within about 100 ms, in which it still reads on past the
   // check's end on fast storage.
   private static final List<String> FIRST_PICTURE_CHECK_OPTIONS =
-      List.of("-stats_period", "0.01", "-v", "quiet", "-copyts", "-start_at_zero");
+      List.of("-stats_period", "0.01", "-v", "quiet", COPY_TIMESTAMPS, START_AT_ZERO);
   private static final List<String> SOURCE_COPY_OUTPUT =
       List.of(
           "-f",
@@ -418,7 +421,15 @@ public class FfmpegCommandBuilder {
     cmd.addAll(KEYFRAME_SCAN_OPTIONS);
     cmd.addAll(List.of("-ss", seekArgument(seekPosition), "-i", source.toString()));
     addChosenSourceStreams(cmd, decision, 0);
-    cmd.addAll(List.of("-c", "copy", "-copyinkf", COPY_PRIOR_SEEK_START, "1", "-frames:v", "1"));
+    cmd.addAll(
+        List.of(
+            "-c",
+            "copy",
+            COPY_INITIAL_NON_KEYFRAMES,
+            COPY_PRIOR_SEEK_START,
+            "1",
+            "-frames:v",
+            "1"));
     cmd.addAll(NO_SOURCE_METADATA);
     cmd.addAll(FRAMECRC_ON_STANDARD_OUTPUT);
     return List.copyOf(cmd);
@@ -462,7 +473,15 @@ public class FfmpegCommandBuilder {
     cmd.addAll(NO_SOURCE_METADATA);
     cmd.addAll(FRAMECRC_ON_STANDARD_OUTPUT);
     addChosenSourceStreams(cmd, decision, 0);
-    cmd.addAll(List.of("-c", "copy", "-copyinkf", COPY_PRIOR_SEEK_START, "1", FLUSH_PACKETS, "1"));
+    cmd.addAll(
+        List.of(
+            "-c",
+            "copy",
+            COPY_INITIAL_NON_KEYFRAMES,
+            COPY_PRIOR_SEEK_START,
+            "1",
+            FLUSH_PACKETS,
+            "1"));
     cmd.addAll(NO_SOURCE_METADATA);
     cmd.addAll(List.of("-f", FRAMECRC, "pipe:2"));
     return List.copyOf(cmd);
@@ -485,7 +504,7 @@ public class FfmpegCommandBuilder {
 
     cmd.addAll(List.of("-t", seekArgument(length), "-i", source.toString()));
     addChosenSourceStreams(cmd, decision, 0);
-    cmd.addAll(List.of("-c", "copy", "-copyinkf", COPY_PRIOR_SEEK_START, "1"));
+    cmd.addAll(List.of("-c", "copy", COPY_INITIAL_NON_KEYFRAMES, COPY_PRIOR_SEEK_START, "1"));
     cmd.addAll(NO_SOURCE_METADATA);
     cmd.addAll(FRAMECRC_ON_STANDARD_OUTPUT);
     return List.copyOf(cmd);
@@ -859,7 +878,7 @@ public class FfmpegCommandBuilder {
 
   private static void addCommonFlags(List<String> cmd) {
     addTimestampFlags(cmd);
-    cmd.add("-start_at_zero");
+    cmd.add(START_AT_ZERO);
     addMuxingFlags(cmd);
   }
 
@@ -870,7 +889,7 @@ public class FfmpegCommandBuilder {
             "-1",
             "-map_chapters",
             "-1",
-            "-copyts",
+            COPY_TIMESTAMPS,
             "-avoid_negative_ts",
             "disabled"));
   }
