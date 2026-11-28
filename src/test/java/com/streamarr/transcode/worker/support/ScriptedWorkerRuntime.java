@@ -290,6 +290,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     }
 
     /**
+     * The segment uploads of the job attempt, in the order the worker opened them. A call whose
+     * first message, which names the job attempt, has not arrived is not yet one of them.
+     */
+    public List<UploadCall> uploadsOf(Uuid jobAttemptId) {
+      return uploads.stream().filter(upload -> upload.isFor(jobAttemptId)).toList();
+    }
+
+    /**
      * From now on an upload call reports that it is ready for one more message only after each
      * {@link #grantUploadMessage()}.
      */
@@ -1285,6 +1293,13 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
 
     public SegmentUploadMetadata metadata() {
       return messages().getFirst().getMetadata();
+    }
+
+    private boolean isFor(Uuid jobAttemptId) {
+      return messages().stream()
+          .findFirst()
+          .filter(first -> first.getMetadata().getJobAttemptId().equals(jobAttemptId))
+          .isPresent();
     }
 
     @Override

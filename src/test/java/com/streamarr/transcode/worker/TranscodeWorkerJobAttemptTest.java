@@ -3932,8 +3932,6 @@ class TranscodeWorkerJobAttemptTest {
 
   private static List<ScriptedWorkerRuntime.UploadCall> uploadsOf(
       ScriptedWorkerRuntime.Connection connection, VariantJob job) {
-    return connection.uploads().stream()
-        .filter(upload -> upload.metadata().getJobAttemptId().equals(job.getJobAttemptId()))
-        .toList();
+    return connection.uploadsOf(job.getJobAttemptId());
   }
 }
