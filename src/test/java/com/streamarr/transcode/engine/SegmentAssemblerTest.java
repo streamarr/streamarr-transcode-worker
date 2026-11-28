@@ -246,6 +246,31 @@ class SegmentAssemblerTest {
         .isEqualTo(videoTicksAt(35_960));
   }
 
+  // Frames of 40 ms from segment 4's start, then in segment 5 a B-picture that presents before the
+  // P-picture decoded ahead of it and whose decode interval lasts 5.88 s, as libx264 writes after
+  // a held picture. The muxer's shift of the video's decode times stays the two 40 ms frames that
+  // the first B-pictures reordered, so segment 4 closes at the margin and three of those frames.
+  @Test
+  @DisplayName(
+      "Should close a media segment once the video runs the margin and three of its first reordered"
+          + " frames past the segment's end when a later reordered frame lasts seconds")
+  void shouldCloseAMediaSegmentOnceTheVideoRunsTheMarginAndThreeFirstReorderedFramesPastItsEnd()
+      throws IOException {
+    var fortyMilliseconds = videoTicksAt(40);
+    var output =
+        outputOf(
+            audioOnly(audioTicksAt(24_000), FIVE_POINT_NINE_SECONDS_OF_AUDIO),
+            framesOf(reorderedFrames(videoTicksAt(24_000), fortyMilliseconds, 150)),
+            new VideoFrame(videoTicksAt(30_000), videoTicksAt(30_000), fortyMilliseconds).bytes(),
+            new VideoFrame(videoTicksAt(30_040), videoTicksAt(35_960), fortyMilliseconds).bytes(),
+            new VideoFrame(videoTicksAt(30_080), videoTicksAt(30_040), videoTicksAt(5_880)).bytes(),
+            new VideoFrame(videoTicksAt(35_960), videoTicksAt(36_000), fortyMilliseconds).bytes());
+
+    assertThat(videoEndWhenTheFirstMediaSegmentCloses(assemblerFromSegment4(), output))
+        .as("the long B-picture's end, the first video end past 31.12 s")
+        .isEqualTo(videoTicksAt(35_960));
+  }
+
   private static SegmentAssembler assemblerFromSegment4() {
     return SegmentAssembler.builder()
         .intervals(SegmentIntervals.onPlainGrid(6))
