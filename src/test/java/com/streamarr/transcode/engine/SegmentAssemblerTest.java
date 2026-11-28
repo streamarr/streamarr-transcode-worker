@@ -15,11 +15,9 @@ import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -27,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("UnitTest")
 @DisplayName("Segment Assembler Tests")
@@ -34,7 +33,8 @@ class SegmentAssemblerTest {
 
   private static final long AUDIO_TICKS_PER_SECOND = 48_000;
   private static final long VIDEO_TICKS_PER_SECOND = 24_000;
-  private static final long HALF_A_SECOND_OF_AUDIO = AUDIO_TICKS_PER_SECOND / 2;
+  private static final int FIVE_POINT_NINE_SECONDS_OF_AUDIO = 283_200;
+  private static final int A_TENTH_OF_A_SECOND_OF_AUDIO = 4_800;
   private static final int LATE_AUDIO_SAMPLE_BYTES = 1024 * 1024;
 
   // The reader admitted the initialization segment within the cap before the rewrite added the
@@ -145,85 +145,160 @@ class SegmentAssemblerTest {
         .isEqualTo(VIDEO_TICKS_PER_SECOND * 3 / 2);
   }
 
-  // The order libx264 wrote at 1 fps in an encode from segment 4 of a 6 s grid: its lookahead held
-  // the video back, so the audio up to 29.5 s ran ahead of it, and no audio sample arrived behind
+  // The order libx264 wrote at 1 fps in an encode from segment 4 of a 6 s grid. Its lookahead held
+  // the video back, so the audio up to 29.9 s ran ahead of it, and no audio sample arrived behind
   // the video before segment 4's end. The mp4 muxer shifts the video's decode times by the two
-  // frames that B-frames reorder, so segment 4's last audio sample arrives once the video's decode
-  // times have run 1.5 s past it.
+  // frames that B-frames reorder, and the video's decode end runs up to a frame further past the
+  // audio beside it, so segment 4's last audio sample arrives once the video's decode end is at
+  // 33 s: the margin and two frames past the segment's end.
   @Test
   @DisplayName(
-      "Should close a media segment with all of its audio when the video reorders its frames at one"
-          + " frame per second and the audio ran ahead of it")
-  void shouldCloseAMediaSegmentWithAllOfItsAudioWhenTheVideoReordersAtOneFramePerSecond()
-      throws IOException {
+      "Should close a media segment with all of its audio when its last audio sample arrives behind"
+          + " a video that reorders its frames at one frame per second")
+  void
+      shouldCloseAMediaSegmentWithAllOfItsAudioWhenItsLastAudioSampleArrivesBehindAReorderingVideo()
+          throws IOException {
+    var segmentFive = reorderedFrames(videoTicksAt(30_000), VIDEO_TICKS_PER_SECOND, 4);
     var output =
-        Mp4Stream.read(
-            Mp4Stream.readerOf(
-                IsoBoxes.concat(
-                    IsoBoxes.ftyp(),
-                    IsoBoxes.videoAndAudioMoov(),
-                    reorderedFrameBesideAudio(24, 24, 24 * AUDIO_TICKS_PER_SECOND, 11),
-                    reorderedFrame(25, 27),
-                    reorderedFrame(26, 25),
-                    reorderedFrame(27, 26),
-                    reorderedFrame(28, 29),
-                    reorderedFrame(29, 28),
-                    reorderedFrame(30, 30),
-                    reorderedFrameBesideAudio(31, 33, 59 * HALF_A_SECOND_OF_AUDIO, 1),
-                    reorderedFrameBesideAudio(32, 31, 30 * AUDIO_TICKS_PER_SECOND, 2),
-                    reorderedFrameBesideAudio(33, 32, 31 * AUDIO_TICKS_PER_SECOND, 2))));
-    var assembler =
-        SegmentAssembler.builder()
-            .intervals(SegmentIntervals.onPlainGrid(6))
-            .startSequenceNumber(4)
-            .maximumSegmentBytes(Mp4Stream.SEGMENT_CAP)
-            .encodedFrameRate(Optional.of(new OutputFrameRate(1, 1)))
-            .videoDecision(VideoDecisionFixtures.encodeBuilder().build())
-            .paddedAudioEnd(Optional.empty())
-            .build();
+        outputOf(
+            audioOnly(audioTicksAt(24_000), FIVE_POINT_NINE_SECONDS_OF_AUDIO),
+            framesOf(reorderedFrames(videoTicksAt(24_000), VIDEO_TICKS_PER_SECOND, 6)),
+            framesOf(segmentFive.subList(0, 3)),
+            audioOnly(audioTicksAt(29_900), A_TENTH_OF_A_SECOND_OF_AUDIO),
+            framesOf(segmentFive.subList(3, 4)),
+            audioOnly(audioTicksAt(30_000), A_TENTH_OF_A_SECOND_OF_AUDIO));
 
-    var closed = assembleEvery(assembler, output);
+    var closed = assembleEvery(assemblerFromSegment4(), output);
 
     assertThat(audioStartsOf(output, closed.get(1)))
         .as("segment 4 holds 24 s to 30 s")
-        .isEqualTo(
-            LongStream.range(48, 60).mapToObj(half -> half * HALF_A_SECOND_OF_AUDIO).toList());
+        .containsExactly(audioTicksAt(24_000), audioTicksAt(29_900));
   }
 
-  // A fragment of one 1 s video sample that decodes and presents at these seconds, a keyframe when
-  // it presents on a 6 s segment start.
-  private static byte[] reorderedFrame(int decodeSecond, int presentationSecond) {
-    return IsoBoxes.concat(
-        IsoBoxes.moof(reorderedVideo(decodeSecond, presentationSecond)), IsoBoxes.mdat(1));
+  // With no audio sample behind the video, only the video closes segment 4, once its decode end
+  // has run the 1 s margin and three of its frames past the segment's end at 30 s.
+  @ParameterizedTest(name = "frames of {0} ticks")
+  @ValueSource(longs = {24_000, 12_000})
+  @DisplayName(
+      "Should close a media segment once the video runs the margin and three of its frames past the"
+          + " segment's end when the audio ended ahead of a video that reorders its frames")
+  void shouldCloseAMediaSegmentOnceTheVideoRunsTheMarginAndThreeFramesPastItsEndWhenAudioEnded(
+      long frameTicks) throws IOException {
+    var framesPerSegment = Math.toIntExact(6 * VIDEO_TICKS_PER_SECOND / frameTicks);
+    var output =
+        outputOf(
+            audioOnly(audioTicksAt(24_000), FIVE_POINT_NINE_SECONDS_OF_AUDIO),
+            framesOf(reorderedFrames(videoTicksAt(24_000), frameTicks, framesPerSegment)),
+            framesOf(reorderedFrames(videoTicksAt(30_000), frameTicks, framesPerSegment)));
+
+    assertThat(videoEndWhenTheFirstMediaSegmentCloses(assemblerFromSegment4(), output))
+        .isEqualTo(videoTicksAt(31_000) + 3 * frameTicks);
   }
 
-  // That fragment, beside this many half-second audio samples from this time.
-  private static byte[] reorderedFrameBesideAudio(
-      int decodeSecond, int presentationSecond, long audioTime, int audioSamples) {
-    return IsoBoxes.concat(
-        IsoBoxes.moof(
-            reorderedVideo(decodeSecond, presentationSecond),
-            IsoBoxes.audioTraf()
-                .baseMediaDecodeTime(audioTime)
-                .sampleDurations(
-                    Collections.nCopies(audioSamples, Math.toIntExact(HALF_A_SECOND_OF_AUDIO)))
-                .build()),
-        IsoBoxes.mdat(1 + audioSamples));
+  private static SegmentAssembler assemblerFromSegment4() {
+    return SegmentAssembler.builder()
+        .intervals(SegmentIntervals.onPlainGrid(6))
+        .startSequenceNumber(4)
+        .maximumSegmentBytes(Mp4Stream.SEGMENT_CAP)
+        .encodedFrameRate(Optional.empty())
+        .videoDecision(VideoDecisionFixtures.copyOf("avc1.64000A"))
+        .paddedAudioEnd(Optional.empty())
+        .build();
   }
 
-  private static IsoBoxes.TrackFragment reorderedVideo(int decodeSecond, int presentationSecond) {
-    var video =
-        IsoBoxes.videoTraf()
-            .baseMediaDecodeTime(decodeSecond * VIDEO_TICKS_PER_SECOND)
-            .sampleDurations(List.of(Math.toIntExact(VIDEO_TICKS_PER_SECOND)))
-            .runVersion(1)
-            .compositionOffset(
-                Math.toIntExact((presentationSecond - decodeSecond) * VIDEO_TICKS_PER_SECOND));
-    if (presentationSecond % 6 == 0) {
-      video.firstSampleFlags(IsoBoxes.SYNC_SAMPLE_FLAGS);
+  private static Mp4Stream outputOf(byte[]... fragments) throws IOException {
+    return Mp4Stream.read(
+        Mp4Stream.readerOf(
+            IsoBoxes.concat(
+                IsoBoxes.ftyp(), IsoBoxes.videoAndAudioMoov(), IsoBoxes.concat(fragments))));
+  }
+
+  // The decode end of the last video sample that the assembler had taken when the first media
+  // segment after the initialization segment closed.
+  private static long videoEndWhenTheFirstMediaSegmentCloses(
+      SegmentAssembler assembler, Mp4Stream output) {
+    assembler.accept(output.initializationSegment());
+    var videoEnd = Long.MIN_VALUE;
+    for (var fragment : output.fragments()) {
+      if (!fragment.videoSamples().isEmpty()) {
+        var last = fragment.videoSamples().getLast();
+        videoEnd = last.decodeTime() + last.duration();
+      }
+
+      if (!assembler.accept(fragment).closedSegments().isEmpty()) {
+        return videoEnd;
+      }
     }
 
-    return video.build();
+    throw new AssertionError("no media segment closed before the output ended");
+  }
+
+  // Frames of this duration from this decode time, in libx264's order under the worker's B-pyramid:
+  // after the first frame, a P-frame two ahead of the two B-frames that present before it, and an
+  // ending pair or single frame in order. The frames present at the times they decode at,
+  // rearranged.
+  private static List<VideoFrame> reorderedFrames(long from, long frameTicks, int count) {
+    var frames = new ArrayList<VideoFrame>();
+    for (var position = 0; position < count; position++) {
+      var shift = framesOfReordering(position, count);
+      frames.add(
+          new VideoFrame(
+              from + position * frameTicks, from + (position + shift) * frameTicks, frameTicks));
+    }
+
+    return frames;
+  }
+
+  // How many frames after its decode position a frame presents.
+  private static int framesOfReordering(int position, int count) {
+    if (position == 0) {
+      return 0;
+    }
+
+    var groupStart = position - (position - 1) % 3;
+    var framesLeft = count - groupStart;
+    if (framesLeft >= 3) {
+      return new int[] {2, -1, -1}[position - groupStart];
+    }
+
+    if (framesLeft == 2) {
+      return new int[] {1, -1}[position - groupStart];
+    }
+
+    return 0;
+  }
+
+  private static byte[] framesOf(List<VideoFrame> frames) {
+    return IsoBoxes.concat(frames.stream().map(VideoFrame::bytes).toArray(byte[][]::new));
+  }
+
+  private static long videoTicksAt(long milliseconds) {
+    return milliseconds * VIDEO_TICKS_PER_SECOND / 1000;
+  }
+
+  private static long audioTicksAt(long milliseconds) {
+    return milliseconds * AUDIO_TICKS_PER_SECOND / 1000;
+  }
+
+  /**
+   * One video sample in a fragment of its own, at these times in the 24 kHz video timescale, a
+   * keyframe when it presents on a 6 s segment start.
+   */
+  private record VideoFrame(long decodeTime, long presentationTime, long duration) {
+
+    byte[] bytes() {
+      var video =
+          IsoBoxes.videoTraf()
+              .baseMediaDecodeTime(decodeTime)
+              .sampleDurations(List.of(Math.toIntExact(duration)))
+              .runVersion(1)
+              .compositionOffset(Math.toIntExact(presentationTime - decodeTime));
+      if (presentationTime % (6 * VIDEO_TICKS_PER_SECOND) == 0) {
+        video.firstSampleFlags(IsoBoxes.SYNC_SAMPLE_FLAGS);
+      }
+
+      return IsoBoxes.concat(IsoBoxes.moof(video.build()), IsoBoxes.mdat(1));
+    }
   }
 
   private static Mp4Stream lateFirstSegment() throws IOException {
