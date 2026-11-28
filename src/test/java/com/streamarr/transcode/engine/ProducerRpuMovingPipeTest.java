@@ -493,6 +493,38 @@ class ProducerRpuMovingPipeTest {
                 + " the producer read it");
   }
 
+  // While the audio trails, the encoding FFmpeg reads the audio's input and takes nothing from the
+  // copy, so passing the copy on waits for it. Once the copying FFmpeg has exited with an error,
+  // the copy cannot reach the encoding FFmpeg whole, and the encoding FFmpeg's reads show only its
+  // scan of the audio: the attempt fails within the stall timeout, as it would without the reads.
+  @Test
+  @DisplayName(
+      "Should fail the attempt as an encoder stall when the copying FFmpeg exits with an error while"
+          + " the encoding FFmpeg reads and takes nothing from the copy")
+  void shouldFailTheAttemptAsAnEncoderStallWhenTheCopyingFfmpegFailsWhileTheEncodingFfmpegReads() {
+    var copy =
+        ScriptedProcess.builder()
+            .output(COPIED_SOURCE)
+            .exitCode(1)
+            .stderr("Error reading the source: Input/output error\n")
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var encode = encodingFfmpeg().stdinCapacity(0).pauseAfter(0).build();
+    encode.startReading();
+    var producer =
+        producerOf(copy, encode)
+            .pipeline(READING_AHEAD)
+            .stallTimeout(Duration.ofMillis(200))
+            .gracePeriod(Duration.ofMillis(200))
+            .start();
+    assertThat(encode.inputBlocked()).succeedsWithin(OUTCOME_LIMIT);
+
+    copy.exit();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
+    assertThat(encode.wasTerminated()).as("the encoding FFmpeg was asked to terminate").isTrue();
+  }
+
   @Test
   @DisplayName("Should end the copying FFmpeg when the encoding FFmpeg cannot be started")
   void shouldEndTheCopyingFfmpegWhenTheEncodingFfmpegCannotBeStarted() {

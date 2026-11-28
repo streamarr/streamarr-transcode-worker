@@ -38,6 +38,11 @@ final class SingleFfmpegProcess implements FfmpegProcess {
   }
 
   @Override
+  public boolean canReadsShowProgress() {
+    return true;
+  }
+
+  @Override
   public Duration gracePeriod() {
     return gracePeriod;
   }

@@ -66,6 +66,13 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
    */
   Process audioReadingProcess();
 
+  /**
+   * Whether the reads of {@link #audioReadingProcess()} can still show that the attempt works: not
+   * once the FFmpeg that copies a profile 5 source's video for it has exited with an error, after
+   * which those reads scan only the source's audio.
+   */
+  boolean canReadsShowProgress();
+
   Duration gracePeriod();
 
   /** The fragmented MP4 that the attempt writes. */

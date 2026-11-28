@@ -246,8 +246,8 @@ public final class Producer {
   }
 
   // FFmpeg writes nothing while its audio's input reads ahead. So the reads of the FFmpeg process
-  // that reads the audio's input count as the attempt's progress too. The copying FFmpeg of a pipe
-  // waits meanwhile, so the copying FFmpeg's reads show nothing.
+  // that reads the audio's input count as the attempt's progress too, while they can show it. The
+  // copying FFmpeg of a pipe waits meanwhile, so the copying FFmpeg's reads show nothing.
   private static StallWatchdog watchdogOf(FfmpegProcess ffmpeg, Settings settings) {
     if (!settings.audioInputReadsAhead()) {
       return new StallWatchdog(settings.stallTimeout());
@@ -255,7 +255,16 @@ public final class Producer {
 
     var process = ffmpeg.audioReadingProcess();
     return StallWatchdog.watchingReads(
-        settings.stallTimeout(), () -> settings.launcher().bytesRead(process));
+        settings.stallTimeout(), () -> readsThatShowProgress(ffmpeg, settings.launcher(), process));
+  }
+
+  private static OptionalLong readsThatShowProgress(
+      FfmpegProcess ffmpeg, ProcessLauncher launcher, Process process) {
+    if (!ffmpeg.canReadsShowProgress()) {
+      return OptionalLong.empty();
+    }
+
+    return launcher.bytesRead(process);
   }
 
   long pid() {
