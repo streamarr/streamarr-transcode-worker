@@ -12,6 +12,11 @@ package com.streamarr.transcode.engine;
  * reordering delay, two frames for libx264, which is two seconds at one frame per second. So the
  * video leads the audio beside it by that delay, and a segment waits for the video to run past its
  * end by the margin plus the most the video has led an audio sample that arrived beside it.
+ *
+ * <p>The video shows that lead only once an audio sample arrives behind it. An encoder's lookahead
+ * can hold its first frames back long enough that the audio runs ahead of the video to the first
+ * segment's end, so a video that reorders its frames leads by no less than libx264's delay and the
+ * frame it writes.
  */
 final class VideoProgress {
 
@@ -21,6 +26,8 @@ final class VideoProgress {
   // frames come out only once the whole input has ended. No margin short of the whole output
   // covers that audio, and the assembler fails an attempt whose audio arrives after its segment.
   private static final long MARGIN_SECONDS = 1;
+  // libx264's two reordered frames and the frame it writes.
+  private static final long FRAMES_OF_A_REORDERING_LEAD = 3;
 
   private final SegmentIntervals intervals;
   // Before any video sample, no segment's end has passed.
@@ -28,6 +35,10 @@ final class VideoProgress {
   private long timescale = 1;
   // The most the video's decode end has run ahead of an audio sample that arrived after it.
   private long leadTicks;
+  private long latestPresentationTime = Long.MIN_VALUE;
+  // Whether a video sample presented before one that decoded ahead of it.
+  private boolean reorders;
+  private long frameTicks;
 
   VideoProgress(SegmentIntervals intervals) {
     this.intervals = intervals;
@@ -54,8 +65,14 @@ final class VideoProgress {
       return;
     }
 
+    for (var sample : fragment.videoSamples()) {
+      reorders |= sample.presentationTime() < latestPresentationTime;
+      latestPresentationTime = Math.max(latestPresentationTime, sample.presentationTime());
+    }
+
     var last = fragment.videoSamples().getLast();
     endTicks = last.decodeTime() + last.duration();
+    frameTicks = last.duration();
     timescale = fragment.tracks().video().orElseThrow().timescale();
   }
 
@@ -65,7 +82,17 @@ final class VideoProgress {
    */
   boolean hasPassed(long number) {
     var end = intervals.endOf(number, timescale);
-    return end.isPresent() && endTicks >= end.getAsLong() + MARGIN_SECONDS * timescale + leadTicks;
+    return end.isPresent()
+        && endTicks
+            >= end.getAsLong() + MARGIN_SECONDS * timescale + Math.max(leadTicks, leastLead());
+  }
+
+  private long leastLead() {
+    if (!reorders) {
+      return 0;
+    }
+
+    return FRAMES_OF_A_REORDERING_LEAD * frameTicks;
   }
 
   private long inVideoTicks(long presentationTime, long audioTimescale) {
