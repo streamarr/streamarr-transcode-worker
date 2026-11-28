@@ -2588,9 +2588,14 @@ class TranscodeWorkerJobAttemptTest {
       throws Exception {
     var output = bytesOf(ENCODED_RECORDING);
     var pause = endOfFragment(output, 1);
+    // The paused FFmpeg goes on reading, as one that reads its source while it writes nothing.
     var launcher =
         new ScriptedProcessLauncher(
-            _ -> ScriptedProcess.builder().output(output).pauseAfter(pause).build());
+            _ -> {
+              var process = ScriptedProcess.builder().output(output).pauseAfter(pause).build();
+              process.startReading();
+              return process;
+            });
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -2607,6 +2612,9 @@ class TranscodeWorkerJobAttemptTest {
                 assertThat(progress.getOutputEnd())
                     .isEqualTo(latestSampleEndIn(Arrays.copyOf(output, pause)));
                 assertThat(progress.getKeyframeSearchBytesRead()).isZero();
+                assertThat(progress.getFfmpegBytesRead())
+                    .as("an attempt whose audio's input does not read ahead")
+                    .isZero();
               });
       assertThat(connection.uploads())
           .extracting(upload -> upload.metadata().getSegmentName())
