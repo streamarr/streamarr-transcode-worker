@@ -94,11 +94,11 @@ public final class ScriptedKeyframeSource {
    */
   public static ScriptedProcess keyframeAtTheSeekOf(List<String> command) {
     var micros = argumentAfter(command, "-ss").orElse(Duration.ZERO).toNanos() / 1_000;
-    var framecrc = "#tb 0: 1/1000000\n0, %d, %d, 1, 1000, 0x0a1b2c3d\n".formatted(micros, micros);
+    var framecrc = "#tb 0: 1/1000000%n0, %d, %d, 1, 1000, 0x0a1b2c3d%n".formatted(micros, micros);
     if (isFirstPictureCheck(command)) {
       return ScriptedProcess.builder()
           .output(
-              "#tb 0: 1/1000000\n0, %d, %d, 1, 500, 0x0a1b2c3d\n"
+              "#tb 0: 1/1000000%n0, %d, %d, 1, 500, 0x0a1b2c3d%n"
                   .formatted(micros, micros)
                   .getBytes(StandardCharsets.US_ASCII))
           .stderr(framecrc)
@@ -223,7 +223,7 @@ public final class ScriptedKeyframeSource {
 
   private static String pictureRecord(Duration presentationTime) {
     var millis = presentationTime.toMillis();
-    return "0, %d, %d, 1, 500, 0x0a1b2c3d\n".formatted(millis, millis);
+    return "0, %d, %d, 1, 500, 0x0a1b2c3d%n".formatted(millis, millis);
   }
 
   // The pictures whose packets the read from the seek reads, in decode order.

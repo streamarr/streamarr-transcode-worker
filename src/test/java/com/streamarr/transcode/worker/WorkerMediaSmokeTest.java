@@ -8322,8 +8322,7 @@ class WorkerMediaSmokeTest {
         .isEqualTo(videoPresentationTimesOf(fromTheStart, number));
   }
 
-  private static List<Long> videoPresentationTimesOf(MediaUploads uploads, int number)
-      throws Exception {
+  private static List<Long> videoPresentationTimesOf(MediaUploads uploads, int number) {
     var segment = Mp4Samples.read(uploads.contentOf(List.of("init.mp4", segmentName(number))));
     return segment.samplesOf(segment.videoTrack()).stream()
         .map(Mp4Samples.Sample::presentationTime)
