@@ -167,6 +167,11 @@ class FfmpegCommandBuilderGpuDolbyVisionReshapeTest {
             verifiedJob(request(av1Profile10, COPIED_AUDIO).build()),
             "scale=-2:1080," + CPU_RESHAPE),
         Arguments.of(
+            "the source turns its picture, which FFmpeg turns only in system memory",
+            verifiedJob(
+                request(profile5Encode().sourceRotationDegrees(90).build(), COPIED_AUDIO).build()),
+            "scale=-2:1080," + CPU_RESHAPE),
+        Arguments.of(
             "the output is SDR, which tonemapx tone-maps",
             verifiedJob(request(toneMapped, COPIED_AUDIO).build()),
             "scale=-2:1080,tonemapx=tonemap=mobius"),

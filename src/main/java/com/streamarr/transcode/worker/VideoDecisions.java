@@ -208,6 +208,7 @@ final class VideoDecisions {
         .outputDynamicRange(outputDynamicRange)
         .sourcePacketsCarryPresentationTimes(video.getSourcePacketsCarryPresentationTimes())
         .deinterlace(deinterlace(video))
+        .sourceRotationDegrees(video.getSourceRotationDegrees())
         .holdsLastFrameToAdvertisedEnd(video.getHoldLastFrameToAdvertisedEnd())
         .softwareEncoder(video.getSoftwareEncoder())
         .outputPictureFormat(pictureFormat)
