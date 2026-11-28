@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("UnitTest")
 @DisplayName("Segment Assembler Tests")
@@ -178,20 +177,22 @@ class SegmentAssemblerTest {
 
   // With no audio sample behind the video, only the video closes segment 4, once its decode end
   // has run the 1 s margin and three frames at the encode's rate past the segment's end at 30 s.
-  @ParameterizedTest(name = "{0} fps")
-  @ValueSource(longs = {1, 2})
+  // libx264 delays the decode times by its two B-frames even where forced keyframes leave it no
+  // frame to reorder, so the floor holds for an encode whose frames present in decode order too.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("encodesAtOneAndTwoFramesPerSecond")
   @DisplayName(
       "Should close a media segment once the video runs the margin and three frames at the encode's"
-          + " rate past the segment's end when the audio ended ahead of an encode that reorders")
+          + " rate past the segment's end when the audio ended ahead of an encode")
   void shouldCloseAMediaSegmentOnceTheVideoRunsTheMarginAndThreeFramesPastItsEndWhenAudioEnded(
-      long framesPerSecond) throws IOException {
+      String description, long framesPerSecond, FrameOrder order) throws IOException {
     var frameTicks = VIDEO_TICKS_PER_SECOND / framesPerSecond;
     var framesPerSegment = Math.toIntExact(6 * framesPerSecond);
     var output =
         outputOf(
             audioOnly(audioTicksAt(24_000), FIVE_POINT_NINE_SECONDS_OF_AUDIO),
-            framesOf(reorderedFrames(videoTicksAt(24_000), frameTicks, framesPerSegment)),
-            framesOf(reorderedFrames(videoTicksAt(30_000), frameTicks, framesPerSegment)));
+            framesOf(order.frames(videoTicksAt(24_000), frameTicks, framesPerSegment)),
+            framesOf(order.frames(videoTicksAt(30_000), frameTicks, framesPerSegment)));
 
     var assembler = encodeFromSegment4(new OutputFrameRate(framesPerSecond, 1));
 
@@ -199,46 +200,44 @@ class SegmentAssemblerTest {
         .isEqualTo(videoTicksAt(31_000) + 3 * frameTicks);
   }
 
+  static Stream<Arguments> encodesAtOneAndTwoFramesPerSecond() {
+    FrameOrder reordered = SegmentAssemblerTest::reorderedFrames;
+    FrameOrder inDecodeOrder = SegmentAssemblerTest::framesInDecodeOrder;
+    return Stream.of(
+        Arguments.of("1 fps, reordered", 1L, reordered),
+        Arguments.of("2 fps, reordered", 2L, reordered),
+        Arguments.of("1 fps, in decode order", 1L, inDecodeOrder));
+  }
+
   // A copy's sample durations do not show how far its source's encoder shifted its decode times,
-  // and an encode whose frames present in decode order shifts nothing, so either closes segment 4
-  // once the video's decode end has run the margin alone past its end at 30 s.
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("videosThatKeepTheMarginAlone")
+  // so a copy closes segment 4 once the video's decode end has run the margin alone past its end.
+  @Test
   @DisplayName(
       "Should close a media segment once the video runs the margin past the segment's end when the"
-          + " audio ended ahead of a copy or of an encode that does not reorder")
-  void shouldCloseAMediaSegmentOnceTheVideoRunsTheMarginPastItsEndWhenAudioEndedAheadOfIt(
-      String description, SegmentAssembler assembler, List<VideoFrame> segmentFour)
+          + " audio ended ahead of a copy")
+  void shouldCloseAMediaSegmentOnceTheVideoRunsTheMarginPastItsEndWhenAudioEndedAheadOfACopy()
       throws IOException {
     var output =
         outputOf(
             audioOnly(audioTicksAt(24_000), FIVE_POINT_NINE_SECONDS_OF_AUDIO),
-            framesOf(segmentFour),
+            framesOf(reorderedFrames(videoTicksAt(24_000), VIDEO_TICKS_PER_SECOND, 6)),
             framesOf(reorderedFrames(videoTicksAt(30_000), VIDEO_TICKS_PER_SECOND, 6)));
 
-    assertThat(videoEndWhenTheFirstMediaSegmentCloses(assembler, output))
+    assertThat(videoEndWhenTheFirstMediaSegmentCloses(copyFromSegment4(), output))
         .isEqualTo(videoTicksAt(31_000));
   }
 
-  static Stream<Arguments> videosThatKeepTheMarginAlone() {
-    var inDecodeOrder =
-        LongStream.range(24, 30)
-            .mapToObj(
-                second ->
-                    new VideoFrame(
-                        second * VIDEO_TICKS_PER_SECOND,
-                        second * VIDEO_TICKS_PER_SECOND,
-                        VIDEO_TICKS_PER_SECOND))
-            .toList();
-    return Stream.of(
-        Arguments.of(
-            "a copy that reorders",
-            copyFromSegment4(),
-            reorderedFrames(videoTicksAt(24_000), VIDEO_TICKS_PER_SECOND, 6)),
-        Arguments.of(
-            "an encode in decode order",
-            encodeFromSegment4(new OutputFrameRate(1, 1)),
-            inDecodeOrder));
+  @FunctionalInterface
+  private interface FrameOrder {
+    List<VideoFrame> frames(long from, long frameTicks, int count);
+  }
+
+  private static List<VideoFrame> framesInDecodeOrder(long from, long frameTicks, int count) {
+    return LongStream.range(0, count)
+        .mapToObj(
+            frame ->
+                new VideoFrame(from + frame * frameTicks, from + frame * frameTicks, frameTicks))
+        .toList();
   }
 
   private static SegmentAssembler encodeFromSegment4(OutputFrameRate frameRate) {

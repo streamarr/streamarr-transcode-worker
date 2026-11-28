@@ -17,11 +17,12 @@ import java.util.Optional;
  *
  * <p>The video shows that lead only once an audio sample arrives behind it. An encoder's lookahead
  * can hold its first frames back long enough that the audio runs ahead of the video to the first
- * segment's end, so an encode that reorders its frames leads by no less than libx264's delay and
- * the frame it writes, counted in frames of the rate it forces on its output. A copy's sample
- * durations do not show how far its source's encoder shifted its decode times, so a copy whose
- * audio runs ahead of it, and an encoder that delays by more than libx264, can still close a
- * segment, or stop at the advertised end, before its last audio arrives.
+ * segment's end, so an encode leads by no less than libx264's delay and the frame it writes,
+ * counted in frames of the rate it forces on its output. libx264 delays the decode times by its
+ * B-frames even where forced keyframes leave it no frame to reorder. A copy's sample durations do
+ * not show how far its source's encoder shifted its decode times, so a copy whose audio runs ahead
+ * of it, and an encoder that delays by more than libx264, can still close a segment, or stop at the
+ * advertised end, before its last audio arrives.
  */
 final class VideoProgress {
 
@@ -31,8 +32,8 @@ final class VideoProgress {
   // frames come out only once the whole input has ended. No margin short of the whole output
   // covers that audio, and the assembler fails an attempt whose audio arrives after its segment.
   private static final long MARGIN_SECONDS = 1;
-  // libx264's two reordered frames and the frame it writes.
-  private static final long FRAMES_OF_A_REORDERING_LEAD = 3;
+  // The two frames by which libx264 delays the decode times and the frame it writes.
+  private static final long FRAMES_OF_AN_ENCODES_LEAD = 3;
 
   private final SegmentIntervals intervals;
   private final Optional<OutputFrameRate> encodedFrameRate;
@@ -41,9 +42,6 @@ final class VideoProgress {
   private long timescale = 1;
   // The most the video's decode end has run ahead of an audio sample that arrived after it.
   private long leadTicks;
-  private long latestPresentationTime = Long.MIN_VALUE;
-  // Whether a video sample presented before one that decoded ahead of it.
-  private boolean reorders;
 
   /**
    * @param encodedFrameRate the frame rate an attempt that encodes video forces on its output;
@@ -75,11 +73,6 @@ final class VideoProgress {
       return;
     }
 
-    for (var sample : fragment.videoSamples()) {
-      reorders |= sample.presentationTime() < latestPresentationTime;
-      latestPresentationTime = Math.max(latestPresentationTime, sample.presentationTime());
-    }
-
     var last = fragment.videoSamples().getLast();
     endTicks = last.decodeTime() + last.duration();
     timescale = fragment.tracks().video().orElseThrow().timescale();
@@ -97,15 +90,11 @@ final class VideoProgress {
   }
 
   private long leastLead() {
-    if (!reorders) {
-      return 0;
-    }
-
     return encodedFrameRate
         .map(
             rate ->
                 Math.ceilDiv(
-                    FRAMES_OF_A_REORDERING_LEAD * timescale * rate.denominator(), rate.numerator()))
+                    FRAMES_OF_AN_ENCODES_LEAD * timescale * rate.denominator(), rate.numerator()))
         .orElse(0L);
   }
 
