@@ -95,6 +95,9 @@ class HdrEncodeSmokeTest {
   // FFmpeg's libx265 declares for Dolby Vision.
   private static final int UNSPECIFIED_MATRIX = 2;
   private static final int IPT_C2_MATRIX = 15;
+  // A picture without its RPU that tonemap_cuda's RGB round trip alone changes stays at about 28.5
+  // dB of luma PSNR against its base layer; its tone curve darkens the picture to about 11 dB.
+  private static final double MINIMUM_BASE_LAYER_LUMA_PSNR = 25;
 
   /** A P3 D65 display of 1000 cd/m² and 0.005 cd/m², with MaxCLL 1000 and MaxFALL 400. */
   private static final StaticHdrMetadata SOURCE_METADATA =
@@ -663,6 +666,35 @@ class HdrEncodeSmokeTest {
         .extracting(Picture::md5)
         .doesNotHaveDuplicates();
     assertThat(handed).as("the pictures handed to hevc_nvenc").isEqualTo(expected);
+  }
+
+  // ADR 0013: a picture without its RPU comes out unreshaped, as the base layer that NVDEC decodes.
+  // The chain without tonemap_cuda hands hevc_nvenc that base layer. tonemap_cuda converts each
+  // picture to RGB and back, so its luma stays near the base layer's instead of equal to it.
+  @Test
+  @DisplayName(
+      "Should hand hevc_nvenc each picture with the luma of the base layer when the GPU reshapes a"
+          + " profile 5 source whose decoder hands the reshape no RPU")
+  void shouldHandHevcNvencEachPictureWithTheBaseLayersLumaWhenTheGpuReshapesASourceWithoutRpus()
+      throws Exception {
+    assumeHevcNvencReshapesOnTheGpu();
+    var source = profile5SourceWith(MissingRpus.EVERY, UNSPECIFIED_MATRIX);
+    var command =
+        workerCommand(
+            ReshapeChain.NVDEC_AND_CUDA_FILTERS,
+            request(source, onHevcNvenc(profile5EncodeBuilder()).build(), 0));
+    var filters = command.get(command.indexOf("-vf") + 1);
+    var withoutTheReshape =
+        Arrays.stream(filters.split(","))
+            .filter(filter -> !filter.startsWith("tonemap_cuda="))
+            .collect(Collectors.joining(","));
+
+    var lumaPsnr = lumaPsnrOfEachPicture(command, filters, withoutTheReshape);
+
+    assertThat(lumaPsnr)
+        .as("the luma PSNR in dB of each picture handed to hevc_nvenc against the base layer")
+        .hasSize(Math.toIntExact(pictureCount(source)))
+        .allSatisfy(psnr -> assertThat(psnr).isGreaterThanOrEqualTo(MINIMUM_BASE_LAYER_LUMA_PSNR));
   }
 
   static Stream<Arguments> openGopSeeks() {
@@ -1451,6 +1483,32 @@ class HdrEncodeSmokeTest {
   }
 
   private record Picture(Duration time, String md5) {}
+
+  // The luma PSNR of each picture that the worker's input hands the filters against the same
+  // picture through the reference filters, in presentation order. An equal picture reads infinity.
+  private static List<Double> lumaPsnrOfEachPicture(
+      List<String> workerCommand, String filters, String referenceFilters) throws Exception {
+    var stats = Files.createTempFile(root, "psnr", ".log");
+    var command = new ArrayList<>(workerCommand.subList(0, workerCommand.indexOf("-map")));
+    command.addAll(
+        List.of(
+            "-filter_complex",
+            "[0:v:0]split[tested][reference];[tested]"
+                + filters
+                + ",hwdownload,format=p010le[a];[reference]"
+                + referenceFilters
+                + ",hwdownload,format=p010le[b];[a][b]psnr=stats_file="
+                + stats,
+            "-f",
+            "null",
+            "-"));
+    runToCompletion(command);
+    return Files.readAllLines(stats).stream()
+        .filter(line -> !line.isBlank())
+        .map(line -> line.replaceFirst(".*\\bpsnr_y:(\\S+).*", "$1"))
+        .map(psnr -> psnr.equals("inf") ? Double.POSITIVE_INFINITY : Double.parseDouble(psnr))
+        .toList();
+  }
 
   // The attempt's deliveries, after the producer accepted its output against the job.
   private static RecordingSegmentSink encoded(

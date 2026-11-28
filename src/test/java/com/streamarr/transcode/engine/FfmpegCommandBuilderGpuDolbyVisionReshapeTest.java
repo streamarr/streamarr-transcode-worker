@@ -34,7 +34,8 @@ class FfmpegCommandBuilderGpuDolbyVisionReshapeTest {
   // it reads. A profile 5 stream declares no transfer, so the filters declare BT.2020 PQ first.
   private static final String GPU_FILTERS =
       "scale_cuda=-2:1080,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,"
-          + "tonemap_cuda=t=smpte2084:p=bt2020:m=bt2020:r=tv:tradeoff=disabled:format=p010le,"
+          + "tonemap_cuda=t=smpte2084:p=bt2020:m=bt2020:r=tv:tonemap=none:tradeoff=disabled"
+          + ":format=p010le,"
           + "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv,"
           + "sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,"
           + "sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,fps=24/1:eof_action=pass";
@@ -101,6 +102,25 @@ class FfmpegCommandBuilderGpuDolbyVisionReshapeTest {
             tonemap ->
                 assertThat(tonemap.substring("tonemap_cuda=".length()).split(":"))
                     .contains("tradeoff=disabled"));
+  }
+
+  // ADR 0013: a picture without its RPU comes out unreshaped. tonemap_cuda applies its default
+  // tone curve to such a picture, also for a PQ output.
+  @Test
+  @DisplayName(
+      "Should turn off the tone curve of tonemap_cuda when hevc_nvenc reshapes a profile 5 source"
+          + " on the GPU")
+  void shouldTurnOffTheToneCurveOfTonemapCudaWhenHevcNvencReshapesOnTheGpu() {
+    var command =
+        singleCommand(verifiedJob(request(profile5Encode().build(), COPIED_AUDIO).build()));
+
+    assertThat(Arrays.stream(filtersOf(command).split(",")))
+        .filteredOn(filter -> filter.startsWith("tonemap_cuda="))
+        .singleElement()
+        .satisfies(
+            tonemap ->
+                assertThat(tonemap.substring("tonemap_cuda=".length()).split(":"))
+                    .contains("tonemap=none"));
   }
 
   @ParameterizedTest(name = "{0}")
