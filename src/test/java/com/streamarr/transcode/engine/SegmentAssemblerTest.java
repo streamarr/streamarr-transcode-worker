@@ -221,6 +221,31 @@ class SegmentAssemblerTest {
         .containsExactly(audioTicksAt(24_000), audioTicksAt(29_900));
   }
 
+  // A still picture that segment 5 holds for 5.96 s presents in decode order, so the muxer's shift
+  // of the video's decode times stays the two reordered frames of 1 s. A floor counted in it would
+  // keep every segment open long after the audio ended.
+  @Test
+  @DisplayName(
+      "Should close a media segment once the video runs the margin and three of its reordered"
+          + " frames past the segment's end when a frame that presents in order is held for seconds")
+  void shouldCloseAMediaSegmentOnceTheVideoRunsTheMarginAndThreeReorderedFramesPastItsEnd()
+      throws IOException {
+    var heldPicture =
+        new VideoFrame(videoTicksAt(30_000), videoTicksAt(30_000), videoTicksAt(5_960));
+    var fortyMilliseconds = videoTicksAt(40);
+    var output =
+        outputOf(
+            audioOnly(audioTicksAt(24_000), FIVE_POINT_NINE_SECONDS_OF_AUDIO),
+            framesOf(reorderedFrames(videoTicksAt(24_000), VIDEO_TICKS_PER_SECOND, 6)),
+            heldPicture.bytes(),
+            framesOf(reorderedFrames(videoTicksAt(35_960), fortyMilliseconds, 1)),
+            framesOf(reorderedFrames(videoTicksAt(36_000), fortyMilliseconds, 3)));
+
+    assertThat(videoEndWhenTheFirstMediaSegmentCloses(assemblerFromSegment4(), output))
+        .as("the held picture's end, the first video end past 34 s")
+        .isEqualTo(videoTicksAt(35_960));
+  }
+
   private static SegmentAssembler assemblerFromSegment4() {
     return SegmentAssembler.builder()
         .intervals(SegmentIntervals.onPlainGrid(6))

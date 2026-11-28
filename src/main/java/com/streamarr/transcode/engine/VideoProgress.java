@@ -16,9 +16,10 @@ package com.streamarr.transcode.engine;
  * <p>The video shows that lead only once an audio sample arrives behind it. An encoder's lookahead
  * can hold its first frames back long enough that the audio runs ahead of the video to the first
  * segment's end, so a video that reorders its frames, encoded or copied, leads by no less than
- * libx264's delay and the frame it writes, counted in its longest frame. A copy whose source's
- * encoder delays its decode times by more, or without ever presenting a frame out of decode order,
- * can still close a segment, or stop at the advertised end, before its last audio arrives.
+ * libx264's delay and the frame it writes, counted in its longest frame that presents out of decode
+ * order. A copy whose source's encoder delays its decode times by more, or without ever presenting
+ * a frame out of decode order, can still close a segment, or stop at the advertised end, before its
+ * last audio arrives.
  */
 final class VideoProgress {
 
@@ -38,10 +39,10 @@ final class VideoProgress {
   // The most the video's decode end has run ahead of an audio sample that arrived after it.
   private long leadTicks;
   private long latestPresentationTime = Long.MIN_VALUE;
-  // Whether a video sample presented before one that decoded ahead of it.
-  private boolean reorders;
-  // The muxer's shift stays what the frames before were worth once a video's frames shorten.
-  private long longestFrameTicks;
+  // The longest video sample that presented before one that decoded ahead of it. The muxer's shift
+  // of the video's decode times stays what such frames were worth once the frames shorten, and a
+  // frame held in decode order, such as a still picture, shifts nothing.
+  private long longestReorderedFrameTicks;
 
   VideoProgress(SegmentIntervals intervals) {
     this.intervals = intervals;
@@ -69,9 +70,11 @@ final class VideoProgress {
     }
 
     for (var sample : fragment.videoSamples()) {
-      reorders |= sample.presentationTime() < latestPresentationTime;
+      if (sample.presentationTime() < latestPresentationTime) {
+        longestReorderedFrameTicks = Math.max(longestReorderedFrameTicks, sample.duration());
+      }
+
       latestPresentationTime = Math.max(latestPresentationTime, sample.presentationTime());
-      longestFrameTicks = Math.max(longestFrameTicks, sample.duration());
     }
 
     var last = fragment.videoSamples().getLast();
@@ -85,17 +88,10 @@ final class VideoProgress {
    */
   boolean hasPassed(long number) {
     var end = intervals.endOf(number, timescale);
+    var leastLead = FRAMES_OF_A_REORDERING_LEAD * longestReorderedFrameTicks;
     return end.isPresent()
         && endTicks
-            >= end.getAsLong() + MARGIN_SECONDS * timescale + Math.max(leadTicks, leastLead());
-  }
-
-  private long leastLead() {
-    if (!reorders) {
-      return 0;
-    }
-
-    return FRAMES_OF_A_REORDERING_LEAD * longestFrameTicks;
+            >= end.getAsLong() + MARGIN_SECONDS * timescale + Math.max(leadTicks, leastLead);
   }
 
   private long inVideoTicks(long presentationTime, long audioTimescale) {
