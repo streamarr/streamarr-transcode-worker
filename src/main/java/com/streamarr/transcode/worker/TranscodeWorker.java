@@ -40,7 +40,6 @@ import build.buf.gen.streamarr.transcode.v1.WorkerRegistration;
 import build.buf.gen.streamarr.transcode.v1.WorkerSessionAccepted;
 import build.buf.gen.streamarr.transcode.v1.YieldToSeekCommand;
 import com.google.protobuf.ByteString;
-import com.google.protobuf.UnknownFieldSet;
 import com.google.protobuf.UnsafeByteOperations;
 import com.streamarr.transcode.engine.AttemptOutcome;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
@@ -102,7 +101,6 @@ public final class TranscodeWorker implements AutoCloseable {
   private static final int CONNECTION_TIMEOUT_SECONDS = 5;
   // The most bytes of a segment that one upload message carries.
   private static final int UPLOAD_MESSAGE_BYTES = 64 * 1024;
-  private static final int FFMPEG_BYTES_READ_FIELD = 4;
   private static final Duration PROBE_SUMMARY_INTERVAL = Duration.ofMinutes(1);
   private static final Duration PROBE_CAPACITY_REFRESH_INTERVAL = Duration.ofSeconds(1);
   private static final Duration JOB_ATTEMPT_PROGRESS_INTERVAL = Duration.ofSeconds(1);
@@ -993,18 +991,9 @@ public final class TranscodeWorker implements AutoCloseable {
 
     var progress = JobAttemptProgress.newBuilder().setJobAttemptId(attempt.job().getJobAttemptId());
     outputEnd.ifPresent(end -> progress.setOutputEnd(protoDuration(end)));
-    bytesRead.ifPresent(bytes -> progress.setUnknownFields(ffmpegBytesRead(bytes)));
+    bytesRead.ifPresent(progress::setFfmpegBytesRead);
     return Optional.of(
         EstablishWorkerSessionRequest.newBuilder().setJobAttemptProgress(progress).build());
-  }
-
-  // JobAttemptProgress.ffmpeg_bytes_read, which the pinned contract SDK predates. The bytes on the
-  // wire are those that the field's setter writes.
-  private static UnknownFieldSet ffmpegBytesRead(long bytes) {
-    return UnknownFieldSet.newBuilder()
-        .addField(
-            FFMPEG_BYTES_READ_FIELD, UnknownFieldSet.Field.newBuilder().addVarint(bytes).build())
-        .build();
   }
 
   // The search for the keyframe that an encode reads from ends before its producer starts.

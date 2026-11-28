@@ -369,8 +369,6 @@ class WorkerMediaSmokeTest {
   private static final int VIDEO_LONG_AFTER_AUDIO_SEGMENT_COUNT = 17;
   // About three times the byte rate of that source's video, which fills it after the audio's end.
   private static final int THRICE_THE_VIDEOS_BYTE_RATE = 280_000;
-  // JobAttemptProgress.ffmpeg_bytes_read in the worker contract, which the pinned SDK predates.
-  private static final int FFMPEG_BYTES_READ_FIELD = 4;
   // About three times the 256 kb/s of the audio that makes up nearly all of a source's bytes.
   private static final int THRICE_THE_SOURCES_BYTE_RATE = 96 * 1024;
 
@@ -11554,10 +11552,10 @@ class WorkerMediaSmokeTest {
   // A progress report and when the control plane received it, on System.nanoTime.
   private record TimedProgress(long receivedAtNanos, JobAttemptProgress report) {
 
-    // The bytes that the attempt's FFmpeg has read, when the report carries them.
+    // The bytes that the attempt's FFmpeg has read, when the report carries them: the field stays
+    // 0 in a report that carries none.
     LongStream ffmpegBytesRead() {
-      return report.getUnknownFields().getField(FFMPEG_BYTES_READ_FIELD).getVarintList().stream()
-          .mapToLong(Long::longValue);
+      return LongStream.of(report.getFfmpegBytesRead()).filter(bytes -> bytes > 0);
     }
 
     Duration outputEnd() {

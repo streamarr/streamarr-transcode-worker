@@ -2706,11 +2706,10 @@ class TranscodeWorkerJobAttemptTest {
     return process;
   }
 
-  // JobAttemptProgress.ffmpeg_bytes_read, field 4 of the worker contract, which the pinned SDK
-  // predates.
+  // The bytes that the attempt's FFmpeg has read, when the report carries them: the field stays 0
+  // in a report that carries none.
   private static LongStream ffmpegBytesRead(JobAttemptProgress progress) {
-    return progress.getUnknownFields().getField(4).getVarintList().stream()
-        .mapToLong(Long::longValue);
+    return LongStream.of(progress.getFfmpegBytesRead()).filter(bytes -> bytes > 0);
   }
 
   // The video's keyframes stop at 10 s and its pictures at 20 s, before segment 4's start at 24 s.
