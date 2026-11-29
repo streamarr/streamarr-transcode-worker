@@ -20,7 +20,7 @@ Wait for the **Release Please** workflow to finish successfully, then open the d
 
 Keep the draft's generated tag and stable-release classification. When its notes are ready, click **Publish release**. The stable release's `released` event starts **Release Publisher**. Creating the tag or draft and editing its notes do not start stable image publication. Later commits and snapshot preparation do not move the release tag or change the draft's summary.
 
-If release maintenance fails, rerun **Release Please** with `workflow_dispatch` before editing the draft. A pending merged release must be processed before another release PR is prepared; restore its original release title and structured body if the workflow reports that they cannot be recognized.
+If release maintenance fails, rerun **Release Please** with `workflow_dispatch` before editing the draft. A rerun adopts a release that the failed run already created for the merged PR's version tag at its merge commit, so the tag keeps a single draft; a release with that tag at another commit stops the rerun. A pending merged release must be processed before another release PR is prepared; restore its original release title and structured body if the workflow reports that they cannot be recognized.
 
 ## Repository setup
 
