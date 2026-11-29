@@ -340,6 +340,29 @@ class TranscodeWorkerSegmentUploadLimitTest {
     }
   }
 
+  // The server reads no message of an upload call while it withholds readiness, so the call is
+  // open before its first message names the job attempt it uploads for.
+  @Test
+  @DisplayName(
+      "Should list no upload of a job attempt when its call is open before its first message"
+          + " arrives")
+  void shouldListNoUploadOfAJobAttemptWhenItsCallIsOpenBeforeItsFirstMessageArrives()
+      throws Exception {
+    var runtime = ScriptedWorkerRuntime.withSegmentUploadLimit(1);
+    var job = variantJobBuilder().build();
+
+    try (var worker =
+        worker(WorkerSetup.builder().runtime(runtime).launcher(writingTheRecording()).build())) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.withholdUploadReadiness();
+      startVariant(connection, job);
+      promptly().until(() -> connection.uploads().size() == 1);
+
+      assertThat(uploadsOf(connection, job)).isEmpty();
+    }
+  }
+
   @Test
   @DisplayName(
       "Should open the refused segment's upload again until the server accepts it, and fail no"
@@ -822,9 +845,7 @@ class TranscodeWorkerSegmentUploadLimitTest {
   // The job's uploads, in the order the worker opened them.
   private static List<ScriptedWorkerRuntime.UploadCall> uploadsOf(
       ScriptedWorkerRuntime.Connection connection, VariantJob job) {
-    return connection.uploads().stream()
-        .filter(upload -> upload.metadata().getJobAttemptId().equals(job.getJobAttemptId()))
-        .toList();
+    return connection.uploadsOf(job.getJobAttemptId());
   }
 
   // The names of the job's segments that the server accepted, in the order the worker opened them.
