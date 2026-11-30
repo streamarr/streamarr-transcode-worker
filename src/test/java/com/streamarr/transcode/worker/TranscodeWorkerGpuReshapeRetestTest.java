@@ -162,20 +162,7 @@ class TranscodeWorkerGpuReshapeRetestTest {
   @DisplayName("Should stop the running GPU reshape retest of hevc_nvenc when the worker closes")
   void shouldStopTheRunningGpuReshapeRetestWhenTheWorkerCloses() throws Exception {
     var runningRetest = new CompletableFuture<ScriptedProcess>();
-    gpuReshapeTests =
-        arguments -> {
-          if (outlastingGpuReshapeTests.isEmpty()) {
-            return outlastingTheFirstDeadline(arguments);
-          }
-
-          var retest =
-              ScriptedProcess.builder()
-                  .output(new byte[0])
-                  .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                  .build();
-          runningRetest.complete(retest);
-          return retest;
-        };
+    gpuReshapeTests = arguments -> outlastingTheFirstDeadlineThenRunning(arguments, runningRetest);
     var capabilities =
         new TranscodeCapabilityService("ffmpeg", command -> capabilityCheck(command.command()));
     capabilities.detectCapabilities();
@@ -248,6 +235,22 @@ class TranscodeWorkerGpuReshapeRetestTest {
   }
 
   // hevc_nvenc's first GPU reshape test encode is still at work when the deadline passes.
+  // The startup test encode outlasts its deadline; every later one runs until the test ends it.
+  private ScriptedProcess outlastingTheFirstDeadlineThenRunning(
+      List<String> arguments, CompletableFuture<ScriptedProcess> runningRetest) {
+    if (outlastingGpuReshapeTests.isEmpty()) {
+      return outlastingTheFirstDeadline(arguments);
+    }
+
+    var retest =
+        ScriptedProcess.builder()
+            .output(new byte[0])
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    runningRetest.complete(retest);
+    return retest;
+  }
+
   private ScriptedProcess outlastingTheFirstDeadline(List<String> arguments) {
     if (!outlastingGpuReshapeTests.isEmpty()) {
       return passingTestEncode(arguments);
