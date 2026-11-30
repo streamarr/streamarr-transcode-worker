@@ -413,22 +413,28 @@ public final class ScriptedProcess extends Process {
     }
   }
 
+  // An interrupted caller stops waiting before the simulated run time passes, as it would on a live
+  // process that has not yet exited.
   private boolean runWithin(long boundNanos) throws InterruptedException {
+    stopIfInterrupted();
     if (boundNanos < runTime.toNanos()) {
-      return outlastTheBound();
+      return false;
     }
 
     exit();
     return true;
   }
 
-  // As the JDK's bounded wait does, an interrupted caller stops waiting with the exception.
   private static boolean outlastTheBound() throws InterruptedException {
+    stopIfInterrupted();
+    return false;
+  }
+
+  // As the JDK's bounded wait does, an interrupted caller stops waiting with the exception.
+  private static void stopIfInterrupted() throws InterruptedException {
     if (Thread.interrupted()) {
       throw new InterruptedException("interrupted while waiting for the scripted process");
     }
-
-    return false;
   }
 
   @Override
