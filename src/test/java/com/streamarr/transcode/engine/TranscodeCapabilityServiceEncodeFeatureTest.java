@@ -25,13 +25,16 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -654,6 +657,146 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
 
   @Test
   @DisplayName(
+      "Should reshape Dolby Vision on the GPU with hevc_nvenc when its GPU reshape test encode,"
+          + " which outlasted its deadline at startup, passes its retest")
+  void shouldReshapeOnTheGpuWhenTheGpuReshapeTestThatOutlastedItsDeadlinePassesItsRetest() {
+    var outlastingTests = new ArrayList<HungTestEncode>();
+    var service = serviceWhoseGpuReshapeTestsOutlastTheirDeadline(1, outlastingTests);
+    service.detectCapabilities();
+    var atStartup = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(atStartup).isFalse();
+    assertThat(outlastingTests)
+        .singleElement()
+        .satisfies(test -> assertThat(test.isAlive()).isFalse());
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should retest hevc_nvenc's GPU reshape test encode again when its retest outlasts its"
+          + " deadline too")
+  void shouldRetestTheGpuReshapeAgainWhenItsRetestOutlastsItsDeadlineToo() {
+    var service = serviceWhoseGpuReshapeTestsOutlastTheirDeadline(2, new ArrayList<>());
+    service.detectCapabilities();
+    service.retestUnfinishedGpuReshapeTestEncodes();
+    var afterTheFirstRetest = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(afterTheFirstRetest).isFalse();
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
+  }
+
+  // The NVIDIA driver's compile of FFmpeg's CUDA filters can take every GPU reshape test encode
+  // past the 10 s deadline at startup on a busy host.
+  @Test
+  @DisplayName(
+      "Should reshape Dolby Vision on the GPU with hevc_nvenc at the first retest when each of its"
+          + " GPU reshape test encodes runs longer than its deadline at startup")
+  void shouldReshapeOnTheGpuAtTheFirstRetestWhenEachGpuReshapeTestOutlastsTheStartupDeadline() {
+    var service =
+        serviceWithHevcNvencWhoseFeatureTestsRun(
+            test ->
+                test.isGpuReshapeOf("hevc_nvenc")
+                    ? new LongTestEncode(TestEncodeOutput.faithful(test), Duration.ofSeconds(30))
+                    : TestEncodeOutput.faithful(test).process());
+    service.detectCapabilities();
+    var atStartup = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(atStartup).isFalse();
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
+  }
+
+  // A worker that closes and starts again leaves its earlier recheck timer's retest running beside
+  // the new timer's. Here the retest that started later finishes first.
+  @Test
+  @Timeout(value = 1, unit = TimeUnit.MINUTES)
+  @DisplayName(
+      "Should keep the verdict of the GPU reshape retest that finishes first when another retest of"
+          + " the same test encode ends after it")
+  void shouldKeepTheVerdictOfTheFirstRetestToFinishWhenAnotherRetestOfTheSameTestEndsAfterIt()
+      throws Exception {
+    var gpuTests = new AtomicInteger();
+    var earlierRetest = new ParkedTestEncode(FAILED_EXIT_CODE);
+    Function<FeatureTest, Process> featureTests =
+        test -> {
+          if (!test.isGpuReshapeOf("hevc_nvenc")) {
+            return TestEncodeOutput.faithful(test).process();
+          }
+
+          return switch (gpuTests.incrementAndGet()) {
+            case 1 -> new HungTestEncode(false);
+            case 2 -> earlierRetest;
+            default -> TestEncodeOutput.faithful(test).process();
+          };
+        };
+    var service = serviceWithHevcNvencWhoseFeatureTestsRun(featureTests);
+    service.detectCapabilities();
+    var earlier = Thread.ofVirtual().start(service::retestUnfinishedGpuReshapeTestEncodes);
+    boolean afterTheLaterRetest;
+    try {
+      earlierRetest.awaitWait();
+      service.retestUnfinishedGpuReshapeTestEncodes();
+      afterTheLaterRetest = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+    } finally {
+      earlierRetest.exit();
+    }
+
+    earlier.join();
+
+    assertThat(afterTheLaterRetest).isTrue();
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should run no retest of hevc_nvenc's GPU reshape when its test encode failed at startup")
+  void shouldRunNoRetestOfTheGpuReshapeWhenItsTestEncodeFailedAtStartup() {
+    var gpuTests = new ArrayList<FeatureTest>();
+    var service =
+        serviceWithHardware(
+            HEVC_NVENC_LISTING,
+            test -> {
+              if (!test.isGpuReshapeOf("hevc_nvenc")) {
+                return TestEncodeOutput.faithful(test);
+              }
+
+              gpuTests.add(test);
+              return new TestEncodeOutput(new byte[0], FAILED_EXIT_CODE);
+            });
+    service.detectCapabilities();
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(gpuTests).hasSize(1);
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isFalse();
+  }
+
+  // A withdrawn encoder runs its GPU reshape test encode again when its recheck offers it again.
+  // A retest here would pass, so only its absence keeps the reshape on the CPU.
+  @Test
+  @DisplayName(
+      "Should run no retest of hevc_nvenc's GPU reshape when hevc_nvenc is withdrawn after its"
+          + " GPU reshape test encode outlasted its deadline at startup")
+  void shouldRunNoRetestOfTheGpuReshapeWhenHevcNvencIsWithdrawn() {
+    var service = serviceWhoseGpuReshapeTestsOutlastTheirDeadline(1, new ArrayList<>());
+    service.detectCapabilities();
+    service.withdraw(service.resolveEncoder("hevc").orElseThrow());
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc"))
+        .as("no retest, which would have passed, ran with the withdrawn hevc_nvenc")
+        .isFalse();
+  }
+
+  @Test
+  @DisplayName(
       "Should launch a profile 5 to PQ job with hardware decode and the GPU filters when hevc_nvenc"
           + " passed its GPU reshape test encode")
   void shouldLaunchAProfile5JobWithTheGpuFiltersWhenHevcNvencPassedItsGpuReshapeTestEncode() {
@@ -777,6 +920,34 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
             command.command().contains("-encoders")
                 ? new FakeProcess(encoderListing, 0)
                 : resolve(command, test -> outputs.apply(test).process()));
+  }
+
+  // A worker whose hevc_nvenc passes every test encode, except that its first GPU reshape test
+  // encodes, as many as the count, are still at work when their deadline passes.
+  private static TranscodeCapabilityService serviceWhoseGpuReshapeTestsOutlastTheirDeadline(
+      int count, List<HungTestEncode> outlastingTests) {
+    Function<FeatureTest, Process> featureTests =
+        test -> {
+          if (!test.isGpuReshapeOf("hevc_nvenc") || outlastingTests.size() >= count) {
+            return TestEncodeOutput.faithful(test).process();
+          }
+
+          var outlasting = new HungTestEncode(false);
+          outlastingTests.add(outlasting);
+          return outlasting;
+        };
+    return serviceWithHevcNvencWhoseFeatureTestsRun(featureTests);
+  }
+
+  // A worker whose FFmpeg lists hevc_nvenc and runs each feature test encode as the function says.
+  private static TranscodeCapabilityService serviceWithHevcNvencWhoseFeatureTestsRun(
+      Function<FeatureTest, Process> featureTests) {
+    return new TranscodeCapabilityService(
+        "ffmpeg",
+        command ->
+            command.command().contains("-encoders")
+                ? new FakeProcess(HEVC_NVENC_LISTING, 0)
+                : resolve(command, featureTests));
   }
 
   private static Set<EncodeFeature> featuresOfSoftwareEncoder(
@@ -970,6 +1141,66 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
           };
       return of(
           test.encoder().equals("libsvtav1") ? tenBitAv1Segment(colr) : tenBitHevcSegment(colr));
+    }
+  }
+
+  // A test encode that writes nothing and exits with the code once the test lets it, within its
+  // deadline; the test learns when the detection waits for it.
+  private static final class ParkedTestEncode extends FakeProcess {
+
+    private final CountDownLatch waiting = new CountDownLatch(1);
+    private final CountDownLatch exited = new CountDownLatch(1);
+
+    private ParkedTestEncode(int exitCode) {
+      super("", exitCode);
+    }
+
+    @Override
+    public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+      waiting.countDown();
+      exited.await();
+      return true;
+    }
+
+    private void awaitWait() throws InterruptedException {
+      waiting.await();
+    }
+
+    private void exit() {
+      exited.countDown();
+    }
+  }
+
+  // A test encode that writes its output and exits after its run time, on the clock of a bounded
+  // wait for it: a wait whose bound is at least the run time sees it exit, and a shorter one finds
+  // it still at work.
+  private static final class LongTestEncode extends FakeProcess {
+
+    private final Duration runTime;
+    private boolean alive = true;
+
+    private LongTestEncode(TestEncodeOutput output, Duration runTime) {
+      super(output.bytes(), output.exitCode());
+      this.runTime = runTime;
+    }
+
+    @Override
+    public boolean waitFor(long timeout, TimeUnit unit) {
+      if (unit.toNanos(timeout) >= runTime.toNanos()) {
+        alive = false;
+      }
+
+      return !alive;
+    }
+
+    @Override
+    public boolean isAlive() {
+      return alive;
+    }
+
+    @Override
+    public void destroy() {
+      alive = false;
     }
   }
 

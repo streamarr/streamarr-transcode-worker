@@ -270,11 +270,20 @@ public final class TranscodeWorker implements AutoCloseable {
         TimeUnit.MILLISECONDS);
     // The test encode of a withdrawn hardware encoder runs off the worker monitor (ADR 0044), and
     // on its own thread: it can take its whole deadline, and progress reports must not wait for it.
+    // A GPU reshape test encode that did not finish within its deadline runs again on that thread,
+    // with a longer deadline of its own, which can hold back a withdrawn encoder's recheck as long.
     encoderRecheckTimer =
         Executors.newSingleThreadScheduledExecutor(
             Thread.ofVirtual().name("encoder-recheck").factory());
     encoderRecheckTimer.scheduleWithFixedDelay(
-        this::recheckWithdrawnEncoders,
+        runAgainAfterAFailure("recheck of withdrawn encoders", this::recheckWithdrawnEncoders),
+        configuration.hardwareEncoderRecheckInterval().toMillis(),
+        configuration.hardwareEncoderRecheckInterval().toMillis(),
+        TimeUnit.MILLISECONDS);
+    encoderRecheckTimer.scheduleWithFixedDelay(
+        runAgainAfterAFailure(
+            "retest of unfinished GPU reshape test encodes",
+            engine::retestUnfinishedGpuReshapeTestEncodes),
         configuration.hardwareEncoderRecheckInterval().toMillis(),
         configuration.hardwareEncoderRecheckInterval().toMillis(),
         TimeUnit.MILLISECONDS);
@@ -337,6 +346,19 @@ public final class TranscodeWorker implements AutoCloseable {
             .setKeyframePacketScanCapacity(granted.keyframePacketScanCapacity())
             .setBackgroundProbeCapacityControl(granted.backgroundProbeCapacityControl());
     return EstablishWorkerSessionRequest.newBuilder().setRegistration(registration).build();
+  }
+
+  // A scheduled task that throws runs no more, and its failure stays in a future that nobody reads.
+  private static Runnable runAgainAfterAFailure(String task, Runnable work) {
+    return () -> runLoggingAFailure(task, work);
+  }
+
+  private static void runLoggingAFailure(String task, Runnable work) {
+    try {
+      work.run();
+    } catch (RuntimeException e) {
+      log.error("The {} failed; it runs again at its next interval", task, e);
+    }
   }
 
   private void recheckWithdrawnEncoders() {
