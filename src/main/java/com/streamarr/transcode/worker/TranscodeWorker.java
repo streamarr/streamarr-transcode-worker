@@ -276,12 +276,14 @@ public final class TranscodeWorker implements AutoCloseable {
         Executors.newSingleThreadScheduledExecutor(
             Thread.ofVirtual().name("encoder-recheck").factory());
     encoderRecheckTimer.scheduleWithFixedDelay(
-        this::recheckWithdrawnEncoders,
+        runAgainAfterAFailure("recheck of withdrawn encoders", this::recheckWithdrawnEncoders),
         configuration.hardwareEncoderRecheckInterval().toMillis(),
         configuration.hardwareEncoderRecheckInterval().toMillis(),
         TimeUnit.MILLISECONDS);
     encoderRecheckTimer.scheduleWithFixedDelay(
-        engine::retestUnfinishedGpuReshapeTestEncodes,
+        runAgainAfterAFailure(
+            "retest of unfinished GPU reshape test encodes",
+            engine::retestUnfinishedGpuReshapeTestEncodes),
         configuration.hardwareEncoderRecheckInterval().toMillis(),
         configuration.hardwareEncoderRecheckInterval().toMillis(),
         TimeUnit.MILLISECONDS);
@@ -344,6 +346,17 @@ public final class TranscodeWorker implements AutoCloseable {
             .setKeyframePacketScanCapacity(granted.keyframePacketScanCapacity())
             .setBackgroundProbeCapacityControl(granted.backgroundProbeCapacityControl());
     return EstablishWorkerSessionRequest.newBuilder().setRegistration(registration).build();
+  }
+
+  // A scheduled task that throws runs no more, and its failure stays in a future that nobody reads.
+  private static Runnable runAgainAfterAFailure(String task, Runnable work) {
+    return () -> {
+      try {
+        work.run();
+      } catch (RuntimeException e) {
+        log.error("The {} failed; it runs again at its next interval", task, e);
+      }
+    };
   }
 
   private void recheckWithdrawnEncoders() {

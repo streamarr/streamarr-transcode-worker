@@ -11,6 +11,9 @@ import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVa
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.TranscodeMode;
@@ -33,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.awaitility.core.ConditionTimeoutException;
@@ -156,6 +160,42 @@ class TranscodeWorkerEncoderRecheckTimerTest {
         .succeedsWithin(STOP_LIMIT);
   }
 
+  // No recheck in the engine is known to throw, so a stub stands in for one that does.
+  @Test
+  @DisplayName("Should run each encoder recheck again when one of its runs throws")
+  void shouldRunEachEncoderRecheckAgainWhenOneOfItsRunsThrows() throws Exception {
+    var engine = mock(FfmpegTranscodeEngine.class);
+    var recheckedAfterAFailure = new CountDownLatch(1);
+    var retestedAfterAFailure = new CountDownLatch(1);
+    when(engine.hasWithdrawnEncoders()).thenReturn(true);
+    when(engine.recheckWithdrawnEncoders())
+        .thenThrow(new IllegalStateException("scripted recheck failure"))
+        .thenAnswer(
+            _ -> {
+              recheckedAfterAFailure.countDown();
+              return false;
+            });
+    doThrow(new IllegalStateException("scripted retest failure"))
+        .doAnswer(
+            _ -> {
+              retestedAfterAFailure.countDown();
+              return null;
+            })
+        .when(engine)
+        .retestUnfinishedGpuReshapeTestEncodes();
+
+    try (var worker = worker(engine)) {
+      worker.start("localhost", 1);
+
+      assertThat(recheckedAfterAFailure.await(EVENT_LIMIT.toMillis(), TimeUnit.MILLISECONDS))
+          .as("the withdrawn encoders were rechecked again after a recheck threw")
+          .isTrue();
+      assertThat(retestedAfterAFailure.await(EVENT_LIMIT.toMillis(), TimeUnit.MILLISECONDS))
+          .as("the unfinished GPU reshape test encodes were retested again after a retest threw")
+          .isTrue();
+    }
+  }
+
   // The worker's progress timer is wall-clock time that no fake drives, so nothing but the session
   // stream shows a report.
   private static boolean reportsProgressWithin(
@@ -196,13 +236,16 @@ class TranscodeWorkerEncoderRecheckTimerTest {
     var capabilities =
         new TranscodeCapabilityService("ffmpeg", command -> capabilityCheck(command.command()));
     capabilities.detectCapabilities();
-    var engine =
+    return worker(
         FfmpegTranscodeEngine.builder()
             .commandBuilder(new FfmpegCommandBuilder("ffmpeg", Duration.ofSeconds(1)))
             .capabilityService(capabilities)
             .launcher(launcher)
             .encoderStallTimeout(FfmpegTranscodeEngine.DEFAULT_ENCODER_STALL_TIMEOUT)
-            .build();
+            .build());
+  }
+
+  private TranscodeWorker worker(FfmpegTranscodeEngine engine) {
     return TranscodeWorker.builder()
         .configuration(
             workerConfigurationBuilder()
