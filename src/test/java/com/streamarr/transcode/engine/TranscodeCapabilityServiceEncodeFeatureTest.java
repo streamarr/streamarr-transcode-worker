@@ -700,25 +700,19 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   void shouldKeepTheLaterRetestsVerdictWhenAnEarlierRetestEndsAfterIt() throws Exception {
     var gpuTests = new AtomicInteger();
     var earlierRetest = new ParkedTestEncode(FAILED_EXIT_CODE);
-    var service =
-        new TranscodeCapabilityService(
-            "ffmpeg",
-            command ->
-                command.command().contains("-encoders")
-                    ? new FakeProcess(HEVC_NVENC_LISTING, 0)
-                    : resolve(
-                        command,
-                        test -> {
-                          if (!test.isGpuReshapeOf("hevc_nvenc")) {
-                            return TestEncodeOutput.faithful(test).process();
-                          }
+    Function<FeatureTest, Process> featureTests =
+        test -> {
+          if (!test.isGpuReshapeOf("hevc_nvenc")) {
+            return TestEncodeOutput.faithful(test).process();
+          }
 
-                          return switch (gpuTests.incrementAndGet()) {
-                            case 1 -> new HungTestEncode(false);
-                            case 2 -> earlierRetest;
-                            default -> TestEncodeOutput.faithful(test).process();
-                          };
-                        }));
+          return switch (gpuTests.incrementAndGet()) {
+            case 1 -> new HungTestEncode(false);
+            case 2 -> earlierRetest;
+            default -> TestEncodeOutput.faithful(test).process();
+          };
+        };
+    var service = serviceWithHevcNvencWhoseFeatureTestsRun(featureTests);
     service.detectCapabilities();
     var earlier = Thread.ofVirtual().start(service::retestUnfinishedGpuReshapeTestEncodes);
     boolean afterTheLaterRetest;
@@ -908,22 +902,28 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   // encodes, as many as the count, are still at work when their deadline passes.
   private static TranscodeCapabilityService serviceWhoseGpuReshapeTestsOutlastTheirDeadline(
       int count, List<HungTestEncode> outlastingTests) {
+    Function<FeatureTest, Process> featureTests =
+        test -> {
+          if (!test.isGpuReshapeOf("hevc_nvenc") || outlastingTests.size() >= count) {
+            return TestEncodeOutput.faithful(test).process();
+          }
+
+          var outlasting = new HungTestEncode(false);
+          outlastingTests.add(outlasting);
+          return outlasting;
+        };
+    return serviceWithHevcNvencWhoseFeatureTestsRun(featureTests);
+  }
+
+  // A worker whose FFmpeg lists hevc_nvenc and runs each feature test encode as the function says.
+  private static TranscodeCapabilityService serviceWithHevcNvencWhoseFeatureTestsRun(
+      Function<FeatureTest, Process> featureTests) {
     return new TranscodeCapabilityService(
         "ffmpeg",
         command ->
             command.command().contains("-encoders")
                 ? new FakeProcess(HEVC_NVENC_LISTING, 0)
-                : resolve(
-                    command,
-                    test -> {
-                      if (!test.isGpuReshapeOf("hevc_nvenc") || outlastingTests.size() >= count) {
-                        return TestEncodeOutput.faithful(test).process();
-                      }
-
-                      var outlasting = new HungTestEncode(false);
-                      outlastingTests.add(outlasting);
-                      return outlasting;
-                    }));
+                : resolve(command, featureTests));
   }
 
   private static Set<EncodeFeature> featuresOfSoftwareEncoder(
