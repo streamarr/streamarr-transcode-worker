@@ -1,6 +1,5 @@
 package com.streamarr.transcode.engine;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -28,31 +27,13 @@ final class HevcMainCompatibility {
       return configuration;
     }
 
-    var result = new ByteArrayOutputStream(configuration.length);
-    var header = Arrays.copyOf(configuration, RECORD_FIELDS);
-    ByteBuffer.wrap(header).putInt(2, MAIN_AND_MAIN_10_COMPATIBILITY);
-    result.writeBytes(header);
-    reading.position(RECORD_FIELDS);
-    var fields = new BoxFields("hvcC", reading);
-    for (var array = 0; array < Byte.toUnsignedInt(configuration[22]); array++) {
-      rewriteArray(fields, result);
-    }
-
-    result.writeBytes(Arrays.copyOfRange(configuration, reading.position(), configuration.length));
-    return result.toByteArray();
-  }
-
-  private static void rewriteArray(BoxFields fields, ByteArrayOutputStream result) {
-    var descriptor = fields.u8();
-    var count = fields.u16();
-    result.write(descriptor);
-    writeUnsignedShort(result, count);
-    for (var unit = 0; unit < count; unit++) {
-      var bytes = fields.bytes(fields.u16());
-      var rewritten = rewriteParameterSet(descriptor & 0x3F, bytes);
-      writeUnsignedShort(result, rewritten.length);
-      result.writeBytes(rewritten);
-    }
+    var normalized =
+        HevcConfigurationRecord.read(ByteBuffer.wrap(configuration))
+            .withEachArray(
+                array -> array.withEachNalUnit(unit -> rewriteParameterSet(array.type(), unit)))
+            .bytes();
+    ByteBuffer.wrap(normalized).putInt(2, MAIN_AND_MAIN_10_COMPATIBILITY);
+    return normalized;
   }
 
   private static byte[] rewriteParameterSet(int type, byte[] unit) {
@@ -90,10 +71,5 @@ final class HevcMainCompatibility {
     return new FragmentedMp4Exception(
         FragmentedMp4Exception.Reason.OUTPUT_MISMATCH,
         "the Main encode's parameter sets do not declare Main compatibility");
-  }
-
-  private static void writeUnsignedShort(ByteArrayOutputStream output, int value) {
-    output.write(value >>> 8);
-    output.write(value);
   }
 }

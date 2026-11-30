@@ -302,24 +302,11 @@ final class InitializationSegmentRewrite {
     var configuration =
         HevcConfigurationRecord.read(hvcC)
             .withArrays(this::withPlannedSeiArray)
-            .withArrays(InitializationSegmentRewrite::withoutTrailingZeroBytes)
+            // FFmpeg writes each record NAL unit as its reader gave it, and its raw HEVC reader
+            // keeps the first zero of a four-byte start code in the NAL unit before it.
+            .withEachArray(array -> array.withEachNalUnit(NalSyntax.HEVC::withoutTrailingZeroBytes))
             .bytes();
     return encodesHevcMain ? HevcMainCompatibility.normalize(configuration) : configuration;
-  }
-
-  // FFmpeg writes each record NAL unit with the bytes its reader gave it, and its raw HEVC reader
-  // keeps the first zero of a four-byte start code in the NAL unit before it.
-  private static List<HevcConfigurationRecord.NalUnitArray> withoutTrailingZeroBytes(
-      List<HevcConfigurationRecord.NalUnitArray> arrays) {
-    return arrays.stream()
-        .map(
-            array ->
-                new HevcConfigurationRecord.NalUnitArray(
-                    array.header(),
-                    array.nalUnits().stream()
-                        .map(NalSyntax.HEVC::withoutTrailingZeroBytes)
-                        .toList()))
-        .toList();
   }
 
   // FFmpeg copies the source's metadata OBUs into av1C's configOBUs (AV1 ISOBMFF binding 2.3.3),

@@ -59,6 +59,13 @@ final class HevcConfigurationRecord {
     return new HevcConfigurationRecord(fieldsBeforeArrays, change.apply(arrays), bytesAfterArrays);
   }
 
+  /**
+   * The record with each of its arrays changed, in their order, and its other fields as they were.
+   */
+  HevcConfigurationRecord withEachArray(UnaryOperator<NalUnitArray> change) {
+    return withArrays(each -> each.stream().map(change).toList());
+  }
+
   byte[] bytes() {
     var written = new ByteArrayOutputStream();
     written.writeBytes(fieldsBeforeArrays);
@@ -95,6 +102,11 @@ final class HevcConfigurationRecord {
 
     int type() {
       return header & TYPE;
+    }
+
+    /** The array with each of its NAL units changed, and its header as it was. */
+    NalUnitArray withEachNalUnit(UnaryOperator<byte[]> change) {
+      return new NalUnitArray(header, nalUnits.stream().map(change).toList());
     }
   }
 }
