@@ -7478,6 +7478,15 @@ class WorkerMediaSmokeTest {
   private record DeliveredAudio(int[] byTime, BitSet delivered, long deliveredTwice, int[] played) {
 
     static DeliveredAudio of(Path media) throws Exception {
+      // ffprobe prints a frame's pts in its stream's time base, so a time is a sample only when
+      // that time base is one sample of the counted source's rate.
+      assertThat(
+              ffprobe(
+                  List.of(
+                      "-select_streams", "a:0", "-show_entries", "stream=sample_rate,time_base"),
+                  media))
+          .as("the delivered audio's sample rate and time base")
+          .isEqualTo(COUNTED_AUDIO_SAMPLE_RATE + ",1/" + COUNTED_AUDIO_SAMPLE_RATE);
       var decoded = media.resolveSibling(media.getFileName() + ".s32le");
       runFfmpeg(List.of("-i", media.toString(), "-map", "0:a:0", "-f", "s32le"), decoded);
       var samples =
