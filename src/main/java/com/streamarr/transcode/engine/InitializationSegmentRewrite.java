@@ -4,6 +4,7 @@ import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -285,41 +286,20 @@ final class InitializationSegmentRewrite {
     return renamed;
   }
 
-  private byte[] withPlannedSeiArray(ByteBuffer hvcC) {
-    var reading = hvcC.duplicate();
-    var fields = new BoxFields("hvcC", reading);
-    fields.skip(CodecConfigurationReader.HVCC_FIELDS_BEFORE_ARRAYS);
-    var arrays = fields.u8();
-    var kept = new ByteArrayOutputStream();
-    var keptArrays = 0;
-    for (var array = 0; array < arrays; array++) {
-      var arrayStart = reading.position();
-      var type = fields.u8() & 0x3F;
-      var nalUnits = fields.u16();
-      for (var nalUnit = 0; nalUnit < nalUnits; nalUnit++) {
-        fields.skip(fields.u16());
-      }
-
-      if (!SEI_TYPES.contains(type)) {
-        kept.writeBytes(bytesOf(hvcC.slice(arrayStart, reading.position() - arrayStart)));
-        keptArrays++;
-      }
-    }
-
+  private List<HevcConfigurationRecord.NalUnitArray> withPlannedSeiArray(
+      List<HevcConfigurationRecord.NalUnitArray> arrays) {
+    var kept = new ArrayList<HevcConfigurationRecord.NalUnitArray>();
+    arrays.stream().filter(array -> !SEI_TYPES.contains(array.type())).forEach(kept::add);
     if (!seiUnits.isEmpty()) {
-      kept.writeBytes(plannedSeiArray());
-      keptArrays++;
+      kept.add(plannedSeiArray());
     }
 
-    return concat(
-        bytesOf(hvcC.slice(0, CodecConfigurationReader.HVCC_FIELDS_BEFORE_ARRAYS)),
-        new byte[] {(byte) keptArrays},
-        kept.toByteArray(),
-        bytesOf(reading));
+    return kept;
   }
 
   private byte[] rewrittenHevcRecord(ByteBuffer hvcC) {
-    var configuration = withPlannedSeiArray(hvcC);
+    var configuration =
+        HevcConfigurationRecord.read(hvcC).withArrays(this::withPlannedSeiArray).bytes();
     return encodesHevcMain ? HevcMainCompatibility.normalize(configuration) : configuration;
   }
 
@@ -387,11 +367,8 @@ final class InitializationSegmentRewrite {
 
   // array_completeness stays 0: the samples keep their own SEI messages (ISO/IEC 14496-15
   // 8.3.2.1.3).
-  private byte[] plannedSeiArray() {
-    var array = ByteBuffer.allocate(3 + seiUnits.stream().mapToInt(unit -> 2 + unit.length).sum());
-    array.put((byte) PREFIX_SEI).putShort((short) seiUnits.size());
-    seiUnits.forEach(unit -> array.putShort((short) unit.length).put(unit));
-    return array.array();
+  private HevcConfigurationRecord.NalUnitArray plannedSeiArray() {
+    return new HevcConfigurationRecord.NalUnitArray(PREFIX_SEI, seiUnits);
   }
 
   // A record that cannot be read is an output mismatch, as the output check reports it.

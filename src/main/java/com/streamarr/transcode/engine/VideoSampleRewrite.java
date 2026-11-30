@@ -67,8 +67,11 @@ final class VideoSampleRewrite {
     SampleRewrite rewrite =
         switch (sampleEntry.type()) {
           case "hvc1", "hev1", "dvh1" ->
-              new NalUnitSampleRewrite(
-                  NalSyntax.HEVC, CodecConfigurationReader.nalUnitLengthSizeOf(sampleEntry), copy);
+              NalUnitSampleRewrite.builder()
+                  .syntax(NalSyntax.HEVC)
+                  .lengthSize(CodecConfigurationReader.nalUnitLengthSizeOf(sampleEntry))
+                  .copy(copy)
+                  .build();
           case "av01" -> new Av1SampleRewrite(sampleRewrites);
           case "avc1", "avc3" -> avcRewrite(sampleEntry, copy);
           default -> throw noSuchContent(sampleEntry, sampleRewrites);
@@ -83,8 +86,11 @@ final class VideoSampleRewrite {
       throw noSuchContent(sampleEntry, copy.bitstreamRewrites());
     }
 
-    return new NalUnitSampleRewrite(
-        NalSyntax.AVC, CodecConfigurationReader.avcNalUnitLengthSizeOf(sampleEntry), copy);
+    return NalUnitSampleRewrite.builder()
+        .syntax(NalSyntax.AVC)
+        .lengthSize(CodecConfigurationReader.avcNalUnitLengthSizeOf(sampleEntry))
+        .copy(copy)
+        .build();
   }
 
   private static FragmentedMp4Exception noSuchContent(

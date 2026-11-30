@@ -35,7 +35,12 @@ class AvcSequenceParameterSetTest {
         Sps.builder().vui(true).videoSignal(true).colourDescription(true).matrix(9).build();
     var slice = new byte[] {0x65, 0, 0, 3, 1, 99};
     var sample = sample(lengthSize, first.bytes(), slice, second.bytes());
-    var rewrite = new NalUnitSampleRewrite(NalSyntax.AVC, lengthSize, matrixCopy());
+    var rewrite =
+        NalUnitSampleRewrite.builder()
+            .syntax(NalSyntax.AVC)
+            .lengthSize(lengthSize)
+            .copy(matrixCopy())
+            .build();
 
     var result = rewrite.rewrite(sample);
 
@@ -53,7 +58,12 @@ class AvcSequenceParameterSetTest {
   @Test
   @DisplayName("Should fail as an output mismatch when an in-band SPS cannot be read")
   void shouldFailAsAnOutputMismatchWhenAnInBandSpsCannotBeRead() {
-    var rewrite = new NalUnitSampleRewrite(NalSyntax.AVC, 4, matrixCopy());
+    var rewrite =
+        NalUnitSampleRewrite.builder()
+            .syntax(NalSyntax.AVC)
+            .lengthSize(4)
+            .copy(matrixCopy())
+            .build();
 
     assertThatThrownBy(() -> rewrite.rewrite(sample(4, new byte[] {0x67, 0x42})))
         .isInstanceOfSatisfying(
