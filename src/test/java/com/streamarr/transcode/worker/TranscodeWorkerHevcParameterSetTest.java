@@ -3,28 +3,16 @@ package com.streamarr.transcode.worker;
 import static com.streamarr.transcode.engine.FfmpegRecordings.bytesOf;
 import static com.streamarr.transcode.engine.FfmpegRecordings.recording;
 import static com.streamarr.transcode.fixtures.RecordingEdits.withEachHevcRecordUnit;
-import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
-import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.copyJobBuilderFor;
-import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
-import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
-import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
-import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest.EventCase;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import com.streamarr.transcode.engine.FfmpegRecordings.Recording;
-import com.streamarr.transcode.fakes.ScriptedProcess;
-import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
-import com.streamarr.transcode.fixtures.TopLevelBoxes;
+import com.streamarr.transcode.worker.support.ScriptedJobUploads;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -48,7 +36,6 @@ class TranscodeWorkerHevcParameterSetTest {
 
   private static final Recording KEEPING_PACKET_BYTES =
       recording("18-copy-hevc-keeping-packet-bytes.fmp4");
-  private static final Duration EVENT_LIMIT = Duration.ofSeconds(10);
   private static final int VPS = 32;
   private static final int PPS = 34;
   // The hvcC record's fields before its count of NAL unit arrays (ISO/IEC 14496-15 8.3.2.1.2).
@@ -56,11 +43,12 @@ class TranscodeWorkerHevcParameterSetTest {
 
   @TempDir Path tempDir;
 
-  private final ScriptedWorkerRuntime runtime = new ScriptedWorkerRuntime();
+  private ScriptedJobUploads jobs;
 
   @BeforeEach
   void setUp() throws Exception {
     Files.writeString(tempDir.resolve("movie.mkv"), "media");
+    jobs = new ScriptedJobUploads(new ScriptedWorkerRuntime(), tempDir);
   }
 
   // FFmpeg's raw HEVC reader keeps the first zero of a four-byte start code in the NAL unit before
@@ -79,7 +67,7 @@ class TranscodeWorkerHevcParameterSetTest {
         .hasSize(3)
         .allSatisfy(unit -> assertThat(unit).endsWith("0000"));
 
-    var initializationSegment = initializationSegmentOf(copyJob().build(), withTrailingZeros);
+    var initializationSegment = jobs.initializationSegmentOf(copyJob().build(), withTrailingZeros);
 
     assertThat(recordParameterSetsOf(initializationSegment))
         .containsExactlyElementsOf(recordParameterSetsOf(recorded));
@@ -100,58 +88,9 @@ class TranscodeWorkerHevcParameterSetTest {
     return Arrays.copyOf(unit, unit.length + zeros);
   }
 
-  // Runs the job over FFmpeg output and returns the initialization segment that the worker uploads.
-  private byte[] initializationSegmentOf(VariantJob job, byte[] ffmpegOutput) throws Exception {
-    var uploads = uploadsOf(job, ffmpegOutput);
-    var moov =
-        TopLevelBoxes.of(uploads).stream()
-            .filter(box -> box.type().equals("moov"))
-            .findFirst()
-            .orElseThrow();
-    return Arrays.copyOf(uploads, moov.end());
-  }
-
-  // Runs the job over FFmpeg output and returns every segment that the worker uploads, in order.
-  private byte[] uploadsOf(VariantJob job, byte[] ffmpegOutput) throws Exception {
-    var launcher =
-        new ScriptedProcessLauncher(_ -> ScriptedProcess.builder().output(ffmpegOutput).build());
-
-    try (var worker = worker(launcher)) {
-      worker.start("localhost", 1);
-      var connection = runtime.connection();
-      startVariant(connection, job);
-
-      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
-      assertThat(launcher.hasLaunched(fromProto(job.getJobAttemptId()))).isTrue();
-      var uploaded = new ByteArrayOutputStream();
-      connection.uploads().forEach(upload -> uploaded.writeBytes(upload.content()));
-      return uploaded.toByteArray();
-    }
-  }
-
-  private TranscodeWorker worker(ScriptedProcessLauncher launcher) {
-    return workerBuilder(tempDir).runtime(runtime).engine(engine(launcher)).build();
-  }
-
-  private static void awaitEvents(
-      ScriptedWorkerRuntime.Connection connection, EventCase... expected) {
-    await()
-        .atMost(EVENT_LIMIT)
-        .untilAsserted(
-            () ->
-                assertThat(
-                        connection.events().stream()
-                            .map(EstablishWorkerSessionRequest::getEventCase)
-                            .filter(
-                                eventCase ->
-                                    eventCase != EventCase.REGISTRATION
-                                        && eventCase != EventCase.PROBE_CAPACITY_CHANGED))
-                    .containsExactly(expected));
-  }
-
   // The VPS, SPS and PPS of the first hvcC record, in the order of its arrays, in upper-case hex.
   private static List<String> recordParameterSetsOf(byte[] output) {
-    var hvcC = indexOf(output, "hvcC");
+    var hvcC = ScriptedJobUploads.indexOf(output, "hvcC");
     assertThat(hvcC).as("the hvcC box").isNotNegative();
     var configuration = ByteBuffer.wrap(output).position(hvcC + 4 + HVCC_FIELDS_BEFORE_ARRAYS);
     var arrays = Byte.toUnsignedInt(configuration.get());
@@ -176,17 +115,5 @@ class TranscodeWorkerHevcParameterSetTest {
     }
 
     return type >= VPS && type <= PPS ? units : List.of();
-  }
-
-  // Where the four-character code first appears in the bytes, or -1.
-  private static int indexOf(byte[] bytes, String fourcc) {
-    var pattern = fourcc.getBytes(StandardCharsets.US_ASCII);
-    for (var start = 0; start <= bytes.length - pattern.length; start++) {
-      if (Arrays.equals(bytes, start, start + pattern.length, pattern, 0, pattern.length)) {
-        return start;
-      }
-    }
-
-    return -1;
   }
 }
