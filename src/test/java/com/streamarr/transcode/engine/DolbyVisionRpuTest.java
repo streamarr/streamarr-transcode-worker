@@ -199,6 +199,34 @@ class DolbyVisionRpuTest {
         .isEqualTo(HEX.formatHex(SyntheticRpus.convertedProfile7()));
   }
 
+  // dovi_tool replaces the four luma pieces with one identity piece, as it replaces the chroma
+  // curves, so the conversion writes the same bytes as of the FEL RPU with one luma piece.
+  @Test
+  @DisplayName(
+      "Should write the bytes that dovi_tool's mode 2 writes when it converts a FEL RPU with four"
+          + " luma pieces")
+  void shouldWriteTheBytesThatDoviToolsMode2WritesWhenItConvertsAFelRpuWithFourLumaPieces() {
+    var source =
+        DolbyVisionRpu.parse(ByteBuffer.wrap(SyntheticRpus.profile7().lumaPieces(4).escaped()));
+
+    var converted = source.convertedToProfile81().write();
+
+    assertThat(HEX.formatHex(converted))
+        .isEqualTo(HEX.formatHex(SyntheticRpus.convertedProfile7()));
+  }
+
+  @Test
+  @DisplayName("Should write the bytes that dovi_tool's mode 2 writes when it converts a MEL RPU")
+  void shouldWriteTheBytesThatDoviToolsMode2WritesWhenItConvertsAMelRpu() {
+    var source =
+        DolbyVisionRpu.parse(
+            ByteBuffer.wrap(SyntheticRpus.profile7().nlq(Nlq.minimal()).escaped()));
+
+    var converted = source.convertedToProfile81().write();
+
+    assertThat(HEX.formatHex(converted)).isEqualTo(HEX.formatHex(SyntheticRpus.convertedMel()));
+  }
+
   @Test
   @DisplayName("Should keep the mapping when it converts a MEL RPU to profile 8.1")
   void shouldKeepTheMappingWhenItConvertsAMelRpuToProfile81() {

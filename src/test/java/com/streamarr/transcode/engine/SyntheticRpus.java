@@ -29,6 +29,8 @@ final class SyntheticRpus {
   // hold no zero, so that the conversion's own zero-bearing coefficients add emulation prevention.
   static final int SOURCE_COLOR_COEFFICIENT = 0x1234;
   static final long SOURCE_COLOR_OFFSET = 0x12345678L;
+  // The avg_pq of the L1 extension block, which a test can vary picture by picture.
+  static final int L1_AVERAGE_PQ = 1500;
 
   private static final int RPU_TYPE = 2;
   private static final int RPU_FORMAT = 18;
@@ -38,8 +40,18 @@ final class SyntheticRpus {
   // A level the decoder keeps as a static block, reserved by the spec, and skips without reading
   // a byte of the block.
   private static final int STATIC_UNREAD_BLOCK_LEVEL = 32;
+  // The DM colour matrices and offsets that libdovi writes into every profile 8.1 RPU.
+  private static final List<Integer> PROFILE_81_YCC_TO_RGB =
+      List.of(9574, 0, 13802, 9574, -1540, -5348, 9574, 17610, 0);
+  private static final List<Long> PROFILE_81_YCC_TO_RGB_OFFSETS =
+      List.of(16_777_216L, 134_217_728L, 134_217_728L);
+  private static final List<Integer> PROFILE_81_RGB_TO_LMS =
+      List.of(7222, 8771, 390, 2654, 12430, 1300, 0, 422, 15962);
 
-  // dovi_tool 2.3.4, `editor` with {"mode": 2}, on profile7(): 323 bytes in, 159 out.
+  // Each size below counts the escaped payload after the 2-byte NAL unit header.
+  // dovi_tool 2.3.4, `editor` with {"mode": 2}, on profile7(): 319 bytes in, 155 out. It writes
+  // the same bytes of profile7().lumaPieces(4), 344 bytes in, as a FEL's curves give way to one
+  // identity piece each.
   private static final String CONVERTED_PROFILE_7 =
       "19080908406136506F003FF801FFC00FFFD0000008000006800000400000340000030200000301"
           + "A2566000035EA2566F9FCEB1C256644CA00000100000030080000003008000000301C362243"
@@ -53,6 +65,16 @@ final class SyntheticRpus {
           + "000300070D8890C06182978C23814500000300698F96BFFFC000000300000300000300180803E0"
           + "385450300803E03AEE00C028218008008008008004000100A0000003000F0078024180FA000040"
           + "FA006400B9371AD480";
+  // The same on profile7().nlq(Nlq.minimal()): 322 bytes in, 287 out. A MEL keeps its curves.
+  private static final String CONVERTED_MEL =
+      "19080908406136506F003FF801FFC00FFFD0000008000003029AA5A5A6A9696AA969692A5A5A6A96"
+          + "96AA969692A5A5A6A9696AA969692A5A5A22A5A5AAA5A5A4A969688A9696AA969692A5A5A22A5A5"
+          + "A32A5A5A4A969688A96968CA969692A5A5A51552D2D354B4B554B4B4952D2D354B4B554B4B4952D"
+          + "2D354B4B554B4B4952D2D1152D2D552D2D254B4B4454B4B554B4B4952D2D1152D2D1952D2D254B4"
+          + "B4454B4B4654B4B4952D2D6895980000D7A8959BE7F3AC7095991328000004000000302000003000"
+          + "200000300070D8890C06182978C23814500000300698F96BFFFC000000300000300000300180803"
+          + "E0385450300803E03AEE00C028218008008008008004000100A0000003000F0078024180FA000040"
+          + "FA0064003BADF1ED80";
 
   private SyntheticRpus() {}
 
@@ -60,7 +82,10 @@ final class SyntheticRpus {
     return new Builder();
   }
 
-  /** The profile 8.1 RPU that dovi_tool's mode 2 writes of {@link #profile7()}, escaped. */
+  /**
+   * The profile 8.1 RPU that dovi_tool's mode 2 writes of {@link #profile7()}, escaped, and of
+   * {@code profile7().lumaPieces(4)}.
+   */
   static byte[] convertedProfile7() {
     return HexFormat.of().parseHex(CONVERTED_PROFILE_7);
   }
@@ -68,6 +93,11 @@ final class SyntheticRpus {
   /** The profile 8.1 RPU that dovi_tool's mode 2 writes of {@code profile7().previousRpu(0)}. */
   static byte[] convertedPreviousRpu() {
     return HexFormat.of().parseHex(CONVERTED_PREVIOUS_RPU);
+  }
+
+  /** The profile 8.1 RPU that dovi_tool's mode 2 writes of {@code profile7().nlq(minimal())}. */
+  static byte[] convertedMel() {
+    return HexFormat.of().parseHex(CONVERTED_MEL);
   }
 
   /** The NLQ parameters of one component. */
@@ -137,8 +167,35 @@ final class SyntheticRpus {
     private long currentDmMetadataId = 0;
     private int signalBitDepth = 12;
     private boolean floatingPoint;
+    private int l1AveragePq = L1_AVERAGE_PQ;
+    private boolean profile81Matrices;
 
     private Builder() {}
+
+    /** The 12-bit avg_pq of the L1 extension block. */
+    Builder l1AveragePq(int value) {
+      l1AveragePq = value;
+      return this;
+    }
+
+    /**
+     * This profile 7 RPU as libdovi's mode 2 converts it to profile 8.1: no residual,
+     * enhancement-layer filter or NLQ, one partition, profile 8.1's DM colour matrices and colour
+     * space 0, and the extension blocks as they were. A MEL keeps its curves; a FEL's give way to
+     * one identity piece per component.
+     */
+    Builder convertedToProfile81() {
+      if (!nlq.stream().allMatch(Nlq.minimal()::equals)) {
+        lumaPieces = 1;
+        lumaMappingIdc = 0;
+        mmrChroma = false;
+      }
+
+      withoutResidual();
+      partitionsMinus1(0, 0);
+      profile81Matrices = true;
+      return this;
+    }
 
     /**
      * A CM v2.9 block list of this many dynamic blocks of no bytes under a level the decoder does
@@ -553,7 +610,12 @@ final class SyntheticRpus {
 
       // CM v2.9: L1, L2, L5 and L6 blocks.
       sink.ue(4).align();
-      sink.ue(firstBlockClaimedBytes.orElse(5)).u(1, 8).u(7, 12).u(3079, 12).u(1500, 12).u(0, 4);
+      sink.ue(firstBlockClaimedBytes.orElse(5))
+          .u(1, 8)
+          .u(7, 12)
+          .u(3079, 12)
+          .u(l1AveragePq, 12)
+          .u(0, 4);
       sink.ue(11).u(2, 8).u(2081, 12).u(2048, 12).u(2048, 12).u(2048, 12).u(2048, 12).u(2048, 12);
       sink.u(2048, 13).u(0, 3);
       sink.ue(7).u(5, 8).u(0, 13).u(0, 13).u(60, 13).u(60, 13).u(0, 4);
@@ -562,6 +624,20 @@ final class SyntheticRpus {
 
     // The 3 x 3 colour matrices and offsets, then the signal's EOTF and ranges.
     private void writeSignalDescription(BitSink sink) {
+      writeColorMatrices(sink);
+      sink.u(65535, 16).u(0, 16).u(0, 16).u(0, 32);
+      sink.u(signalBitDepth, 5).u(profile81Matrices ? 0 : 1, 2).u(0, 2).u(1, 2);
+      sink.u(7, 12).u(3079, 12).u(42, 10);
+    }
+
+    private void writeColorMatrices(BitSink sink) {
+      if (profile81Matrices) {
+        PROFILE_81_YCC_TO_RGB.forEach(coefficient -> sink.u(coefficient, 16));
+        PROFILE_81_YCC_TO_RGB_OFFSETS.forEach(offset -> sink.u(offset, 32));
+        PROFILE_81_RGB_TO_LMS.forEach(coefficient -> sink.u(coefficient, 16));
+        return;
+      }
+
       for (var coefficient = 0; coefficient < 9; coefficient++) {
         sink.u(colorCoefficient, 16);
       }
@@ -573,9 +649,6 @@ final class SyntheticRpus {
       for (var coefficient = 0; coefficient < 9; coefficient++) {
         sink.u(colorCoefficient, 16);
       }
-
-      sink.u(65535, 16).u(0, 16).u(0, 16).u(0, 32);
-      sink.u(signalBitDepth, 5).u(1, 2).u(0, 2).u(1, 2).u(7, 12).u(3079, 12).u(42, 10);
     }
 
     // CRC-32/MPEG-2: polynomial 0x04C11DB7, initial value all ones, no reflection, no final xor.
