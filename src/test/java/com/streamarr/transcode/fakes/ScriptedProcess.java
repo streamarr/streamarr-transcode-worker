@@ -387,7 +387,7 @@ public final class ScriptedProcess extends Process {
   public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
     exitAwaitedWithinABound.complete(null);
     if (exitTiming == ExitTiming.AFTER_ANY_DEADLINE && !exit.isDone()) {
-      return false;
+      return outlastTheBound();
     }
 
     try {
@@ -398,6 +398,15 @@ public final class ScriptedProcess extends Process {
     } catch (ExecutionException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  // As the JDK's bounded wait does, an interrupted caller stops waiting with the exception.
+  private static boolean outlastTheBound() throws InterruptedException {
+    if (Thread.interrupted()) {
+      throw new InterruptedException("interrupted while waiting for the scripted process");
+    }
+
+    return false;
   }
 
   @Override
