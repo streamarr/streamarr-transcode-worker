@@ -200,6 +200,18 @@ class DolbyVisionRpuTest {
   }
 
   @Test
+  @DisplayName("Should write the bytes that dovi_tool's mode 2 writes when it converts a MEL RPU")
+  void shouldWriteTheBytesThatDoviToolsMode2WritesWhenItConvertsAMelRpu() {
+    var source =
+        DolbyVisionRpu.parse(
+            ByteBuffer.wrap(SyntheticRpus.profile7().nlq(Nlq.minimal()).escaped()));
+
+    var converted = source.convertedToProfile81().write();
+
+    assertThat(HEX.formatHex(converted)).isEqualTo(HEX.formatHex(SyntheticRpus.convertedMel()));
+  }
+
+  @Test
   @DisplayName("Should keep the mapping when it converts a MEL RPU to profile 8.1")
   void shouldKeepTheMappingWhenItConvertsAMelRpuToProfile81() {
     var source =
