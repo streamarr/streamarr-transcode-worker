@@ -185,21 +185,25 @@ public class TranscodeCapabilityService {
 
     var retested = retestGpuDolbyVisionReshapes(unfinished);
     synchronized (this) {
-      var tested = new HashMap<>(testedEncodes.get());
-      // A retest that a worker's earlier recheck timer still ran can end after a later one, whose
-      // verdict replaced the entry that this retest read.
-      retested.forEach(
-          (encoder, outcome) ->
-              tested.computeIfPresent(
-                  encoder,
-                  (_, current) ->
-                      current == unfinished.get(encoder)
-                          ? new TestedEncodes(current.features(), outcome)
-                          : current));
-      testedEncodes.set(Collections.unmodifiableMap(tested));
+      testedEncodes.set(withRetestVerdicts(unfinished, retested));
     }
 
     log.info("GPU reshape test encodes run again: {}", retested);
+  }
+
+  // A retest that a worker's earlier recheck timer still ran can end after a later one, whose
+  // verdict replaced the entry that this retest read; that newer verdict stays.
+  private Map<String, TestedEncodes> withRetestVerdicts(
+      Map<String, TestedEncodes> read, Map<String, TestEncodeOutcome> retested) {
+    var tested = new HashMap<>(testedEncodes.get());
+    for (var verdict : retested.entrySet()) {
+      var readEntry = read.get(verdict.getKey());
+      if (tested.get(verdict.getKey()) == readEntry) {
+        tested.put(verdict.getKey(), new TestedEncodes(readEntry.features(), verdict.getValue()));
+      }
+    }
+
+    return Collections.unmodifiableMap(tested);
   }
 
   private Map<String, TestEncodeOutcome> retestGpuDolbyVisionReshapes(
