@@ -1046,7 +1046,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private static EstablishWorkerSessionRequest reportOf(VariantJob job, AttemptOutcome outcome) {
     return switch (outcome) {
       case Completed(var sourceEnd) -> jobAttemptCompleted(job.getJobAttemptId(), sourceEnd);
-      case Failed(var reason, var detail) -> transcodeFailure(job, reason, detail);
+      case Failed(var reason, var detail, _) -> transcodeFailure(job, reason, detail);
       case Stopped _ -> jobAttemptStopped(job.getJobAttemptId());
     };
   }
