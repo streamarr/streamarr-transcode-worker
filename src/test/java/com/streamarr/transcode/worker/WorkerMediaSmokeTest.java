@@ -3522,6 +3522,9 @@ class WorkerMediaSmokeTest {
 
     var delivered = uploads.contentOf(uploads.names());
     var ffmpegsCopy = source.ffmpegsCopy(keepsPacketBytes);
+    assertThat(decodedPictureHashes(ffmpegsCopy))
+        .as("FFmpeg's own copy, decoded")
+        .containsExactlyElementsOf(decodedPictureHashes(source.path()));
     assertThat(videoSampleBytesOf(delivered))
         .as("the bytes of the delivered video samples")
         .hasSize(CHANGING_PPS_PICTURES)
