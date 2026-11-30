@@ -6,6 +6,7 @@ import java.io.InputStreamReader;
 import java.lang.ProcessBuilder.Redirect;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -35,6 +36,8 @@ public class TranscodeCapabilityService {
           .toList();
 
   private static final long VALIDATION_DEADLINE_SECONDS = 10;
+  private static final Duration VALIDATION_DEADLINE =
+      Duration.ofSeconds(VALIDATION_DEADLINE_SECONDS);
 
   private static final Pattern HW_ENCODER_PATTERN =
       Pattern.compile("^\\s*V\\S+\\s+(\\w+_(?:nvenc|qsv|amf|vaapi|videotoolbox))\\s+");
@@ -213,12 +216,11 @@ public class TranscodeCapabilityService {
             .flatMap(TranscodeCapabilityService::hardwareBackendsOf)
             .toList();
     try (var dolbyVisionFrame = SampleDolbyVisionFrame.extract()) {
+      var run = new TestEncodeRun(dolbyVisionFrame.path(), VALIDATION_DEADLINE);
       var retested = new HashMap<String, TestEncodeOutcome>();
       for (var backend : backends) {
         var features = unfinished.get(backend.encoder()).features();
-        retested.put(
-            backend.encoder(),
-            gpuDolbyVisionReshapeTest(backend, features, dolbyVisionFrame.path()));
+        retested.put(backend.encoder(), gpuDolbyVisionReshapeTest(backend, features, run));
       }
 
       return retested;
@@ -537,9 +539,10 @@ public class TranscodeCapabilityService {
     }
 
     try (var dolbyVisionFrame = SampleDolbyVisionFrame.extract()) {
+      var run = new TestEncodeRun(dolbyVisionFrame.path(), VALIDATION_DEADLINE);
       var tested = new HashMap<String, TestedEncodes>();
       for (var backend : testedBackends) {
-        tested.put(backend.encoder(), runFeatureTestEncodes(backend, dolbyVisionFrame.path()));
+        tested.put(backend.encoder(), runFeatureTestEncodes(backend, run));
       }
 
       return Collections.unmodifiableMap(tested);
@@ -549,9 +552,9 @@ public class TranscodeCapabilityService {
     }
   }
 
-  private TestedEncodes runFeatureTestEncodes(EncoderBackend backend, Path dolbyVisionFrame) {
-    var features = detectEncodeFeatures(backend, dolbyVisionFrame);
-    var gpuDolbyVisionReshape = gpuDolbyVisionReshapeTest(backend, features, dolbyVisionFrame);
+  private TestedEncodes runFeatureTestEncodes(EncoderBackend backend, TestEncodeRun run) {
+    var features = detectEncodeFeatures(backend, run);
+    var gpuDolbyVisionReshape = gpuDolbyVisionReshapeTest(backend, features, run);
     if (gpuDolbyVisionReshape == TestEncodeOutcome.UNFINISHED) {
       log.warn(
           "The GPU reshape test encode of {} did not finish: its jobs reshape Dolby Vision on the"
@@ -565,19 +568,17 @@ public class TranscodeCapabilityService {
   // A job that the GPU filters cannot run reshapes on the CPU, so the GPU reshape is tested only
   // with an encoder that passed the CPU reshape's test encode.
   private TestEncodeOutcome gpuDolbyVisionReshapeTest(
-      EncoderBackend backend, Set<EncodeFeature> features, Path dolbyVisionFrame) {
+      EncoderBackend backend, Set<EncodeFeature> features, TestEncodeRun run) {
     if (!features.contains(EncodeFeature.DOLBY_VISION_TO_PQ)
         || !FfmpegCommandBuilder.testsGpuDolbyVisionReshape(backend.encoder())) {
       return TestEncodeOutcome.UNTESTED;
     }
 
     return featureTest(
-        backend.encoder(),
-        EncodeFeatureCheck.ofGpuDolbyVisionReshape(backend.codecFamily()),
-        dolbyVisionFrame);
+        backend.encoder(), EncodeFeatureCheck.ofGpuDolbyVisionReshape(backend.codecFamily()), run);
   }
 
-  private Set<EncodeFeature> detectEncodeFeatures(EncoderBackend backend, Path dolbyVisionFrame) {
+  private Set<EncodeFeature> detectEncodeFeatures(EncoderBackend backend, TestEncodeRun run) {
     return FfmpegCommandBuilder.testedEncodeFeatures(backend.encoder()).stream()
         .sorted()
         .filter(
@@ -585,7 +586,7 @@ public class TranscodeCapabilityService {
                 featureTest(
                         backend.encoder(),
                         EncodeFeatureCheck.of(feature, backend.codecFamily()),
-                        dolbyVisionFrame)
+                        run)
                     == TestEncodeOutcome.PASSED)
         .collect(Collectors.toUnmodifiableSet());
   }
@@ -611,8 +612,11 @@ public class TranscodeCapabilityService {
     UNFINISHED
   }
 
+  // The Dolby Vision frame that feature test encodes read, and how long each one may run.
+  private record TestEncodeRun(Path dolbyVisionFrame, Duration deadline) {}
+
   private TestEncodeOutcome featureTest(
-      String encoder, EncodeFeatureCheck check, Path dolbyVisionFrame) {
+      String encoder, EncodeFeatureCheck check, TestEncodeRun run) {
     if (Thread.currentThread().isInterrupted()) {
       return TestEncodeOutcome.UNFINISHED;
     }
@@ -621,16 +625,16 @@ public class TranscodeCapabilityService {
       var process =
           processFactory.start(
               ffmpegReadingStandardOutput(
-                  check.arguments(encoder, dolbyVisionFrame).toArray(String[]::new)));
+                  check.arguments(encoder, run.dolbyVisionFrame()).toArray(String[]::new)));
       var output = new CompletableFuture<byte[]>();
       Thread.ofVirtual().name("encode-feature-test-output").start(() -> readFully(process, output));
       try {
-        if (!process.waitFor(VALIDATION_DEADLINE_SECONDS, TimeUnit.SECONDS)) {
+        if (!process.waitFor(run.deadline().toMillis(), TimeUnit.MILLISECONDS)) {
           return TestEncodeOutcome.UNFINISHED;
         }
 
         return process.exitValue() == 0
-                && check.passes(output.get(VALIDATION_DEADLINE_SECONDS, TimeUnit.SECONDS))
+                && check.passes(output.get(run.deadline().toMillis(), TimeUnit.MILLISECONDS))
             ? TestEncodeOutcome.PASSED
             : TestEncodeOutcome.FAILED;
       } finally {
