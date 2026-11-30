@@ -22,8 +22,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntFunction;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -38,10 +40,11 @@ import org.junit.jupiter.params.provider.ValueSource;
  * rewrites end to end. The source is a synthetic libx265 PQ stream at 64x36 and 24 fps with a
  * keyframe every second and a decoded picture hash in a suffix SEI NAL unit behind every slice,
  * into which the test writes a single-track Dolby Vision profile 7 layout: several NAL units of
- * type 63 in every picture's sample, on both sides of its slice, a synthetic FEL RPU of type 62 in
+ * type 63 in every picture's sample, on both sides of its slice, a synthetic RPU of type 62 in
  * front of the suffix SEI NAL unit, and a Dolby Vision configuration record in the MP4 sample
- * entry. No unit of type 63 holds real enhancement-layer data, so the stream checks the rewrites'
- * plumbing and the RPU conversion, not a picture.
+ * entry. One source carries the same FEL RPU in every picture; the other carries a MEL RPU whose L1
+ * block numbers its picture. No unit of type 63 holds real enhancement-layer data, so the streams
+ * check the rewrites' plumbing and the RPU conversion, not a picture.
  */
 @Tag("SmokeTest")
 @DisplayName("Bitstream Rewrite Smoke Tests")
@@ -67,16 +70,23 @@ class BitstreamRewriteSmokeTest {
   // The normalized record of the planned output: profile 8, level 6, an RPU and a base layer,
   // compatibility 1 and compression 0.
   private static final String PROFILE_8_LEVEL_6_PQ_RECORD = "0100103510" + "00".repeat(19);
+  private static final int FRAMES_PER_SECOND = 24;
+  private static final int ACCESS_UNIT_DELIMITER_TYPE = 35;
+  // The visual sample entry's fields ahead of its child boxes.
+  private static final int VISUAL_SAMPLE_ENTRY_BYTES = 78;
+  private static final HexFormat HEX = HexFormat.of().withUpperCase();
   // A synthetic FEL RPU behind the NAL unit header of type 62.
-  private static final byte[] FEL_RPU =
-      IsoBoxes.concat(
-          new byte[] {(byte) (RPU_TYPE << 1), 0x01}, SyntheticRpus.profile7().escaped());
+  private static final byte[] FEL_RPU = rpuNalUnit(SyntheticRpus.profile7().escaped());
 
   @TempDir static Path root;
   private static Path source;
+  private static Path melSource;
+  // Each picture's NAL units, in hexadecimal, as a copy that converts the MEL source must deliver
+  // them: the encode's access unit, then the picture's RPU converted to profile 8.1.
+  private static List<List<String>> convertedMelPictures;
 
   @BeforeAll
-  static void writeTheSource() throws Exception {
+  static void writeTheSources() throws Exception {
     var encoded = root.resolve("encoded.hevc");
     runFfmpeg(
         List.of(
@@ -96,25 +106,63 @@ class BitstreamRewriteSmokeTest {
             "-f",
             "hevc"),
         encoded);
-    var layered = root.resolve("layered.hevc");
-    Files.write(layered, withDolbyVisionUnits(Files.readAllBytes(encoded)));
-    var muxed = root.resolve("layered.mp4");
+    var annexB = Files.readAllBytes(encoded);
+    source = profile7Source("profile-7-fel", withDolbyVisionUnits(annexB, _ -> FEL_RPU));
+    melSource =
+        profile7Source(
+            "profile-7-mel",
+            withDolbyVisionUnits(annexB, picture -> rpuNalUnit(melRpuOf(picture).escaped())));
+    var accessUnits = accessUnitsOf(annexB);
+    convertedMelPictures =
+        IntStream.range(0, accessUnits.size())
+            .mapToObj(
+                picture ->
+                    Stream.concat(
+                            accessUnits.get(picture).stream(),
+                            Stream.of(
+                                rpuNalUnit(melRpuOf(picture).melConvertedToProfile81().escaped())))
+                        .map(HEX::formatHex)
+                        .toList())
+            .toList();
+    assertThat(HEX.formatHex(melRpuOf(0).melConvertedToProfile81().escaped()))
+        .as("the expected conversion of picture 0's MEL RPU, which dovi_tool's mode 2 wrote")
+        .isEqualTo(HEX.formatHex(SyntheticRpus.convertedMel()));
+  }
+
+  // The source muxed under hvc1 with the profile 7 record.
+  private static Path profile7Source(String name, byte[] layered) throws Exception {
+    var stream = root.resolve(name + ".hevc");
+    Files.write(stream, layered);
+    var muxed = root.resolve(name + "-muxed.mp4");
     runFfmpeg(
         List.of(
             "-f",
             "hevc",
             "-framerate",
-            "24",
+            String.valueOf(FRAMES_PER_SECOND),
             "-i",
-            layered.toString(),
+            stream.toString(),
             "-c",
             "copy",
             "-tag:v",
             "hvc1"),
         muxed);
-    source = root.resolve("profile-7.mp4");
-    Files.write(source, withDolbyVisionRecord(Files.readAllBytes(muxed)));
-    assertThat(sideDataOf(source)).contains("DOVI configuration record");
+    var media = root.resolve(name + ".mp4");
+    Files.write(media, withDolbyVisionRecord(Files.readAllBytes(muxed)));
+    assertThat(sideDataOf(media)).contains("DOVI configuration record");
+    return media;
+  }
+
+  // libdovi's minimal enhancement layer, whose L1 avg_pq numbers the picture, so that no two
+  // pictures carry the same RPU before or after the conversion.
+  private static SyntheticRpus.Builder melRpuOf(int picture) {
+    return SyntheticRpus.profile7()
+        .nlq(SyntheticRpus.Nlq.minimal())
+        .l1AveragePq(SyntheticRpus.L1_AVERAGE_PQ + picture);
+  }
+
+  private static byte[] rpuNalUnit(byte[] escapedPayload) {
+    return IsoBoxes.concat(new byte[] {(byte) (RPU_TYPE << 1), 0x01}, escapedPayload);
   }
 
   @ParameterizedTest(name = "starting at segment {0}")
@@ -193,6 +241,42 @@ class BitstreamRewriteSmokeTest {
     assertThat(frames.withDolbyVision()).isEqualTo(frames.total());
   }
 
+  // streamarr/streamarr-server#399: a converted profile 7 copy carries exactly one profile 8.1 RPU
+  // in each picture's sample, and as many RPUs as pictures. A MEL RPU keeps its curves through
+  // libdovi's mode 2, so each picture's RPU must be the bytes that the mode writes of that
+  // picture's own RPU, which its L1 block tells from every other picture's.
+  @ParameterizedTest(name = "starting at segment {0}")
+  @ValueSource(ints = {0, 2})
+  @DisplayName(
+      "Should deliver each picture's own RPU converted to profile 8.1 as its only RPU, no"
+          + " enhancement-layer unit and the profile 8.1 record when the copy converts a profile 7"
+          + " MEL source")
+  void shouldDeliverEachPicturesOwnRpuConvertedToProfile81WhenTheCopyConvertsAProfile7MelSource(
+      int firstSegment) throws Exception {
+    var delivered =
+        copied(request(profile7Conversion(), firstSegment).sourcePath(melSource).build());
+
+    var pictures =
+        convertedMelPictures.subList(
+            firstSegment * PERIOD_SECONDS * FRAMES_PER_SECOND, convertedMelPictures.size());
+    assertThat(delivered.names()).containsExactlyElementsOf(namesFrom(firstSegment));
+    var sampleEntry = HdrCopySmokeTest.sampleEntry(delivered.initialization());
+    assertThat(sampleEntry.type()).isEqualTo("hvc1");
+    assertThat(delivered.recordTypes()).containsExactly("dvvC");
+    assertThat(
+            HEX.formatHex(HdrCopySmokeTest.child(sampleEntry, VISUAL_SAMPLE_ENTRY_BYTES, "dvvC")))
+        .isEqualTo(PROFILE_8_LEVEL_6_PQ_RECORD);
+    assertThat(delivered.nalUnitTypesPerSample())
+        .allSatisfy(types -> assertThat(types).doesNotContain(ENHANCEMENT_LAYER_TYPE));
+    assertThat(delivered.unitsPerSample(RPU_TYPE))
+        .containsExactlyElementsOf(
+            pictures.stream().map(picture -> List.of(picture.getLast())).toList());
+    assertThat(delivered.hexUnitsPerSample()).containsExactlyElementsOf(pictures);
+    var frames = probedFrames(delivered);
+    assertThat(frames.total()).isEqualTo(pictures.size());
+    assertThat(frames.withDolbyVision()).isEqualTo(frames.total());
+  }
+
   // ADR 0037: every attempt of a variant writes the same initialization segment.
   @Test
   @DisplayName(
@@ -252,6 +336,10 @@ class BitstreamRewriteSmokeTest {
   }
 
   private static Delivered copied(VideoDecision.Copy copy, int firstSegment) {
+    return copied(request(copy, firstSegment).build());
+  }
+
+  private static Delivered copied(TranscodeRequest request) {
     var engine =
         FfmpegTranscodeEngine.builder()
             .commandBuilder(new FfmpegCommandBuilder("ffmpeg", FRAGMENTATION_TARGET))
@@ -261,9 +349,7 @@ class BitstreamRewriteSmokeTest {
             .build();
     var sink = new RecordingSegmentSink();
 
-    var producer =
-        engine.startProducer(
-            request(copy, firstSegment).build(), sink, SegmentMemoryBudget.forSlots(1));
+    var producer = engine.startProducer(request, sink, SegmentMemoryBudget.forSlots(1));
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
     return Delivered.of(sink);
@@ -328,20 +414,37 @@ class BitstreamRewriteSmokeTest {
         .toList();
   }
 
+  // The encode's NAL units grouped into access units, each of which starts with its delimiter.
+  private static List<List<byte[]>> accessUnitsOf(byte[] annexB) {
+    var accessUnits = new ArrayList<List<byte[]>>();
+    for (var unit : nalUnitsOf(annexB)) {
+      if (typeOf(unit) == ACCESS_UNIT_DELIMITER_TYPE) {
+        accessUnits.add(new ArrayList<>());
+      }
+
+      accessUnits.getLast().add(unit);
+    }
+
+    return accessUnits;
+  }
+
+  private static int typeOf(byte[] unit) {
+    return (Byte.toUnsignedInt(unit[0]) >> 1) & 0x3F;
+  }
+
   // Every NAL unit of the encode, in order, with each access unit's type 63 units written after its
-  // delimiter and parameter sets, in front of its slice, and behind it with the RPU between them;
-  // the slice's suffix SEI NAL unit follows them all.
-  private static byte[] withDolbyVisionUnits(byte[] annexB) {
+  // delimiter and parameter sets, in front of its slice, and behind it with the picture's RPU
+  // between them; the slice's suffix SEI NAL unit follows them all.
+  private static byte[] withDolbyVisionUnits(byte[] annexB, IntFunction<byte[]> rpuOfPicture) {
     var written = new ByteArrayOutputStream();
     var picture = 0;
     for (var unit : nalUnitsOf(annexB)) {
-      var type = (Byte.toUnsignedInt(unit[0]) >> 1) & 0x3F;
-      if (type < FIRST_NON_PICTURE_TYPE) {
+      if (typeOf(unit) < FIRST_NON_PICTURE_TYPE) {
         writeAnnexB(written, unitOf(ENHANCEMENT_LAYER_TYPE, picture));
         writeAnnexB(written, unit);
         writeAnnexB(written, unitOf(ENHANCEMENT_LAYER_TYPE, picture));
         writeAnnexB(written, unitOf(ENHANCEMENT_LAYER_TYPE, picture));
-        writeAnnexB(written, FEL_RPU);
+        writeAnnexB(written, rpuOfPicture.apply(picture));
         writeAnnexB(written, unitOf(ENHANCEMENT_LAYER_TYPE, picture));
         picture++;
         continue;
@@ -549,8 +652,18 @@ class BitstreamRewriteSmokeTest {
 
   private record ProbedFrames(int total, int withDolbyVision) {}
 
-  /** A NAL unit of a delivered sample: its type and its payload after the 2-byte header. */
-  private record NalUnit(int type, byte[] payload) {}
+  /** A NAL unit of a delivered sample, its 2-byte header included. */
+  private record NalUnit(byte[] bytes) {
+
+    int type() {
+      return typeOf(bytes);
+    }
+
+    /** The bytes after the 2-byte header. */
+    byte[] payload() {
+      return Arrays.copyOfRange(bytes, NAL_UNIT_HEADER_BYTES, bytes.length);
+    }
+  }
 
   /**
    * What the producer delivered: the segment names, the initialization segment, every segment's
@@ -597,16 +710,32 @@ class BitstreamRewriteSmokeTest {
           .toList();
     }
 
+    /** Each sample's NAL units, headers included, in hexadecimal. */
+    List<List<String>> hexUnitsPerSample() {
+      return nalUnitsPerSample.stream()
+          .map(units -> units.stream().map(unit -> HEX.formatHex(unit.bytes())).toList())
+          .toList();
+    }
+
+    /** Each sample's NAL units of the type, headers included, in hexadecimal. */
+    List<List<String>> unitsPerSample(int type) {
+      return nalUnitsPerSample.stream()
+          .map(
+              units ->
+                  units.stream()
+                      .filter(unit -> unit.type() == type)
+                      .map(unit -> HEX.formatHex(unit.bytes()))
+                      .toList())
+          .toList();
+    }
+
     private static List<NalUnit> nalUnitsOf(ByteBuffer sample) {
       var units = new ArrayList<NalUnit>();
       var data = sample.duplicate();
       while (data.remaining() >= LENGTH_SIZE) {
-        var length = data.getInt();
-        var type = (Byte.toUnsignedInt(data.get(data.position())) >> 1) & 0x3F;
-        var payload = new byte[length - NAL_UNIT_HEADER_BYTES];
-        data.position(data.position() + NAL_UNIT_HEADER_BYTES);
-        data.get(payload);
-        units.add(new NalUnit(type, payload));
+        var unit = new byte[data.getInt()];
+        data.get(unit);
+        units.add(new NalUnit(unit));
       }
 
       return units;
