@@ -56,6 +56,11 @@ public final class ScriptedProcess extends Process {
     /** Only when the test calls {@link #exit()}. */
     WHEN_TEST_EXITS,
     /**
+     * Only when the test calls {@link #exit()}; a bounded wait for the exit ends at once as if its
+     * bound had passed, as an FFmpeg still at work at its caller's deadline.
+     */
+    AFTER_ANY_DEADLINE,
+    /**
      * When {@code q} arrives on standard input, as FFmpeg quits; the output keeps whatever the
      * reader has not read.
      */
@@ -381,6 +386,10 @@ public final class ScriptedProcess extends Process {
   @Override
   public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
     exitAwaitedWithinABound.complete(null);
+    if (exitTiming == ExitTiming.AFTER_ANY_DEADLINE && !exit.isDone()) {
+      return false;
+    }
+
     try {
       exit.get(timeout, unit);
       return true;

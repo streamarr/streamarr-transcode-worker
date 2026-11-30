@@ -654,6 +654,82 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
 
   @Test
   @DisplayName(
+      "Should reshape Dolby Vision on the GPU with hevc_nvenc when its GPU reshape test encode,"
+          + " which outlasted its deadline at startup, passes its retest")
+  void shouldReshapeOnTheGpuWhenTheGpuReshapeTestThatOutlastedItsDeadlinePassesItsRetest() {
+    var outlastingTests = new ArrayList<HungTestEncode>();
+    var service = serviceWhoseGpuReshapeTestsOutlastTheirDeadline(1, outlastingTests);
+    service.detectCapabilities();
+    var atStartup = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(atStartup).isFalse();
+    assertThat(outlastingTests)
+        .singleElement()
+        .satisfies(test -> assertThat(test.isAlive()).isFalse());
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should retest hevc_nvenc's GPU reshape test encode again when its retest outlasts its"
+          + " deadline too")
+  void shouldRetestTheGpuReshapeAgainWhenItsRetestOutlastsItsDeadlineToo() {
+    var service = serviceWhoseGpuReshapeTestsOutlastTheirDeadline(2, new ArrayList<>());
+    service.detectCapabilities();
+    service.retestUnfinishedGpuReshapeTestEncodes();
+    var afterTheFirstRetest = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(afterTheFirstRetest).isFalse();
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should run no retest of hevc_nvenc's GPU reshape when its test encode failed at startup")
+  void shouldRunNoRetestOfTheGpuReshapeWhenItsTestEncodeFailedAtStartup() {
+    var gpuTests = new ArrayList<FeatureTest>();
+    var service =
+        serviceWithHardware(
+            HEVC_NVENC_LISTING,
+            test -> {
+              if (!test.isGpuReshapeOf("hevc_nvenc")) {
+                return TestEncodeOutput.faithful(test);
+              }
+
+              gpuTests.add(test);
+              return new TestEncodeOutput(new byte[0], FAILED_EXIT_CODE);
+            });
+    service.detectCapabilities();
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(gpuTests).hasSize(1);
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isFalse();
+  }
+
+  // A withdrawn encoder runs its GPU reshape test encode again when its recheck offers it again.
+  @Test
+  @DisplayName(
+      "Should run no retest of hevc_nvenc's GPU reshape when hevc_nvenc is withdrawn after its"
+          + " GPU reshape test encode outlasted its deadline at startup")
+  void shouldRunNoRetestOfTheGpuReshapeWhenHevcNvencIsWithdrawn() {
+    var outlastingTests = new ArrayList<HungTestEncode>();
+    var service = serviceWhoseGpuReshapeTestsOutlastTheirDeadline(2, outlastingTests);
+    service.detectCapabilities();
+    service.withdraw(service.resolveEncoder("hevc").orElseThrow());
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(outlastingTests).hasSize(1);
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isFalse();
+  }
+
+  @Test
+  @DisplayName(
       "Should launch a profile 5 to PQ job with hardware decode and the GPU filters when hevc_nvenc"
           + " passed its GPU reshape test encode")
   void shouldLaunchAProfile5JobWithTheGpuFiltersWhenHevcNvencPassedItsGpuReshapeTestEncode() {
@@ -777,6 +853,28 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
             command.command().contains("-encoders")
                 ? new FakeProcess(encoderListing, 0)
                 : resolve(command, test -> outputs.apply(test).process()));
+  }
+
+  // A worker whose hevc_nvenc passes every test encode, except that its first GPU reshape test
+  // encodes, as many as the count, are still at work when their deadline passes.
+  private static TranscodeCapabilityService serviceWhoseGpuReshapeTestsOutlastTheirDeadline(
+      int count, List<HungTestEncode> outlastingTests) {
+    return new TranscodeCapabilityService(
+        "ffmpeg",
+        command ->
+            command.command().contains("-encoders")
+                ? new FakeProcess(HEVC_NVENC_LISTING, 0)
+                : resolve(
+                    command,
+                    test -> {
+                      if (!test.isGpuReshapeOf("hevc_nvenc") || outlastingTests.size() >= count) {
+                        return TestEncodeOutput.faithful(test).process();
+                      }
+
+                      var outlasting = new HungTestEncode(false);
+                      outlastingTests.add(outlasting);
+                      return outlasting;
+                    }));
   }
 
   private static Set<EncodeFeature> featuresOfSoftwareEncoder(

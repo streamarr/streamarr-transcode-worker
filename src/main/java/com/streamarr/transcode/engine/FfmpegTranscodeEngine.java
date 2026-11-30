@@ -222,6 +222,15 @@ public class FfmpegTranscodeEngine {
     return capabilityService.recheckWithdrawnEncoders();
   }
 
+  /**
+   * Runs again each GPU reshape test encode that did not finish within its deadline, so that jobs
+   * reshape Dolby Vision on the GPU once it passes. The encoders that this engine runs stay the
+   * same.
+   */
+  public void retestUnfinishedGpuReshapeTestEncodes() {
+    capabilityService.retestUnfinishedGpuReshapeTestEncodes();
+  }
+
   private static boolean namesItsAudioStream(TranscodeRequest request) {
     var audio = request.transcodeDecision().audioDecision();
     return audio.mode() != AudioMode.NONE && audio.streamIndex().isPresent();

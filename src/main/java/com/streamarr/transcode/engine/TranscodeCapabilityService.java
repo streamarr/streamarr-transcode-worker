@@ -158,7 +158,62 @@ public class TranscodeCapabilityService {
    * hardware decode, scale and reshape of the worker's profile 5 test frame into the encoder.
    */
   public boolean reshapesDolbyVisionOnTheGpu(String encoder) {
-    return testedEncodes.get().getOrDefault(encoder, TestedEncodes.NONE).gpuDolbyVisionReshape();
+    return testedEncodes.get().getOrDefault(encoder, TestedEncodes.NONE).gpuDolbyVisionReshape()
+        == TestEncodeOutcome.PASSED;
+  }
+
+  /**
+   * Runs the GPU reshape test encode again with every offered encoder whose last one did not finish
+   * within its deadline, and reshapes Dolby Vision on the GPU with each one that passes now. A GPU
+   * reshape test encode that ended, passed or failed, runs again only when its encoder, withdrawn
+   * after a failure during a stream, is offered again.
+   */
+  public void retestUnfinishedGpuReshapeTestEncodes() {
+    Map<String, TestedEncodes> unfinished;
+    synchronized (this) {
+      unfinished =
+          testedEncodes.get().entrySet().stream()
+              .filter(
+                  entry -> entry.getValue().gpuDolbyVisionReshape() == TestEncodeOutcome.UNFINISHED)
+              .filter(entry -> !withdrawnHardwareEncoders.containsKey(entry.getKey()))
+              .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    if (unfinished.isEmpty()) {
+      return;
+    }
+
+    var retested = retestGpuDolbyVisionReshapes(unfinished);
+    synchronized (this) {
+      var tested = new HashMap<>(testedEncodes.get());
+      retested.forEach(
+          (encoder, outcome) ->
+              tested.computeIfPresent(
+                  encoder, (_, current) -> new TestedEncodes(current.features(), outcome)));
+      testedEncodes.set(Collections.unmodifiableMap(tested));
+    }
+
+    log.info("GPU reshape test encodes run again: {}", retested);
+  }
+
+  private Map<String, TestEncodeOutcome> retestGpuDolbyVisionReshapes(
+      Map<String, TestedEncodes> unfinished) {
+    try (var dolbyVisionFrame = SampleDolbyVisionFrame.extract()) {
+      var retested = new HashMap<String, TestEncodeOutcome>();
+      unfinished.forEach(
+          (encoder, tested) ->
+              hardwareBackendsOf(encoder)
+                  .forEach(
+                      backend ->
+                          retested.put(
+                              encoder,
+                              gpuDolbyVisionReshapeTest(
+                                  backend, tested.features(), dolbyVisionFrame.path()))));
+      return retested;
+    } catch (IOException e) {
+      log.warn("The GPU reshape retest could not extract its Dolby Vision test frame", e);
+      return Map.of();
+    }
   }
 
   /**
@@ -484,20 +539,31 @@ public class TranscodeCapabilityService {
 
   private TestedEncodes runFeatureTestEncodes(EncoderBackend backend, Path dolbyVisionFrame) {
     var features = detectEncodeFeatures(backend, dolbyVisionFrame);
-    return new TestedEncodes(
-        features, passesGpuDolbyVisionReshapeTest(backend, features, dolbyVisionFrame));
+    var gpuDolbyVisionReshape = gpuDolbyVisionReshapeTest(backend, features, dolbyVisionFrame);
+    if (gpuDolbyVisionReshape == TestEncodeOutcome.UNFINISHED) {
+      log.warn(
+          "The GPU reshape test encode of {} did not finish within {} s: its jobs reshape Dolby"
+              + " Vision on the CPU until the test runs again and passes",
+          backend.encoder(),
+          VALIDATION_DEADLINE_SECONDS);
+    }
+
+    return new TestedEncodes(features, gpuDolbyVisionReshape);
   }
 
   // A job that the GPU filters cannot run reshapes on the CPU, so the GPU reshape is tested only
   // with an encoder that passed the CPU reshape's test encode.
-  private boolean passesGpuDolbyVisionReshapeTest(
+  private TestEncodeOutcome gpuDolbyVisionReshapeTest(
       EncoderBackend backend, Set<EncodeFeature> features, Path dolbyVisionFrame) {
-    return features.contains(EncodeFeature.DOLBY_VISION_TO_PQ)
-        && FfmpegCommandBuilder.testsGpuDolbyVisionReshape(backend.encoder())
-        && passesFeatureTest(
-            backend.encoder(),
-            EncodeFeatureCheck.ofGpuDolbyVisionReshape(backend.codecFamily()),
-            dolbyVisionFrame);
+    if (!features.contains(EncodeFeature.DOLBY_VISION_TO_PQ)
+        || !FfmpegCommandBuilder.testsGpuDolbyVisionReshape(backend.encoder())) {
+      return TestEncodeOutcome.UNTESTED;
+    }
+
+    return featureTest(
+        backend.encoder(),
+        EncodeFeatureCheck.ofGpuDolbyVisionReshape(backend.codecFamily()),
+        dolbyVisionFrame);
   }
 
   private Set<EncodeFeature> detectEncodeFeatures(EncoderBackend backend, Path dolbyVisionFrame) {
@@ -505,25 +571,39 @@ public class TranscodeCapabilityService {
         .sorted()
         .filter(
             feature ->
-                passesFeatureTest(
-                    backend.encoder(),
-                    EncodeFeatureCheck.of(feature, backend.codecFamily()),
-                    dolbyVisionFrame))
+                featureTest(
+                        backend.encoder(),
+                        EncodeFeatureCheck.of(feature, backend.codecFamily()),
+                        dolbyVisionFrame)
+                    == TestEncodeOutcome.PASSED)
         .collect(Collectors.toUnmodifiableSet());
   }
 
   // What an encoder's own test encodes showed: the outputs beyond 8-bit 4:2:0 SDR that it writes,
-  // and whether it also writes the Dolby Vision reshape from frames that the GPU decoded, scaled
-  // and reshaped.
-  private record TestedEncodes(Set<EncodeFeature> features, boolean gpuDolbyVisionReshape) {
+  // and how its test encode of the Dolby Vision reshape from frames that the GPU decoded, scaled
+  // and reshaped ended.
+  private record TestedEncodes(
+      Set<EncodeFeature> features, TestEncodeOutcome gpuDolbyVisionReshape) {
 
-    private static final TestedEncodes NONE = new TestedEncodes(Set.of(), false);
+    private static final TestedEncodes NONE =
+        new TestedEncodes(Set.of(), TestEncodeOutcome.UNTESTED);
   }
 
-  private boolean passesFeatureTest(
+  // A test encode is UNFINISHED when it still ran at its deadline or an interrupt ended the wait
+  // for it, which shows nothing about the encoder. FFmpeg carries its CUDA filters as PTX, so the
+  // first GPU reshape test encode in a container waits while the NVIDIA driver compiles them on
+  // the CPU, which outlasts the deadline when the host's CPUs are busy enough.
+  private enum TestEncodeOutcome {
+    UNTESTED,
+    PASSED,
+    FAILED,
+    UNFINISHED
+  }
+
+  private TestEncodeOutcome featureTest(
       String encoder, EncodeFeatureCheck check, Path dolbyVisionFrame) {
     if (Thread.currentThread().isInterrupted()) {
-      return false;
+      return TestEncodeOutcome.UNFINISHED;
     }
 
     try {
@@ -534,19 +614,24 @@ public class TranscodeCapabilityService {
       var output = new CompletableFuture<byte[]>();
       Thread.ofVirtual().name("encode-feature-test-output").start(() -> readFully(process, output));
       try {
-        return process.waitFor(VALIDATION_DEADLINE_SECONDS, TimeUnit.SECONDS)
-            && process.exitValue() == 0
-            && check.passes(output.get(VALIDATION_DEADLINE_SECONDS, TimeUnit.SECONDS));
+        if (!process.waitFor(VALIDATION_DEADLINE_SECONDS, TimeUnit.SECONDS)) {
+          return TestEncodeOutcome.UNFINISHED;
+        }
+
+        return process.exitValue() == 0
+                && check.passes(output.get(VALIDATION_DEADLINE_SECONDS, TimeUnit.SECONDS))
+            ? TestEncodeOutcome.PASSED
+            : TestEncodeOutcome.FAILED;
       } finally {
         terminateValidation(process);
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       log.debug("Encode feature test interrupted for {}", encoder, e);
-      return false;
+      return TestEncodeOutcome.UNFINISHED;
     } catch (Exception e) {
       log.debug("Encode feature test failed for {}", encoder, e);
-      return false;
+      return TestEncodeOutcome.FAILED;
     }
   }
 
