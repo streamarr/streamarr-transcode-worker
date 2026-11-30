@@ -198,17 +198,19 @@ public class TranscodeCapabilityService {
 
   private Map<String, TestEncodeOutcome> retestGpuDolbyVisionReshapes(
       Map<String, TestedEncodes> unfinished) {
+    var backends =
+        unfinished.keySet().stream()
+            .flatMap(TranscodeCapabilityService::hardwareBackendsOf)
+            .toList();
     try (var dolbyVisionFrame = SampleDolbyVisionFrame.extract()) {
       var retested = new HashMap<String, TestEncodeOutcome>();
-      unfinished.forEach(
-          (encoder, tested) ->
-              hardwareBackendsOf(encoder)
-                  .forEach(
-                      backend ->
-                          retested.put(
-                              encoder,
-                              gpuDolbyVisionReshapeTest(
-                                  backend, tested.features(), dolbyVisionFrame.path()))));
+      for (var backend : backends) {
+        var features = unfinished.get(backend.encoder()).features();
+        retested.put(
+            backend.encoder(),
+            gpuDolbyVisionReshapeTest(backend, features, dolbyVisionFrame.path()));
+      }
+
       return retested;
     } catch (IOException e) {
       log.warn("The GPU reshape retest could not extract its Dolby Vision test frame", e);
