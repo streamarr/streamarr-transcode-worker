@@ -550,10 +550,9 @@ public class TranscodeCapabilityService {
     var gpuDolbyVisionReshape = gpuDolbyVisionReshapeTest(backend, features, dolbyVisionFrame);
     if (gpuDolbyVisionReshape == TestEncodeOutcome.UNFINISHED) {
       log.warn(
-          "The GPU reshape test encode of {} did not finish within {} s: its jobs reshape Dolby"
-              + " Vision on the CPU until the test runs again and passes",
-          backend.encoder(),
-          VALIDATION_DEADLINE_SECONDS);
+          "The GPU reshape test encode of {} did not finish: its jobs reshape Dolby Vision on the"
+              + " CPU until the test runs again and passes",
+          backend.encoder());
     }
 
     return new TestedEncodes(features, gpuDolbyVisionReshape);
