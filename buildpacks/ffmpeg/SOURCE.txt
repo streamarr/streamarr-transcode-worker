@@ -1,7 +1,7 @@
 FFmpeg binary distribution materials
 
-Binary release: https://github.com/streamarr/streamarr-ffmpeg/releases/tag/v8.1.3-2-streamarr.1
-FFmpeg source revision: 8a984ad1cba1968dc8f1ad3e2e200041dc6bcf7a
+Binary release: https://github.com/streamarr/streamarr-ffmpeg/releases/tag/v8.1.3-2-streamarr.2
+FFmpeg source revision: a7d5c0a51c2d90f127b7e0b94f6c308b91881773
 Targets: portable Linux GPL, amd64 and arm64
 
 Corresponding Source
@@ -12,9 +12,9 @@ libraries, and the scripts controlling compilation is available without charge a
 the repositories and exact revisions listed below. Obtain FFmpeg, its patch series
 in debian/patches (Streamarr's patches are the files whose names start with
 streamarr-) and the build recipes at:
-https://github.com/streamarr/streamarr-ffmpeg/tree/8a984ad1cba1968dc8f1ad3e2e200041dc6bcf7a
+https://github.com/streamarr/streamarr-ffmpeg/tree/a7d5c0a51c2d90f127b7e0b94f6c308b91881773
 Source archive:
-https://codeload.github.com/streamarr/streamarr-ffmpeg/tar.gz/8a984ad1cba1968dc8f1ad3e2e200041dc6bcf7a
+https://codeload.github.com/streamarr/streamarr-ffmpeg/tar.gz/a7d5c0a51c2d90f127b7e0b94f6c308b91881773
 
 The fork's release workflow, .github/workflows/streamarr-portable.yaml, builds each
 archive with ./build-linux-amd64 or ./build-linux-arm64, which run
@@ -257,7 +257,7 @@ fdk-aac-stripped (amd64, arm64)
 ffmpeg (amd64, arm64)
   FFmpeg and ffprobe executables, including the upstream patch series and Streamarr's streamarr- patches.
   Repository: https://github.com/streamarr/streamarr-ffmpeg
-  Revision: 8a984ad1cba1968dc8f1ad3e2e200041dc6bcf7a
+  Revision: a7d5c0a51c2d90f127b7e0b94f6c308b91881773
   Recipe: builder
   Notices: see notices/sources.json (ffmpeg)
 
