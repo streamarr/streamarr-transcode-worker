@@ -350,14 +350,13 @@ class WorkerMediaSmokeTest {
   private static final int COUNTED_AUDIO_SEGMENT_COUNT = 20;
   private static final int COUNTED_AUDIO_ADVERTISED_END_SAMPLES =
       COUNTED_AUDIO_SEGMENT_COUNT * SLOT_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
-  // The DVD PCM source's 12 s of video and counted audio, in four 3 s segments.
-  private static final int DVD_PCM_SOURCE_SEGMENT_COUNT = 4;
-  private static final int DVD_PCM_SOURCE_SAMPLES =
-      DVD_PCM_SOURCE_SEGMENT_COUNT * SLOT_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
   // The counted MPEG-TS and MPEG-PS sources' 11.5 s of video and 10 s of audio start 0.5 s apart
   // and end by 12 s, in four segments of 3 s.
   private static final int COUNTED_MPEG_SOURCE_SEGMENT_COUNT = 4;
   private static final int COUNTED_MPEG_SOURCE_VIDEO_MILLIS = 11_500;
+  // The DVD PCM source's counted audio fills the counted MPEG sources' four segments of 3 s.
+  private static final int DVD_PCM_SOURCE_SAMPLES =
+      COUNTED_MPEG_SOURCE_SEGMENT_COUNT * SLOT_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
   // 10 ms at 48 kHz.
   private static final int MPEG_PS_STAMP_TOLERANCE_SAMPLES = 480;
   // One tick of the 90 kHz clock of MPEG-TS and MPEG-PS timestamps, rounded up.
@@ -5187,18 +5186,8 @@ class WorkerMediaSmokeTest {
   void shouldDeliverEverySourceSampleAtItsOwnTimeWhenAReplacementEncodesDvdPcmOfAnMpegPsSource()
       throws Exception {
     var source = dvdPcmSource();
-    var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
-    job.getDecisionBuilder().getVideoBuilder().setStreamIndex(firstStreamIndexOf(source, "v"));
-    job.getDecisionBuilder()
-        .getAudioBuilder()
-        .setCodec("flac")
-        .setChannels(1)
-        .setStreamIndex(firstStreamIndexOf(source, "a"))
-        .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO);
-    job.getExecutionBuilder()
-        .setTargetSegmentDurationSeconds(SLOT_SECONDS)
-        .setMediaSegmentCount(DVD_PCM_SOURCE_SEGMENT_COUNT)
-        .setStartSequenceNumber(REPLACEMENT_START_SEQUENCE_NUMBER);
+    var job = countedMpegSourceJob(source);
+    job.getExecutionBuilder().setStartSequenceNumber(REPLACEMENT_START_SEQUENCE_NUMBER);
 
     var uploads = execute(engine(softwareCapabilities()), source.getParent(), job.build());
 
@@ -5237,7 +5226,7 @@ class WorkerMediaSmokeTest {
                     "lavfi",
                     "-i",
                     "testsrc=size=64x36:rate=24:duration="
-                        + DVD_PCM_SOURCE_SEGMENT_COUNT * SLOT_SECONDS),
+                        + COUNTED_MPEG_SOURCE_SEGMENT_COUNT * SLOT_SECONDS),
                 countedAudioInput(DVD_PCM_SOURCE_SAMPLES),
                 List.of("-c:v", "libx264", "-g", "48", "-bf", "0", "-c:a", "pcm_dvd", "-f", "vob"))
             .flatMap(List::stream)
