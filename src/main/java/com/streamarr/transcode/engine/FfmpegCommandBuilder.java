@@ -638,13 +638,15 @@ public class FfmpegCommandBuilder {
   // The GPU filters run a job only when the encoder passed the worker's test encode of them and
   // every filter before the encoder takes CUDA frames. bwdif takes frames from system memory, and
   // no recording shows the hardware decode of AV1 profile 10.0 with its RPUs, so an interlaced
-  // source and a source of another codec than HEVC keep the CPU filters.
+  // source and a source of another codec than HEVC keep the CPU filters. FFmpeg turns a picture by
+  // its display matrix only in system memory, so a source that turns its picture keeps them too.
   private static boolean reshapesDolbyVisionOnTheGpu(TranscodeJob job) {
     return job.gpuDolbyVisionReshapeVerified()
         && pictureConversion(job) == PictureConversion.RESHAPE_DOLBY_VISION_TO_PQ
         && job.request().transcodeDecision().videoDecision() instanceof VideoDecision.Encode encode
         && encode.sourceCodecFamily().equals(Optional.of(CodecFamily.HEVC))
-        && encode.deinterlace().isEmpty();
+        && encode.deinterlace().isEmpty()
+        && encode.sourceRotationDegrees() == 0;
   }
 
   // ADR 0043 reads each track of an encoded replacement attempt from at most one segment period

@@ -567,6 +567,25 @@ class HdrEncodeSmokeTest {
         .doesNotContain("Dolby Vision", "DOVI");
   }
 
+  // ADR 0013 plans each variant's size after the source's rotation. FFmpeg turns a picture by its
+  // display matrix only in system memory, so on a host where hevc_nvenc reshapes on the GPU the
+  // rotated source must keep the CPU filters.
+  @Test
+  @DisplayName(
+      "Should deliver the turned picture at the variant's height when hevc_nvenc encodes a profile"
+          + " 5 source whose display matrix turns the picture on a host that reshapes on the GPU")
+  void shouldDeliverTheTurnedPictureWhenHevcNvencEncodesAProfile5SourceWhoseDisplayMatrixTurnsIt()
+      throws Exception {
+    assumeHevcNvencReshapesOnTheGpu();
+    var encode = onHevcNvenc(profile5EncodeBuilder()).sourceRotationDegrees(90).build();
+
+    var delivered = encoded(profile5SourceTurnedAQuarterTurn(), encode, 0);
+
+    assertThat(pictureSize(delivered.acceptedBytes()))
+        .as("the 256x144 source turned to 144x256, at the variant's height of 240")
+        .isEqualTo("136x240");
+  }
+
   @Test
   @DisplayName(
       "Should deliver HDR10 without Dolby Vision when hevc_nvenc reshapes on the GPU a profile 5"
@@ -1046,6 +1065,34 @@ class HdrEncodeSmokeTest {
                 + ":vbv-maxrate=1000:vbv-bufsize=1000",
             "-bsf:v",
             "hevc_metadata=matrix_coefficients=2",
+            "-tag:v",
+            "dvh1",
+            source.toString()));
+    return source;
+  }
+
+  // The same stream, whose display matrix turns the picture a quarter turn counterclockwise.
+  private static Path profile5SourceTurnedAQuarterTurn() throws Exception {
+    var source = root.resolve("dolby-vision-5-256x144-turned.mp4");
+    if (Files.exists(source)) {
+      return source;
+    }
+
+    runToCompletion(
+        List.of(
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-display_rotation:v:0",
+            "90",
+            "-i",
+            profile5SourceThatNvdecDecodes().toString(),
+            "-c",
+            "copy",
+            "-strict",
+            "unofficial",
             "-tag:v",
             "dvh1",
             source.toString()));
@@ -1656,6 +1703,35 @@ class HdrEncodeSmokeTest {
             "hvc1",
             muxed.toString()));
     return muxed;
+  }
+
+  // The delivered stream's coded picture size, as WIDTHxHEIGHT.
+  private static String pictureSize(byte[] delivered) throws Exception {
+    var media = Files.createTempFile(root, "delivered", ".mp4");
+    Files.write(media, delivered);
+    var probed =
+        runToCompletion(
+            List.of(
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "default=nw=1",
+                media.toString()));
+    return valueOf(probed, "width=") + "x" + valueOf(probed, "height=");
+  }
+
+  private static String valueOf(String probed, String key) {
+    return probed
+        .lines()
+        .filter(line -> line.startsWith(key))
+        .map(line -> line.substring(key.length()))
+        .findFirst()
+        .orElseThrow();
   }
 
   // ffprobe's reading of the delivered stream and of the side data of its first frame.
