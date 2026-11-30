@@ -3471,12 +3471,12 @@ class WorkerMediaSmokeTest {
 
   // A stream whose parameter sets change keeps the new ones only in its samples, and the pictures
   // after them refer to them. The copy passes every in-band parameter set through, whether it runs
-  // the Annex B filter or keeps every packet's bytes, so its pictures decode as FFmpeg's own copy's
-  // do, and dropping or changing any of them would show in a picture.
+  // the Annex B filter or keeps every packet's bytes, so its samples hold the bytes of FFmpeg's own
+  // copy's and its pictures decode as theirs do.
   @ParameterizedTest(name = "keeps every packet's bytes: {0}")
   @ValueSource(booleans = {false, true})
   @DisplayName(
-      "Should deliver pictures that decode as FFmpeg's own copy when a worker copies HEVC whose"
+      "Should deliver the samples and pictures of FFmpeg's own copy when a worker copies HEVC whose"
           + " samples change its PPS and change it back")
   void shouldDeliverPicturesThatDecodeAsFfmpegsOwnCopyWhenAWorkerCopiesHevcThatChangesItsPpsAndBack(
       boolean keepsPacketBytes) throws Exception {
@@ -3487,9 +3487,14 @@ class WorkerMediaSmokeTest {
             engine(realCapabilities()), root, changingPpsCopyJob(source, keepsPacketBytes).build());
 
     var delivered = uploads.contentOf(uploads.names());
+    var ffmpegsCopy = source.ffmpegsCopy(keepsPacketBytes);
+    assertThat(videoSampleBytesOf(delivered))
+        .as("the bytes of the delivered video samples")
+        .hasSize(CHANGING_PPS_PICTURES)
+        .containsExactlyElementsOf(videoSampleBytesOf(Files.readAllBytes(ffmpegsCopy)));
     assertThat(decodedPictureHashes(playable(delivered)))
         .hasSize(CHANGING_PPS_PICTURES)
-        .containsExactlyElementsOf(decodedPictureHashes(source.ffmpegsCopy()));
+        .containsExactlyElementsOf(decodedPictureHashes(ffmpegsCopy));
     assertThat(videoSamples(delivered))
         .flatExtracting(WorkerMediaSmokeTest::inBandParameterSetsOf)
         .as("the parameter sets that the delivered samples carry")
@@ -3512,7 +3517,8 @@ class WorkerMediaSmokeTest {
         execute(
             engine(realCapabilities()), root, changingPpsCopyJob(source, keepsPacketBytes).build());
 
-    assertEachSegmentDecodesAloneAs(uploads, decodedPictureHashes(source.ffmpegsCopy()));
+    assertEachSegmentDecodesAloneAs(
+        uploads, decodedPictureHashes(source.ffmpegsCopy(keepsPacketBytes)));
   }
 
   // hevc_mp4toannexb puts the record's parameter sets in front of a keyframe sample's first unit
@@ -3603,20 +3609,27 @@ class WorkerMediaSmokeTest {
 
   /**
    * An hvc1 source of three libx265 stretches, the second with another PPS, and FFmpeg's own
-   * fragmented copy of it through the Annex B filter.
+   * fragmented copies of it.
    *
+   * @param filteredCopy FFmpeg's copy through the Annex B filter
+   * @param keptCopy FFmpeg's copy that keeps every packet's bytes
    * @param recordParameterSets the parameter sets of the first stretch, which the record holds
    * @param changedParameterSets the parameter sets of the second stretch
    */
   @Builder
   private record ChangingPpsSource(
       Path path,
-      Path ffmpegsCopy,
+      Path filteredCopy,
+      Path keptCopy,
       List<String> recordParameterSets,
       List<String> changedParameterSets) {
 
     String changedPps() {
       return changedParameterSets.getLast();
+    }
+
+    Path ffmpegsCopy(boolean keepsPacketBytes) {
+      return keepsPacketBytes ? keptCopy : filteredCopy;
     }
   }
 
@@ -3632,27 +3645,14 @@ class WorkerMediaSmokeTest {
     Files.write(joined, concat(first, second, first));
     var source = root.resolve("changing-pps.mp4");
     muxHevc(joined, source);
-    var ffmpegsCopy = root.resolve("changing-pps-copy.mp4");
-    runFfmpeg(
-        List.of(
-            "-i",
-            source.toString(),
-            "-map",
-            "0:v",
-            "-c",
-            "copy",
-            "-bsf:v",
-            "hevc_mp4toannexb",
-            "-tag:v",
-            "hvc1",
-            "-movflags",
-            "frag_keyframe+empty_moov+default_base_moof",
-            "-f",
-            "mp4"),
-        ffmpegsCopy);
+    var filteredCopy = root.resolve("changing-pps-filtered-copy.mp4");
+    fragmentedCopy(source, List.of("-bsf:v", "hevc_mp4toannexb"), filteredCopy);
+    var keptCopy = root.resolve("changing-pps-kept-copy.mp4");
+    fragmentedCopy(source, List.of(), keptCopy);
     return ChangingPpsSource.builder()
         .path(source)
-        .ffmpegsCopy(ffmpegsCopy)
+        .filteredCopy(filteredCopy)
+        .keptCopy(keptCopy)
         .recordParameterSets(recordParameterSets)
         .changedParameterSets(changedParameterSets)
         .build();
@@ -3665,6 +3665,34 @@ class WorkerMediaSmokeTest {
     job.getExecutionBuilder()
         .setMediaSegmentCount(CHANGING_PPS_STRETCHES * SAMPLE_ENTRY_SOURCE_SECONDS);
     return job;
+  }
+
+  // FFmpeg's own fragmented hvc1 copy of the source's video, with the extra arguments.
+  private static void fragmentedCopy(Path source, List<String> arguments, Path copy)
+      throws Exception {
+    var command = new ArrayList<>(List.of("-i", source.toString(), "-map", "0:v", "-c", "copy"));
+    command.addAll(arguments);
+    command.addAll(
+        List.of(
+            "-tag:v",
+            "hvc1",
+            "-movflags",
+            "frag_keyframe+empty_moov+default_base_moof",
+            "-f",
+            "mp4"));
+    runFfmpeg(command, copy);
+  }
+
+  // The bytes of each video sample, in decode order, in upper-case hex.
+  private static List<String> videoSampleBytesOf(byte[] media) {
+    return videoSamples(media).stream()
+        .map(sample -> lengthPrefixedNalUnitsOf(sample.data()))
+        .map(
+            units ->
+                units.stream()
+                    .map(unit -> HexFormat.of().withUpperCase().formatHex(unit))
+                    .collect(Collectors.joining(" ")))
+        .toList();
   }
 
   // Muxes a raw HEVC stream under hvc1 with FFmpeg.
