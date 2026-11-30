@@ -43,8 +43,8 @@ BUILD-SOURCES.txt. The records of the archives this image pins follow. Where a
 record names another revision than the index below, the record names the source
 of the binary.
 
-streamarr-ffmpeg_8.1.3-2-streamarr.1_portable_linux64-gpl.tar.xz
-SHA-256 5a84a25963ef72e52aa042259b6be563abf734799556660fe1d1fc8879b15b2c
+streamarr-ffmpeg_8.1.3-2-streamarr.2_portable_linux64-gpl.tar.xz
+SHA-256 bcf7296a99c42e8169032ef5e6a2c54c773fd3e2fe0982e88ec34866acb5cbab
   /opt/implib https://github.com/yugr/Implib.so a3e167cf978a5b8a38ec0f710d8c4331e8dcdd9a
   Vulkan-Headers https://github.com/KhronosGroup/Vulkan-Headers.git 6433e5c70bb9ec995f72d767934acaff8ef11ae3
   amf https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git eadd00804d5f7e5cd8c85d540073198312870776
@@ -107,8 +107,8 @@ SHA-256 5a84a25963ef72e52aa042259b6be563abf734799556660fe1d1fc8879b15b2c
   zlib https://github.com/madler/zlib.git f9dd6009be3ed32415edf1e89d1bc38380ecb95d
   zvbi https://github.com/zapping-vbi/zvbi.git 41477c97c8edf7a01f1594b2a95b94f0117eed21
 
-streamarr-ffmpeg_8.1.3-2-streamarr.1_portable_linuxarm64-gpl.tar.xz
-SHA-256 07663c6fb54ae5e9adda50341023f3a845373075bc67e153f8b8577179d2a40a
+streamarr-ffmpeg_8.1.3-2-streamarr.2_portable_linuxarm64-gpl.tar.xz
+SHA-256 699268890035dc9782795367b30b1513c293d27a23d060f8d6a325516613b375
   /opt/implib https://github.com/yugr/Implib.so a3e167cf978a5b8a38ec0f710d8c4331e8dcdd9a
   Ne10 https://github.com/gnattu/Ne10.git 502bbc4ab65fe83114d618363510fd4ffb7a8c46
   Vulkan-Headers https://github.com/KhronosGroup/Vulkan-Headers.git 6433e5c70bb9ec995f72d767934acaff8ef11ae3
