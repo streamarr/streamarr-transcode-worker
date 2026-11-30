@@ -713,13 +713,14 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   }
 
   // A worker that closes and starts again leaves its earlier recheck timer's retest running beside
-  // the new timer's.
+  // the new timer's. Here the retest that started later finishes first.
   @Test
   @Timeout(value = 1, unit = TimeUnit.MINUTES)
   @DisplayName(
-      "Should keep the verdict of a later GPU reshape retest when an earlier retest that ran beside"
-          + " it ends after it")
-  void shouldKeepTheLaterRetestsVerdictWhenAnEarlierRetestEndsAfterIt() throws Exception {
+      "Should keep the verdict of the GPU reshape retest that finishes first when another retest of"
+          + " the same test encode ends after it")
+  void shouldKeepTheVerdictOfTheFirstRetestToFinishWhenAnotherRetestOfTheSameTestEndsAfterIt()
+      throws Exception {
     var gpuTests = new AtomicInteger();
     var earlierRetest = new ParkedTestEncode(FAILED_EXIT_CODE);
     Function<FeatureTest, Process> featureTests =

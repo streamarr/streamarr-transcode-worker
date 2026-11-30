@@ -199,8 +199,9 @@ public class TranscodeCapabilityService {
     log.info("GPU reshape test encodes run again: {}", retested);
   }
 
-  // A retest that a worker's earlier recheck timer still ran can end after a later one, whose
-  // verdict replaced the entry that this retest read; that newer verdict stays.
+  // A worker's earlier recheck timer can still run a retest beside a later timer's. Of the retests
+  // that read the same entry, the first to finish stores its verdict and the others drop theirs, so
+  // the UNFINISHED verdict of a retest whose wait an interrupt ended can stand until the next one.
   private Map<String, TestedEncodes> withRetestVerdicts(
       Map<String, TestedEncodes> read, Map<String, TestEncodeOutcome> retested) {
     var tested = new HashMap<>(testedEncodes.get());
