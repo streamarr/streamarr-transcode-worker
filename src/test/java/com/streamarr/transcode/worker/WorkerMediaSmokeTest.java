@@ -147,7 +147,6 @@ import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import lombok.Builder;
 import org.assertj.core.api.InstanceOfAssertFactories;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Tag;
@@ -5183,12 +5182,6 @@ class WorkerMediaSmokeTest {
   // attempt keeps the packets' timestamps. FLAC keeps every sample's value, so each delivered
   // sample must be the source sample of its own time.
   @Test
-  @Disabled(
-      "Red on the pinned FFmpeg, v8.1.3-2-streamarr.1. Its MPEG-PS muxer starts most audio packets"
-          + " of this source inside a block of the DVD PCM decoder, so the attempt decodes noise"
-          + " after its seek, and its demuxer stamps each packet up to 3.5 ms after its first"
-          + " sample. Enable this test with the fork release that carries"
-          + " streamarr/streamarr-ffmpeg#6 and streamarr/streamarr-ffmpeg#7.")
   @DisplayName(
       "Should deliver every source sample at its own time, from the first one, when a replacement"
           + " attempt for segment 2 encodes the 24-bit DVD PCM of an MPEG-PS source")
