@@ -173,13 +173,16 @@ final class SyntheticRpus {
     }
 
     /**
-     * This MEL RPU as libdovi's mode 2 converts it to profile 8.1: no residual, enhancement-layer
-     * filter or NLQ, one partition, profile 8.1's DM colour matrices and colour space 0, and the
-     * curves and extension blocks as they were.
+     * This profile 7 RPU as libdovi's mode 2 converts it to profile 8.1: no residual,
+     * enhancement-layer filter or NLQ, one partition, profile 8.1's DM colour matrices and colour
+     * space 0, and the extension blocks as they were. A MEL keeps its curves; a FEL's give way to
+     * one identity piece per component.
      */
-    Builder melConvertedToProfile81() {
+    Builder convertedToProfile81() {
       if (!nlq.stream().allMatch(Nlq.minimal()::equals)) {
-        throw new IllegalStateException("only a MEL RPU keeps its curves through the conversion");
+        lumaPieces = 1;
+        lumaMappingIdc = 0;
+        mmrChroma = false;
       }
 
       withoutResidual();

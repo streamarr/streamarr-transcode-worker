@@ -42,9 +42,9 @@ import org.junit.jupiter.params.provider.ValueSource;
  * into which the test writes a single-track Dolby Vision profile 7 layout: several NAL units of
  * type 63 in every picture's sample, on both sides of its slice, a synthetic RPU of type 62 in
  * front of the suffix SEI NAL unit, and a Dolby Vision configuration record in the MP4 sample
- * entry. One source carries the same FEL RPU in every picture; the other carries a MEL RPU whose L1
- * block numbers its picture. No unit of type 63 holds real enhancement-layer data, so the streams
- * check the rewrites' plumbing and the RPU conversion, not a picture.
+ * entry. One source carries FEL RPUs and the other MEL RPUs, each with an L1 block that numbers its
+ * picture. No unit of type 63 holds real enhancement-layer data, so the streams check the rewrites'
+ * plumbing and the RPU conversion, not a picture.
  */
 @Tag("SmokeTest")
 @DisplayName("Bitstream Rewrite Smoke Tests")
@@ -62,7 +62,6 @@ class BitstreamRewriteSmokeTest {
   private static final int ENHANCEMENT_LAYER_TYPE = 63;
   // The hvcC that FFmpeg writes declares 4-byte NAL unit lengths.
   private static final int LENGTH_SIZE = 4;
-  private static final int NAL_UNIT_HEADER_BYTES = 2;
   // Profile 7 at level 1 with an RPU, an enhancement layer and a base layer, compatibility id 6.
   private static final byte[] DOLBY_VISION_RECORD = {
     0x01, 0x00, 0x0E, 0x0F, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -75,14 +74,13 @@ class BitstreamRewriteSmokeTest {
   // The visual sample entry's fields ahead of its child boxes.
   private static final int VISUAL_SAMPLE_ENTRY_BYTES = 78;
   private static final HexFormat HEX = HexFormat.of().withUpperCase();
-  // A synthetic FEL RPU behind the NAL unit header of type 62.
-  private static final byte[] FEL_RPU = rpuNalUnit(SyntheticRpus.profile7().escaped());
 
   @TempDir static Path root;
   private static Path source;
   private static Path melSource;
-  // Each picture's NAL units, in hexadecimal, as a copy that converts the MEL source must deliver
-  // them: the encode's access unit, then the picture's RPU converted to profile 8.1.
+  // Each picture's NAL units, in hexadecimal, as a copy that converts the FEL or the MEL source
+  // must deliver them: the encode's access unit, then the picture's RPU converted to profile 8.1.
+  private static List<List<String>> convertedFelPictures;
   private static List<List<String>> convertedMelPictures;
 
   @BeforeAll
@@ -107,26 +105,38 @@ class BitstreamRewriteSmokeTest {
             "hevc"),
         encoded);
     var annexB = Files.readAllBytes(encoded);
-    source = profile7Source("profile-7-fel", withDolbyVisionUnits(annexB, _ -> FEL_RPU));
+    source =
+        profile7Source(
+            "profile-7-fel",
+            withDolbyVisionUnits(annexB, picture -> rpuNalUnit(felRpuOf(picture).escaped())));
     melSource =
         profile7Source(
             "profile-7-mel",
             withDolbyVisionUnits(annexB, picture -> rpuNalUnit(melRpuOf(picture).escaped())));
     var accessUnits = accessUnitsOf(annexB);
-    convertedMelPictures =
-        IntStream.range(0, accessUnits.size())
-            .mapToObj(
-                picture ->
-                    Stream.concat(
-                            accessUnits.get(picture).stream(),
-                            Stream.of(
-                                rpuNalUnit(melRpuOf(picture).melConvertedToProfile81().escaped())))
-                        .map(HEX::formatHex)
-                        .toList())
-            .toList();
-    assertThat(HEX.formatHex(melRpuOf(0).melConvertedToProfile81().escaped()))
+    convertedFelPictures = convertedPictures(accessUnits, BitstreamRewriteSmokeTest::felRpuOf);
+    convertedMelPictures = convertedPictures(accessUnits, BitstreamRewriteSmokeTest::melRpuOf);
+    assertThat(HEX.formatHex(felRpuOf(0).convertedToProfile81().escaped()))
+        .as("the expected conversion of picture 0's FEL RPU, which dovi_tool's mode 2 wrote")
+        .isEqualTo(HEX.formatHex(SyntheticRpus.convertedProfile7()));
+    assertThat(HEX.formatHex(melRpuOf(0).convertedToProfile81().escaped()))
         .as("the expected conversion of picture 0's MEL RPU, which dovi_tool's mode 2 wrote")
         .isEqualTo(HEX.formatHex(SyntheticRpus.convertedMel()));
+  }
+
+  private static List<List<String>> convertedPictures(
+      List<List<byte[]>> accessUnits, IntFunction<SyntheticRpus.Builder> rpuOfPicture) {
+    return IntStream.range(0, accessUnits.size())
+        .mapToObj(
+            picture ->
+                Stream.concat(
+                        accessUnits.get(picture).stream(),
+                        Stream.of(
+                            rpuNalUnit(
+                                rpuOfPicture.apply(picture).convertedToProfile81().escaped())))
+                    .map(HEX::formatHex)
+                    .toList())
+        .toList();
   }
 
   // The source muxed under hvc1 with the profile 7 record.
@@ -153,12 +163,15 @@ class BitstreamRewriteSmokeTest {
     return media;
   }
 
-  // libdovi's minimal enhancement layer, whose L1 avg_pq numbers the picture, so that no two
-  // pictures carry the same RPU before or after the conversion.
+  // The public FEL sample's RPU, whose L1 avg_pq numbers the picture, so that no two pictures
+  // carry the same RPU before or after the conversion.
+  private static SyntheticRpus.Builder felRpuOf(int picture) {
+    return SyntheticRpus.profile7().l1AveragePq(SyntheticRpus.L1_AVERAGE_PQ + picture);
+  }
+
+  // libdovi's minimal enhancement layer, numbered as felRpuOf numbers the FEL.
   private static SyntheticRpus.Builder melRpuOf(int picture) {
-    return SyntheticRpus.profile7()
-        .nlq(SyntheticRpus.Nlq.minimal())
-        .l1AveragePq(SyntheticRpus.L1_AVERAGE_PQ + picture);
+    return felRpuOf(picture).nlq(SyntheticRpus.Nlq.minimal());
   }
 
   private static byte[] rpuNalUnit(byte[] escapedPayload) {
@@ -206,45 +219,25 @@ class BitstreamRewriteSmokeTest {
             });
   }
 
-  // ADR 0036 and streamarr/streamarr-server#651: every picture keeps exactly one RPU, converted to
-  // profile 8.1 as libdovi's mode 2 converts it, as the last NAL unit of its sample, behind the
-  // suffix SEI NAL unit, so the locked build's decoder reads it with every frame.
+  // ADR 0036, streamarr/streamarr-server#651 and streamarr/streamarr-server#399: every picture
+  // keeps exactly one RPU, its own, converted to profile 8.1 as libdovi's mode 2 converts it, as
+  // the last NAL unit of its sample, behind the suffix SEI NAL unit, so the locked build's decoder
+  // reads it with every frame; and as many RPUs as pictures. A FEL's curves give way to identity
+  // curves. Each picture's L1 block tells its RPU from every other picture's.
   @ParameterizedTest(name = "starting at segment {0}")
   @ValueSource(ints = {0, 2})
   @DisplayName(
-      "Should deliver each picture's RPU converted to profile 8.1 as its sample's last NAL unit, no"
-          + " enhancement-layer unit and the profile 8.1 record when the copy converts profile 7")
-  void shouldDeliverEachRpuConvertedToProfile81LastAndTheProfile81RecordWhenTheCopyConvertsProfile7(
+      "Should deliver each picture's own RPU converted to profile 8.1 as its only RPU, no"
+          + " enhancement-layer unit and the profile 8.1 record when the copy converts a profile 7"
+          + " FEL source")
+  void shouldDeliverEachPicturesOwnRpuConvertedToProfile81WhenTheCopyConvertsAProfile7FelSource(
       int firstSegment) throws Exception {
     var delivered = copied(profile7Conversion(), firstSegment);
 
-    assertThat(delivered.names()).containsExactlyElementsOf(namesFrom(firstSegment));
-    assertThat(delivered.recordTypes()).containsExactly("dvvC");
-    assertThat(delivered.dolbyVisionRecord()).isEqualTo(PROFILE_8_LEVEL_6_PQ_RECORD);
-    assertThat(delivered.nalUnitsPerSample())
-        .isNotEmpty()
-        .allSatisfy(
-            units -> {
-              var types = units.stream().map(NalUnit::type).toList();
-              assertThat(types)
-                  .containsOnlyOnce(RPU_TYPE)
-                  .contains(SUFFIX_SEI_TYPE)
-                  .doesNotContain(ENHANCEMENT_LAYER_TYPE);
-              assertThat(types.getLast()).isEqualTo(RPU_TYPE);
-              var rpu = DolbyVisionRpu.parse(ByteBuffer.wrap(units.getLast().payload()));
-              assertThat(rpu.profile()).isEqualTo(8);
-              assertThat(rpu.header().disableResidual()).isTrue();
-              assertThat(rpu.mapping().orElseThrow().nlq()).isEmpty();
-            });
-    var frames = probedFrames(delivered);
-    assertThat(frames.total()).isEqualTo(delivered.nalUnitsPerSample().size());
-    assertThat(frames.withDolbyVision()).isEqualTo(frames.total());
+    assertEachPicturesOwnConvertedRpu(delivered, firstSegment, convertedFelPictures);
   }
 
-  // streamarr/streamarr-server#399: a converted profile 7 copy carries exactly one profile 8.1 RPU
-  // in each picture's sample, and as many RPUs as pictures. A MEL RPU keeps its curves through
-  // libdovi's mode 2, so each picture's RPU must be the bytes that the mode writes of that
-  // picture's own RPU, which its L1 block tells from every other picture's.
+  // The same for a MEL, whose RPU keeps its curves through libdovi's mode 2.
   @ParameterizedTest(name = "starting at segment {0}")
   @ValueSource(ints = {0, 2})
   @DisplayName(
@@ -256,9 +249,18 @@ class BitstreamRewriteSmokeTest {
     var delivered =
         copied(request(profile7Conversion(), firstSegment).sourcePath(melSource).build());
 
+    assertEachPicturesOwnConvertedRpu(delivered, firstSegment, convertedMelPictures);
+  }
+
+  // Every planned segment, the hvc1 entry with the profile 8.1 record and nothing else of Dolby
+  // Vision, no type 63 unit, each sample's one RPU the converted RPU of its own picture, each
+  // sample the picture's access unit with that RPU last, and Dolby Vision on every decoded frame.
+  private static void assertEachPicturesOwnConvertedRpu(
+      Delivered delivered, int firstSegment, List<List<String>> convertedPictures)
+      throws Exception {
     var pictures =
-        convertedMelPictures.subList(
-            firstSegment * PERIOD_SECONDS * FRAMES_PER_SECOND, convertedMelPictures.size());
+        convertedPictures.subList(
+            firstSegment * PERIOD_SECONDS * FRAMES_PER_SECOND, convertedPictures.size());
     assertThat(delivered.names()).containsExactlyElementsOf(namesFrom(firstSegment));
     var sampleEntry = HdrCopySmokeTest.sampleEntry(delivered.initialization());
     assertThat(sampleEntry.type()).isEqualTo("hvc1");
@@ -659,11 +661,6 @@ class BitstreamRewriteSmokeTest {
     int type() {
       return typeOf(bytes);
     }
-
-    /** The bytes after the 2-byte header. */
-    byte[] payload() {
-      return Arrays.copyOfRange(bytes, NAL_UNIT_HEADER_BYTES, bytes.length);
-    }
   }
 
   /**
@@ -692,17 +689,6 @@ class BitstreamRewriteSmokeTest {
     List<String> recordTypes() {
       var text = new String(initialization, StandardCharsets.ISO_8859_1);
       return RECORD_TYPES.matcher(text).results().map(MatchResult::group).toList();
-    }
-
-    /** The body of the initialization segment's one Dolby Vision record box, in hexadecimal. */
-    String dolbyVisionRecord() {
-      var text = new String(initialization, StandardCharsets.ISO_8859_1);
-      var matcher = RECORD_TYPES.matcher(text);
-      assertThat(matcher.find()).as("a Dolby Vision record box").isTrue();
-      var body = matcher.end();
-      return HexFormat.of()
-          .formatHex(initialization, body, body + DOLBY_VISION_RECORD.length)
-          .toUpperCase();
     }
 
     List<List<Integer>> nalUnitTypesPerSample() {
