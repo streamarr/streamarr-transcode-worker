@@ -7247,7 +7247,7 @@ class WorkerMediaSmokeTest {
     var firstSample = delivered.firstTime();
     assertThat(firstSample)
         .as("the first delivered sample, less than one FLAC frame after segment 2's start")
-        .isBetween(segmentStart, segmentStart + 2_399);
+        .isBetween(segmentStart, segmentStart + FLAC_FRAME_SAMPLES_AT_48_KHZ - 1);
     assertThat(delivered.sourceSamples(firstSample, COUNTED_AUDIO_SAMPLES))
         .as("the source's samples from the first delivered one to the audio's end")
         .isEqualTo(new SourceSamples(COUNTED_AUDIO_SAMPLES - firstSample, 0, 0));
