@@ -3446,6 +3446,40 @@ class WorkerMediaSmokeTest {
                     .containsAll(source.parameterSets()));
   }
 
+  // hevc_mp4toannexb inserts the source's record in front of each keyframe, not the record that the
+  // worker delivers, and the mp4 muxer leaves a unit the zero that ends it in front of a four-byte
+  // start code. The in-band copies of the record's parameter sets therefore keep the trailing zero
+  // that the delivered record drops: the copy passes in-band parameter sets through as FFmpeg
+  // wrote them, and removing it would mean rewriting every keyframe sample.
+  @Test
+  @DisplayName(
+      "Should deliver the source record's parameter sets with their trailing zero in front of every"
+          + " keyframe when the Annex B filter inserts them")
+  void shouldDeliverTheSourceRecordsParameterSetsWithTheirTrailingZeroInFrontOfEveryKeyframe()
+      throws Exception {
+    var source = hvc1MuxedFromRawStream();
+    var sourceRecord =
+        hexOf(parameterSetsInOrder(hevcRecordNalUnits(Files.readAllBytes(source.path()))));
+
+    var uploads =
+        execute(
+            engine(realCapabilities()),
+            root,
+            sampleEntryCopyJob(source.path(), "hvc1.1.6.L30.90").build());
+
+    assertThat(sourceRecord)
+        .as("the parameter sets of the source's record")
+        .anyMatch(unit -> unit.endsWith("00"));
+    assertThat(videoSamples(uploads.contentOf(uploads.names())))
+        .filteredOn(Mp4Samples.Sample::isSync)
+        .hasSize(SAMPLE_ENTRY_SOURCE_SECONDS)
+        .allSatisfy(
+            keyframe ->
+                assertThat(hexOf(parameterSetsInOrder(lengthPrefixedNalUnitsOf(keyframe.data()))))
+                    .as("the parameter sets of a delivered keyframe sample, as delivered")
+                    .startsWith(sourceRecord.toArray(String[]::new)));
+  }
+
   /** A written source and its parameter sets in the order of their types, in upper-case hex. */
   private record WrittenHevcSource(Path path, List<String> parameterSets) {}
 
@@ -3715,7 +3749,10 @@ class WorkerMediaSmokeTest {
   }
 
   // The parameter sets that the video sample carries, in order, each in upper-case hex without its
-  // trailing zero bytes.
+  // trailing zero bytes. The in-band copies of the record's parameter sets that hevc_mp4toannexb
+  // inserts keep a trailing zero that the source's own do not; the tests that use this compare
+  // which parameter sets a sample carries, and the changing-PPS copy also compares its samples'
+  // bytes exactly.
   private static List<String> inBandParameterSetsOf(Mp4Samples.Sample sample) {
     return lengthPrefixedNalUnitsOf(sample.data()).stream()
         .filter(unit -> HEVC_PARAMETER_SET_TYPES.contains(hevcNalUnitType(unit)))
@@ -3809,6 +3846,17 @@ class WorkerMediaSmokeTest {
     }
 
     return stream.toByteArray();
+  }
+
+  // The VPS, SPS and PPS among the NAL units, in their order and as they are.
+  private static List<byte[]> parameterSetsInOrder(List<byte[]> nalUnits) {
+    return nalUnits.stream()
+        .filter(unit -> HEVC_PARAMETER_SET_TYPES.contains(hevcNalUnitType(unit)))
+        .toList();
+  }
+
+  private static List<String> hexOf(List<byte[]> nalUnits) {
+    return nalUnits.stream().map(unit -> HexFormat.of().withUpperCase().formatHex(unit)).toList();
   }
 
   // The distinct VPS, SPS and PPS among the NAL units, ordered by type, in upper-case hex.
