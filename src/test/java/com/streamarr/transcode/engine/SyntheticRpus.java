@@ -48,7 +48,10 @@ final class SyntheticRpus {
   private static final List<Integer> PROFILE_81_RGB_TO_LMS =
       List.of(7222, 8771, 390, 2654, 12430, 1300, 0, 422, 15962);
 
-  // dovi_tool 2.3.4, `editor` with {"mode": 2}, on profile7(): 323 bytes in, 159 out.
+  // Each size below counts the escaped payload after the 2-byte NAL unit header.
+  // dovi_tool 2.3.4, `editor` with {"mode": 2}, on profile7(): 319 bytes in, 155 out. It writes
+  // the same bytes of profile7().lumaPieces(4), 344 bytes in, as a FEL's curves give way to one
+  // identity piece each.
   private static final String CONVERTED_PROFILE_7 =
       "19080908406136506F003FF801FFC00FFFD0000008000006800000400000340000030200000301"
           + "A2566000035EA2566F9FCEB1C256644CA00000100000030080000003008000000301C362243"
@@ -79,7 +82,10 @@ final class SyntheticRpus {
     return new Builder();
   }
 
-  /** The profile 8.1 RPU that dovi_tool's mode 2 writes of {@link #profile7()}, escaped. */
+  /**
+   * The profile 8.1 RPU that dovi_tool's mode 2 writes of {@link #profile7()}, escaped, and of
+   * {@code profile7().lumaPieces(4)}.
+   */
   static byte[] convertedProfile7() {
     return HexFormat.of().parseHex(CONVERTED_PROFILE_7);
   }

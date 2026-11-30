@@ -163,15 +163,20 @@ class BitstreamRewriteSmokeTest {
     return media;
   }
 
-  // The public FEL sample's RPU, whose L1 avg_pq numbers the picture, so that no two pictures
-  // carry the same RPU before or after the conversion.
+  // The public FEL sample's RPU with four luma pieces, which the conversion must replace with one
+  // identity piece as it replaces the chroma curves. Its L1 avg_pq numbers the picture, so that no
+  // two pictures carry the same RPU before or after the conversion.
   private static SyntheticRpus.Builder felRpuOf(int picture) {
-    return SyntheticRpus.profile7().l1AveragePq(SyntheticRpus.L1_AVERAGE_PQ + picture);
+    return numbered(SyntheticRpus.profile7().lumaPieces(4), picture);
   }
 
-  // libdovi's minimal enhancement layer, numbered as felRpuOf numbers the FEL.
+  // libdovi's minimal enhancement layer, numbered as the FEL is.
   private static SyntheticRpus.Builder melRpuOf(int picture) {
-    return felRpuOf(picture).nlq(SyntheticRpus.Nlq.minimal());
+    return numbered(SyntheticRpus.profile7().nlq(SyntheticRpus.Nlq.minimal()), picture);
+  }
+
+  private static SyntheticRpus.Builder numbered(SyntheticRpus.Builder rpu, int picture) {
+    return rpu.l1AveragePq(SyntheticRpus.L1_AVERAGE_PQ + picture);
   }
 
   private static byte[] rpuNalUnit(byte[] escapedPayload) {
