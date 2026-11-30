@@ -54,9 +54,11 @@ public final class RecordingEdits {
    */
   public static byte[] withEachHevcRecordUnit(byte[] recording, UnaryOperator<byte[]> change) {
     var fields = ByteBuffer.wrap(recording.clone());
-    var holders = new ArrayList<Integer>();
+    var search = new RecordSearch(fields, new ArrayList<>());
+    var holders = search.holders();
     var hvcC =
-        recordBoxIn(fields, 0, recording.length, holders)
+        search
+            .recordBoxIn(0, recording.length)
             .orElseThrow(() -> new IllegalArgumentException("The recording holds no hvcC record"));
     var body = Arrays.copyOfRange(recording, hvcC + 8, hvcC + fields.getInt(hvcC));
     var changed = withEachUnit(body, change);
@@ -69,39 +71,42 @@ public final class RecordingEdits {
     return edited.toByteArray();
   }
 
-  // Where the first hvcC box inside these bytes starts; each box on the way, the hvcC box included,
-  // joins the holders. The children of a sample description follow its 8 bytes of fields, and
-  // those of a visual sample entry its 78.
-  private static Optional<Integer> recordBoxIn(
-      ByteBuffer fields, int start, int end, List<Integer> holders) {
-    for (var box = start; box + 8 <= end; box += fields.getInt(box)) {
-      var type = fourccAt(fields, box);
-      var childrenStart =
-          switch (type) {
-            case "moov", "trak", "mdia", "minf", "stbl" -> OptionalInt.of(box + 8);
-            case "stsd" -> OptionalInt.of(box + 16);
-            case "hvc1", "hev1", "dvh1", "dvhe" -> OptionalInt.of(box + 8 + 78);
-            default -> OptionalInt.empty();
-          };
-      if (type.equals("hvcC")) {
+  // A search of the recording's boxes for its first hvcC box; each box on the way, the hvcC box
+  // included, joins the holders.
+  private record RecordSearch(ByteBuffer fields, List<Integer> holders) {
+
+    // Where the first hvcC box between these offsets starts. The children of a sample description
+    // follow its 8 bytes of fields, and those of a visual sample entry its 78.
+    private Optional<Integer> recordBoxIn(int start, int end) {
+      for (var box = start; box + 8 <= end; box += fields.getInt(box)) {
+        var type = fourccAt(fields, box);
+        var childrenStart =
+            switch (type) {
+              case "moov", "trak", "mdia", "minf", "stbl" -> OptionalInt.of(box + 8);
+              case "stsd" -> OptionalInt.of(box + 16);
+              case "hvc1", "hev1", "dvh1", "dvhe" -> OptionalInt.of(box + 8 + 78);
+              default -> OptionalInt.empty();
+            };
+        if (type.equals("hvcC")) {
+          holders.add(box);
+          return Optional.of(box);
+        }
+
+        if (childrenStart.isEmpty()) {
+          continue;
+        }
+
         holders.add(box);
-        return Optional.of(box);
+        var found = recordBoxIn(childrenStart.getAsInt(), box + fields.getInt(box));
+        if (found.isPresent()) {
+          return found;
+        }
+
+        holders.removeLast();
       }
 
-      if (childrenStart.isEmpty()) {
-        continue;
-      }
-
-      holders.add(box);
-      var found = recordBoxIn(fields, childrenStart.getAsInt(), box + fields.getInt(box), holders);
-      if (found.isPresent()) {
-        return found;
-      }
-
-      holders.removeLast();
+      return Optional.empty();
     }
-
-    return Optional.empty();
   }
 
   // The hvcC body with each NAL unit of its arrays changed (ISO/IEC 14496-15 8.3.2.1.2).
