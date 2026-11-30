@@ -3467,7 +3467,7 @@ class TranscodeWorkerJobAttemptTest {
           .until(() -> connection.uploadMessageCount() == 0);
       assertThat(connection.uploads())
           .singleElement()
-          .satisfies(upload -> assertThat(upload.wasCancelled()).isTrue());
+          .satisfies(upload -> assertThat(upload.endsCancelled()).isTrue());
       assertThat(process.hasReadToEndOfOutput()).isTrue();
       assertThat(process.wasDestroyedForcibly()).isFalse();
     }
@@ -3500,7 +3500,7 @@ class TranscodeWorkerJobAttemptTest {
       assertStopReportedOnlyOnceFfmpegExits(connection, process);
       assertThat(connection.uploads())
           .singleElement()
-          .satisfies(upload -> assertThat(upload.wasCancelled()).isTrue());
+          .satisfies(upload -> assertThat(upload.endsCancelled()).isTrue());
       assertThat(process.hasReadToEndOfOutput()).isTrue();
       assertThat(process.wasDestroyedForcibly()).isFalse();
     }
@@ -3533,7 +3533,7 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(connection.uploadMessageCount()).isZero();
       assertThat(connection.uploads())
           .singleElement()
-          .satisfies(upload -> assertThat(upload.wasCancelled()).isTrue());
+          .satisfies(upload -> assertThat(upload.endsCancelled()).isTrue());
     }
   }
 
@@ -3592,7 +3592,7 @@ class TranscodeWorkerJobAttemptTest {
           .satisfies(
               upload -> {
                 assertThat(upload.wasSentWhole()).isTrue();
-                assertThat(upload.wasCancelled()).isTrue();
+                assertThat(upload.endsCancelled()).isTrue();
               });
     }
   }
@@ -3631,7 +3631,7 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(connection.uploads())
           .extracting(upload -> upload.metadata().getSegmentName())
           .containsExactly("init.mp4", "segment0.m4s");
-      assertThat(connection.uploads().getLast().wasCancelled()).isTrue();
+      assertThat(connection.uploads().getLast().endsCancelled()).isTrue();
     }
   }
 

@@ -386,7 +386,7 @@ class TranscodeWorkerProbeReportLimitTest {
 
       assertThat(connection.reportCalls())
           .singleElement()
-          .satisfies(call -> assertThat(call.wasCancelled()).isTrue());
+          .satisfies(call -> assertThat(call.endsCancelled()).isTrue());
       assertThat(connection.attemptsEndedWithoutReport()).isEmpty();
     }
   }

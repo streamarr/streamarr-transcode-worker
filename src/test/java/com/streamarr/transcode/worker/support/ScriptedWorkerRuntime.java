@@ -187,7 +187,9 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     private boolean shutdown;
 
     // The worker's upload calls and report calls run on gRPC's in-process transport, against a
-    // scripted server that runs every callback on the thread that causes it.
+    // scripted server that runs every callback on the thread that causes it, except one that
+    // arrives while another thread runs a callback of the same call: the transport then runs it
+    // on that other thread once the running callback returns.
     private Connection(WorkerSessionAccepted limits) {
       call = new SessionCall(limits);
       var name = InProcessServerBuilder.generateName();
@@ -996,6 +998,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     private boolean requestedUnread;
     private boolean closed;
     private boolean cancelled;
+    private boolean ended;
     private boolean halfClosed;
     private boolean failsAfterItsAnswer;
 
@@ -1166,9 +1169,28 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     }
 
     /**
-     * Whether the worker cancelled the call, or its deadline passed, before the server closed it.
+     * Whether the worker cancelled the call, or its deadline passed, before the server closed it,
+     * as far as the server has learned so far.
      */
     public synchronized boolean wasCancelled() {
+      return cancelled;
+    }
+
+    /**
+     * Waits until the call has ended, and returns whether it ended because the worker cancelled it
+     * or its deadline passed. The server can learn of the worker's cancel after the worker has gone
+     * on, when another thread runs a callback of the call at that moment.
+     */
+    public synchronized boolean endsCancelled() {
+      try {
+        while (!ended) {
+          wait();
+        }
+      } catch (InterruptedException _) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError("Interrupted while the call was still open");
+      }
+
       return cancelled;
     }
 
@@ -1246,16 +1268,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     }
 
     private void cancelled() {
-      if (!tryClose()) {
-        return;
-      }
-
-      synchronized (this) {
-        cancelled = true;
-      }
+      tryClose(true);
     }
 
     private boolean tryClose() {
+      return tryClose(false);
+    }
+
+    private boolean tryClose(boolean byCancel) {
       boolean unread;
       synchronized (this) {
         if (closed) {
@@ -1268,7 +1288,15 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
 
       openUploads.closed();
       readiness.ended(this, unread);
+      settleEnd(byCancel);
       return true;
+    }
+
+    // Publishes the end only once the server has freed the call's place and readiness.
+    private synchronized void settleEnd(boolean byCancel) {
+      cancelled = byCancel;
+      ended = true;
+      notifyAll();
     }
   }
 

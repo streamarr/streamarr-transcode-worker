@@ -275,7 +275,7 @@ class TranscodeWorkerProbeReportTest {
           .singleElement()
           .satisfies(
               call -> {
-                assertThat(call.wasCancelled()).isTrue();
+                assertThat(call.endsCancelled()).isTrue();
                 assertThat(call.messages()).isEmpty();
               });
 
@@ -318,7 +318,7 @@ class TranscodeWorkerProbeReportTest {
           .satisfies(
               call -> {
                 assertThat(call.wasSentWhole()).isTrue();
-                assertThat(call.wasCancelled()).isTrue();
+                assertThat(call.endsCancelled()).isTrue();
               });
 
       connection.releaseReportAnswers();
@@ -364,7 +364,7 @@ class TranscodeWorkerProbeReportTest {
           .satisfies(
               call -> {
                 assertThat(call.messages()).isNotEmpty();
-                assertThat(call.wasCancelled()).isTrue();
+                assertThat(call.endsCancelled()).isTrue();
               });
       assertThat(connection.reports()).isEmpty();
       assertThat(connection.attemptsEndedWithoutReport())
@@ -394,7 +394,7 @@ class TranscodeWorkerProbeReportTest {
       call.interruptTheWorkersThread();
       connection.awaitReportThreads();
 
-      assertThat(call.wasCancelled()).isTrue();
+      assertThat(call.endsCancelled()).isTrue();
       assertThat(connection.pendingCallDeadlines()).isZero();
       assertThat(connection.attemptsEndedWithoutReport())
           .containsExactly(request.getProbeAttemptId());
@@ -540,7 +540,7 @@ class TranscodeWorkerProbeReportTest {
       connection.awaitReportThreads();
       connection.grantReportMessage();
 
-      assertThat(call.wasCancelled()).isTrue();
+      assertThat(call.endsCancelled()).isTrue();
       assertThat(call.messages()).isEmpty();
     }
   }
@@ -562,7 +562,7 @@ class TranscodeWorkerProbeReportTest {
 
       worker.close();
 
-      assertThat(call.wasCancelled()).isTrue();
+      assertThat(call.endsCancelled()).isTrue();
       assertThat(connection.hasJoinedReportThreads()).isTrue();
     }
   }
