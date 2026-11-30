@@ -3,7 +3,6 @@ package com.streamarr.transcode.engine;
 import com.streamarr.transcode.engine.TrackCodec.Audio;
 import com.streamarr.transcode.engine.TrackCodec.Video;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -157,22 +156,20 @@ final class CodecConfigurationReader {
    * @throws FragmentedMp4Exception when the hvcC is missing or ends before its arrays do
    */
   static List<byte[]> seiNalUnitsOf(BoxView hevcSampleEntry) {
-    var hvcC = hevcSampleEntry.after(VISUAL_SAMPLE_ENTRY_BYTES).requiredChild("hvcC").fields();
-    hvcC.skip(HVCC_FIELDS_BEFORE_ARRAYS);
-    var arrays = hvcC.u8();
-    var units = new ArrayList<byte[]>();
-    for (var array = 0; array < arrays; array++) {
-      var type = hvcC.u8() & 0x3F;
-      var nalUnits = hvcC.u16();
-      for (var nalUnit = 0; nalUnit < nalUnits; nalUnit++) {
-        var unit = hvcC.bytes(hvcC.u16());
-        if (HEVC_SEI_TYPES.contains(type)) {
-          units.add(unit);
-        }
-      }
-    }
+    return hevcRecordOf(hevcSampleEntry).arrays().stream()
+        .filter(array -> HEVC_SEI_TYPES.contains(array.type()))
+        .flatMap(array -> array.nalUnits().stream())
+        .toList();
+  }
 
-    return List.copyOf(units);
+  /**
+   * The hvcC record of an HEVC sample entry.
+   *
+   * @throws FragmentedMp4Exception when the hvcC is missing or ends before its arrays do
+   */
+  static HevcConfigurationRecord hevcRecordOf(BoxView hevcSampleEntry) {
+    return HevcConfigurationRecord.read(
+        hevcSampleEntry.after(VISUAL_SAMPLE_ENTRY_BYTES).requiredChild("hvcC").body());
   }
 
   /**

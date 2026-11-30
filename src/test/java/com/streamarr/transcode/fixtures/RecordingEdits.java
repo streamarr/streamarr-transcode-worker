@@ -6,10 +6,17 @@ import com.streamarr.transcode.fixtures.TopLevelBoxes.Box;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.function.UnaryOperator;
 
 /** Changes a recorded FFmpeg output in the ways that worker tests need. */
 public final class RecordingEdits {
+
+  // An hvcC record's fields before its count of NAL unit arrays (ISO/IEC 14496-15 8.3.2.1.2).
+  private static final int HVCC_FIELDS_BEFORE_ARRAYS = 22;
 
   private RecordingEdits() {}
 
@@ -38,6 +45,103 @@ public final class RecordingEdits {
     grown.writeBytes(appended);
     grown.write(fields.array(), firstSampleEnd, recording.length - firstSampleEnd);
     return grown.toByteArray();
+  }
+
+  /**
+   * The recording with each NAL unit of its first {@code hvcC} record changed. The record's NAL
+   * unit lengths and the sizes of the boxes that hold it change to match; the fragments after the
+   * movie box address their data from their own {@code moof}, so they stay as they were.
+   */
+  public static byte[] withEachHevcRecordUnit(byte[] recording, UnaryOperator<byte[]> change) {
+    var fields = ByteBuffer.wrap(recording.clone());
+    var search = new RecordSearch(fields, new ArrayList<>());
+    var holders = search.holders();
+    var hvcC =
+        search
+            .recordBoxIn(0, recording.length)
+            .orElseThrow(() -> new IllegalArgumentException("The recording holds no hvcC record"));
+    var body = Arrays.copyOfRange(recording, hvcC + 8, hvcC + fields.getInt(hvcC));
+    var changed = withEachUnit(body, change);
+    var growth = changed.length - body.length;
+    holders.forEach(holder -> fields.putInt(holder, fields.getInt(holder) + growth));
+    var edited = new ByteArrayOutputStream();
+    edited.write(fields.array(), 0, hvcC + 8);
+    edited.writeBytes(changed);
+    edited.write(fields.array(), hvcC + 8 + body.length, recording.length - hvcC - 8 - body.length);
+    return edited.toByteArray();
+  }
+
+  // A search of the recording's boxes for its first hvcC box; each box on the way, the hvcC box
+  // included, joins the holders.
+  private record RecordSearch(ByteBuffer fields, List<Integer> holders) {
+
+    // Where the first hvcC box between these offsets starts. The children of a sample description
+    // follow its 8 bytes of fields, and those of a visual sample entry its 78.
+    private Optional<Integer> recordBoxIn(int start, int end) {
+      for (var box = start; box + 8 <= end; box += fields.getInt(box)) {
+        var type = fourccAt(fields, box);
+        var childrenStart =
+            switch (type) {
+              case "moov", "trak", "mdia", "minf", "stbl" -> OptionalInt.of(box + 8);
+              case "stsd" -> OptionalInt.of(box + 16);
+              case "hvc1", "hev1", "dvh1", "dvhe" -> OptionalInt.of(box + 8 + 78);
+              default -> OptionalInt.empty();
+            };
+        if (type.equals("hvcC")) {
+          holders.add(box);
+          return Optional.of(box);
+        }
+
+        if (childrenStart.isEmpty()) {
+          continue;
+        }
+
+        holders.add(box);
+        var found = recordBoxIn(childrenStart.getAsInt(), box + fields.getInt(box));
+        if (found.isPresent()) {
+          return found;
+        }
+
+        holders.removeLast();
+      }
+
+      return Optional.empty();
+    }
+  }
+
+  // The hvcC body with each NAL unit of its arrays changed (ISO/IEC 14496-15 8.3.2.1.2).
+  private static byte[] withEachUnit(byte[] hvcC, UnaryOperator<byte[]> change) {
+    var reading = ByteBuffer.wrap(hvcC).position(HVCC_FIELDS_BEFORE_ARRAYS);
+    var written = new ByteArrayOutputStream();
+    written.write(hvcC, 0, HVCC_FIELDS_BEFORE_ARRAYS);
+    var arrays = Byte.toUnsignedInt(reading.get());
+    written.write(arrays);
+    for (var array = 0; array < arrays; array++) {
+      written.write(reading.get());
+      var units = Short.toUnsignedInt(reading.getShort());
+      writeU16(written, units);
+      for (var unit = 0; unit < units; unit++) {
+        var bytes = new byte[Short.toUnsignedInt(reading.getShort())];
+        reading.get(bytes);
+        var changed = change.apply(bytes);
+        writeU16(written, changed.length);
+        written.writeBytes(changed);
+      }
+    }
+
+    written.write(hvcC, reading.position(), reading.remaining());
+    return written.toByteArray();
+  }
+
+  private static void writeU16(ByteArrayOutputStream written, int value) {
+    written.write(value >>> 8);
+    written.write(value);
+  }
+
+  private static String fourccAt(ByteBuffer fields, int box) {
+    var type = new byte[4];
+    fields.get(box + 4, type);
+    return new String(type, US_ASCII);
   }
 
   /**

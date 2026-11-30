@@ -5,14 +5,11 @@ import static com.streamarr.transcode.engine.FfmpegRecordings.recording;
 import static com.streamarr.transcode.fixtures.DeliveredSamples.assertCarriesTheRecordedSamples;
 import static com.streamarr.transcode.fixtures.RecordingEdits.withBytesAfterTheFirstVideoSample;
 import static com.streamarr.transcode.fixtures.RecordingFixtures.ENCODED_RECORDING;
-import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
-import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
+import static com.streamarr.transcode.worker.support.ScriptedJobUploads.awaitEvents;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.copyJobBuilderFor;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
-import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
 import build.buf.gen.streamarr.transcode.v1.BitstreamRewrite;
 import build.buf.gen.streamarr.transcode.v1.ChromaticityCoordinates;
@@ -33,16 +30,13 @@ import build.buf.gen.streamarr.transcode.v1.VideoCopyFeature;
 import build.buf.gen.streamarr.transcode.v1.VideoDecision;
 import build.buf.gen.streamarr.transcode.v1.VideoDynamicRange;
 import com.streamarr.transcode.engine.FfmpegRecordings.Recording;
-import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
-import com.streamarr.transcode.fixtures.TopLevelBoxes;
+import com.streamarr.transcode.worker.support.ScriptedJobUploads;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -75,7 +69,6 @@ class TranscodeWorkerHdrCopyTest {
   private static final Recording AV1_COPY = recording("09-svtav1-vfr.fmp4");
   // libx264's High profile stream, whose colr box declares BT.709.
   private static final Recording H264_COPY = recording(ENCODED_RECORDING);
-  private static final Duration EVENT_LIMIT = Duration.ofSeconds(10);
   private static final int PREFIX_SEI = 39;
   private static final int SUFFIX_SEI = 40;
   // The hvcC record's fields before its count of NAL unit arrays (ISO/IEC 14496-15, 8.3.3.1.2).
@@ -138,9 +131,12 @@ class TranscodeWorkerHdrCopyTest {
 
   private final ScriptedWorkerRuntime runtime = new ScriptedWorkerRuntime();
 
+  private ScriptedJobUploads jobs;
+
   @BeforeEach
   void setUp() throws Exception {
     Files.writeString(tempDir.resolve("movie.mkv"), "media");
+    jobs = new ScriptedJobUploads(runtime, tempDir);
   }
 
   @Test
@@ -148,7 +144,7 @@ class TranscodeWorkerHdrCopyTest {
       "Should declare the bitstream rewrites and copy features that it delivers when it registers")
   void shouldDeclareTheBitstreamRewritesAndCopyFeaturesThatItDeliversWhenItRegisters()
       throws Exception {
-    try (var worker = worker(ScriptedProcessLauncher.running())) {
+    try (var worker = jobs.worker(ScriptedProcessLauncher.running())) {
       worker.start("localhost", 1);
 
       var capabilities = runtime.connection().registration().getCapabilities();
@@ -177,7 +173,8 @@ class TranscodeWorkerHdrCopyTest {
     var job = hevcCopyJob();
     staticValues.apply(job.getDecisionBuilder().getVideoBuilder().setOutputDynamicRange(pq()));
 
-    var initializationSegment = initializationSegmentOf(job.build(), bytesOf(HEVC_COPY.file()));
+    var initializationSegment =
+        jobs.initializationSegmentOf(job.build(), bytesOf(HEVC_COPY.file()));
 
     assertThat(seiNalUnitsOfTheRecord(initializationSegment)).containsExactlyElementsOf(expected);
   }
@@ -327,7 +324,7 @@ class TranscodeWorkerHdrCopyTest {
         withBytesAfterTheFirstVideoSample(
             bytesOf(stripped.recording().file()), HexFormat.of().parseHex(stripped.unit()));
 
-    var uploads = uploadsOf(job.build(), output);
+    var uploads = jobs.uploadsOf(job.build(), output);
 
     assertCarriesTheRecordedSamples(uploads, stripped.recording());
   }
@@ -390,7 +387,7 @@ class TranscodeWorkerHdrCopyTest {
         .addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_NORMALIZE_DOLBY_VISION_RECORD);
 
     var initializationSegment =
-        initializationSegmentOf(job.build(), bytesOf(planned.recording().file()));
+        jobs.initializationSegmentOf(job.build(), bytesOf(planned.recording().file()));
 
     assertThat(sampleEntryTypeOf(initializationSegment)).isEqualTo(planned.sampleEntry());
     assertThat(dolbyVisionRecordsOf(initializationSegment))
@@ -415,7 +412,7 @@ class TranscodeWorkerHdrCopyTest {
         .addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_NORMALIZE_DOLBY_VISION_RECORD);
     var launcher = ScriptedProcessLauncher.writing(HEVC_COPY.file());
 
-    try (var worker = worker(launcher)) {
+    try (var worker = jobs.worker(launcher)) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       startVariant(connection, job.build());
@@ -673,40 +670,10 @@ class TranscodeWorkerHdrCopyTest {
     return change;
   }
 
-  // Runs the job over FFmpeg output and returns the initialization segment that the worker uploads.
-  private byte[] initializationSegmentOf(VariantJob job, byte[] ffmpegOutput) throws Exception {
-    var uploads = uploadsOf(job, ffmpegOutput);
-    var initializationSegment =
-        TopLevelBoxes.of(uploads).stream()
-            .filter(box -> box.type().equals("moov"))
-            .findFirst()
-            .orElseThrow()
-            .end();
-    return Arrays.copyOf(uploads, initializationSegment);
-  }
-
-  // Runs the job over FFmpeg output and returns every segment that the worker uploads, in order.
-  private byte[] uploadsOf(VariantJob job, byte[] ffmpegOutput) throws Exception {
-    var launcher =
-        new ScriptedProcessLauncher(_ -> ScriptedProcess.builder().output(ffmpegOutput).build());
-
-    try (var worker = worker(launcher)) {
-      worker.start("localhost", 1);
-      var connection = runtime.connection();
-      startVariant(connection, job);
-
-      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
-      assertThat(launcher.hasLaunched(fromProto(job.getJobAttemptId()))).isTrue();
-      var uploaded = new ByteArrayOutputStream();
-      connection.uploads().forEach(upload -> uploaded.writeBytes(upload.content()));
-      return uploaded.toByteArray();
-    }
-  }
-
   private void assertRefusedAsAnInvalidSpecification(VariantJob job) throws Exception {
     var launcher = ScriptedProcessLauncher.writing(HEVC_COPY.file());
 
-    try (var worker = worker(launcher)) {
+    try (var worker = jobs.worker(launcher)) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       startVariant(connection, job);
@@ -724,30 +691,10 @@ class TranscodeWorkerHdrCopyTest {
     }
   }
 
-  private TranscodeWorker worker(ScriptedProcessLauncher launcher) {
-    return workerBuilder(tempDir).runtime(runtime).engine(engine(launcher)).build();
-  }
-
-  private static void awaitEvents(
-      ScriptedWorkerRuntime.Connection connection, EventCase... expected) {
-    await()
-        .atMost(EVENT_LIMIT)
-        .untilAsserted(
-            () ->
-                assertThat(
-                        connection.events().stream()
-                            .map(EstablishWorkerSessionRequest::getEventCase)
-                            .filter(
-                                eventCase ->
-                                    eventCase != EventCase.REGISTRATION
-                                        && eventCase != EventCase.PROBE_CAPACITY_CHANGED))
-                    .containsExactly(expected));
-  }
-
   // The SEI NAL units of every array of the first hvcC record (ISO/IEC 14496-15, 8.3.3.1.2), in
   // hexadecimal.
   private static List<String> seiNalUnitsOfTheRecord(byte[] initializationSegment) {
-    var hvcC = indexOf(initializationSegment, "hvcC");
+    var hvcC = ScriptedJobUploads.indexOf(initializationSegment, "hvcC");
     assertThat(hvcC).as("the hvcC box").isNotNegative();
     var arraysOfTheRecord = ByteBuffer.wrap(initializationSegment);
     arraysOfTheRecord.position(hvcC + 4 + HVCC_FIELDS_BEFORE_ARRAYS);
@@ -771,7 +718,7 @@ class TranscodeWorkerHdrCopyTest {
 
   // The type of the first entry of the video track's stsd box, the one that the output writes.
   private static String sampleEntryTypeOf(byte[] initializationSegment) {
-    var stsd = indexOf(initializationSegment, "stsd");
+    var stsd = ScriptedJobUploads.indexOf(initializationSegment, "stsd");
     assertThat(stsd).as("the stsd box").isNotNegative();
     // The entry follows the stsd's version, flags and entry count, then its own 4-byte size.
     var type = stsd + 4 + 8 + 4;
@@ -782,7 +729,7 @@ class TranscodeWorkerHdrCopyTest {
   private static List<String> dolbyVisionRecordsOf(byte[] initializationSegment) {
     var records = new ArrayList<String>();
     for (var type : List.of("dvcC", "dvvC", "dvwC")) {
-      var at = indexOf(initializationSegment, type);
+      var at = ScriptedJobUploads.indexOf(initializationSegment, type);
       if (at >= 0) {
         var size = ByteBuffer.wrap(initializationSegment).getInt(at - 4);
         var body = Arrays.copyOfRange(initializationSegment, at + 4, at - 4 + size);
@@ -791,22 +738,5 @@ class TranscodeWorkerHdrCopyTest {
     }
 
     return records;
-  }
-
-  // Where the four-character code first appears in the bytes, or -1.
-  private static int indexOf(byte[] bytes, String fourcc) {
-    var pattern = fourcc.getBytes(StandardCharsets.US_ASCII);
-    for (var start = 0; start <= bytes.length - pattern.length; start++) {
-      var matches = true;
-      for (var offset = 0; offset < pattern.length && matches; offset++) {
-        matches = bytes[start + offset] == pattern[offset];
-      }
-
-      if (matches) {
-        return start;
-      }
-    }
-
-    return -1;
   }
 }
