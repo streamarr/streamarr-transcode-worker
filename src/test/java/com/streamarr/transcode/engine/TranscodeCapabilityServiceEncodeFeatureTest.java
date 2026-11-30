@@ -25,8 +25,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
@@ -687,6 +689,47 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
     assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
   }
 
+  // A worker that closes and starts again leaves its earlier recheck timer's retest running beside
+  // the new timer's.
+  @Test
+  @DisplayName(
+      "Should keep the verdict of a later GPU reshape retest when an earlier retest that ran beside"
+          + " it ends after it")
+  void shouldKeepTheLaterRetestsVerdictWhenAnEarlierRetestEndsAfterIt() throws Exception {
+    var gpuTests = new AtomicInteger();
+    var earlierRetest = new ParkedTestEncode(FAILED_EXIT_CODE);
+    var service =
+        new TranscodeCapabilityService(
+            "ffmpeg",
+            command ->
+                command.command().contains("-encoders")
+                    ? new FakeProcess(HEVC_NVENC_LISTING, 0)
+                    : resolve(
+                        command,
+                        test -> {
+                          if (!test.isGpuReshapeOf("hevc_nvenc")) {
+                            return TestEncodeOutput.faithful(test).process();
+                          }
+
+                          return switch (gpuTests.incrementAndGet()) {
+                            case 1 -> new HungTestEncode(false);
+                            case 2 -> earlierRetest;
+                            default -> TestEncodeOutput.faithful(test).process();
+                          };
+                        }));
+    service.detectCapabilities();
+    var earlier = Thread.ofVirtual().start(service::retestUnfinishedGpuReshapeTestEncodes);
+    earlierRetest.awaitWait();
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+    var afterTheLaterRetest = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+    earlierRetest.exit();
+    earlier.join();
+
+    assertThat(afterTheLaterRetest).isTrue();
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
+  }
+
   @Test
   @DisplayName(
       "Should run no retest of hevc_nvenc's GPU reshape when its test encode failed at startup")
@@ -1073,6 +1116,33 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
 
   // A test encode that writes nothing and never exits until it is killed; or, when interrupted, one
   // whose wait the detection's interrupt ends.
+  // A test encode that writes nothing and exits with the code once the test lets it, within its
+  // deadline; the test learns when the detection waits for it.
+  private static final class ParkedTestEncode extends FakeProcess {
+
+    private final CountDownLatch waiting = new CountDownLatch(1);
+    private final CountDownLatch exited = new CountDownLatch(1);
+
+    private ParkedTestEncode(int exitCode) {
+      super("", exitCode);
+    }
+
+    @Override
+    public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+      waiting.countDown();
+      exited.await();
+      return true;
+    }
+
+    private void awaitWait() throws InterruptedException {
+      waiting.await();
+    }
+
+    private void exit() {
+      exited.countDown();
+    }
+  }
+
   private static final class HungTestEncode extends FakeProcess {
 
     private final boolean interrupted;

@@ -186,10 +186,16 @@ public class TranscodeCapabilityService {
     var retested = retestGpuDolbyVisionReshapes(unfinished);
     synchronized (this) {
       var tested = new HashMap<>(testedEncodes.get());
+      // A retest that a worker's earlier recheck timer still ran can end after a later one, whose
+      // verdict replaced the entry that this retest read.
       retested.forEach(
           (encoder, outcome) ->
               tested.computeIfPresent(
-                  encoder, (_, current) -> new TestedEncodes(current.features(), outcome)));
+                  encoder,
+                  (_, current) ->
+                      current == unfinished.get(encoder)
+                          ? new TestedEncodes(current.features(), outcome)
+                          : current));
       testedEncodes.set(Collections.unmodifiableMap(tested));
     }
 
