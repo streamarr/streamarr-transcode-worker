@@ -34,6 +34,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -692,6 +693,7 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   // A worker that closes and starts again leaves its earlier recheck timer's retest running beside
   // the new timer's.
   @Test
+  @Timeout(value = 1, unit = TimeUnit.MINUTES)
   @DisplayName(
       "Should keep the verdict of a later GPU reshape retest when an earlier retest that ran beside"
           + " it ends after it")
@@ -719,11 +721,15 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
                         }));
     service.detectCapabilities();
     var earlier = Thread.ofVirtual().start(service::retestUnfinishedGpuReshapeTestEncodes);
-    earlierRetest.awaitWait();
+    boolean afterTheLaterRetest;
+    try {
+      earlierRetest.awaitWait();
+      service.retestUnfinishedGpuReshapeTestEncodes();
+      afterTheLaterRetest = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+    } finally {
+      earlierRetest.exit();
+    }
 
-    service.retestUnfinishedGpuReshapeTestEncodes();
-    var afterTheLaterRetest = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
-    earlierRetest.exit();
     earlier.join();
 
     assertThat(afterTheLaterRetest).isTrue();
@@ -1114,8 +1120,6 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
     }
   }
 
-  // A test encode that writes nothing and never exits until it is killed; or, when interrupted, one
-  // whose wait the detection's interrupt ends.
   // A test encode that writes nothing and exits with the code once the test lets it, within its
   // deadline; the test learns when the detection waits for it.
   private static final class ParkedTestEncode extends FakeProcess {
@@ -1143,6 +1147,8 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
     }
   }
 
+  // A test encode that writes nothing and never exits until it is killed; or, when interrupted, one
+  // whose wait the detection's interrupt ends.
   private static final class HungTestEncode extends FakeProcess {
 
     private final boolean interrupted;
