@@ -40,7 +40,7 @@ SCRIPT_NAME=${0##*/}
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPOSITORY="$(cd "$HERE/../../.." && pwd)"
 
-DEFAULT_IMAGE='streamarr/streamarr-transcode-worker:0.1.0-SNAPSHOT@sha256:bba71271a7d3be9a56d2f9566e666aff396a93c6f5aa1d526070405090925534'
+DEFAULT_IMAGE='streamarr/streamarr-transcode-worker:0.1.0-SNAPSHOT@sha256:c4d2f48e19716152f69365674797903633bc00b5ba64699a49a1b91f892f2b57'
 DEFAULT_TIME_LIMIT_S=1200
 GPU_RUN_ARGS=(--gpus all -e "NVIDIA_DRIVER_CAPABILITIES=compute,video,utility")
 # The analysis runs in this image, which holds the Node release in buildpacks/ffmpeg/.nvmrc, so the
