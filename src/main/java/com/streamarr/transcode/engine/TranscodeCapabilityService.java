@@ -608,9 +608,12 @@ public class TranscodeCapabilityService {
   }
 
   // A test encode is UNFINISHED when it still ran at its deadline or an interrupt ended the wait
-  // for it, which shows nothing about the encoder. FFmpeg carries its CUDA filters as PTX, so the
-  // first GPU reshape test encode in a container waits while the NVIDIA driver compiles them on
-  // the CPU, which outlasts the deadline when the host's CPUs are busy enough.
+  // for it. Only the GPU reshape test encode runs again when it ends so: FFmpeg carries its CUDA
+  // filters as PTX, so the first one in a container waits while the NVIDIA driver compiles them on
+  // the CPU, which outlasts the deadline when the host's CPUs are busy enough. Any other feature
+  // test encode that ends so leaves its feature out of the encoder's list, as a failed one does,
+  // until the encoder's test encodes run again: at the next start, or when a withdrawn hardware
+  // encoder's recheck passes.
   private enum TestEncodeOutcome {
     UNTESTED,
     PASSED,
