@@ -153,22 +153,29 @@ class TranscodeWorkerHevcParameterSetTest {
   private static List<String> recordParameterSetsOf(byte[] output) {
     var hvcC = indexOf(output, "hvcC");
     assertThat(hvcC).as("the hvcC box").isNotNegative();
-    var record = ByteBuffer.wrap(output).position(hvcC + 4 + HVCC_FIELDS_BEFORE_ARRAYS);
-    var arrays = Byte.toUnsignedInt(record.get());
+    var configuration = ByteBuffer.wrap(output).position(hvcC + 4 + HVCC_FIELDS_BEFORE_ARRAYS);
+    var arrays = Byte.toUnsignedInt(configuration.get());
     var parameterSets = new ArrayList<String>();
     for (var array = 0; array < arrays; array++) {
-      var type = record.get() & 0x3F;
-      var count = Short.toUnsignedInt(record.getShort());
-      for (var nalUnit = 0; nalUnit < count; nalUnit++) {
-        var bytes = new byte[Short.toUnsignedInt(record.getShort())];
-        record.get(bytes);
-        if (type >= VPS && type <= PPS) {
-          parameterSets.add(HexFormat.of().withUpperCase().formatHex(bytes));
-        }
-      }
+      parameterSets.addAll(parameterSetsOfArray(configuration));
     }
 
     return parameterSets;
+  }
+
+  // The NAL units, in upper-case hex, of the array at the record's position when it holds VPS, SPS
+  // or PPS; the position moves past the array.
+  private static List<String> parameterSetsOfArray(ByteBuffer configuration) {
+    var type = configuration.get() & 0x3F;
+    var count = Short.toUnsignedInt(configuration.getShort());
+    var units = new ArrayList<String>();
+    for (var nalUnit = 0; nalUnit < count; nalUnit++) {
+      var bytes = new byte[Short.toUnsignedInt(configuration.getShort())];
+      configuration.get(bytes);
+      units.add(HexFormat.of().withUpperCase().formatHex(bytes));
+    }
+
+    return type >= VPS && type <= PPS ? units : List.of();
   }
 
   // Where the four-character code first appears in the bytes, or -1.
