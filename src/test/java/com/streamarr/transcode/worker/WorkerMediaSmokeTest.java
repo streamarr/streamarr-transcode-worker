@@ -7213,7 +7213,7 @@ class WorkerMediaSmokeTest {
         .isEqualTo(
             Duration.ofMillis(firstStream.videoStartMillis + COUNTED_MPEG_SOURCE_VIDEO_MILLIS));
     assertThat(streamEnd(completion, job.getDecision().getAudio().getStreamIndex()))
-        .as("the end of the audio's 10 s, which Blu-ray PCM rounds up to a whole 5 ms frame")
+        .as("the end of the audio's 10 s, which Blu-ray PCM pads to whole 360-sample frames")
         .isBetween(
             Duration.ofMillis(firstStream.audioStartMillis + 10_000L),
             Duration.ofMillis(firstStream.audioStartMillis + 10_005L));
@@ -7289,7 +7289,7 @@ class WorkerMediaSmokeTest {
         .as("the end of the video's 11.5 s, whose last picture the muxer stamped up to a tick late")
         .isBetween(videoEnd, videoEnd.plus(MPEG_TICK));
     assertThat(streamEnd(completion, job.getDecision().getAudio().getStreamIndex()))
-        .as("the end of the audio's 10 s, which the Blu-ray PCM it was made from rounds up to 5 ms")
+        .as("the end of the audio's 10 s, which its Blu-ray PCM source pads to 360-sample frames")
         .isBetween(
             Duration.ofMillis(firstStream.audioStartMillis + 10_000L),
             Duration.ofMillis(firstStream.audioStartMillis + 10_005L));
