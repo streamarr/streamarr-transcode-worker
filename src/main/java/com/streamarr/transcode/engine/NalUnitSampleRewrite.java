@@ -8,8 +8,6 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
-import lombok.Builder;
-import lombok.NonNull;
 
 /**
  * Strips Dolby Vision, HDR10+ or both from a sample whose NAL units each follow a big-endian length
@@ -52,9 +50,7 @@ final class NalUnitSampleRewrite implements SampleRewrite {
   /**
    * @param lengthSize the bytes of each NAL unit's length: 1, 2 or 4
    */
-  @Builder
-  private NalUnitSampleRewrite(
-      @NonNull NalSyntax syntax, int lengthSize, @NonNull VideoDecision.Copy copy) {
+  NalUnitSampleRewrite(NalSyntax syntax, int lengthSize, VideoDecision.Copy copy) {
     var rewrites = copy.bitstreamRewrites();
     this.syntax = syntax;
     this.lengthSize = lengthSize;
