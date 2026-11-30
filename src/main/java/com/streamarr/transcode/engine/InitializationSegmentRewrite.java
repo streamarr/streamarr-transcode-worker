@@ -34,7 +34,8 @@ import java.util.stream.Collectors;
  * metadata as one {@code mdcv} and one {@code clli} box when its output is PQ, and neither box
  * otherwise, whatever FFmpeg wrote there: FFmpeg writes none for the worker's encodes, and would
  * take the values of any it wrote from the source's frames. A copy's entry keeps the boxes that
- * FFmpeg wrote.
+ * FFmpeg wrote. Every NAL unit of an {@code hvcC} record loses the zero bytes that end it, which
+ * belong to the byte stream and not to the NAL unit.
  */
 final class InitializationSegmentRewrite {
 
@@ -299,8 +300,26 @@ final class InitializationSegmentRewrite {
 
   private byte[] rewrittenHevcRecord(ByteBuffer hvcC) {
     var configuration =
-        HevcConfigurationRecord.read(hvcC).withArrays(this::withPlannedSeiArray).bytes();
+        HevcConfigurationRecord.read(hvcC)
+            .withArrays(this::withPlannedSeiArray)
+            .withArrays(InitializationSegmentRewrite::withoutTrailingZeroBytes)
+            .bytes();
     return encodesHevcMain ? HevcMainCompatibility.normalize(configuration) : configuration;
+  }
+
+  // FFmpeg writes each record NAL unit with the bytes its reader gave it, and its raw HEVC reader
+  // keeps the first zero of a four-byte start code in the NAL unit before it.
+  private static List<HevcConfigurationRecord.NalUnitArray> withoutTrailingZeroBytes(
+      List<HevcConfigurationRecord.NalUnitArray> arrays) {
+    return arrays.stream()
+        .map(
+            array ->
+                new HevcConfigurationRecord.NalUnitArray(
+                    array.header(),
+                    array.nalUnits().stream()
+                        .map(NalSyntax.HEVC::withoutTrailingZeroBytes)
+                        .toList()))
+        .toList();
   }
 
   // FFmpeg copies the source's metadata OBUs into av1C's configOBUs (AV1 ISOBMFF binding 2.3.3),

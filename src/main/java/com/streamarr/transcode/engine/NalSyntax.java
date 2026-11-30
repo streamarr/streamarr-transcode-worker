@@ -1,5 +1,6 @@
 package com.streamarr.transcode.engine;
 
+import java.util.Arrays;
 import java.util.Set;
 import java.util.function.IntUnaryOperator;
 
@@ -81,5 +82,20 @@ enum NalSyntax {
   /** Whether a NAL unit of the type holds a slice of a picture at which a decoder starts. */
   boolean isRandomAccessPoint(int type) {
     return randomAccessTypes.contains(type);
+  }
+
+  /**
+   * The NAL unit without the zero bytes after its last non-zero byte, which belong to the byte
+   * stream rather than to the NAL unit: a NAL unit never ends in a zero byte (ITU-T H.265 7.4.2,
+   * ITU-T H.264 7.4.1), and an Annex B reader that keeps the first zero of the next start code
+   * leaves one behind. The header stays, so the unit still names its type.
+   */
+  byte[] withoutTrailingZeroBytes(byte[] unit) {
+    var end = unit.length;
+    while (end > headerBytes && unit[end - 1] == 0) {
+      end--;
+    }
+
+    return end == unit.length ? unit : Arrays.copyOf(unit, end);
   }
 }
