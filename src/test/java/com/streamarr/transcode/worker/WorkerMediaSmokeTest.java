@@ -7280,6 +7280,9 @@ class WorkerMediaSmokeTest {
         .as("the source's samples, counted from the audio's start")
         .isEqualTo(new SourceSamples(COUNTED_AUDIO_SAMPLES, 0, 0));
     assertThat(delivered.deliveredTwice()).as("times that two delivered samples share").isZero();
+    assertThat(delivered.soundingSampleCount())
+        .as("the delivered samples anywhere in the output that are not digital silence")
+        .isEqualTo(COUNTED_AUDIO_SAMPLES);
     assertThat(firstVideoSampleOf(uploads, 0))
         .as("the video's first keyframe")
         .isEqualTo(new BigFraction(firstStream.videoStartMillis, 1_000));
@@ -7535,6 +7538,10 @@ class WorkerMediaSmokeTest {
               .filter(index -> sounding[index] == (from + index + 1) << 8)
               .count();
       return new SourceSamples(unchanged, until - from - compared, compared - unchanged);
+    }
+
+    long soundingSampleCount() {
+      return sounding().count();
     }
 
     private IntStream sounding() {
