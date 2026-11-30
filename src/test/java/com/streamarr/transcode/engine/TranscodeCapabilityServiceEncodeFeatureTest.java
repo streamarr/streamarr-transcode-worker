@@ -778,20 +778,21 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   }
 
   // A withdrawn encoder runs its GPU reshape test encode again when its recheck offers it again.
+  // A retest here would pass, so only its absence keeps the reshape on the CPU.
   @Test
   @DisplayName(
       "Should run no retest of hevc_nvenc's GPU reshape when hevc_nvenc is withdrawn after its"
           + " GPU reshape test encode outlasted its deadline at startup")
   void shouldRunNoRetestOfTheGpuReshapeWhenHevcNvencIsWithdrawn() {
-    var outlastingTests = new ArrayList<HungTestEncode>();
-    var service = serviceWhoseGpuReshapeTestsOutlastTheirDeadline(2, outlastingTests);
+    var service = serviceWhoseGpuReshapeTestsOutlastTheirDeadline(1, new ArrayList<>());
     service.detectCapabilities();
     service.withdraw(service.resolveEncoder("hevc").orElseThrow());
 
     service.retestUnfinishedGpuReshapeTestEncodes();
 
-    assertThat(outlastingTests).hasSize(1);
-    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isFalse();
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc"))
+        .as("no retest, which would have passed, ran with the withdrawn hevc_nvenc")
+        .isFalse();
   }
 
   @Test
