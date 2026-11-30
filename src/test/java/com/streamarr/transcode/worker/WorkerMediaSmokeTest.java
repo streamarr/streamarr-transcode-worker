@@ -206,6 +206,7 @@ class WorkerMediaSmokeTest {
   private static final int HEVC_VPS = 32;
   private static final int HEVC_SPS = 33;
   private static final int HEVC_PPS = 34;
+  private static final Set<Integer> HEVC_PARAMETER_SET_TYPES = Set.of(HEVC_VPS, HEVC_SPS, HEVC_PPS);
   private static final int HEVC_PREFIX_SEI = 39;
   private static final int HEVC_SUFFIX_SEI = 40;
 
@@ -254,6 +255,11 @@ class WorkerMediaSmokeTest {
 
   // The sample-entry sources span segments 0 and 1 at a 1 s period, with a keyframe every second.
   private static final int SAMPLE_ENTRY_SOURCE_SECONDS = 2;
+  private static final int SAMPLE_ENTRY_SOURCE_FRAME_RATE = 24;
+  // The changing-PPS source's stretches: the first PPS, another, then the first again.
+  private static final int CHANGING_PPS_STRETCHES = 3;
+  private static final int CHANGING_PPS_PICTURES =
+      CHANGING_PPS_STRETCHES * SAMPLE_ENTRY_SOURCE_SECONDS * SAMPLE_ENTRY_SOURCE_FRAME_RATE;
 
   // ffprobe prints each time rounded to the microsecond, so the difference of two printed times
   // can be one microsecond off. A picture that took another's time moves a whole frame.
@@ -3404,6 +3410,432 @@ class WorkerMediaSmokeTest {
     assertThat(indexOf(replacementUploads.segments().get("segment1.m4s"), changedVersion))
         .as("the version message in the first keyframe of the replacement attempt")
         .isNotNegative();
+  }
+
+  // FFmpeg's raw HEVC reader keeps the first zero of a four-byte start code in the NAL unit before
+  // it, and its mp4 muxer writes those units into the record, though a NAL unit never ends in a
+  // zero byte (ITU-T H.265 7.4.2). The samples' own parameter sets pass through the copy.
+  @ParameterizedTest(name = "keeps every packet's bytes: {0}")
+  @ValueSource(booleans = {false, true})
+  @DisplayName(
+      "Should deliver the source's parameter sets without trailing zero bytes in the record, and in"
+          + " every keyframe sample, when a worker copies HEVC that FFmpeg muxed from four-byte"
+          + " start codes")
+  void shouldDeliverTheParameterSetsWithoutTrailingZerosWhenAWorkerCopiesHevcFromFourByteStartCodes(
+      boolean keepsPacketBytes) throws Exception {
+    var source = hvc1MuxedFromRawStream();
+    var job = sampleEntryCopyJob(source.path(), "hvc1.1.6.L30.90");
+    job.getDecisionBuilder().getVideoBuilder().setCopyKeepsPacketBytes(keepsPacketBytes);
+
+    var uploads = execute(engine(realCapabilities()), root, job.build());
+
+    var delivered = uploads.contentOf(uploads.names());
+    assertDecodes(playable(delivered));
+    assertThat(completeParameterSetArraysOf(uploads.segments().get("init.mp4")))
+        .as("the complete parameter set arrays of the delivered record")
+        .containsExactlyElementsOf(source.parameterSets());
+    assertThat(videoSamples(delivered))
+        .as("the delivered video samples")
+        .hasSize(SAMPLE_ENTRY_SOURCE_SECONDS * SAMPLE_ENTRY_SOURCE_FRAME_RATE)
+        .filteredOn(Mp4Samples.Sample::isSync)
+        .hasSize(SAMPLE_ENTRY_SOURCE_SECONDS)
+        .allSatisfy(
+            keyframe ->
+                assertThat(inBandParameterSetsOf(keyframe))
+                    .as("the parameter sets of a delivered keyframe sample")
+                    .containsAll(source.parameterSets()));
+  }
+
+  /** A written source and its parameter sets in the order of their types, in upper-case hex. */
+  private record WrittenHevcSource(Path path, List<String> parameterSets) {}
+
+  // libx265 repeats the parameter sets at every keyframe of the raw stream. Each NAL unit then
+  // follows a four-byte start code, as a stream that a tool assembles unit by unit does, and FFmpeg
+  // muxes the stream under hvc1.
+  private WrittenHevcSource hvc1MuxedFromRawStream() throws Exception {
+    var units = annexBNalUnitsOf(rawHevcStream("in-band-parameter-sets.hevc", "aud=1"));
+    var fourByteStartCodes = root.resolve("in-band-parameter-sets-4.hevc");
+    Files.write(fourByteStartCodes, withFourByteStartCodes(units));
+    var source = root.resolve("in-band-parameter-sets.mp4");
+    muxHevc(fourByteStartCodes, source);
+    var sourceBytes = Files.readAllBytes(source);
+    assertThat(parameterSetsOf(hevcRecordNalUnits(sourceBytes)))
+        .as("the parameter sets of the source's record")
+        .anyMatch(unit -> unit.endsWith("00"));
+    assertThat(nalUnitsOfFirstPicture(sourceBytes, firstChunkOffset(sourceBytes)))
+        .as("the NAL units of the source's first keyframe sample")
+        .extracting(WorkerMediaSmokeTest::hevcNalUnitType)
+        .contains(HEVC_VPS, HEVC_SPS, HEVC_PPS);
+    return new WrittenHevcSource(source, parameterSetsOf(units));
+  }
+
+  // A stream whose parameter sets change keeps the new ones only in its samples, and the pictures
+  // after them refer to them. The copy passes every in-band parameter set through, whether it runs
+  // the Annex B filter or keeps every packet's bytes, so its pictures decode as FFmpeg's own copy's
+  // do, and dropping or changing any of them would show in a picture.
+  @ParameterizedTest(name = "keeps every packet's bytes: {0}")
+  @ValueSource(booleans = {false, true})
+  @DisplayName(
+      "Should deliver pictures that decode as FFmpeg's own copy when a worker copies HEVC whose"
+          + " samples change its PPS and change it back")
+  void shouldDeliverPicturesThatDecodeAsFfmpegsOwnCopyWhenAWorkerCopiesHevcThatChangesItsPpsAndBack(
+      boolean keepsPacketBytes) throws Exception {
+    var source = changingPpsSource();
+
+    var uploads =
+        execute(
+            engine(realCapabilities()), root, changingPpsCopyJob(source, keepsPacketBytes).build());
+
+    var delivered = uploads.contentOf(uploads.names());
+    assertThat(decodedPictureHashes(playable(delivered)))
+        .hasSize(CHANGING_PPS_PICTURES)
+        .containsExactlyElementsOf(decodedPictureHashes(source.ffmpegsCopy()));
+    assertThat(videoSamples(delivered))
+        .flatExtracting(WorkerMediaSmokeTest::inBandParameterSetsOf)
+        .as("the parameter sets that the delivered samples carry")
+        .contains(source.changedPps());
+  }
+
+  // A player that seeks starts a segment's decoder from the initialization segment's record, which
+  // holds the first PPS; each segment of the changed stretch carries the changed PPS itself.
+  @ParameterizedTest(name = "keeps every packet's bytes: {0}")
+  @ValueSource(booleans = {false, true})
+  @DisplayName(
+      "Should deliver segments that each decode alone as the same pictures of FFmpeg's own copy"
+          + " when a worker copies HEVC whose samples change its PPS and change it back")
+  void
+      shouldDeliverSegmentsThatEachDecodeAloneAsFfmpegsOwnCopyWhenAWorkerCopiesHevcThatChangesItsPps(
+          boolean keepsPacketBytes) throws Exception {
+    var source = changingPpsSource();
+
+    var uploads =
+        execute(
+            engine(realCapabilities()), root, changingPpsCopyJob(source, keepsPacketBytes).build());
+
+    assertEachSegmentDecodesAloneAs(uploads, decodedPictureHashes(source.ffmpegsCopy()));
+  }
+
+  // hevc_mp4toannexb puts the record's parameter sets in front of a keyframe sample's first unit
+  // when that unit is a parameter set, so the sample's own parameter sets follow the record's and
+  // replace them in the decoder.
+  @Test
+  @DisplayName(
+      "Should deliver the record's parameter sets and then the sample's own in the keyframe sample"
+          + " that changes the PPS when a worker copies HEVC whose samples change its PPS")
+  void shouldDeliverTheRecordsParameterSetsAndThenTheSamplesOwnInTheKeyframeThatChangesThePps()
+      throws Exception {
+    var source = changingPpsSource();
+
+    var uploads =
+        execute(engine(realCapabilities()), root, changingPpsCopyJob(source, false).build());
+
+    var changingSegment =
+        uploads.contentOf(List.of("init.mp4", segmentName(SAMPLE_ENTRY_SOURCE_SECONDS)));
+    var expected = new ArrayList<>(source.recordParameterSets());
+    expected.addAll(source.changedParameterSets());
+    assertThat(inBandParameterSetsOf(videoSamples(changingSegment).getFirst()))
+        .as("the parameter sets of the keyframe sample that opens the changed stretch")
+        .containsExactlyElementsOf(expected);
+  }
+
+  // A raw HEVC elementary stream in MPEG-TS reaches the mp4 muxer as Annex B, which the muxer
+  // converts to length-prefixed units itself, and the Annex B filter leaves it as it is. Upstream
+  // FFmpeg's muxer drops every parameter set of an hvc1 sample there (filter_ps); the pinned fork
+  // keeps them, so the changed PPS stays in band and each segment decodes alone as the source does.
+  @Test
+  @DisplayName(
+      "Should deliver the changed PPS in band and segments that each decode alone as the source when"
+          + " a worker copies HEVC from MPEG-TS whose samples change its PPS")
+  void shouldDeliverTheChangedPpsInBandWhenAWorkerCopiesHevcFromMpegTsWhoseSamplesChangeItsPps()
+      throws Exception {
+    var first = rawHevcStream("ts-first-pps.hevc", "cbqpoffs=0");
+    var second = rawHevcStream("ts-second-pps.hevc", "cbqpoffs=2");
+    var changedPps = parameterSetsOf(annexBNalUnitsOf(second)).getLast();
+    var joined = root.resolve("ts-changing-pps.hevc");
+    Files.write(joined, concat(first, second));
+    var source = root.resolve("changing-pps.ts");
+    runFfmpeg(
+        List.of(
+            "-f",
+            "hevc",
+            "-framerate",
+            String.valueOf(SAMPLE_ENTRY_SOURCE_FRAME_RATE),
+            "-i",
+            joined.toString(),
+            "-c",
+            "copy",
+            "-f",
+            "mpegts"),
+        source);
+    var job = sampleEntryCopyJob(source, "hvc1.1.6.L30.90");
+    job.getExecutionBuilder().setMediaSegmentCount(2 * SAMPLE_ENTRY_SOURCE_SECONDS);
+
+    var uploads = execute(engine(realCapabilities()), root, job.build());
+
+    var delivered = uploads.contentOf(uploads.names());
+    assertThat(videoSamples(delivered))
+        .flatExtracting(WorkerMediaSmokeTest::inBandParameterSetsOf)
+        .as("the parameter sets that the delivered samples carry")
+        .contains(changedPps);
+    var decoded = decodedPictureHashes(source);
+    assertThat(decodedPictureHashes(playable(delivered)))
+        .hasSize(2 * SAMPLE_ENTRY_SOURCE_SECONDS * SAMPLE_ENTRY_SOURCE_FRAME_RATE)
+        .containsExactlyElementsOf(decoded);
+    assertEachSegmentDecodesAloneAs(uploads, decoded);
+  }
+
+  // Each media segment, after the initialization segment alone, decodes as its second of the
+  // pictures.
+  private void assertEachSegmentDecodesAloneAs(MediaUploads uploads, List<String> pictures)
+      throws Exception {
+    var segments = pictures.size() / SAMPLE_ENTRY_SOURCE_FRAME_RATE;
+    assertThat(uploads.names()).containsExactlyElementsOf(uploadNames(segments));
+    for (var number = 0; number < segments; number++) {
+      var alone = playable(uploads.contentOf(List.of("init.mp4", segmentName(number))));
+      assertThat(decodedPictureHashes(alone))
+          .as("the pictures of segment %d decoded alone", number)
+          .containsExactlyElementsOf(
+              pictures.subList(
+                  number * SAMPLE_ENTRY_SOURCE_FRAME_RATE,
+                  (number + 1) * SAMPLE_ENTRY_SOURCE_FRAME_RATE));
+    }
+  }
+
+  /**
+   * An hvc1 source of three libx265 stretches, the second with another PPS, and FFmpeg's own
+   * fragmented copy of it through the Annex B filter.
+   *
+   * @param recordParameterSets the parameter sets of the first stretch, which the record holds
+   * @param changedParameterSets the parameter sets of the second stretch
+   */
+  @Builder
+  private record ChangingPpsSource(
+      Path path,
+      Path ffmpegsCopy,
+      List<String> recordParameterSets,
+      List<String> changedParameterSets) {
+
+    String changedPps() {
+      return changedParameterSets.getLast();
+    }
+  }
+
+  private ChangingPpsSource changingPpsSource() throws Exception {
+    var first = rawHevcStream("first-pps.hevc", "cbqpoffs=0");
+    var second = rawHevcStream("second-pps.hevc", "cbqpoffs=2");
+    var recordParameterSets = parameterSetsOf(annexBNalUnitsOf(first));
+    var changedParameterSets = parameterSetsOf(annexBNalUnitsOf(second));
+    assertThat(changedParameterSets.getLast())
+        .as("the PPS of the second stretch")
+        .isNotEqualTo(recordParameterSets.getLast());
+    var joined = root.resolve("changing-pps.hevc");
+    Files.write(joined, concat(first, second, first));
+    var source = root.resolve("changing-pps.mp4");
+    muxHevc(joined, source);
+    var ffmpegsCopy = root.resolve("changing-pps-copy.mp4");
+    runFfmpeg(
+        List.of(
+            "-i",
+            source.toString(),
+            "-map",
+            "0:v",
+            "-c",
+            "copy",
+            "-bsf:v",
+            "hevc_mp4toannexb",
+            "-tag:v",
+            "hvc1",
+            "-movflags",
+            "frag_keyframe+empty_moov+default_base_moof",
+            "-f",
+            "mp4"),
+        ffmpegsCopy);
+    return ChangingPpsSource.builder()
+        .path(source)
+        .ffmpegsCopy(ffmpegsCopy)
+        .recordParameterSets(recordParameterSets)
+        .changedParameterSets(changedParameterSets)
+        .build();
+  }
+
+  private static VariantJob.Builder changingPpsCopyJob(
+      ChangingPpsSource source, boolean keepsPacketBytes) {
+    var job = sampleEntryCopyJob(source.path(), "hvc1.1.6.L30.90");
+    job.getDecisionBuilder().getVideoBuilder().setCopyKeepsPacketBytes(keepsPacketBytes);
+    job.getExecutionBuilder()
+        .setMediaSegmentCount(CHANGING_PPS_STRETCHES * SAMPLE_ENTRY_SOURCE_SECONDS);
+    return job;
+  }
+
+  // Muxes a raw HEVC stream under hvc1 with FFmpeg.
+  private static void muxHevc(Path stream, Path mp4) throws Exception {
+    runFfmpeg(
+        List.of(
+            "-f",
+            "hevc",
+            "-framerate",
+            String.valueOf(SAMPLE_ENTRY_SOURCE_FRAME_RATE),
+            "-i",
+            stream.toString(),
+            "-c",
+            "copy",
+            "-tag:v",
+            "hvc1",
+            "-f",
+            "mp4"),
+        mp4);
+  }
+
+  // The parameter sets that the video sample carries, in order, each in upper-case hex without its
+  // trailing zero bytes.
+  private static List<String> inBandParameterSetsOf(Mp4Samples.Sample sample) {
+    return lengthPrefixedNalUnitsOf(sample.data()).stream()
+        .filter(unit -> HEVC_PARAMETER_SET_TYPES.contains(hevcNalUnitType(unit)))
+        .map(WorkerMediaSmokeTest::hexWithoutTrailingZeroBytes)
+        .toList();
+  }
+
+  // The MD5 of each decoded picture of the media's video, in output order.
+  private static List<String> decodedPictureHashes(Path media) throws Exception {
+    var hashes = Files.createTempFile(longSources, "pictures", ".framemd5");
+    runFfmpeg(List.of("-i", media.toString(), "-map", "0:v", "-f", "framemd5"), hashes);
+    return Files.readAllLines(hashes).stream()
+        .filter(line -> !line.startsWith("#"))
+        .map(line -> line.substring(line.lastIndexOf(',') + 1).trim())
+        .toList();
+  }
+
+  // A NAL unit in upper-case hex without the zero bytes that end it, which belong to the byte
+  // stream (ITU-T H.265 7.4.2).
+  private static String hexWithoutTrailingZeroBytes(byte[] unit) {
+    var end = unit.length;
+    while (end > 2 && unit[end - 1] == 0) {
+      end--;
+    }
+
+    return HexFormat.of().withUpperCase().formatHex(unit, 0, end);
+  }
+
+  // A raw libx265 stream of SAMPLE_ENTRY_SOURCE_SECONDS that repeats its parameter sets at every
+  // keyframe, encoded with the extra x265 parameter.
+  private byte[] rawHevcStream(String name, String x265Parameter) throws Exception {
+    var encoded = root.resolve(name);
+    runFfmpeg(
+        List.of(
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=%d:duration=%d"
+                .formatted(SAMPLE_ENTRY_SOURCE_FRAME_RATE, SAMPLE_ENTRY_SOURCE_SECONDS),
+            "-c:v",
+            "libx265",
+            "-preset",
+            "ultrafast",
+            "-x265-params",
+            "keyint=%d:min-keyint=%d:scenecut=0:bframes=0:repeat-headers=1:log-level=error:%s"
+                .formatted(
+                    SAMPLE_ENTRY_SOURCE_FRAME_RATE, SAMPLE_ENTRY_SOURCE_FRAME_RATE, x265Parameter),
+            "-f",
+            "hevc"),
+        encoded);
+    return Files.readAllBytes(encoded);
+  }
+
+  // The NAL units of an Annex B byte stream, each without the zero bytes that end it, which belong
+  // to the byte stream (ITU-T H.265 7.4.2 and B.2).
+  private static List<byte[]> annexBNalUnitsOf(byte[] stream) {
+    var starts = new ArrayList<Integer>();
+    for (var index = 0; index + 2 < stream.length; index++) {
+      if (stream[index] == 0 && stream[index + 1] == 0 && stream[index + 2] == 1) {
+        starts.add(index + 3);
+      }
+    }
+
+    var units = new ArrayList<byte[]>();
+    for (var index = 0; index < starts.size(); index++) {
+      var end = index + 1 < starts.size() ? starts.get(index + 1) - 3 : stream.length;
+      while (end > starts.get(index) && stream[end - 1] == 0) {
+        end--;
+      }
+
+      units.add(Arrays.copyOfRange(stream, starts.get(index), end));
+    }
+
+    return units;
+  }
+
+  private static byte[] concat(byte[]... parts) {
+    var joined = new ByteArrayOutputStream();
+    for (var part : parts) {
+      joined.writeBytes(part);
+    }
+
+    return joined.toByteArray();
+  }
+
+  private static byte[] withFourByteStartCodes(List<byte[]> units) {
+    var stream = new ByteArrayOutputStream();
+    for (var unit : units) {
+      stream.writeBytes(new byte[] {0, 0, 0, 1});
+      stream.writeBytes(unit);
+    }
+
+    return stream.toByteArray();
+  }
+
+  // The distinct VPS, SPS and PPS among the NAL units, ordered by type, in upper-case hex.
+  private static List<String> parameterSetsOf(List<byte[]> nalUnits) {
+    return nalUnits.stream()
+        .filter(unit -> HEVC_PARAMETER_SET_TYPES.contains(hevcNalUnitType(unit)))
+        .sorted(Comparator.comparingInt(WorkerMediaSmokeTest::hevcNalUnitType))
+        .map(unit -> HexFormat.of().withUpperCase().formatHex(unit))
+        .distinct()
+        .toList();
+  }
+
+  // The NAL units of every complete VPS, SPS and PPS array of the first hvcC record (ISO/IEC
+  // 14496-15 8.3.2.1.2), in upper-case hex.
+  private static List<String> completeParameterSetArraysOf(byte[] mp4) {
+    var hvcC = indexOf(mp4, "hvcC".getBytes(StandardCharsets.US_ASCII));
+    assertThat(hvcC).as("the hvcC box").isNotNegative();
+    var configuration = ByteBuffer.wrap(mp4).position(hvcC + 4 + HVCC_FIELDS_BEFORE_ARRAYS);
+    var arrays = Byte.toUnsignedInt(configuration.get());
+    var parameterSets = new ArrayList<String>();
+    for (var array = 0; array < arrays; array++) {
+      parameterSets.addAll(completeParameterSetsOfArray(configuration));
+    }
+
+    return parameterSets;
+  }
+
+  // The NAL units, in upper-case hex, of the array at the record's position when it is a complete
+  // VPS, SPS or PPS array; the position moves past the array.
+  private static List<String> completeParameterSetsOfArray(ByteBuffer configuration) {
+    var header = Byte.toUnsignedInt(configuration.get());
+    var count = Short.toUnsignedInt(configuration.getShort());
+    var units = new ArrayList<String>();
+    for (var nalUnit = 0; nalUnit < count; nalUnit++) {
+      var bytes = new byte[Short.toUnsignedInt(configuration.getShort())];
+      configuration.get(bytes);
+      units.add(HexFormat.of().withUpperCase().formatHex(bytes));
+    }
+
+    var type = header & 0x3F;
+    var completeParameterSets = (header & 0x80) != 0 && HEVC_PARAMETER_SET_TYPES.contains(type);
+    return completeParameterSets ? units : List.of();
+  }
+
+  // The NAL units of a sample whose NAL units each follow a four-byte length.
+  private static List<byte[]> lengthPrefixedNalUnitsOf(ByteBuffer sample) {
+    var reading = sample.duplicate();
+    var units = new ArrayList<byte[]>();
+    while (reading.remaining() >= Integer.BYTES) {
+      var unit = new byte[reading.getInt()];
+      reading.get(unit);
+      units.add(unit);
+    }
+
+    return units;
   }
 
   @Test
