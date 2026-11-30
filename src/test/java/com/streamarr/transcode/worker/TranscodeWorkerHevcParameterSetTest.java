@@ -39,7 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Runs HEVC copy jobs through the worker, with a scripted FFmpeg that writes a recorded libx265
- * copy under {@code hvc1}, and reads the parameter sets of the record and samples it delivers.
+ * copy under {@code hvc1}, and reads the parameter sets of the record it delivers.
  */
 @Tag("UnitTest")
 @DisplayName("Transcode Worker HEVC Parameter Set Tests")
