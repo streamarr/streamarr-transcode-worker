@@ -350,13 +350,15 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // A scheduled task that throws runs no more, and its failure stays in a future that nobody reads.
   private static Runnable runAgainAfterAFailure(String task, Runnable work) {
-    return () -> {
-      try {
-        work.run();
-      } catch (RuntimeException e) {
-        log.error("The {} failed; it runs again at its next interval", task, e);
-      }
-    };
+    return () -> runLoggingAFailure(task, work);
+  }
+
+  private static void runLoggingAFailure(String task, Runnable work) {
+    try {
+      work.run();
+    } catch (RuntimeException e) {
+      log.error("The {} failed; it runs again at its next interval", task, e);
+    }
   }
 
   private void recheckWithdrawnEncoders() {
