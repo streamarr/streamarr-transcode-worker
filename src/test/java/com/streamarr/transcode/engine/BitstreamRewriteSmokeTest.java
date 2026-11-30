@@ -268,7 +268,7 @@ class BitstreamRewriteSmokeTest {
         .isEqualTo(PROFILE_8_LEVEL_6_PQ_RECORD);
     assertThat(delivered.nalUnitTypesPerSample())
         .isNotEmpty()
-        .allSatisfy(types -> assertThat(types).doesNotContain(ENHANCEMENT_LAYER_TYPE));
+        .allSatisfy(types -> assertThat(types).isNotEmpty().doesNotContain(ENHANCEMENT_LAYER_TYPE));
     assertThat(delivered.unitsPerSample(RPU_TYPE))
         .containsExactlyElementsOf(
             pictures.stream().map(picture -> List.of(picture.getLast())).toList());
