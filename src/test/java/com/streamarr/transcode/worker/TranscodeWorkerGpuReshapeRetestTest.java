@@ -44,6 +44,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,6 +65,8 @@ class TranscodeWorkerGpuReshapeRetestTest {
   private static final String HEVC_NVENC_ENCODERS =
       "V....D hevc_nvenc           NVIDIA NVENC hevc encoder (codec hevc)\n";
   private static final Duration EVENT_LIMIT = Duration.ofSeconds(10);
+  // Well inside the retest's deadline, after which the retest ends its test encode on its own.
+  private static final Duration STOP_LIMIT = Duration.ofSeconds(5);
 
   @TempDir Path tempDir;
 
@@ -151,6 +154,42 @@ class TranscodeWorkerGpuReshapeRetestTest {
           .contains(",scale_cuda=", ",tonemap_cuda=")
           .doesNotContain("tonemapx");
     }
+  }
+
+  // Every session path ends in close(), so the close is what keeps a retest, whose deadline is
+  // longer than the startup test encode's, from outliving its session.
+  @Test
+  @DisplayName("Should stop the running GPU reshape retest of hevc_nvenc when the worker closes")
+  void shouldStopTheRunningGpuReshapeRetestWhenTheWorkerCloses() throws Exception {
+    var runningRetest = new CompletableFuture<ScriptedProcess>();
+    gpuReshapeTests =
+        arguments -> {
+          if (outlastingGpuReshapeTests.isEmpty()) {
+            return outlastingTheFirstDeadline(arguments);
+          }
+
+          var retest =
+              ScriptedProcess.builder()
+                  .output(new byte[0])
+                  .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                  .build();
+          runningRetest.complete(retest);
+          return retest;
+        };
+    var capabilities =
+        new TranscodeCapabilityService("ffmpeg", command -> capabilityCheck(command.command()));
+    capabilities.detectCapabilities();
+    ScriptedProcess retest;
+
+    try (var worker = worker(capabilities, ScriptedProcessLauncher.running())) {
+      worker.start("localhost", 1);
+      retest = runningRetest.get(EVENT_LIMIT.toMillis(), TimeUnit.MILLISECONDS);
+      assertThat(retest.exitAwaitedWithinABound()).succeedsWithin(EVENT_LIMIT);
+    }
+
+    assertThat(retest.onExit())
+        .as("the retest ended within %s of the close, before its own deadline", STOP_LIMIT)
+        .succeedsWithin(STOP_LIMIT);
   }
 
   // The job pipes the source's packets, with each RPU moved behind its picture, into the FFmpeg
