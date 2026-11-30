@@ -185,11 +185,6 @@ class WorkerMediaSmokeTest {
   private static final Fraction WHOLE_SECONDS =
       Fraction.newBuilder().setNumerator(1).setDenominator(1).build();
   private static final int REPLACEMENT_START_SEQUENCE_NUMBER = 2;
-  // The DVD PCM source's 12 s of video and counted audio, in four 3 s segments.
-  private static final int DVD_PCM_SOURCE_SEGMENT_COUNT = 4;
-  private static final int DVD_PCM_SAMPLE_RATE = 48_000;
-  private static final int DVD_PCM_SOURCE_SAMPLES =
-      DVD_PCM_SOURCE_SEGMENT_COUNT * SLOT_SECONDS * DVD_PCM_SAMPLE_RATE;
   // A FLAC encode codes the sample rate divided by 20 a frame (ADR 0043).
   private static final int FLAC_FRAME_SAMPLES_AT_48_KHZ = 2_400;
   // The seekable sources' 6 s period in their 48 kHz audio timescale.
@@ -355,6 +350,10 @@ class WorkerMediaSmokeTest {
   private static final int COUNTED_AUDIO_SEGMENT_COUNT = 20;
   private static final int COUNTED_AUDIO_ADVERTISED_END_SAMPLES =
       COUNTED_AUDIO_SEGMENT_COUNT * SLOT_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
+  // The DVD PCM source's 12 s of video and counted audio, in four 3 s segments.
+  private static final int DVD_PCM_SOURCE_SEGMENT_COUNT = 4;
+  private static final int DVD_PCM_SOURCE_SAMPLES =
+      DVD_PCM_SOURCE_SEGMENT_COUNT * SLOT_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
   // The counted MPEG-TS and MPEG-PS sources' 11.5 s of video and 10 s of audio start 0.5 s apart
   // and end by 12 s, in four segments of 3 s.
   private static final int COUNTED_MPEG_SOURCE_SEGMENT_COUNT = 4;
@@ -5204,18 +5203,22 @@ class WorkerMediaSmokeTest {
     var uploads = execute(engine(softwareCapabilities()), source.getParent(), job.build());
 
     assertThat(uploads.names()).containsExactly("init.mp4", "segment2.m4s", "segment3.m4s");
-    var delivered = TimedSamples.of(playable(uploads.contentOf(uploads.names())));
-    var segmentStart = REPLACEMENT_START_SEQUENCE_NUMBER * SLOT_SECONDS * DVD_PCM_SAMPLE_RATE;
+    var delivered = DeliveredAudio.of(playable(uploads.contentOf(uploads.names())));
+    var segmentStart = REPLACEMENT_START_SEQUENCE_NUMBER * SLOT_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
     var first = delivered.firstTime();
     assertThat(first)
         .as("the first delivered sample's time, less than one FLAC frame after segment 2's start")
         .isBetween(segmentStart, segmentStart + FLAC_FRAME_SAMPLES_AT_48_KHZ - 1);
-    assertThat(delivered.notTheSourceSampleOfTheirTime())
-        .as("delivered samples that are not the source sample of their own time")
-        .isZero();
-    assertThat(delivered.times())
-        .as("the delivered samples' times: each time from the first to the source's end, once")
-        .isEqualTo(IntStream.range(first, DVD_PCM_SOURCE_SAMPLES).toArray());
+    assertThat(delivered.sourceSamples(first, DVD_PCM_SOURCE_SAMPLES))
+        .as("the source's samples from the first delivered one to the source's end, by time")
+        .isEqualTo(new SourceSamples(DVD_PCM_SOURCE_SAMPLES - first, 0, 0));
+    assertThat(delivered.sourceSamplesInPlayOrder(first, DVD_PCM_SOURCE_SAMPLES))
+        .as("the source's samples from the first delivered one to the source's end, in play order")
+        .isEqualTo(new SourceSamples(DVD_PCM_SOURCE_SAMPLES - first, 0, 0));
+    assertThat(delivered.deliveredTwice()).as("times that two delivered samples share").isZero();
+    assertThat(delivered.delivered().length())
+        .as("the time after the last delivered sample")
+        .isEqualTo(DVD_PCM_SOURCE_SAMPLES);
   }
 
   // 12 s of H.264 at 64x36 and 24 fps with a keyframe every 2 s and no B-frames, beside 12 s of
@@ -5227,90 +5230,21 @@ class WorkerMediaSmokeTest {
       return source;
     }
 
-    var samples = seekableSources.resolve("counted-dvd-pcm.s32le");
-    var counted =
-        ByteBuffer.allocate(DVD_PCM_SOURCE_SAMPLES * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-    IntStream.rangeClosed(1, DVD_PCM_SOURCE_SAMPLES).forEach(count -> counted.putInt(count << 8));
-    Files.write(samples, counted.array());
-    runFfmpeg(
-        List.of(
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc=size=64x36:rate=24:duration=" + DVD_PCM_SOURCE_SEGMENT_COUNT * SLOT_SECONDS,
-            "-f",
-            "s32le",
-            "-ar",
-            String.valueOf(DVD_PCM_SAMPLE_RATE),
-            "-ac",
-            "1",
-            "-i",
-            samples.toString(),
-            "-c:v",
-            "libx264",
-            "-g",
-            "48",
-            "-bf",
-            "0",
-            "-c:a",
-            "pcm_dvd",
-            "-f",
-            "vob"),
-        source);
+    var arguments =
+        Stream.of(
+                List.of(
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=size=64x36:rate=24:duration="
+                        + DVD_PCM_SOURCE_SEGMENT_COUNT * SLOT_SECONDS),
+                countedAudioInput(DVD_PCM_SOURCE_SAMPLES),
+                List.of("-c:v", "libx264", "-g", "48", "-bf", "0", "-c:a", "pcm_dvd", "-f", "vob"))
+            .flatMap(List::stream)
+            .toList();
+    runFfmpeg(arguments, source);
     generatedSeekableSources.add(source);
     return source;
-  }
-
-  // The delivered audio's decoded samples and the time each one plays at, in samples: a decoded
-  // frame's samples follow its presentation time.
-  private static final class TimedSamples {
-
-    private final int[] times;
-    private final int[] values;
-
-    private TimedSamples(int[] times, int[] values) {
-      this.times = times;
-      this.values = values;
-    }
-
-    static TimedSamples of(Path media) throws Exception {
-      var decoded = media.resolveSibling(media.getFileName() + ".s32le");
-      runFfmpeg(List.of("-i", media.toString(), "-map", "0:a:0", "-f", "s32le"), decoded);
-      var buffer =
-          ByteBuffer.wrap(Files.readAllBytes(decoded)).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
-      var values = new int[buffer.remaining()];
-      buffer.get(values);
-      var times =
-          ffprobe(List.of("-select_streams", "a:0", "-show_entries", "frame=pts,nb_samples"), media)
-              .lines()
-              .flatMapToInt(TimedSamples::timesOfFrame)
-              .toArray();
-      assertThat(times).as("the sample times of the decoded frames").hasSameSizeAs(values);
-      return new TimedSamples(times, values);
-    }
-
-    // The times of the samples of the frame that ffprobe prints as "pts,nb_samples".
-    private static IntStream timesOfFrame(String ptsAndSampleCount) {
-      var fields = ptsAndSampleCount.split(",");
-      var start = Integer.parseInt(fields[0]);
-      return IntStream.range(start, start + Integer.parseInt(fields[1]));
-    }
-
-    int firstTime() {
-      assertThat(times).as("the delivered samples").isNotEmpty();
-      return times[0];
-    }
-
-    int[] times() {
-      return times.clone();
-    }
-
-    // The counted source's sample at time n holds n + 1 in its upper 24 bits.
-    long notTheSourceSampleOfTheirTime() {
-      return IntStream.range(0, times.length)
-          .filter(index -> values[index] != (times[index] + 1) << 8)
-          .count();
-    }
   }
 
   @ParameterizedTest(name = "{0}")
@@ -7238,7 +7172,7 @@ class WorkerMediaSmokeTest {
       var arguments =
           Stream.of(
                   List.of("-f", "lavfi", "-i", "testsrc=size=64x36:rate=24:duration=60"),
-                  countedAudioInput(),
+                  countedAudioInput(COUNTED_AUDIO_SAMPLES),
                   List.of("-c:v", "libx264", "-g", "48", "-c:a", "flac", "-sample_fmt", "s32"))
               .flatMap(List::stream)
               .toList();
@@ -7466,7 +7400,7 @@ class WorkerMediaSmokeTest {
       var arguments =
           Stream.of(
                   List.of("-f", "lavfi", "-i", "testsrc=size=64x36:rate=24:duration=11.5"),
-                  countedAudioInput(),
+                  countedAudioInput(COUNTED_AUDIO_SAMPLES),
                   List.of("-c:v", "libx264", "-g", "48", "-bf", "0"),
                   MpegContainer.MPEG_TS.audioCodecAndFormat)
               .flatMap(List::stream)
@@ -7504,14 +7438,13 @@ class WorkerMediaSmokeTest {
     return source;
   }
 
-  // The input that reads the counted samples: 10 s of signed 32-bit little-endian mono PCM at
-  // 48 kHz whose sample n holds n + 1 in its upper 24 bits.
-  private static synchronized List<String> countedAudioInput() throws Exception {
-    var samples = seekableSources.resolve("counted-audio.s32le");
+  // The input that reads the counted samples: this many samples of signed 32-bit little-endian
+  // mono PCM at 48 kHz whose sample n holds n + 1 in its upper 24 bits.
+  private static synchronized List<String> countedAudioInput(int sampleCount) throws Exception {
+    var samples = seekableSources.resolve("counted-audio-" + sampleCount + ".s32le");
     if (!generatedSeekableSources.contains(samples)) {
-      var counted =
-          ByteBuffer.allocate(COUNTED_AUDIO_SAMPLES * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-      IntStream.rangeClosed(1, COUNTED_AUDIO_SAMPLES).forEach(count -> counted.putInt(count << 8));
+      var counted = ByteBuffer.allocate(sampleCount * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+      IntStream.rangeClosed(1, sampleCount).forEach(count -> counted.putInt(count << 8));
       Files.write(samples, counted.array());
       generatedSeekableSources.add(samples);
     }
@@ -8285,7 +8218,7 @@ class WorkerMediaSmokeTest {
           var arguments =
               Stream.of(
                       List.of("-i", withRpus.toString()),
-                      countedAudioInput(),
+                      countedAudioInput(COUNTED_AUDIO_SAMPLES),
                       List.of(
                           "-map",
                           "0:v",
@@ -8369,7 +8302,7 @@ class WorkerMediaSmokeTest {
                       "-i",
                       "testsrc=size=64x36:rate=24:duration=51,noise=alls=100:allf=t+u,"
                           + "format=yuv444p"),
-                  countedAudioInput(),
+                  countedAudioInput(COUNTED_AUDIO_SAMPLES),
                   List.of("-c:v", "libx264", "-g", "48", "-crf", "10"),
                   List.of("-c:a", "flac", "-sample_fmt", "s32"))
               .flatMap(List::stream)
