@@ -270,7 +270,8 @@ public final class TranscodeWorker implements AutoCloseable {
         TimeUnit.MILLISECONDS);
     // The test encode of a withdrawn hardware encoder runs off the worker monitor (ADR 0044), and
     // on its own thread: it can take its whole deadline, and progress reports must not wait for it.
-    // A GPU reshape test encode that did not finish within its deadline runs again on that thread.
+    // A GPU reshape test encode that did not finish within its deadline runs again on that thread,
+    // with a longer deadline of its own, which can hold back a withdrawn encoder's recheck as long.
     encoderRecheckTimer =
         Executors.newSingleThreadScheduledExecutor(
             Thread.ofVirtual().name("encoder-recheck").factory());

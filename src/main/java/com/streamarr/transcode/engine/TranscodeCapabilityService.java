@@ -38,6 +38,11 @@ public class TranscodeCapabilityService {
   private static final long VALIDATION_DEADLINE_SECONDS = 10;
   private static final Duration VALIDATION_DEADLINE =
       Duration.ofSeconds(VALIDATION_DEADLINE_SECONDS);
+  // A GPU reshape test encode in a fresh container spent 3.85 s of CPU time, nearly all of it the
+  // NVIDIA driver compiling FFmpeg's CUDA filters, so the 10 s startup deadline needs about 0.39 of
+  // a core. Its retest runs off startup and off every monitor, and an interrupt ends its wait: 60 s
+  // lets the compile finish on about a sixteenth of a core (3.85 s / 60 s = 0.064).
+  private static final Duration GPU_RESHAPE_RETEST_DEADLINE = Duration.ofSeconds(60);
 
   private static final Pattern HW_ENCODER_PATTERN =
       Pattern.compile("^\\s*V\\S+\\s+(\\w+_(?:nvenc|qsv|amf|vaapi|videotoolbox))\\s+");
@@ -167,9 +172,9 @@ public class TranscodeCapabilityService {
 
   /**
    * Runs the GPU reshape test encode again with every offered encoder whose last one did not finish
-   * within its deadline, and reshapes Dolby Vision on the GPU with each one that passes now. A GPU
-   * reshape test encode that ended, passed or failed, runs again only when its encoder, withdrawn
-   * after a failure during a stream, is offered again.
+   * within its deadline, allowing it longer than at startup, and reshapes Dolby Vision on the GPU
+   * with each one that passes now. A GPU reshape test encode that ended, passed or failed, runs
+   * again only when its encoder, withdrawn after a failure during a stream, is offered again.
    */
   public void retestUnfinishedGpuReshapeTestEncodes() {
     Map<String, TestedEncodes> unfinished;
@@ -216,7 +221,7 @@ public class TranscodeCapabilityService {
             .flatMap(TranscodeCapabilityService::hardwareBackendsOf)
             .toList();
     try (var dolbyVisionFrame = SampleDolbyVisionFrame.extract()) {
-      var run = new TestEncodeRun(dolbyVisionFrame.path(), VALIDATION_DEADLINE);
+      var run = new TestEncodeRun(dolbyVisionFrame.path(), GPU_RESHAPE_RETEST_DEADLINE);
       var retested = new HashMap<String, TestEncodeOutcome>();
       for (var backend : backends) {
         var features = unfinished.get(backend.encoder()).features();

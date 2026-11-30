@@ -45,6 +45,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -69,6 +70,8 @@ class TranscodeWorkerGpuReshapeRetestTest {
   private final ScriptedWorkerRuntime runtime = new ScriptedWorkerRuntime();
   private final List<ScriptedProcess> outlastingGpuReshapeTests =
       Collections.synchronizedList(new ArrayList<>());
+  private Function<List<String>, ScriptedProcess> gpuReshapeTests =
+      this::outlastingTheFirstDeadline;
 
   @BeforeEach
   void setUp() throws Exception {
@@ -105,6 +108,45 @@ class TranscodeWorkerGpuReshapeRetestTest {
       assertThat(command)
           .containsSubsequence("-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-i")
           .containsSubsequence("-c:v", "hevc_nvenc");
+      assertThat(command.get(command.indexOf("-vf") + 1))
+          .contains(",scale_cuda=", ",tonemap_cuda=")
+          .doesNotContain("tonemapx");
+    }
+  }
+
+  // The NVIDIA driver's compile of FFmpeg's CUDA filters can take the GPU reshape test encode
+  // past its 10 s deadline at startup on a busy host, and as long again at each retest, which
+  // gives it longer.
+  @Test
+  @DisplayName(
+      "Should launch a profile 5 to PQ job with the GPU filters when every GPU reshape test encode"
+          + " of hevc_nvenc runs longer than its deadline at startup")
+  void shouldLaunchAProfile5JobWithTheGpuFiltersWhenEveryGpuReshapeTestOutlastsTheStartupDeadline()
+      throws Exception {
+    gpuReshapeTests =
+        arguments ->
+            ScriptedProcess.builder()
+                .output(recordedTestEncode(arguments))
+                .exitTiming(ExitTiming.AFTER_ITS_RUN_TIME)
+                .runTime(Duration.ofSeconds(30))
+                .build();
+    var capabilities =
+        new TranscodeCapabilityService("ffmpeg", command -> capabilityCheck(command.command()));
+    capabilities.detectCapabilities();
+    var reshapedOnTheGpuAtStartup = capabilities.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+    var launcher = ScriptedProcessLauncher.running();
+    var job = profile5ToPqJob();
+
+    try (var worker = worker(capabilities, launcher)) {
+      worker.start("localhost", 1);
+      // Nothing signals that the retest's verdict is stored, so the test polls for it.
+      await()
+          .atMost(EVENT_LIMIT)
+          .until(() -> capabilities.reshapesDolbyVisionOnTheGpu("hevc_nvenc"));
+      startVariant(runtime.connection(), job);
+      var command = encodeLaunchedFor(launcher, job);
+
+      assertThat(reshapedOnTheGpuAtStartup).isFalse();
       assertThat(command.get(command.indexOf("-vf") + 1))
           .contains(",scale_cuda=", ",tonemap_cuda=")
           .doesNotContain("tonemapx");
@@ -149,27 +191,40 @@ class TranscodeWorkerGpuReshapeRetestTest {
         .build();
   }
 
-  // hevc_nvenc passes each test encode with what it recorded, except that its first GPU reshape
-  // test encode is still at work when the deadline passes. Every other test encode writes nothing.
+  // hevc_nvenc passes each test encode with what it recorded, and runs its GPU reshape test
+  // encodes as the test says. Every other test encode writes nothing.
   private ScriptedProcess capabilityCheck(List<String> arguments) {
-    if (arguments.contains("-hwaccel") && outlastingGpuReshapeTests.isEmpty()) {
-      var outlasting =
-          ScriptedProcess.builder()
-              .output(new byte[0])
-              .exitTiming(ExitTiming.AFTER_ANY_DEADLINE)
-              .build();
-      outlastingGpuReshapeTests.add(outlasting);
-      return outlasting;
+    if (arguments.contains("-hwaccel")) {
+      return gpuReshapeTests.apply(arguments);
     }
 
     if (arguments.contains("pipe:1") && arguments.contains("hevc_nvenc")) {
-      return ScriptedProcess.builder().output(recordedTestEncode(arguments)).build();
+      return passingTestEncode(arguments);
     }
 
     return ScriptedProcess.builder()
         .output(stdoutOf(arguments).getBytes(StandardCharsets.UTF_8))
         .exitTiming(ExitTiming.AT_LAUNCH)
         .build();
+  }
+
+  // hevc_nvenc's first GPU reshape test encode is still at work when the deadline passes.
+  private ScriptedProcess outlastingTheFirstDeadline(List<String> arguments) {
+    if (!outlastingGpuReshapeTests.isEmpty()) {
+      return passingTestEncode(arguments);
+    }
+
+    var outlasting =
+        ScriptedProcess.builder()
+            .output(new byte[0])
+            .exitTiming(ExitTiming.AFTER_ANY_DEADLINE)
+            .build();
+    outlastingGpuReshapeTests.add(outlasting);
+    return outlasting;
+  }
+
+  private static ScriptedProcess passingTestEncode(List<String> arguments) {
+    return ScriptedProcess.builder().output(recordedTestEncode(arguments)).build();
   }
 
   private static byte[] recordedTestEncode(List<String> arguments) {

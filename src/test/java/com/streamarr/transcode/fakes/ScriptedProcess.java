@@ -61,6 +61,12 @@ public final class ScriptedProcess extends Process {
      */
     AFTER_ANY_DEADLINE,
     /**
+     * After its run time, on the clock of a bounded wait for the exit: a wait whose bound is at
+     * least the run time sees the process exit, and a shorter one ends at once as if its bound had
+     * passed, as an FFmpeg whose work takes that long.
+     */
+    AFTER_ITS_RUN_TIME,
+    /**
      * When {@code q} arrives on standard input, as FFmpeg quits; the output keeps whatever the
      * reader has not read.
      */
@@ -75,6 +81,7 @@ public final class ScriptedProcess extends Process {
   private final byte[] output;
   private final int exitCode;
   private final ExitTiming exitTiming;
+  private final Duration runTime;
   private final OptionalInt pauseOffset;
   private final OptionalInt readFailureOffset;
   private final Optional<RuntimeException> uncheckedReadFailure;
@@ -127,6 +134,7 @@ public final class ScriptedProcess extends Process {
       byte @NonNull [] output,
       int exitCode,
       ExitTiming exitTiming,
+      Duration runTime,
       Integer pauseAfter,
       Integer failReadAfter,
       RuntimeException failReadWith,
@@ -142,6 +150,7 @@ public final class ScriptedProcess extends Process {
     this.output = output.clone();
     this.exitCode = exitCode;
     this.exitTiming = Objects.requireNonNullElse(exitTiming, ExitTiming.AT_END_OF_OUTPUT);
+    this.runTime = Objects.requireNonNullElse(runTime, Duration.ZERO);
     this.pauseOffset = optionalOffset(pauseAfter);
     this.readFailureOffset = optionalOffset(failReadAfter);
     this.uncheckedReadFailure = Optional.ofNullable(failReadWith);
@@ -390,6 +399,10 @@ public final class ScriptedProcess extends Process {
       return outlastTheBound();
     }
 
+    if (exitTiming == ExitTiming.AFTER_ITS_RUN_TIME && !exit.isDone()) {
+      return runWithin(unit.toNanos(timeout));
+    }
+
     try {
       exit.get(timeout, unit);
       return true;
@@ -398,6 +411,15 @@ public final class ScriptedProcess extends Process {
     } catch (ExecutionException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  private boolean runWithin(long boundNanos) throws InterruptedException {
+    if (boundNanos < runTime.toNanos()) {
+      return outlastTheBound();
+    }
+
+    exit();
+    return true;
   }
 
   // As the JDK's bounded wait does, an interrupted caller stops waiting with the exception.

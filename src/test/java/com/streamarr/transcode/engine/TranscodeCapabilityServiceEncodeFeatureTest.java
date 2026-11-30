@@ -690,6 +690,28 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
     assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
   }
 
+  // The NVIDIA driver's compile of FFmpeg's CUDA filters can take every GPU reshape test encode
+  // past the 10 s deadline at startup on a busy host.
+  @Test
+  @DisplayName(
+      "Should reshape Dolby Vision on the GPU with hevc_nvenc at the first retest when each of its"
+          + " GPU reshape test encodes runs longer than its deadline at startup")
+  void shouldReshapeOnTheGpuAtTheFirstRetestWhenEachGpuReshapeTestOutlastsTheStartupDeadline() {
+    var service =
+        serviceWithHevcNvencWhoseFeatureTestsRun(
+            test ->
+                test.isGpuReshapeOf("hevc_nvenc")
+                    ? new LongTestEncode(TestEncodeOutput.faithful(test), Duration.ofSeconds(30))
+                    : TestEncodeOutput.faithful(test).process());
+    service.detectCapabilities();
+    var atStartup = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
+
+    service.retestUnfinishedGpuReshapeTestEncodes();
+
+    assertThat(atStartup).isFalse();
+    assertThat(service.reshapesDolbyVisionOnTheGpu("hevc_nvenc")).isTrue();
+  }
+
   // A worker that closes and starts again leaves its earlier recheck timer's retest running beside
   // the new timer's.
   @Test
@@ -1144,6 +1166,39 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
 
     private void exit() {
       exited.countDown();
+    }
+  }
+
+  // A test encode that writes its output and exits after its run time, on the clock of a bounded
+  // wait for it: a wait whose bound is at least the run time sees it exit, and a shorter one finds
+  // it still at work.
+  private static final class LongTestEncode extends FakeProcess {
+
+    private final Duration runTime;
+    private boolean alive = true;
+
+    private LongTestEncode(TestEncodeOutput output, Duration runTime) {
+      super(output.bytes(), output.exitCode());
+      this.runTime = runTime;
+    }
+
+    @Override
+    public boolean waitFor(long timeout, TimeUnit unit) {
+      if (unit.toNanos(timeout) >= runTime.toNanos()) {
+        alive = false;
+      }
+
+      return !alive;
+    }
+
+    @Override
+    public boolean isAlive() {
+      return alive;
+    }
+
+    @Override
+    public void destroy() {
+      alive = false;
     }
   }
 
