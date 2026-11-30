@@ -357,8 +357,6 @@ class WorkerMediaSmokeTest {
   // The DVD PCM source's counted audio fills the counted MPEG sources' four segments of 3 s.
   private static final int DVD_PCM_SOURCE_SAMPLES =
       COUNTED_MPEG_SOURCE_SEGMENT_COUNT * SLOT_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
-  // 10 ms at 48 kHz.
-  private static final int MPEG_PS_STAMP_TOLERANCE_SAMPLES = 480;
   // One tick of the 90 kHz clock of MPEG-TS and MPEG-PS timestamps, rounded up.
   private static final Duration MPEG_TICK = Duration.ofNanos(11_112);
   private static final int FLAC_SOURCE_SAMPLE_RATE = 48_000;
@@ -7258,19 +7256,15 @@ class WorkerMediaSmokeTest {
   }
 
   // An MPEG-PS source starts its timeline as an MPEG-TS source does (see the tests above). Its
-  // DVD PCM keeps every sample's value, but FFmpeg's MPEG-PS demuxer gives this source's packets
-  // times up to 6 ms from their first samples' own times, and an encode keeps those times. The
-  // source's samples are therefore counted in the order they play, and each must play within 10 ms
-  // of its own time, far less than the 0.5 s between the streams' starts by which a wrong timeline
-  // would move them.
+  // DVD PCM keeps every sample's value, and the pinned FFmpeg stamps each DVD PCM packet with the
+  // time of its first byte, so every sample plays at its own time.
   @ParameterizedTest(name = "{0} starts first")
   @EnumSource(FirstStream.class)
   @DisplayName(
-      "Should play every source audio sample once, in order and near its own time, and the video"
-          + " at its own time, when a copy encodes the audio of an MPEG-PS source whose streams"
-          + " start 0.5 s apart")
+      "Should deliver every source audio sample once, and both streams at their own times, when a"
+          + " copy encodes the audio of an MPEG-PS source whose streams start 0.5 s apart")
   void
-      shouldPlayEverySourceAudioSampleInOrderAndTheVideoAtItsTimeWhenACopyEncodesAudioOfAnMpegPsSourceWhoseStreamsStartApart(
+      shouldDeliverBothStreamsAtTheirOwnTimesWhenACopyEncodesAudioOfAnMpegPsSourceWhoseStreamsStartApart(
           FirstStream firstStream) throws Exception {
     var source = countedMpegSource(MpegContainer.MPEG_PS, firstStream);
     var job = countedMpegSourceJob(source);
@@ -7282,15 +7276,10 @@ class WorkerMediaSmokeTest {
     var delivered =
         DeliveredAudio.of(playable(uploads.contentOf(uploads.names())))
             .startingAt(firstStream.audioStartSample());
-    assertThat(delivered.sourceSamplesInPlayOrder(0, COUNTED_AUDIO_SAMPLES))
-        .as("the source's samples in the order the delivered audio plays them")
+    assertThat(delivered.sourceSamples(0, COUNTED_AUDIO_SAMPLES))
+        .as("the source's samples, counted from the audio's start")
         .isEqualTo(new SourceSamples(COUNTED_AUDIO_SAMPLES, 0, 0));
-    assertThat(delivered.soundingSampleCount())
-        .as("the delivered samples that are not digital silence")
-        .isEqualTo(COUNTED_AUDIO_SAMPLES);
-    assertThat(delivered.largestDistanceFromSourceTime())
-        .as("the largest distance, in samples, between a sample's time and its source time")
-        .isLessThan(MPEG_PS_STAMP_TOLERANCE_SAMPLES);
+    assertThat(delivered.deliveredTwice()).as("times that two delivered samples share").isZero();
     assertThat(firstVideoSampleOf(uploads, 0))
         .as("the video's first keyframe")
         .isEqualTo(new BigFraction(firstStream.videoStartMillis, 1_000));
@@ -7300,10 +7289,10 @@ class WorkerMediaSmokeTest {
         .as("the end of the video's 11.5 s, whose last picture the muxer stamped up to a tick late")
         .isBetween(videoEnd, videoEnd.plus(MPEG_TICK));
     assertThat(streamEnd(completion, job.getDecision().getAudio().getStreamIndex()))
-        .as("the end of the audio's 10 s, as the source's stamps place it")
+        .as("the end of the audio's 10 s, which the Blu-ray PCM it was made from rounds up to 5 ms")
         .isBetween(
             Duration.ofMillis(firstStream.audioStartMillis + 10_000L),
-            Duration.ofMillis(firstStream.audioStartMillis + 10_010L));
+            Duration.ofMillis(firstStream.audioStartMillis + 10_005L));
   }
 
   // The end that the attempt's completion reports for the source stream with this index.
@@ -7546,20 +7535,6 @@ class WorkerMediaSmokeTest {
               .filter(index -> sounding[index] == (from + index + 1) << 8)
               .count();
       return new SourceSamples(unchanged, until - from - compared, compared - unchanged);
-    }
-
-    long soundingSampleCount() {
-      return sounding().count();
-    }
-
-    // The largest distance, in samples, between the time of a delivered sample that is not digital
-    // silence and the time of the source sample that it holds.
-    int largestDistanceFromSourceTime() {
-      return delivered.stream()
-          .filter(time -> byTime[time] != 0)
-          .map(time -> Math.abs((byTime[time] >> 8) - 1 - time))
-          .max()
-          .orElse(0);
     }
 
     private IntStream sounding() {
