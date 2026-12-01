@@ -139,7 +139,7 @@ class TranscodeWorkerProbeAttemptEndedWithoutReportTest {
 
       cancel(connection, request);
 
-      assertThat(call.wasCancelled()).isTrue();
+      assertThat(call.endsCancelled()).isTrue();
       assertThat(connection.attemptsEndedWithoutReport())
           .containsExactly(request.getProbeAttemptId());
       connection.grantReportMessage();
@@ -464,7 +464,7 @@ class TranscodeWorkerProbeAttemptEndedWithoutReportTest {
       var replacement = runtime.connection();
       call.failTransport();
 
-      assertThat(call.wasCancelled()).isTrue();
+      assertThat(call.endsCancelled()).isTrue();
       assertThat(old.attemptsEndedWithoutReport()).isEmpty();
       assertThat(replacement.attemptsEndedWithoutReport()).isEmpty();
     }
