@@ -185,6 +185,8 @@ class WorkerMediaSmokeTest {
   private static final Fraction WHOLE_SECONDS =
       Fraction.newBuilder().setNumerator(1).setDenominator(1).build();
   private static final int REPLACEMENT_START_SEQUENCE_NUMBER = 2;
+  // A FLAC encode codes the sample rate divided by 20 a frame (ADR 0043).
+  private static final int FLAC_FRAME_SAMPLES_AT_48_KHZ = 2_400;
   // The seekable sources' 6 s period in their 48 kHz audio timescale.
   private static final long SEEKABLE_SOURCE_AUDIO_PERIOD_TICKS = 6L * 48_000;
 
@@ -352,8 +354,9 @@ class WorkerMediaSmokeTest {
   // and end by 12 s, in four segments of 3 s.
   private static final int COUNTED_MPEG_SOURCE_SEGMENT_COUNT = 4;
   private static final int COUNTED_MPEG_SOURCE_VIDEO_MILLIS = 11_500;
-  // 10 ms at 48 kHz.
-  private static final int MPEG_PS_STAMP_TOLERANCE_SAMPLES = 480;
+  // The DVD PCM source's counted audio fills the counted MPEG sources' four segments of 3 s.
+  private static final int DVD_PCM_SOURCE_SAMPLES =
+      COUNTED_MPEG_SOURCE_SEGMENT_COUNT * SLOT_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
   // One tick of the 90 kHz clock of MPEG-TS and MPEG-PS timestamps, rounded up.
   private static final Duration MPEG_TICK = Duration.ofNanos(11_112);
   private static final int FLAC_SOURCE_SAMPLE_RATE = 48_000;
@@ -5169,6 +5172,68 @@ class WorkerMediaSmokeTest {
         .isEqualTo(videoSamplesOf(fromStartUploads, "segment2.m4s"));
   }
 
+  // DVD-Video carries 24-bit PCM in MPEG-PS, and FFmpeg's DVD PCM decoder reads it in blocks of
+  // four samples. The replacement attempt for segment 2 seeks 3 s into the source, one segment
+  // before its first, so its decoder starts at the first audio packet after the seek, and the
+  // attempt keeps the packets' timestamps. FLAC keeps every sample's value, so each delivered
+  // sample must be the source sample of its own time.
+  @Test
+  @DisplayName(
+      "Should deliver every source sample at its own time, from the first one, when a replacement"
+          + " attempt for segment 2 encodes the 24-bit DVD PCM of an MPEG-PS source")
+  void shouldDeliverEverySourceSampleAtItsOwnTimeWhenAReplacementEncodesDvdPcmOfAnMpegPsSource()
+      throws Exception {
+    var source = dvdPcmSource();
+    var job = countedMpegSourceJob(source);
+    job.getExecutionBuilder().setStartSequenceNumber(REPLACEMENT_START_SEQUENCE_NUMBER);
+
+    var uploads = execute(engine(softwareCapabilities()), source.getParent(), job.build());
+
+    assertThat(uploads.names()).containsExactly("init.mp4", "segment2.m4s", "segment3.m4s");
+    var delivered = DeliveredAudio.of(playable(uploads.contentOf(uploads.names())));
+    var segmentStart = REPLACEMENT_START_SEQUENCE_NUMBER * SLOT_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
+    var first = delivered.firstTime();
+    assertThat(first)
+        .as("the first delivered sample's time, less than one FLAC frame after segment 2's start")
+        .isBetween(segmentStart, segmentStart + FLAC_FRAME_SAMPLES_AT_48_KHZ - 1);
+    assertThat(delivered.sourceSamples(first, DVD_PCM_SOURCE_SAMPLES))
+        .as("the source's samples from the first delivered one to the source's end, by time")
+        .isEqualTo(new SourceSamples(DVD_PCM_SOURCE_SAMPLES - first, 0, 0));
+    assertThat(delivered.sourceSamplesInPlayOrder(first, DVD_PCM_SOURCE_SAMPLES))
+        .as("the source's samples from the first delivered one to the source's end, in play order")
+        .isEqualTo(new SourceSamples(DVD_PCM_SOURCE_SAMPLES - first, 0, 0));
+    assertThat(delivered.deliveredTwice()).as("times that two delivered samples share").isZero();
+    assertThat(delivered.delivered().length())
+        .as("the time after the last delivered sample")
+        .isEqualTo(DVD_PCM_SOURCE_SAMPLES);
+  }
+
+  // 12 s of H.264 at 64x36 and 24 fps with a keyframe every 2 s and no B-frames, beside 12 s of
+  // 24-bit mono DVD PCM at 48 kHz whose sample n holds n + 1, in the VOB that FFmpeg's MPEG-PS
+  // muxer writes. Every decoded sample names the source sample it came from.
+  private static synchronized Path dvdPcmSource() throws Exception {
+    var source = seekableSources.resolve("counted-dvd-pcm.vob");
+    if (generatedSeekableSources.contains(source)) {
+      return source;
+    }
+
+    var arguments =
+        Stream.of(
+                List.of(
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=size=64x36:rate=24:duration="
+                        + COUNTED_MPEG_SOURCE_SEGMENT_COUNT * SLOT_SECONDS),
+                countedAudioInput(DVD_PCM_SOURCE_SAMPLES),
+                List.of("-c:v", "libx264", "-g", "48", "-bf", "0", "-c:a", "pcm_dvd", "-f", "vob"))
+            .flatMap(List::stream)
+            .toList();
+    runFfmpeg(arguments, source);
+    generatedSeekableSources.add(source);
+    return source;
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("losslessLayoutChanges")
   @DisplayName(
@@ -7094,7 +7159,7 @@ class WorkerMediaSmokeTest {
       var arguments =
           Stream.of(
                   List.of("-f", "lavfi", "-i", "testsrc=size=64x36:rate=24:duration=60"),
-                  countedAudioInput(),
+                  countedAudioInput(COUNTED_AUDIO_SAMPLES),
                   List.of("-c:v", "libx264", "-g", "48", "-c:a", "flac", "-sample_fmt", "s32"))
               .flatMap(List::stream)
               .toList();
@@ -7148,7 +7213,7 @@ class WorkerMediaSmokeTest {
         .isEqualTo(
             Duration.ofMillis(firstStream.videoStartMillis + COUNTED_MPEG_SOURCE_VIDEO_MILLIS));
     assertThat(streamEnd(completion, job.getDecision().getAudio().getStreamIndex()))
-        .as("the end of the audio's 10 s, which Blu-ray PCM rounds up to a whole 5 ms frame")
+        .as("the end of the audio's 10 s, which Blu-ray PCM pads to whole 360-sample frames")
         .isBetween(
             Duration.ofMillis(firstStream.audioStartMillis + 10_000L),
             Duration.ofMillis(firstStream.audioStartMillis + 10_005L));
@@ -7180,7 +7245,7 @@ class WorkerMediaSmokeTest {
     var firstSample = delivered.firstTime();
     assertThat(firstSample)
         .as("the first delivered sample, less than one FLAC frame after segment 2's start")
-        .isBetween(segmentStart, segmentStart + 2_399);
+        .isBetween(segmentStart, segmentStart + FLAC_FRAME_SAMPLES_AT_48_KHZ - 1);
     assertThat(delivered.sourceSamples(firstSample, COUNTED_AUDIO_SAMPLES))
         .as("the source's samples from the first delivered one to the audio's end")
         .isEqualTo(new SourceSamples(COUNTED_AUDIO_SAMPLES - firstSample, 0, 0));
@@ -7191,19 +7256,15 @@ class WorkerMediaSmokeTest {
   }
 
   // An MPEG-PS source starts its timeline as an MPEG-TS source does (see the tests above). Its
-  // DVD PCM keeps every sample's value, but FFmpeg's MPEG-PS demuxer gives this source's packets
-  // times up to 6 ms from their first samples' own times, and an encode keeps those times. The
-  // source's samples are therefore counted in the order they play, and each must play within 10 ms
-  // of its own time, far less than the 0.5 s between the streams' starts by which a wrong timeline
-  // would move them.
+  // DVD PCM keeps every sample's value, and the pinned FFmpeg stamps each DVD PCM packet with the
+  // time of its first byte, so every sample plays at its own time.
   @ParameterizedTest(name = "{0} starts first")
   @EnumSource(FirstStream.class)
   @DisplayName(
-      "Should play every source audio sample once, in order and near its own time, and the video"
-          + " at its own time, when a copy encodes the audio of an MPEG-PS source whose streams"
-          + " start 0.5 s apart")
+      "Should deliver every source audio sample once, and both streams at their own times, when a"
+          + " copy encodes the audio of an MPEG-PS source whose streams start 0.5 s apart")
   void
-      shouldPlayEverySourceAudioSampleInOrderAndTheVideoAtItsTimeWhenACopyEncodesAudioOfAnMpegPsSourceWhoseStreamsStartApart(
+      shouldDeliverBothStreamsAtTheirOwnTimesWhenACopyEncodesAudioOfAnMpegPsSourceWhoseStreamsStartApart(
           FirstStream firstStream) throws Exception {
     var source = countedMpegSource(MpegContainer.MPEG_PS, firstStream);
     var job = countedMpegSourceJob(source);
@@ -7215,15 +7276,13 @@ class WorkerMediaSmokeTest {
     var delivered =
         DeliveredAudio.of(playable(uploads.contentOf(uploads.names())))
             .startingAt(firstStream.audioStartSample());
-    assertThat(delivered.sourceSamplesInPlayOrder(0, COUNTED_AUDIO_SAMPLES))
-        .as("the source's samples in the order the delivered audio plays them")
+    assertThat(delivered.sourceSamples(0, COUNTED_AUDIO_SAMPLES))
+        .as("the source's samples, counted from the audio's start")
         .isEqualTo(new SourceSamples(COUNTED_AUDIO_SAMPLES, 0, 0));
+    assertThat(delivered.deliveredTwice()).as("times that two delivered samples share").isZero();
     assertThat(delivered.soundingSampleCount())
-        .as("the delivered samples that are not digital silence")
+        .as("the delivered samples anywhere in the output that are not digital silence")
         .isEqualTo(COUNTED_AUDIO_SAMPLES);
-    assertThat(delivered.largestDistanceFromSourceTime())
-        .as("the largest distance, in samples, between a sample's time and its source time")
-        .isLessThan(MPEG_PS_STAMP_TOLERANCE_SAMPLES);
     assertThat(firstVideoSampleOf(uploads, 0))
         .as("the video's first keyframe")
         .isEqualTo(new BigFraction(firstStream.videoStartMillis, 1_000));
@@ -7233,10 +7292,10 @@ class WorkerMediaSmokeTest {
         .as("the end of the video's 11.5 s, whose last picture the muxer stamped up to a tick late")
         .isBetween(videoEnd, videoEnd.plus(MPEG_TICK));
     assertThat(streamEnd(completion, job.getDecision().getAudio().getStreamIndex()))
-        .as("the end of the audio's 10 s, as the source's stamps place it")
+        .as("the end of the audio's 10 s, which its Blu-ray PCM source pads to 360-sample frames")
         .isBetween(
             Duration.ofMillis(firstStream.audioStartMillis + 10_000L),
-            Duration.ofMillis(firstStream.audioStartMillis + 10_010L));
+            Duration.ofMillis(firstStream.audioStartMillis + 10_005L));
   }
 
   // The end that the attempt's completion reports for the source stream with this index.
@@ -7322,7 +7381,7 @@ class WorkerMediaSmokeTest {
       var arguments =
           Stream.of(
                   List.of("-f", "lavfi", "-i", "testsrc=size=64x36:rate=24:duration=11.5"),
-                  countedAudioInput(),
+                  countedAudioInput(COUNTED_AUDIO_SAMPLES),
                   List.of("-c:v", "libx264", "-g", "48", "-bf", "0"),
                   MpegContainer.MPEG_TS.audioCodecAndFormat)
               .flatMap(List::stream)
@@ -7360,14 +7419,13 @@ class WorkerMediaSmokeTest {
     return source;
   }
 
-  // The input that reads the counted samples: 10 s of signed 32-bit little-endian mono PCM at
-  // 48 kHz whose sample n holds n + 1 in its upper 24 bits.
-  private static synchronized List<String> countedAudioInput() throws Exception {
-    var samples = seekableSources.resolve("counted-audio.s32le");
+  // The input that reads the counted samples: this many samples of signed 32-bit little-endian
+  // mono PCM at 48 kHz whose sample n holds n + 1 in its upper 24 bits.
+  private static synchronized List<String> countedAudioInput(int sampleCount) throws Exception {
+    var samples = seekableSources.resolve("counted-audio-" + sampleCount + ".s32le");
     if (!generatedSeekableSources.contains(samples)) {
-      var counted =
-          ByteBuffer.allocate(COUNTED_AUDIO_SAMPLES * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-      IntStream.rangeClosed(1, COUNTED_AUDIO_SAMPLES).forEach(count -> counted.putInt(count << 8));
+      var counted = ByteBuffer.allocate(sampleCount * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+      IntStream.rangeClosed(1, sampleCount).forEach(count -> counted.putInt(count << 8));
       Files.write(samples, counted.array());
       generatedSeekableSources.add(samples);
     }
@@ -7401,6 +7459,15 @@ class WorkerMediaSmokeTest {
   private record DeliveredAudio(int[] byTime, BitSet delivered, long deliveredTwice, int[] played) {
 
     static DeliveredAudio of(Path media) throws Exception {
+      // ffprobe prints a frame's pts in its stream's time base, so a time is a sample only when
+      // that time base is one sample of the counted source's rate.
+      assertThat(
+              ffprobe(
+                  List.of(
+                      "-select_streams", "a:0", "-show_entries", "stream=sample_rate,time_base"),
+                  media))
+          .as("the delivered audio's sample rate and time base")
+          .isEqualTo(COUNTED_AUDIO_SAMPLE_RATE + ",1/" + COUNTED_AUDIO_SAMPLE_RATE);
       var decoded = media.resolveSibling(media.getFileName() + ".s32le");
       runFfmpeg(List.of("-i", media.toString(), "-map", "0:a:0", "-f", "s32le"), decoded);
       var samples =
@@ -7475,16 +7542,6 @@ class WorkerMediaSmokeTest {
 
     long soundingSampleCount() {
       return sounding().count();
-    }
-
-    // The largest distance, in samples, between the time of a delivered sample that is not digital
-    // silence and the time of the source sample that it holds.
-    int largestDistanceFromSourceTime() {
-      return delivered.stream()
-          .filter(time -> byTime[time] != 0)
-          .map(time -> Math.abs((byTime[time] >> 8) - 1 - time))
-          .max()
-          .orElse(0);
     }
 
     private IntStream sounding() {
@@ -8141,7 +8198,7 @@ class WorkerMediaSmokeTest {
           var arguments =
               Stream.of(
                       List.of("-i", withRpus.toString()),
-                      countedAudioInput(),
+                      countedAudioInput(COUNTED_AUDIO_SAMPLES),
                       List.of(
                           "-map",
                           "0:v",
@@ -8225,7 +8282,7 @@ class WorkerMediaSmokeTest {
                       "-i",
                       "testsrc=size=64x36:rate=24:duration=51,noise=alls=100:allf=t+u,"
                           + "format=yuv444p"),
-                  countedAudioInput(),
+                  countedAudioInput(COUNTED_AUDIO_SAMPLES),
                   List.of("-c:v", "libx264", "-g", "48", "-crf", "10"),
                   List.of("-c:a", "flac", "-sample_fmt", "s32"))
               .flatMap(List::stream)
