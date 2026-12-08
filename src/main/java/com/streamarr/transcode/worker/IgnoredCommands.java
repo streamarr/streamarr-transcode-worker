@@ -15,19 +15,28 @@ import lombok.RequiredArgsConstructor;
  */
 final class IgnoredCommands {
 
+  /** A command that the worker can ignore, named by the command tag of its meter. */
+  @RequiredArgsConstructor
+  private enum Command {
+    YIELD_TO_SEEK("yield_to_seek"),
+    HOLD_BACK("hold_back");
+
+    private final String tag;
+  }
+
   /** Why the worker ignored a command, named by the command and reason tags of its meter. */
   @RequiredArgsConstructor
   enum Reason {
-    YIELD_WITHOUT_ACTION("yield_to_seek", "no_action"),
-    PAUSE_WITHOUT_JOB_ATTEMPTS("yield_to_seek", "no_job_attempts"),
-    PAUSE_WITHOUT_POSITIVE_HOLD_LIMIT("yield_to_seek", "hold_limit_not_positive"),
-    PAUSE_WITH_TOO_LONG_HOLD_LIMIT("yield_to_seek", "hold_limit_too_long"),
-    HOLD_BACK_WITHOUT_ACTION("hold_back", "no_action"),
-    HOLD_WITHOUT_JOB_ATTEMPTS("hold_back", "no_job_attempts"),
-    HOLD_WITHOUT_POSITIVE_RELEASE_TIME("hold_back", "release_time_not_positive"),
-    HOLD_WITH_TOO_LONG_RELEASE_TIME("hold_back", "release_time_too_long");
+    YIELD_WITHOUT_ACTION(Command.YIELD_TO_SEEK, "no_action"),
+    PAUSE_WITHOUT_JOB_ATTEMPTS(Command.YIELD_TO_SEEK, "no_job_attempts"),
+    PAUSE_WITHOUT_POSITIVE_HOLD_LIMIT(Command.YIELD_TO_SEEK, "hold_limit_not_positive"),
+    PAUSE_WITH_TOO_LONG_HOLD_LIMIT(Command.YIELD_TO_SEEK, "hold_limit_too_long"),
+    HOLD_BACK_WITHOUT_ACTION(Command.HOLD_BACK, "no_action"),
+    HOLD_WITHOUT_JOB_ATTEMPTS(Command.HOLD_BACK, "no_job_attempts"),
+    HOLD_WITHOUT_POSITIVE_RELEASE_TIME(Command.HOLD_BACK, "release_time_not_positive"),
+    HOLD_WITH_TOO_LONG_RELEASE_TIME(Command.HOLD_BACK, "release_time_too_long");
 
-    private final String command;
+    private final Command command;
     private final String tag;
   }
 
@@ -49,7 +58,7 @@ final class IgnoredCommands {
         (reason, count) ->
             FunctionCounter.builder("streamarr.worker.ignored_commands", count, AtomicLong::get)
                 .description("Seek yields and hold-backs that the worker ignored as a whole")
-                .tags("command", reason.command, "reason", reason.tag)
+                .tags("command", reason.command.tag, "reason", reason.tag)
                 .register(registry));
   }
 }
