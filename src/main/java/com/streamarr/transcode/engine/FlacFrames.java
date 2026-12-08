@@ -4,10 +4,10 @@ import java.nio.ByteBuffer;
 import java.util.OptionalLong;
 
 /**
- * FLAC (RFC 9639 9.1), whose every sample holds one frame. Its header codes the block size, and a
- * variable block size frame's header also codes the number of its first sample, which places it.
+ * FLAC (RFC 9639 9.1), whose every sample holds one frame of the block size its header codes, on
+ * the grid of STREAMINFO's block size; a variable block size frame's number places it instead.
  */
-record FlacFrames(long rate, long timescale) implements CopiedCodec {
+record FlacFrames(long blockSize, long rate, long timescale) implements CopiedCodec {
 
   private static final int STREAMINFO = 0;
   // The 14-bit frame sync code and the reserved bit after it.
@@ -23,8 +23,10 @@ record FlacFrames(long rate, long timescale) implements CopiedCodec {
           "dfLa opens with metadata block type " + blockType + ", not STREAMINFO");
     }
 
-    fields.skip(13);
-    return new FlacFrames(fields.u24() >>> 4, timescale);
+    fields.skip(5);
+    var blockSize = fields.u16();
+    fields.skip(6);
+    return new FlacFrames(blockSize, fields.u24() >>> 4, timescale);
   }
 
   @Override
@@ -43,7 +45,7 @@ record FlacFrames(long rate, long timescale) implements CopiedCodec {
         variableBlockSize
             ? OptionalLong.of(CopiedCodec.ticksOf(number, rate, timescale))
             : OptionalLong.empty();
-    return new CopiedLength(duration, duration, position);
+    return new CopiedLength(duration, CopiedCodec.ticksOf(blockSize, rate, timescale), position);
   }
 
   // A number coded as UTF-8 codes a character, in up to 7 bytes for 36 bits.

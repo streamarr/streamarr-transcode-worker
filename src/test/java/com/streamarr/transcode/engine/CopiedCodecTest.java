@@ -274,13 +274,13 @@ class CopiedCodecTest {
     "15, '', 32768",
   })
   @DisplayName(
-      "Should count a FLAC frame's block size on a grid of that size when its stream has a fixed"
-          + " block size")
+      "Should count a FLAC frame's block size on the grid of STREAMINFO's block size when its"
+          + " stream has a fixed block size")
   void shouldCountAFlacFramesBlockSizeWhenItsStreamHasAFixedBlockSize(
       int blockSizeCode, String blockSizeBytes, long samples) {
     var frame = fixedFlacFrame(blockSizeCode, hex(blockSizeBytes));
 
-    assertThat(lengthOf(flacEntry(), RATE_44_1_KHZ, frame)).isEqualTo(length(samples, samples));
+    assertThat(lengthOf(flacEntry(), RATE_44_1_KHZ, frame)).isEqualTo(length(samples, 4_096));
   }
 
   @ParameterizedTest(name = "a number of {0} bytes")
