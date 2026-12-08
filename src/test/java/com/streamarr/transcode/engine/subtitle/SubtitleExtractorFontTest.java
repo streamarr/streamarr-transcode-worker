@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -251,19 +252,7 @@ class SubtitleExtractorFontTest {
   @DisplayName("Should read a font when a limit is stated and the probe states no length for it")
   void shouldReadAFontWhenALimitIsStatedAndTheProbeStatesNoLengthForIt()
       throws InterruptedException {
-    var tools =
-        new ScriptedSubtitleTools()
-            .probing(
-                """
-                {"streams": [
-                  {"index": 1, "codec_name": "ass", "codec_type": "subtitle"},
-                  {"index": 4, "codec_type": "attachment",
-                   "tags": {"filename": "Fallback.OTF", "mimetype": "font/otf"}}
-                ]}
-                """)
-            .document(ASS, utf8(ASS_DOCUMENT))
-            .conversion(ASS, ONE_CUE)
-            .font(OPENTYPE, OPENTYPE_BYTES);
+    var tools = assTrackWithOneFont(OptionalLong.empty()).font(OPENTYPE, OPENTYPE_BYTES);
     var launcher = tools.launcher();
     var request =
         request(track(ASS)).limits(limits().fontLengthLimit(OptionalLong.of(2000)).build());
@@ -274,6 +263,37 @@ class SubtitleExtractorFontTest {
         .extracting(SubtitleFont::result)
         .containsExactly(new ExtractedSubtitleFont(ByteBuffer.wrap(OPENTYPE_BYTES)));
     assertThat(launcher.commands(ATTEMPT_ID)).endsWith(fontDump(OPENTYPE));
+  }
+
+  @ParameterizedTest(name = "{0} bytes stated")
+  @CsvSource({"2000, extracted", "2001, TOO_LARGE"})
+  @DisplayName("Should read a font whose stated length is the limit, and refuse one a byte longer")
+  void shouldReadAFontWhoseStatedLengthIsTheLimitAndRefuseOneAByteLonger(
+      int statedLength, String outcome) throws InterruptedException {
+    var tools =
+        assTrackWithOneFont(OptionalLong.of(statedLength))
+            .font(OPENTYPE, bytes(statedLength, 0x4F));
+    var request =
+        request(track(ASS)).limits(limits().fontLengthLimit(OptionalLong.of(2000)).build());
+
+    var extraction = extractor(tools.launcher()).extract(request.build());
+
+    assertThat(fontOutcomes(extraction)).containsExactly(outcome);
+  }
+
+  @ParameterizedTest(name = "{0} bytes written")
+  @CsvSource({"2000, extracted", "2001, TOO_LARGE"})
+  @DisplayName("Should deliver a font whose dump writes the limit, and stop one a byte longer")
+  void shouldDeliverAFontWhoseDumpWritesTheLimitAndStopOneAByteLonger(
+      int writtenLength, String outcome) throws InterruptedException {
+    var tools =
+        assTrackWithOneFont(OptionalLong.empty()).font(OPENTYPE, bytes(writtenLength, 0x4F));
+    var request =
+        request(track(ASS)).limits(limits().fontLengthLimit(OptionalLong.of(2000)).build());
+
+    var extraction = extractor(tools.launcher()).extract(request.build());
+
+    assertThat(fontOutcomes(extraction)).containsExactly(outcome);
   }
 
   @Test
@@ -392,6 +412,24 @@ class SubtitleExtractorFontTest {
         .containsOnly(Optional.empty());
   }
 
+  @ParameterizedTest(name = "a limit of {0} bytes")
+  @MethodSource("mediaTypesAtAndPastTheirLimit")
+  @DisplayName(
+      "Should report a font's media type when it holds the limit, and leave it out past it")
+  void shouldReportAFontsMediaTypeWhenItHoldsTheLimitAndLeaveItOutPastIt(
+      int limit, Optional<String> reported) throws InterruptedException {
+    // "font/ttf" holds 8 bytes.
+    var request = request(track(ASS)).limits(limits().fontMediaTypeLengthLimit(limit).build());
+
+    var extraction = extractor(assTrackWithFonts().launcher()).extract(request.build());
+
+    assertThat(extraction.fonts().getFirst().mediaType()).isEqualTo(reported);
+  }
+
+  static Stream<Arguments> mediaTypesAtAndPastTheirLimit() {
+    return Stream.of(Arguments.of(8, Optional.of("font/ttf")), Arguments.of(7, Optional.empty()));
+  }
+
   @Test
   @DisplayName("Should give each reader all of a font's bytes when a reader has read them")
   void shouldGiveEachReaderAllOfAFontsBytesWhenAReaderHasReadThem() throws InterruptedException {
@@ -445,6 +483,27 @@ class SubtitleExtractorFontTest {
         .font(TRUETYPE, TRUETYPE_BYTES)
         .font(OPENTYPE, OPENTYPE_BYTES)
         .font(NOTES, utf8("plain notes"));
+  }
+
+  // An ASS track of the media file and its OpenType attachment alone, with the length that the
+  // probe states for it, if any.
+  private static ScriptedSubtitleTools assTrackWithOneFont(OptionalLong statedLength) {
+    var length =
+        statedLength.isPresent()
+            ? "\"extradata_size\": %d,".formatted(statedLength.getAsLong())
+            : "";
+    return new ScriptedSubtitleTools()
+        .probing(
+            """
+            {"streams": [
+              {"index": 1, "codec_name": "ass", "codec_type": "subtitle"},
+              {"index": 4, "codec_type": "attachment", %s
+               "tags": {"filename": "Fallback.OTF", "mimetype": "font/otf"}}
+            ]}
+            """
+                .formatted(length))
+        .document(ASS, utf8(ASS_DOCUMENT))
+        .conversion(ASS, ONE_CUE);
   }
 
   private static List<String> fontDump(int attachmentIndex) {
