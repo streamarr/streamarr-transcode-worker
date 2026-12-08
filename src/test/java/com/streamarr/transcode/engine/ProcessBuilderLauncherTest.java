@@ -46,6 +46,16 @@ class ProcessBuilderLauncherTest {
 
   private static final Duration OUTCOME_LIMIT = Duration.ofSeconds(10);
 
+  // Bash runs this loop on one thread, and its builtins read nothing but standard input. Once it
+  // has answered a block, it has read everything it reads to start and waits in a read of its
+  // standard input, so only the blocks written next are read after the first count. dd cannot
+  // serve: the uutils dd of Ubuntu 26.04 starts a thread that reads a message catalog while dd
+  // copies. The loop answers each block of 100 bytes with one byte, so the bytes it reads differ
+  // from the bytes it writes and from its read and write calls, which /proc/<pid>/io counts beside
+  // them. The bytes are not NUL, which read drops.
+  private static final String BLOCK_READER = "while IFS= read -r -N 100 block; do printf .; done";
+  private static final byte[] BLOCK = "x".repeat(100).getBytes(StandardCharsets.US_ASCII);
+
   @TempDir Path tempDir;
 
   private final ProcessBuilderLauncher launcher = new ProcessBuilderLauncher();
@@ -66,38 +76,37 @@ class ProcessBuilderLauncherTest {
     assertThat(process.waitFor(OUTCOME_LIMIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
   }
 
-  // Bash runs this loop on one thread, and its builtins read nothing but standard input. Once it
-  // has passed one byte on, it has read everything it reads to start and waits in a read of its
-  // standard input, so only the bytes written next are read after the first count. dd cannot
-  // serve: the uutils dd of Ubuntu 26.04 starts a thread that reads a message catalog while dd
-  // copies. The bytes are not NUL, which read drops.
   @Test
   @EnabledOnOs(OS.LINUX)
   @DisplayName(
-      "Should count the bytes that a launched process has read, and the same bytes while it reads"
-          + " nothing more")
-  void shouldCountTheBytesThatALaunchedProcessHasReadAndTheSameWhileItReadsNothingMore()
+      "Should count the bytes that a launched process has read when it reads more of its input")
+  void shouldCountTheBytesThatALaunchedProcessHasReadWhenItReadsMoreOfItsInput()
       throws IOException {
-    var process =
-        launcher.launch(
-            List.of("bash", "-c", "while IFS= read -r -N 1 byte; do printf %s \"$byte\"; done"),
-            UUID.randomUUID());
+    var process = launcher.launch(List.of("bash", "-c", BLOCK_READER), UUID.randomUUID());
     try (var input = process.getOutputStream()) {
-      input.write('x');
-      input.flush();
-      assertThat(process.getInputStream().readNBytes(1)).hasSize(1);
-      var readToStart = launcher.bytesRead(process);
-      assertThat(readToStart).as("the bytes that bash had read once it had started").isPresent();
+      var readToStart = bytesReadOnceStarted(process);
 
       input.write("x".repeat(10_000).getBytes(StandardCharsets.US_ASCII));
       input.flush();
-      assertThat(process.getInputStream().readNBytes(10_000)).hasSize(10_000);
+      assertThat(process.getInputStream().readNBytes(100))
+          .as("one answer to each block")
+          .hasSize(100);
 
-      var read = launcher.bytesRead(process);
-      assertThat(read).hasValue(readToStart.getAsLong() + 10_000);
-      assertThat(launcher.bytesRead(process))
-          .as("counted again, with nothing read")
-          .isEqualTo(read);
+      assertThat(launcher.bytesRead(process)).hasValue(readToStart + 10_000);
+    } finally {
+      process.destroyForcibly();
+    }
+  }
+
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  @DisplayName("Should count the same bytes again when a launched process reads nothing more")
+  void shouldCountTheSameBytesAgainWhenALaunchedProcessReadsNothingMore() throws IOException {
+    var process = launcher.launch(List.of("bash", "-c", BLOCK_READER), UUID.randomUUID());
+    try {
+      var read = bytesReadOnceStarted(process);
+
+      assertThat(launcher.bytesRead(process)).hasValue(read);
     } finally {
       process.destroyForcibly();
     }
@@ -403,6 +412,19 @@ class ProcessBuilderLauncherTest {
     assertThat(launched).hasSize(2);
     assertThat(launched.getFirst().isAlive()).as("the copying FFmpeg is alive").isFalse();
     assertThat(launched.getLast().isAlive()).as("the encoding FFmpeg is alive").isFalse();
+  }
+
+  // The bytes that a launched BLOCK_READER has read once it has answered its first block.
+  private long bytesReadOnceStarted(Process process) throws IOException {
+    var input = process.getOutputStream();
+    input.write(BLOCK);
+    input.flush();
+    assertThat(process.getInputStream().readNBytes(1))
+        .as("the answer to the first block")
+        .hasSize(1);
+    var readToStart = launcher.bytesRead(process);
+    assertThat(readToStart).as("the bytes that bash had read once it had started").isPresent();
+    return readToStart.getAsLong();
   }
 
   // The state letter of /proc/<pid>/stat; T is stopped by a signal.
