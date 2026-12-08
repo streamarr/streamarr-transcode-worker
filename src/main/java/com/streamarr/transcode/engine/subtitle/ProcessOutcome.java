@@ -17,4 +17,14 @@ record ProcessOutcome(
     output.duplicate().get(bytes);
     return bytes;
   }
+
+  /** Why a failed run that read the media file fails its tracks. */
+  SubtitleTrackFailureReason mediaFailureReason() {
+    if (diagnostic.contains("No such file or directory")
+        || diagnostic.contains("Permission denied")) {
+      return SubtitleTrackFailureReason.SOURCE_UNAVAILABLE;
+    }
+
+    return SubtitleTrackFailureReason.EXTRACTION_FAILED;
+  }
 }

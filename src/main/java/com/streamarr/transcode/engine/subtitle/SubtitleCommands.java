@@ -1,0 +1,80 @@
+package com.streamarr.transcode.engine.subtitle;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
+import lombok.NonNull;
+
+/** The ffprobe and FFmpeg commands of a subtitle extraction, each at the lowest priority. */
+record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath) {
+
+  private static final List<String> LOWEST_PRIORITY = List.of("nice", "-n", "19");
+  private static final List<String> FFMPEG_OPTIONS = List.of("-nostdin", "-v", "error", "-copyts");
+  // A cue that ends by media time zero is dropped, since the carrier would give a zero-duration cue
+  // at zero its neighbor's duration; a cue that spans zero starts there.
+  private static final String DROP_BEFORE_ZERO_THEN_CLAMP =
+      "noise=drop=lte(pts+duration\\,0)"
+          + ",setts=duration=if(lt(PTS\\,0)\\,PTS+DURATION\\,DURATION)"
+          + ":pts=max(PTS\\,0):dts=max(DTS\\,0)";
+
+  List<String> probe(@NonNull Path media) {
+    return Stream.of(
+            LOWEST_PRIORITY,
+            List.of(ffprobePath, "-v", "error"),
+            List.of("-show_entries", "stream=index,codec_type,codec_name", "-of", "json"),
+            List.of(media.toString()))
+        .flatMap(List::stream)
+        .toList();
+  }
+
+  /** Copies the tracks' streams into one Matroska carrier, encoding each mov_text to WebVTT. */
+  List<String> pass(@NonNull Path media, @NonNull List<GatedTrack> tracks) {
+    var arguments = new ArrayList<>(List.of("-start_at_zero", "-i", media.toString()));
+    // A silent filler gives the carrier a packet, so FFmpeg can read it back when no track has one.
+    arguments.addAll(List.of("-f", "lavfi", "-t", "0.001", "-i", "anullsrc=r=8000:cl=mono"));
+    tracks.forEach(track -> arguments.addAll(List.of("-map", "0:" + track.streamIndex())));
+    arguments.addAll(List.of("-map", "1:a", "-c", "copy"));
+    for (var position = 0; position < tracks.size(); position++) {
+      if (tracks.get(position).codec() == TextSubtitleCodec.MOV_TEXT) {
+        arguments.addAll(List.of("-c:s:" + position, "webvtt"));
+      }
+    }
+
+    arguments.addAll(
+        List.of(
+            "-bsf:s", DROP_BEFORE_ZERO_THEN_CLAMP, "-map_metadata", "-1", "-map_chapters", "-1"));
+    arguments.addAll(List.of("-avoid_negative_ts", "disabled", "-max_error_rate", "1"));
+    arguments.addAll(List.of("-f", "matroska", "pipe:1"));
+    return ffmpeg(arguments);
+  }
+
+  /** Writes the document of the carrier's track at the position, from standard input. */
+  List<String> document(int position, @NonNull TextSubtitleCodec codec) {
+    return ffmpeg(
+        List.of(
+            "-f",
+            "matroska",
+            "-i",
+            "pipe:0",
+            "-map",
+            "0:" + position,
+            "-c",
+            "copy",
+            "-f",
+            codec.format(),
+            "pipe:1"));
+  }
+
+  /** Converts a SubRip or ASS document on standard input to WebVTT. */
+  List<String> conversion(@NonNull TextSubtitleCodec codec) {
+    return ffmpeg(
+        List.of("-f", codec.format(), "-i", "pipe:0", "-c:s", "webvtt", "-f", "webvtt", "pipe:1"));
+  }
+
+  private List<String> ffmpeg(List<String> arguments) {
+    return Stream.of(LOWEST_PRIORITY, List.of(ffmpegPath), FFMPEG_OPTIONS, arguments)
+        .flatMap(List::stream)
+        .toList();
+  }
+}
