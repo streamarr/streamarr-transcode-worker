@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.awaitility.core.ConditionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -42,6 +43,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 @Tag("UnitTest")
 @DisplayName("Transcode Worker Seek Yield Tests")
@@ -214,6 +217,51 @@ class TranscodeWorkerSeekYieldTest {
 
       promptly().until(() -> ignored("hold_limit_not_positive") == 1);
       assertThat(pausedAttempts()).containsExactly(otherSteady);
+      exitAll();
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("holdLimitsTooLongToSchedule")
+  @DisplayName(
+      "Should ignore and count a pause whose hold limit is too long to schedule and keep the paused"
+          + " job attempts")
+  void shouldIgnoreAndCountAPauseWhoseHoldLimitIsTooLongToScheduleAndKeepThePausedJobAttempts(
+      Duration holdLimit) throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      yieldToSeek(connection, LONG_HOLD, otherSteady);
+      promptly().until(() -> pausedAttempts().equals(List.of(otherSteady)));
+
+      yieldToSeek(connection, holdLimit, steady);
+
+      promptly().until(() -> ignored("hold_limit_too_long") == 1);
+      assertThat(pausedAttempts()).containsExactly(otherSteady);
+      exitAll();
+    }
+  }
+
+  // A release is scheduled in nanoseconds, so a hold limit can be at most what a long counts.
+  static Stream<Duration> holdLimitsTooLongToSchedule() {
+    return Stream.of(
+        Duration.ofNanos(Long.MAX_VALUE).plusNanos(1),
+        Duration.ofSeconds(10_000_000_000L),
+        Duration.ofSeconds(Long.MAX_VALUE, 999_999_999));
+  }
+
+  @Test
+  @DisplayName(
+      "Should pause a listed job attempt when the hold limit is the longest that the worker can"
+          + " schedule")
+  void shouldPauseAListedJobAttemptWhenTheHoldLimitIsTheLongestThatTheWorkerCanSchedule()
+      throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+
+      yieldToSeek(connection, Duration.ofNanos(Long.MAX_VALUE), steady);
+
+      promptly().until(() -> pausedAttempts().equals(List.of(steady)));
+      assertThat(ignored("hold_limit_too_long")).isZero();
       exitAll();
     }
   }

@@ -33,8 +33,9 @@ final class SeekYields implements AutoCloseable {
 
   /**
    * Pauses each listed attempt that runs, and resumes each paused attempt that is not listed. A
-   * listed attempt resumes once the hold limit, which is positive, has passed since the yield that
-   * paused it; listing an attempt that is still paused keeps that deadline.
+   * listed attempt resumes once the hold limit has passed since the yield that paused it; listing
+   * an attempt that is still paused keeps that deadline. The hold limit is positive and at most
+   * {@link Long#MAX_VALUE} nanoseconds.
    */
   synchronized void yieldTo(
       @NonNull Set<UUID> attemptIds,

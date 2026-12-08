@@ -71,6 +71,7 @@ import io.grpc.StatusException;
 import io.grpc.stub.BlockingClientCall;
 import io.grpc.stub.StreamObserver;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.HashSet;
@@ -106,6 +107,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private static final Duration PROBE_SUMMARY_INTERVAL = Duration.ofMinutes(1);
   private static final Duration PROBE_CAPACITY_REFRESH_INTERVAL = Duration.ofSeconds(1);
   private static final Duration JOB_ATTEMPT_PROGRESS_INTERVAL = Duration.ofSeconds(1);
+  private static final BigInteger NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000);
   // The heap that the worker keeps for everything besides FFmpeg's output.
   private static final long HEAP_RESERVE_BYTES = 512L * 1024 * 1024;
 
@@ -954,8 +956,11 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // The contract's Duration shares its simple name with java.time.Duration.
   @SuppressWarnings("checkstyle:fullyQualifiedName")
-  private static Duration javaDuration(com.google.protobuf.Duration duration) {
-    return Duration.ofSeconds(duration.getSeconds(), duration.getNanos());
+  private static ReleaseDelay releaseDelay(com.google.protobuf.Duration duration) {
+    return new ReleaseDelay(
+        BigInteger.valueOf(duration.getSeconds())
+            .multiply(NANOS_PER_SECOND)
+            .add(BigInteger.valueOf(duration.getNanos())));
   }
 
   private static void sendContent(
@@ -1176,14 +1181,18 @@ public final class TranscodeWorker implements AutoCloseable {
       return Optional.of(IgnoredCommands.Reason.PAUSE_WITHOUT_JOB_ATTEMPTS);
     }
 
-    var holdLimit = javaDuration(pause.getHoldLimit());
+    var holdLimit = releaseDelay(pause.getHoldLimit());
     if (!holdLimit.isPositive()) {
       return Optional.of(IgnoredCommands.Reason.PAUSE_WITHOUT_POSITIVE_HOLD_LIMIT);
     }
 
+    if (!holdLimit.isSchedulable()) {
+      return Optional.of(IgnoredCommands.Reason.PAUSE_WITH_TOO_LONG_HOLD_LIMIT);
+    }
+
     var attemptIds =
         pause.getJobAttemptIdsList().stream().map(ProtoUuid::fromProto).collect(Collectors.toSet());
-    yields.yieldTo(attemptIds, holdLimit, this::runningProducer);
+    yields.yieldTo(attemptIds, holdLimit.duration(), this::runningProducer);
     return Optional.empty();
   }
 
@@ -1214,9 +1223,16 @@ public final class TranscodeWorker implements AutoCloseable {
       return Optional.of(IgnoredCommands.Reason.HOLD_WITHOUT_JOB_ATTEMPTS);
     }
 
-    if (hold.getJobAttemptsList().stream()
-        .anyMatch(held -> !javaDuration(held.getReleaseAfter()).isPositive())) {
+    var releaseDelays =
+        hold.getJobAttemptsList().stream()
+            .map(held -> releaseDelay(held.getReleaseAfter()))
+            .toList();
+    if (releaseDelays.stream().anyMatch(delay -> !delay.isPositive())) {
       return Optional.of(IgnoredCommands.Reason.HOLD_WITHOUT_POSITIVE_RELEASE_TIME);
+    }
+
+    if (releaseDelays.stream().anyMatch(delay -> !delay.isSchedulable())) {
+      return Optional.of(IgnoredCommands.Reason.HOLD_WITH_TOO_LONG_RELEASE_TIME);
     }
 
     var releaseAfter =
@@ -1224,7 +1240,7 @@ public final class TranscodeWorker implements AutoCloseable {
             .collect(
                 Collectors.toMap(
                     held -> ProtoUuid.fromProto(held.getJobAttemptId()),
-                    held -> javaDuration(held.getReleaseAfter()),
+                    held -> releaseDelay(held.getReleaseAfter()).duration(),
                     (first, _) -> first));
     holdBacks.holdBack(releaseAfter, this::runningProducer);
     return Optional.empty();
@@ -1575,6 +1591,26 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   private record ClosedSession(WorkerProbeSession probes, List<Producer> attempts) {}
+
+  // A hold limit or release time, counted exactly so that none overflows before the worker checks
+  // it. Releases are scheduled in nanoseconds, so the worker acts on one only while a long counts
+  // it, about 292 years.
+  private record ReleaseDelay(BigInteger nanos) {
+
+    private static final BigInteger LONGEST = BigInteger.valueOf(Long.MAX_VALUE);
+
+    boolean isPositive() {
+      return nanos.signum() > 0;
+    }
+
+    boolean isSchedulable() {
+      return nanos.compareTo(LONGEST) <= 0;
+    }
+
+    Duration duration() {
+      return Duration.ofNanos(nanos.longValueExact());
+    }
+  }
 
   private record ActiveAttempt(
       VariantJob job, Producer producer, Optional<EncoderBackend> encoder) {}

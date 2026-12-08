@@ -19,9 +19,11 @@ final class IgnoredCommands {
     YIELD_WITHOUT_ACTION("yield_to_seek", "no_action"),
     PAUSE_WITHOUT_JOB_ATTEMPTS("yield_to_seek", "no_job_attempts"),
     PAUSE_WITHOUT_POSITIVE_HOLD_LIMIT("yield_to_seek", "hold_limit_not_positive"),
+    PAUSE_WITH_TOO_LONG_HOLD_LIMIT("yield_to_seek", "hold_limit_too_long"),
     HOLD_BACK_WITHOUT_ACTION("hold_back", "no_action"),
     HOLD_WITHOUT_JOB_ATTEMPTS("hold_back", "no_job_attempts"),
-    HOLD_WITHOUT_POSITIVE_RELEASE_TIME("hold_back", "release_time_not_positive");
+    HOLD_WITHOUT_POSITIVE_RELEASE_TIME("hold_back", "release_time_not_positive"),
+    HOLD_WITH_TOO_LONG_RELEASE_TIME("hold_back", "release_time_too_long");
 
     private final String command;
     private final String tag;

@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.awaitility.core.ConditionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -43,6 +44,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 @Tag("UnitTest")
 @DisplayName("Transcode Worker Hold-Back Tests")
@@ -243,6 +246,71 @@ class TranscodeWorkerHoldBackTest {
 
       promptly().until(() -> ignored("release_time_not_positive") == 1);
       assertThat(heldAttempts()).containsExactly(ahead);
+      exitAll();
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("releaseTimesTooLongToSchedule")
+  @DisplayName(
+      "Should ignore and count a hold that lists a job attempt whose release time is too long to"
+          + " schedule and keep the held job attempts")
+  void shouldIgnoreAndCountAHoldWhoseReleaseTimeIsTooLongToScheduleAndKeepTheHeldJobAttempts(
+      Duration releaseAfter) throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      holdBack(connection, Map.of(ahead, LONG_HOLD));
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+
+      holdBack(connection, Map.of(fartherAhead, releaseAfter));
+
+      promptly().until(() -> ignored("release_time_too_long") == 1);
+      assertThat(heldAttempts()).containsExactly(ahead);
+      exitAll();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should ignore and count a hold that lists a held job attempt with a release time too long to"
+          + " schedule and release it at its earlier time")
+  void shouldIgnoreAndCountAHoldThatListsAHeldJobAttemptWithATooLongReleaseTimeAndKeepItsRelease()
+      throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      holdBack(connection, Map.of(ahead, Duration.ofSeconds(3)));
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+
+      holdBack(connection, Map.of(ahead, Duration.ofSeconds(10_000_000_000L)));
+
+      promptly().until(() -> ignored("release_time_too_long") == 1);
+      assertThat(heldAttempts()).containsExactly(ahead);
+      promptly().until(() -> heldAttempts().isEmpty());
+      exitAll();
+    }
+  }
+
+  // A release is scheduled in nanoseconds, so a release time can be at most what a long counts.
+  static Stream<Duration> releaseTimesTooLongToSchedule() {
+    return Stream.of(
+        Duration.ofNanos(Long.MAX_VALUE).plusNanos(1),
+        Duration.ofSeconds(10_000_000_000L),
+        Duration.ofSeconds(Long.MAX_VALUE, 999_999_999));
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold a listed job attempt back when its release time is the longest that the worker"
+          + " can schedule")
+  void shouldHoldAListedJobAttemptBackWhenItsReleaseTimeIsTheLongestThatTheWorkerCanSchedule()
+      throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+
+      holdBack(connection, Map.of(ahead, Duration.ofNanos(Long.MAX_VALUE)));
+
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+      assertThat(ignored("release_time_too_long")).isZero();
       exitAll();
     }
   }

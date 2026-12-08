@@ -35,8 +35,9 @@ final class HoldBacks implements AutoCloseable {
   private long holds;
 
   /**
-   * Holds back each listed attempt that runs until its release time, which is positive, counted
-   * from now, and resumes each held attempt that is not listed.
+   * Holds back each listed attempt that runs until its release time, counted from now, and resumes
+   * each held attempt that is not listed. Each release time is positive and at most {@link
+   * Long#MAX_VALUE} nanoseconds.
    */
   synchronized void holdBack(
       @NonNull Map<UUID, Duration> releaseAfter,
