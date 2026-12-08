@@ -440,11 +440,10 @@ class ProducerRenditionTest {
         renditionProducer(process).startSequenceNumber(LATER_SEGMENTS.getFirst()).start();
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
-    assertThat(RENDITIONS)
-        .allSatisfy(
-            rendition ->
-                assertThat(sampleStartsOfTheLaterSegments(rendition))
-                    .isEqualTo(halfSecondStartsOfTheLaterSegments(rendition)));
+    var halfSecondStarts =
+        RENDITIONS.stream().map(ProducerRenditionTest::halfSecondStartsOfTheLaterSegments).toList();
+    assertThat(RENDITIONS.stream().map(this::sampleStartsOfTheLaterSegments).toList())
+        .isEqualTo(halfSecondStarts);
   }
 
   static Stream<Arrival> arrivalsOfTheRenditionsAudio() {
@@ -629,9 +628,9 @@ class ProducerRenditionTest {
         concat(
             ftyp(),
             moov(video(1), sound(2), sound(3)),
-            fragmentOf(keyframeAt(0), largeSoundSample(2)),
+            fragmentOf(keyframeAt(0), largeSoundSample(2, 0, 80)),
             fragmentOf(keyframeAt(1)),
-            fragmentOf(largeSoundSample(3)),
+            fragmentOf(largeSoundSample(3, 0, 80)),
             fragmentOf(keyframeAt(2)),
             fragmentOf(
                 IsoBoxes.videoTraf()
@@ -652,14 +651,14 @@ class ProducerRenditionTest {
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.SEGMENT_CAP_EXCEEDED);
   }
 
-  // An 80 MiB sample of this sound track, the first half second of segment 0.
-  private static TrackFragment largeSoundSample(int trackId) {
+  // A sample of this sound track at 48 kHz that lasts this half second and takes these MiB.
+  private static TrackFragment largeSoundSample(int trackId, int halfSecond, int mebibytes) {
     return TrackFragment.builder()
         .trackId(trackId)
         .defaultSampleFlags(SYNC_SAMPLE_FLAGS)
-        .baseMediaDecodeTime(0L)
+        .baseMediaDecodeTime((long) halfSecond * SOUND_TIMESCALE / 2)
         .sampleDurations(List.of(SOUND_TIMESCALE / 2))
-        .sampleSize(80 * MEBIBYTE)
+        .sampleSize(mebibytes * MEBIBYTE)
         .build();
   }
 
