@@ -31,11 +31,21 @@ class DeliveredWebVttTest {
   @Test
   @DisplayName("Should keep each character reference when the cue text holds one")
   void shouldKeepEachCharacterReferenceWhenTheCueTextHoldsOne() {
-    var text = "&amp; &lt; &gt; &#38; &#x26; &#X26; &lrm; &nbsp; &eacute;";
+    var text =
+        "&amp; &AMP; &lt; &gt; &#38; &#x26; &#X26; &lrm; &nbsp; &eacute; &NotNestedLessLess;";
 
     var delivered = delivered(oneCue(text));
 
     assertThat(delivered.document()).isEqualTo(oneCue(text));
+  }
+
+  @Test
+  @DisplayName("Should escape an ampersand when HTML names no character reference after it")
+  void shouldEscapeAnAmpersandWhenHtmlNamesNoCharacterReferenceAfterIt() {
+    var delivered = delivered(oneCue("AT&T; next &Amp; &bogus; &nbsp1;"));
+
+    assertThat(delivered.document())
+        .isEqualTo(oneCue("AT&amp;T; next &amp;Amp; &amp;bogus; &amp;nbsp1;"));
   }
 
   @Test

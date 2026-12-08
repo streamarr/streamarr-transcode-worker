@@ -1,5 +1,12 @@
 package com.streamarr.transcode.engine.subtitle;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.NonNull;
@@ -11,19 +18,22 @@ final class WebVttCueText {
   // At most twelve digits of hours keep the millisecond count within a long.
   static final Pattern TIMESTAMP = Pattern.compile("(?:(\\d{2,12}):)?(\\d{2}):(\\d{2})\\.(\\d{3})");
 
+  private static final String REFERENCE_NAMES_RESOURCE = "html-character-reference-names.txt";
   private static final Set<String> TAG_NAMES =
       Set.of("c", "i", "b", "u", "ruby", "rt", "v", "lang");
+  private static final Set<String> REFERENCE_NAMES = referenceNames();
+  // Group 1 holds a named reference's name, which begins a reference only when HTML names it.
   private static final Pattern CHARACTER_REFERENCE =
-      Pattern.compile("&(?:#\\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);");
+      Pattern.compile("&(?:#\\d+|#[xX][0-9a-fA-F]+|([A-Za-z][A-Za-z0-9]*));");
   private static final Pattern WHITESPACE = Pattern.compile("\\s");
 
   private WebVttCueText() {}
 
   /**
-   * Escapes each {@code &} of a cue text line that begins no character reference and each {@code <}
-   * that begins no WebVTT tag. A kept tag is read as a unit, as a WebVTT parser reads it:
-   * everything up to its first {@code >} belongs to the tag, so a {@code <} inside it begins no tag
-   * and is escaped like any other.
+   * Escapes each {@code &} of a cue text line that begins no character reference, numeric or named
+   * by HTML, and each {@code <} that begins no WebVTT tag. A kept tag is read as a unit, as a
+   * WebVTT parser reads it: everything up to its first {@code >} belongs to the tag, so a {@code <}
+   * inside it begins no tag and is escaped like any other.
    */
   static String escaped(@NonNull String line) {
     var escaped = new StringBuilder();
@@ -84,6 +94,24 @@ final class WebVttCueText {
   }
 
   private static boolean beginsCharacterReference(String line, int at) {
-    return CHARACTER_REFERENCE.matcher(line).region(at, line.length()).lookingAt();
+    var reference = CHARACTER_REFERENCE.matcher(line).region(at, line.length());
+    if (!reference.lookingAt()) {
+      return false;
+    }
+
+    var name = reference.group(1);
+    return name == null || REFERENCE_NAMES.contains(name);
+  }
+
+  private static Set<String> referenceNames() {
+    var resource =
+        Objects.requireNonNull(
+            WebVttCueText.class.getResourceAsStream(REFERENCE_NAMES_RESOURCE),
+            REFERENCE_NAMES_RESOURCE);
+    try (var reader = new BufferedReader(new InputStreamReader(resource, UTF_8))) {
+      return Set.copyOf(reader.lines().filter(line -> !line.startsWith("#")).toList());
+    } catch (IOException e) {
+      throw new UncheckedIOException("Could not read " + REFERENCE_NAMES_RESOURCE, e);
+    }
   }
 }
