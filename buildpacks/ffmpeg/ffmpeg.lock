@@ -1,8 +1,8 @@
-release=v8.1.3-2-streamarr.2
-version=8.1.3-2-streamarr.2
-source_revision=a7d5c0a51c2d90f127b7e0b94f6c308b91881773
+release=v8.1.3-2-streamarr.3
+version=8.1.3-2-streamarr.3
+source_revision=69b3071a53e6d57100d744f8264f7c763498c772
 asset_variant=gpl
-amd64_asset=streamarr-ffmpeg_8.1.3-2-streamarr.2_portable_linux64-gpl.tar.xz
-amd64_sha256=bcf7296a99c42e8169032ef5e6a2c54c773fd3e2fe0982e88ec34866acb5cbab
-arm64_asset=streamarr-ffmpeg_8.1.3-2-streamarr.2_portable_linuxarm64-gpl.tar.xz
-arm64_sha256=699268890035dc9782795367b30b1513c293d27a23d060f8d6a325516613b375
+amd64_asset=streamarr-ffmpeg_8.1.3-2-streamarr.3_portable_linux64-gpl.tar.xz
+amd64_sha256=cb9e3384f91859eb00413b24e8fb43c027b9328dbcdf874b98fc281236b6bb37
+arm64_asset=streamarr-ffmpeg_8.1.3-2-streamarr.3_portable_linuxarm64-gpl.tar.xz
+arm64_sha256=34eb616ab63506a3f270ffbfc9e801c5771c9a57720aa684b4b4d63f79533a7c
