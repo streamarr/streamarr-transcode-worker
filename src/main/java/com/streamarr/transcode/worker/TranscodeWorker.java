@@ -108,7 +108,6 @@ public final class TranscodeWorker implements AutoCloseable {
   private static final Duration PROBE_SUMMARY_INTERVAL = Duration.ofMinutes(1);
   private static final Duration PROBE_CAPACITY_REFRESH_INTERVAL = Duration.ofSeconds(1);
   private static final Duration JOB_ATTEMPT_PROGRESS_INTERVAL = Duration.ofSeconds(1);
-  private static final BigInteger NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000);
   // The heap that the worker keeps for everything besides FFmpeg's output.
   private static final long HEAP_RESERVE_BYTES = 512L * 1024 * 1024;
 
@@ -958,15 +957,6 @@ public final class TranscodeWorker implements AutoCloseable {
         .build();
   }
 
-  // The contract's Duration shares its simple name with java.time.Duration.
-  @SuppressWarnings("checkstyle:fullyQualifiedName")
-  private static ContractDuration contractDuration(com.google.protobuf.Duration duration) {
-    return new ContractDuration(
-        BigInteger.valueOf(duration.getSeconds())
-            .multiply(NANOS_PER_SECOND)
-            .add(BigInteger.valueOf(duration.getNanos())));
-  }
-
   private static void sendContent(
       BlockingClientCall<UploadSegmentRequest, UploadSegmentResponse> upload,
       ProducedSegment segment)
@@ -1172,20 +1162,21 @@ public final class TranscodeWorker implements AutoCloseable {
 
     var ignored =
         switch (command.getActionCase()) {
-          case PAUSE -> pause(command.getPause(), session.sessionYields);
-          case RESUME -> resumeEvery(session.sessionYields);
+          case PAUSE -> pause(command.getPause(), session);
+          case RESUME -> resumeEvery(session);
           case ACTION_NOT_SET -> Optional.of(IgnoredCommands.Reason.YIELD_WITHOUT_ACTION);
         };
     ignored.ifPresent(ignoredCommands::ignored);
   }
 
   // Guarded by this monitor. Returns why it ignored the pause, or nothing once the pause applies.
-  private Optional<IgnoredCommands.Reason> pause(PauseJobAttempts pause, SeekYields yields) {
+  private Optional<IgnoredCommands.Reason> pause(
+      PauseJobAttempts pause, WorkerResponseObserver session) {
     if (pause.getJobAttemptIdsCount() == 0) {
       return Optional.of(IgnoredCommands.Reason.PAUSE_WITHOUT_JOB_ATTEMPTS);
     }
 
-    var holdLimit = contractDuration(pause.getHoldLimit());
+    var holdLimit = ContractDuration.of(pause.getHoldLimit());
     if (!holdLimit.isPositive()) {
       return Optional.of(IgnoredCommands.Reason.PAUSE_WITHOUT_POSITIVE_HOLD_LIMIT);
     }
@@ -1196,12 +1187,12 @@ public final class TranscodeWorker implements AutoCloseable {
 
     var attemptIds =
         pause.getJobAttemptIdsList().stream().map(ProtoUuid::fromProto).collect(Collectors.toSet());
-    yields.yieldTo(attemptIds, holdLimit.releaseDelay(), this::runningProducer);
+    session.sessionYields.yieldTo(attemptIds, holdLimit.releaseDelay(), this::runningProducer);
     return Optional.empty();
   }
 
-  private static Optional<IgnoredCommands.Reason> resumeEvery(SeekYields yields) {
-    yields.resumeEvery();
+  private static Optional<IgnoredCommands.Reason> resumeEvery(WorkerResponseObserver session) {
+    session.sessionYields.resumeEvery();
     return Optional.empty();
   }
 
@@ -1214,15 +1205,16 @@ public final class TranscodeWorker implements AutoCloseable {
 
     var ignored =
         switch (command.getActionCase()) {
-          case HOLD -> hold(command.getHold(), session.sessionHoldBacks);
-          case RELEASE -> releaseEvery(session.sessionHoldBacks);
+          case HOLD -> hold(command.getHold(), session);
+          case RELEASE -> releaseEvery(session);
           case ACTION_NOT_SET -> Optional.of(IgnoredCommands.Reason.HOLD_BACK_WITHOUT_ACTION);
         };
     ignored.ifPresent(ignoredCommands::ignored);
   }
 
   // Guarded by this monitor. Returns why it ignored the hold, or nothing once the hold applies.
-  private Optional<IgnoredCommands.Reason> hold(HoldBackJobAttempts hold, HoldBacks holdBacks) {
+  private Optional<IgnoredCommands.Reason> hold(
+      HoldBackJobAttempts hold, WorkerResponseObserver session) {
     if (hold.getJobAttemptsCount() == 0) {
       return Optional.of(IgnoredCommands.Reason.HOLD_WITHOUT_JOB_ATTEMPTS);
     }
@@ -1233,7 +1225,7 @@ public final class TranscodeWorker implements AutoCloseable {
                 held ->
                     Map.entry(
                         ProtoUuid.fromProto(held.getJobAttemptId()),
-                        contractDuration(held.getReleaseAfter())))
+                        ContractDuration.of(held.getReleaseAfter())))
             .toList();
     if (listed.stream().anyMatch(entry -> !entry.getValue().isPositive())) {
       return Optional.of(IgnoredCommands.Reason.HOLD_WITHOUT_POSITIVE_RELEASE_TIME);
@@ -1250,12 +1242,12 @@ public final class TranscodeWorker implements AutoCloseable {
                     Map.Entry::getKey,
                     entry -> entry.getValue().releaseDelay(),
                     (first, _) -> first));
-    holdBacks.holdBack(releaseAfter, this::runningProducer);
+    session.sessionHoldBacks.holdBack(releaseAfter, this::runningProducer);
     return Optional.empty();
   }
 
-  private static Optional<IgnoredCommands.Reason> releaseEvery(HoldBacks holdBacks) {
-    holdBacks.releaseEvery();
+  private static Optional<IgnoredCommands.Reason> releaseEvery(WorkerResponseObserver session) {
+    session.sessionHoldBacks.releaseEvery();
     return Optional.empty();
   }
 
@@ -1604,7 +1596,17 @@ public final class TranscodeWorker implements AutoCloseable {
   // overflows before the worker checks that it makes a release delay.
   private record ContractDuration(@NonNull BigInteger nanos) {
 
+    private static final BigInteger NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000);
     private static final BigInteger LONGEST = BigInteger.valueOf(Long.MAX_VALUE);
+
+    // The contract's Duration shares its simple name with java.time.Duration.
+    @SuppressWarnings("checkstyle:fullyQualifiedName")
+    static ContractDuration of(com.google.protobuf.Duration duration) {
+      return new ContractDuration(
+          BigInteger.valueOf(duration.getSeconds())
+              .multiply(NANOS_PER_SECOND)
+              .add(BigInteger.valueOf(duration.getNanos())));
+    }
 
     boolean isPositive() {
       return nanos.signum() > 0;
