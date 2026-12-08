@@ -16,6 +16,10 @@ import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest.EventCase;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.HoldBackCommand;
+import build.buf.gen.streamarr.transcode.v1.HoldBackJobAttempts;
+import build.buf.gen.streamarr.transcode.v1.PauseJobAttempts;
+import build.buf.gen.streamarr.transcode.v1.ReleaseHeldBackJobAttempts;
+import build.buf.gen.streamarr.transcode.v1.ResumePausedJobAttempts;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
 import build.buf.gen.streamarr.transcode.v1.YieldToSeekCommand;
@@ -57,11 +61,13 @@ class TranscodeWorkerHoldBackTest {
   private final ScriptedProcessLauncher launcher = ScriptedProcessLauncher.running();
   private final FfmpegTranscodeEngine engine = engine(launcher);
   private final MeterRegistry meters = new SimpleMeterRegistry();
+  private final IgnoredCommands ignoredCommands = new IgnoredCommands();
 
   @BeforeEach
   void setUp() throws Exception {
     Files.writeString(tempDir.resolve("movie.mkv"), "media");
     ProducerPauseMeters.bind(meters, engine.producerPauses());
+    ignoredCommands.bindTo(meters);
   }
 
   @Test
@@ -78,7 +84,7 @@ class TranscodeWorkerHoldBackTest {
       holdBack(connection, Map.of(fartherAhead, LONG_HOLD));
 
       promptly().until(() -> heldAttempts().equals(List.of(fartherAhead)));
-      holdBack(connection, Map.of());
+      release(connection);
       promptly().until(() -> heldAttempts().isEmpty());
       exitAll();
     }
@@ -194,7 +200,7 @@ class TranscodeWorkerHoldBackTest {
       // The yield's own pause of the other attempt shows that the worker applied it.
       yieldToSeek(connection, behind);
       promptly().until(() -> heldAttempts().equals(List.of(ahead, behind)));
-      holdBack(connection, Map.of());
+      release(connection);
 
       promptly().until(() -> heldAttempts().equals(List.of(behind)));
       exitAll();
@@ -203,20 +209,80 @@ class TranscodeWorkerHoldBackTest {
 
   @Test
   @DisplayName(
-      "Should hold nothing back for a job attempt without a positive release time, one the worker"
-          + " does not run, or a hold-back for another worker")
-  void shouldHoldNothingBackWithoutAPositiveReleaseTimeAnUnknownJobAttemptOrAnotherWorker()
+      "Should hold nothing back for a job attempt that the worker does not run or a hold-back for"
+          + " another worker")
+  void shouldHoldNothingBackForAJobAttemptThatTheWorkerDoesNotRunOrAHoldBackForAnotherWorker()
       throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       var unknown = variantJobBuilder().build();
       connection.deliver(holdBackCommand(anotherWorker(connection), Map.of(behind, LONG_HOLD)));
 
-      holdBack(
-          connection, Map.of(ahead, Duration.ZERO, unknown, LONG_HOLD, fartherAhead, LONG_HOLD));
+      holdBack(connection, Map.of(unknown, LONG_HOLD, fartherAhead, LONG_HOLD));
 
       promptly().until(() -> heldAttempts().equals(List.of(fartherAhead)));
       assertThat(eventsOf(connection)).containsOnly(EventCase.JOB_ATTEMPT_STARTED).hasSize(3);
+      assertThat(meters.get("streamarr.worker.ignored_commands").functionCounters())
+          .allSatisfy(counter -> assertThat(counter.count()).isZero());
+      exitAll();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should ignore and count a hold that lists a job attempt without a positive release time and"
+          + " keep the held job attempts")
+  void shouldIgnoreAndCountAHoldThatListsAJobAttemptWithoutAPositiveReleaseTimeAndKeepTheHeld()
+      throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      holdBack(connection, Map.of(ahead, LONG_HOLD));
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+
+      holdBack(connection, Map.of(ahead, Duration.ZERO, fartherAhead, LONG_HOLD));
+
+      promptly().until(() -> ignored("release_time_not_positive") == 1);
+      assertThat(heldAttempts()).containsExactly(ahead);
+      exitAll();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should ignore and count a hold that lists no job attempt and keep the held job attempts")
+  void shouldIgnoreAndCountAHoldThatListsNoJobAttemptAndKeepTheHeldJobAttempts() throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      holdBack(connection, Map.of(ahead, LONG_HOLD));
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+
+      holdBack(connection, Map.of());
+
+      promptly().until(() -> ignored("no_job_attempts") == 1);
+      assertThat(heldAttempts()).containsExactly(ahead);
+      exitAll();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should ignore and count a hold-back without an action and keep the held job attempts when"
+          + " the hold-back carries only the list that released every one")
+  void shouldIgnoreAndCountAHoldBackWithoutAnActionAndKeepTheHeldWhenItCarriesOnlyTheList()
+      throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      holdBack(connection, Map.of(ahead, LONG_HOLD));
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+
+      connection.deliver(
+          EstablishWorkerSessionResponse.newBuilder()
+              .setHoldBack(
+                  HoldBackCommand.newBuilder().setTarget(connection.registration().getWorker()))
+              .build());
+
+      promptly().until(() -> ignored("no_action") == 1);
+      assertThat(heldAttempts()).containsExactly(ahead);
       exitAll();
     }
   }
@@ -235,7 +301,7 @@ class TranscodeWorkerHoldBackTest {
       holdBack(connection, Map.of(ahead, LONG_HOLD));
       promptly().until(() -> heldAttempts().equals(List.of(ahead)));
 
-      holdBack(earlier, Map.of());
+      release(earlier);
 
       assertThat(heldAttempts()).containsExactly(ahead);
       exitAll();
@@ -280,12 +346,12 @@ class TranscodeWorkerHoldBackTest {
           .untilAsserted(
               () -> assertThat(meterReadings()).isEqualTo(new MeterReadings(1, 0, 2, 0, 2)));
 
-      yieldToSeek(connection);
+      resume(connection);
       promptly()
           .untilAsserted(
               () -> assertThat(meterReadings()).isEqualTo(new MeterReadings(1, 1, 2, 0, 2)));
 
-      holdBack(connection, Map.of());
+      release(connection);
       promptly().until(() -> heldAttempts().isEmpty());
       promptly()
           .untilAsserted(
@@ -322,6 +388,7 @@ class TranscodeWorkerHoldBackTest {
                 .build())
         .runtime(runtime)
         .engine(engine)
+        .ignoredCommands(ignoredCommands)
         .build();
   }
 
@@ -349,29 +416,64 @@ class TranscodeWorkerHoldBackTest {
     connection.deliver(holdBackCommand(connection.registration().getWorker(), releaseAfter));
   }
 
+  private static void release(ScriptedWorkerRuntime.Connection connection) {
+    connection.deliver(
+        EstablishWorkerSessionResponse.newBuilder()
+            .setHoldBack(
+                HoldBackCommand.newBuilder()
+                    .setTarget(connection.registration().getWorker())
+                    .setRelease(ReleaseHeldBackJobAttempts.getDefaultInstance()))
+            .build());
+  }
+
   private static EstablishWorkerSessionResponse holdBackCommand(
       WorkerIdentity target, Map<VariantJob, Duration> releaseAfter) {
-    var command = HoldBackCommand.newBuilder().setTarget(target);
+    var hold = HoldBackJobAttempts.newBuilder();
     releaseAfter.forEach(
         (job, after) ->
-            command
-                .addJobAttemptsBuilder()
+            hold.addJobAttemptsBuilder()
                 .setJobAttemptId(job.getJobAttemptId())
                 .getReleaseAfterBuilder()
                 .setSeconds(after.getSeconds())
                 .setNanos(after.getNano()));
-    return EstablishWorkerSessionResponse.newBuilder().setHoldBack(command).build();
+    return EstablishWorkerSessionResponse.newBuilder()
+        .setHoldBack(HoldBackCommand.newBuilder().setTarget(target).setHold(hold))
+        .build();
   }
 
   private static void yieldToSeek(
       ScriptedWorkerRuntime.Connection connection, VariantJob... paused) {
-    var command =
-        YieldToSeekCommand.newBuilder()
-            .setTarget(connection.registration().getWorker())
+    var pause =
+        PauseJobAttempts.newBuilder()
             .addAllJobAttemptIds(
                 List.of(paused).stream().map(VariantJob::getJobAttemptId).toList());
-    command.getHoldLimitBuilder().setSeconds(LONG_HOLD.getSeconds());
-    connection.deliver(EstablishWorkerSessionResponse.newBuilder().setYieldToSeek(command).build());
+    pause.getHoldLimitBuilder().setSeconds(LONG_HOLD.getSeconds());
+    connection.deliver(
+        EstablishWorkerSessionResponse.newBuilder()
+            .setYieldToSeek(
+                YieldToSeekCommand.newBuilder()
+                    .setTarget(connection.registration().getWorker())
+                    .setPause(pause))
+            .build());
+  }
+
+  private static void resume(ScriptedWorkerRuntime.Connection connection) {
+    connection.deliver(
+        EstablishWorkerSessionResponse.newBuilder()
+            .setYieldToSeek(
+                YieldToSeekCommand.newBuilder()
+                    .setTarget(connection.registration().getWorker())
+                    .setResume(ResumePausedJobAttempts.getDefaultInstance()))
+            .build());
+  }
+
+  private long ignored(String reason) {
+    return (long)
+        meters
+            .get("streamarr.worker.ignored_commands")
+            .tags("command", "hold_back", "reason", reason)
+            .functionCounter()
+            .count();
   }
 
   private static WorkerIdentity anotherWorker(ScriptedWorkerRuntime.Connection connection) {

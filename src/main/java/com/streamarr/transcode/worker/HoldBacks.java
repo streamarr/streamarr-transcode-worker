@@ -35,33 +35,40 @@ final class HoldBacks implements AutoCloseable {
   private long holds;
 
   /**
-   * Holds back each listed attempt that runs until its release time, counted from now, and resumes
-   * each held attempt that is not listed. A release time that is not positive holds nothing.
+   * Holds back each listed attempt that runs until its release time, which is positive, counted
+   * from now, and resumes each held attempt that is not listed.
    */
   synchronized void holdBack(
       @NonNull Map<UUID, Duration> releaseAfter,
       @NonNull Function<UUID, Optional<Producer>> runningProducers) {
+    releaseEachBut(releaseAfter.keySet());
+    releaseAfter.forEach(
+        (attemptId, after) -> {
+          if (!releasedAtTheirTime.contains(attemptId)) {
+            hold(attemptId, after, runningProducers);
+          }
+        });
+  }
+
+  /** Resumes every held attempt. */
+  synchronized void releaseEvery() {
+    releaseEachBut(Set.of());
+  }
+
+  // Guarded by this monitor. An attempt whose hold ended at its release time stays unheld only
+  // while hold-backs keep listing it.
+  private void releaseEachBut(Set<UUID> kept) {
     var released = held.entrySet().iterator();
     while (released.hasNext()) {
       var entry = released.next();
-      if (!isPositive(releaseAfter.get(entry.getKey()))) {
+      if (!kept.contains(entry.getKey())) {
         entry.getValue().release().cancel(false);
         entry.getValue().producer().releaseHeldFfmpeg();
         released.remove();
       }
     }
 
-    releasedAtTheirTime.removeIf(attemptId -> !isPositive(releaseAfter.get(attemptId)));
-    releaseAfter.forEach(
-        (attemptId, after) -> {
-          if (isPositive(after) && !releasedAtTheirTime.contains(attemptId)) {
-            hold(attemptId, after, runningProducers);
-          }
-        });
-  }
-
-  private static boolean isPositive(Duration releaseAfter) {
-    return releaseAfter != null && releaseAfter.isPositive();
+    releasedAtTheirTime.retainAll(kept);
   }
 
   // Guarded by this monitor. Listing a held attempt again only moves its release earlier: a

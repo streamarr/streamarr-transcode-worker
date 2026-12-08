@@ -15,12 +15,16 @@ import static org.awaitility.Awaitility.await;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest.EventCase;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
+import build.buf.gen.streamarr.transcode.v1.PauseJobAttempts;
+import build.buf.gen.streamarr.transcode.v1.ResumePausedJobAttempts;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
 import build.buf.gen.streamarr.transcode.v1.YieldToSeekCommand;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Files;
@@ -57,10 +61,13 @@ class TranscodeWorkerSeekYieldTest {
   private final CountDownLatch slowLaunchEntered = new CountDownLatch(1);
   private final CountDownLatch slowLaunchReleased = new CountDownLatch(1);
   private final ScriptedProcessLauncher launcher = new ScriptedProcessLauncher(this::launch);
+  private final IgnoredCommands ignoredCommands = new IgnoredCommands();
+  private final MeterRegistry meters = new SimpleMeterRegistry();
 
   @BeforeEach
   void setUp() throws Exception {
     Files.writeString(tempDir.resolve("movie.mkv"), "media");
+    ignoredCommands.bindTo(meters);
   }
 
   @Test
@@ -76,7 +83,7 @@ class TranscodeWorkerSeekYieldTest {
       yieldToSeek(connection, LONG_HOLD, steady, otherSteady);
 
       promptly().until(() -> pausedAttempts().equals(List.of(steady, otherSteady)));
-      yieldToSeek(connection, LONG_HOLD);
+      resume(connection);
       promptly().until(() -> pausedAttempts().isEmpty());
       exitAll();
     }
@@ -142,7 +149,7 @@ class TranscodeWorkerSeekYieldTest {
       var connection = startThreeAttempts(worker);
       yieldToSeek(connection, LONG_HOLD, steady);
       promptly().until(() -> pausedAttempts().equals(List.of(steady)));
-      yieldToSeek(connection, LONG_HOLD);
+      resume(connection);
       promptly().until(() -> pausedAttempts().isEmpty());
 
       yieldToSeek(connection, LONG_HOLD, steady, otherSteady);
@@ -185,7 +192,7 @@ class TranscodeWorkerSeekYieldTest {
       yieldToSeek(connection, LONG_HOLD, steady);
       promptly().until(() -> pausedAttempts().equals(List.of(steady)));
 
-      yieldToSeek(earlier, LONG_HOLD);
+      resume(earlier);
 
       assertThat(pausedAttempts()).containsExactly(steady);
       exitAll();
@@ -193,8 +200,11 @@ class TranscodeWorkerSeekYieldTest {
   }
 
   @Test
-  @DisplayName("Should pause nothing when the yield carries no positive hold limit")
-  void shouldPauseNothingWhenTheYieldCarriesNoPositiveHoldLimit() throws Exception {
+  @DisplayName(
+      "Should ignore and count a pause without a positive hold limit and keep the paused job"
+          + " attempts")
+  void shouldIgnoreAndCountAPauseWithoutAPositiveHoldLimitAndKeepThePausedJobAttempts()
+      throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       yieldToSeek(connection, LONG_HOLD, otherSteady);
@@ -202,7 +212,50 @@ class TranscodeWorkerSeekYieldTest {
 
       yieldToSeek(connection, Duration.ZERO, steady, otherSteady);
 
-      promptly().until(() -> pausedAttempts().isEmpty());
+      promptly().until(() -> ignored("hold_limit_not_positive") == 1);
+      assertThat(pausedAttempts()).containsExactly(otherSteady);
+      exitAll();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should ignore and count a pause that lists no job attempt and keep the paused job attempts")
+  void shouldIgnoreAndCountAPauseThatListsNoJobAttemptAndKeepThePausedJobAttempts()
+      throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      yieldToSeek(connection, LONG_HOLD, otherSteady);
+      promptly().until(() -> pausedAttempts().equals(List.of(otherSteady)));
+
+      yieldToSeek(connection, LONG_HOLD);
+
+      promptly().until(() -> ignored("no_job_attempts") == 1);
+      assertThat(pausedAttempts()).containsExactly(otherSteady);
+      exitAll();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should ignore and count a yield without an action and keep the paused job attempts when the"
+          + " yield carries only the list that resumed every one")
+  void
+      shouldIgnoreAndCountAYieldWithoutAnActionAndKeepThePausedJobAttemptsWhenItCarriesOnlyTheList()
+          throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      yieldToSeek(connection, LONG_HOLD, otherSteady);
+      promptly().until(() -> pausedAttempts().equals(List.of(otherSteady)));
+      var onlyTheList =
+          YieldToSeekCommand.newBuilder().setTarget(connection.registration().getWorker());
+      onlyTheList.getHoldLimitBuilder().setSeconds(LONG_HOLD.getSeconds());
+
+      connection.deliver(
+          EstablishWorkerSessionResponse.newBuilder().setYieldToSeek(onlyTheList).build());
+
+      promptly().until(() -> ignored("no_action") == 1);
+      assertThat(pausedAttempts()).containsExactly(otherSteady);
       exitAll();
     }
   }
@@ -223,6 +276,8 @@ class TranscodeWorkerSeekYieldTest {
 
       promptly().until(() -> pausedAttempts().equals(List.of(steady)));
       assertThat(eventsOf(connection)).containsOnly(EventCase.JOB_ATTEMPT_STARTED).hasSize(3);
+      assertThat(meters.get("streamarr.worker.ignored_commands").functionCounters())
+          .allSatisfy(counter -> assertThat(counter.count()).isZero());
       exitAll();
     }
   }
@@ -304,6 +359,7 @@ class TranscodeWorkerSeekYieldTest {
                 .build())
         .runtime(runtime)
         .engine(engine(launcher))
+        .ignoredCommands(ignoredCommands)
         .build();
   }
 
@@ -332,14 +388,34 @@ class TranscodeWorkerSeekYieldTest {
         yieldCommand(connection.registration().getWorker(), holdLimit, List.of(paused)));
   }
 
+  private static void resume(ScriptedWorkerRuntime.Connection connection) {
+    connection.deliver(
+        EstablishWorkerSessionResponse.newBuilder()
+            .setYieldToSeek(
+                YieldToSeekCommand.newBuilder()
+                    .setTarget(connection.registration().getWorker())
+                    .setResume(ResumePausedJobAttempts.getDefaultInstance()))
+            .build());
+  }
+
   private static EstablishWorkerSessionResponse yieldCommand(
       WorkerIdentity target, Duration holdLimit, List<VariantJob> paused) {
-    var command =
-        YieldToSeekCommand.newBuilder()
-            .setTarget(target)
+    var pause =
+        PauseJobAttempts.newBuilder()
             .addAllJobAttemptIds(paused.stream().map(VariantJob::getJobAttemptId).toList());
-    command.getHoldLimitBuilder().setSeconds(holdLimit.getSeconds()).setNanos(holdLimit.getNano());
-    return EstablishWorkerSessionResponse.newBuilder().setYieldToSeek(command).build();
+    pause.getHoldLimitBuilder().setSeconds(holdLimit.getSeconds()).setNanos(holdLimit.getNano());
+    return EstablishWorkerSessionResponse.newBuilder()
+        .setYieldToSeek(YieldToSeekCommand.newBuilder().setTarget(target).setPause(pause))
+        .build();
+  }
+
+  private long ignored(String reason) {
+    return (long)
+        meters
+            .get("streamarr.worker.ignored_commands")
+            .tags("command", "yield_to_seek", "reason", reason)
+            .functionCounter()
+            .count();
   }
 
   private static WorkerIdentity anotherWorker(ScriptedWorkerRuntime.Connection connection) {
