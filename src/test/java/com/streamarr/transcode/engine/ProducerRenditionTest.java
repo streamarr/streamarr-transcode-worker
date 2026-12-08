@@ -651,6 +651,26 @@ class ProducerRenditionTest {
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.SEGMENT_CAP_EXCEEDED);
   }
 
+  @Test
+  @DisplayName(
+      "Should fail the attempt as exceeding the segment cap when a rendition's media segment"
+          + " outgrows the cap")
+  void shouldFailAsExceedingTheSegmentCapWhenARenditionsMediaSegmentOutgrowsIt() {
+    // Two 65 MiB samples of segment 0 make a segment over the cap of 128 MiB, while the budget of
+    // 256 MiB holds them and the fragment that carries the second.
+    var output =
+        stereoOutput(
+            fragmentOf(keyframeAt(0), largeSoundSample(STEREO_TRACK, 0, 65)),
+            fragmentOf(keyframeAt(1)),
+            fragmentOf(largeSoundSample(STEREO_TRACK, 1, 65)),
+            fragmentOf(stereoTraf(new HalfSeconds(2, 1))));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer = stereoProducer(process).start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.SEGMENT_CAP_EXCEEDED);
+  }
+
   // A sample of this sound track at 48 kHz that lasts this half second and takes these MiB.
   private static TrackFragment largeSoundSample(int trackId, int halfSecond, int mebibytes) {
     return TrackFragment.builder()
