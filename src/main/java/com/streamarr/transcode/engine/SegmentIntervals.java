@@ -228,7 +228,7 @@ final class SegmentIntervals {
     return numberAt(presentationTime, timescale);
   }
 
-  private boolean startsAtOrAfterAdvertisedEnd(long presentationTime, long timescale) {
+  boolean startsAtOrAfterAdvertisedEnd(long presentationTime, long timescale) {
     return advertisedEnd
         .filter(end -> presentationTime >= MediaTicks.firstTickAtOrAfter(end, timescale))
         .isPresent();

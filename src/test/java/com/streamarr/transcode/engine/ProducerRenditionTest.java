@@ -4,7 +4,6 @@ import static com.streamarr.transcode.engine.InitializationSegmentFixtures.bytes
 import static com.streamarr.transcode.engine.IsoBoxes.SYNC_SAMPLE_FLAGS;
 import static com.streamarr.transcode.engine.IsoBoxes.concat;
 import static com.streamarr.transcode.engine.IsoBoxes.ftyp;
-import static com.streamarr.transcode.engine.IsoBoxes.mdat;
 import static com.streamarr.transcode.engine.IsoBoxes.moof;
 import static com.streamarr.transcode.engine.IsoBoxes.moov;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,12 +16,18 @@ import com.streamarr.transcode.engine.IsoBoxes.Track;
 import com.streamarr.transcode.engine.IsoBoxes.TrackFragment;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
+import com.streamarr.transcode.fixtures.Mp4Samples;
+import com.streamarr.transcode.fixtures.Mp4Samples.Movie;
+import com.streamarr.transcode.fixtures.Mp4Samples.MovieFragment;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import lombok.Builder;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -61,6 +66,14 @@ class ProducerRenditionTest {
   private static final List<String> LABELS = RENDITIONS.stream().map(Rendition::label).toList();
   private static final long VIDEO_TIMESCALE = 12_288;
   private static final int SECONDS = 3;
+  private static final List<Integer> LATER_SEGMENTS = List.of(5, 6, 7, 8);
+
+  // A one-rendition job's output: IsoBoxes' 24 kHz H.264 video and a 48 kHz sound track.
+  private static final String STEREO = "stereo";
+  private static final int STEREO_TRACK = 2;
+  private static final int STEREO_VIDEO_TIMESCALE = 24_000;
+  private static final int SOUND_TIMESCALE = 48_000;
+  private static final int MEBIBYTE = 1024 * 1024;
 
   // The synthetic AV1 encode of SegmentAssemblerAv1SequenceHeaderTest: av01.0.08M.08, whose
   // in-band sequence header the av1C already holds.
@@ -145,34 +158,27 @@ class ProducerRenditionTest {
   // An AV1 encode's initialization segment waits for the first video sample's sequence header.
   @Test
   @DisplayName(
-      "Should deliver every rendition's initialization segment right after the variant's when an"
-          + " AV1 encode holds the variant's until its first video sample")
+      "Should deliver every rendition's initialization segment right after the variant's, before"
+          + " any rendition's media segment, when an AV1 encode holds the variant's until its first"
+          + " video sample")
   void shouldDeliverEveryRenditionsInitializationSegmentAfterTheVariantsWhenAnAv1EncodeHoldsIt() {
-    var output =
-        concat(
-            ftyp(),
-            moov(
-                Track.video().sampleEntry(av01Entry()).build(),
-                Track.audio().build(),
-                Track.audio().trackId(3).timescale(44_100).build()),
-            fragmentOf(audioTraf(2, 0, 48_000), audioTraf(3, 0, 44_100)),
-            av1KeyframeFragment(0),
-            av1KeyframeFragment(24_000));
+    // The audio of segment 1 closes each rendition's segment 0 before the first video sample.
+    var output = av1RenditionOutput(av1KeyframeFragment(0), av1KeyframeFragment(24_000));
     var process = ScriptedProcess.builder().output(output).build();
 
-    var producer =
-        producerLaunching(process)
-            .videoDecision(av1Encode())
-            .renditionLabel("opus-stereo")
-            .renditionLabel("alac-lossless")
-            .start();
+    var producer = av1RenditionProducer(process).start();
 
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
     assertThat(sink.acceptedPaths())
         .startsWith("init.mp4", "opus-stereo/init.mp4", "alac-lossless/init.mp4")
-        .contains("segment0.m4s");
+        .contains(
+            "segment0.m4s",
+            "opus-stereo/segment0.m4s",
+            "opus-stereo/segment1.m4s",
+            "alac-lossless/segment0.m4s",
+            "alac-lossless/segment1.m4s");
   }
 
   @ParameterizedTest(name = "{0}")
@@ -279,11 +285,78 @@ class ProducerRenditionTest {
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    assertThat(sink.acceptedPaths())
+        .containsAll(
+            RENDITIONS.stream().map(rendition -> rendition.pathOf("segment2.m4s")).toList());
+    assertReleasesEveryReservedByte(workerBudget);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("av1VideoAfterTheRenditionsSegments")
+  @DisplayName(
+      "Should release every byte it reserved in the worker's budget when an AV1 encode holds the"
+          + " renditions' media segments behind its initialization segment")
+  void shouldReleaseEveryByteItReservedWhenAnAv1EncodeHoldsTheRenditionsMediaSegments(
+      Av1Video video) {
+    var workerBudget = SegmentMemoryBudget.forSlots(1);
+    var output = av1RenditionOutput(video.fragments().toArray(byte[][]::new));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer = av1RenditionProducer(process).memoryBudget(workerBudget).start();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT);
+    assertReleasesEveryReservedByte(workerBudget);
+  }
+
+  static Stream<Av1Video> av1VideoAfterTheRenditionsSegments() {
+    return Stream.of(
+        new Av1Video("a first video sample", List.of(av1KeyframeFragment(0))),
+        new Av1Video("no video sample", List.of()));
+  }
+
+  @Test
+  @DisplayName(
+      "Should name the rendition's segment in the failure when the sink refuses a rendition's"
+          + " segment")
+  void shouldNameTheRenditionsSegmentInTheFailureWhenTheSinkRefusesIt() {
+    var process = ScriptedProcess.builder().output(renditionOutput()).build();
+    sink.refusing(1);
+
+    var producer = renditionProducer(process).start();
+
+    var failure = failureOf(producer);
+    assertThat(failure.reason()).isEqualTo(ProducerFailure.SEGMENT_NOT_ACCEPTED);
+    assertThat(failure.detail()).contains("init.mp4 of rendition aac-stereo");
+  }
+
+  private static void assertReleasesEveryReservedByte(SegmentMemoryBudget workerBudget) {
     await()
         .atMost(OUTCOME_LIMIT)
         .pollInterval(POLL_INTERVAL)
         .until(() -> workerBudget.tryReserveAtOnce(ONE_SLOT_CAPACITY));
     assertThat(workerBudget.tryReserveAtOnce(1)).as("a byte beyond the capacity").isFalse();
+  }
+
+  // An AV1 encode of two renditions whose audio of segments 0 and 1 precedes this video.
+  private static byte[] av1RenditionOutput(byte[]... videoFragments) {
+    var audio =
+        Stream.of(
+            concat(
+                ftyp(),
+                moov(
+                    Track.video().sampleEntry(av01Entry()).build(),
+                    Track.audio().build(),
+                    Track.audio().trackId(3).timescale(44_100).build())),
+            fragmentOf(audioTraf(2, 0, 48_000), audioTraf(3, 0, 44_100)),
+            fragmentOf(audioTraf(2, 1, 48_000), audioTraf(3, 1, 44_100)));
+    return concat(Stream.concat(audio, Stream.of(videoFragments)).toArray(byte[][]::new));
+  }
+
+  private Producer.ProducerBuilder av1RenditionProducer(ScriptedProcess process) {
+    return producerLaunching(process)
+        .videoDecision(av1Encode())
+        .renditionLabel("opus-stereo")
+        .renditionLabel("alac-lossless");
   }
 
   @Test
@@ -317,6 +390,386 @@ class ProducerRenditionTest {
         .contains(Duration.ofMillis(2_500));
     process.resume();
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("renditions")
+  @DisplayName(
+      "Should deliver each rendition, segment by segment, the samples of its track that start in"
+          + " the segment's interval when the job names renditions")
+  void shouldDeliverEachRenditionItsSamplesOfEachSegmentsIntervalWhenTheJobNamesRenditions(
+      Rendition rendition) {
+    var output = renditionOutput();
+
+    var producer = renditionProducer(ScriptedProcess.builder().output(output).build()).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    var segmentNumbers = IntStream.range(0, SECONDS).boxed().toList();
+    assertThat(renditionPaths(rendition.label()))
+        .containsExactlyElementsOf(
+            Stream.concat(
+                    Stream.of(rendition.pathOf("init.mp4")),
+                    segmentNumbers.stream()
+                        .map(number -> rendition.pathOf("segment" + number + ".m4s")))
+                .toList());
+    var source = Mp4Samples.read(output);
+    assertThat(segmentNumbers)
+        .allSatisfy(
+            number -> {
+              var segment = renditionSegment(rendition.label(), number);
+              assertThat(segment.fragments())
+                  .extracting(MovieFragment::sequenceNumber)
+                  .containsExactly(number + 1L);
+              assertThat(segment.samplesOf(segment.audioTrack()))
+                  .containsExactlyElementsOf(sourceSamplesOf(source, rendition, number));
+            });
+  }
+
+  // streamarr/streamarr-server#503: a rendition's segment closes on its own track's samples only.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("arrivalsOfTheRenditionsAudio")
+  @DisplayName(
+      "Should deliver every rendition sample in the segment whose interval holds its start when the"
+          + " renditions' audio arrives ahead of the video or behind it")
+  void shouldDeliverEveryRenditionSampleInItsIntervalsSegmentWhenTheAudioArrivesAheadOrBehind(
+      Arrival arrival) {
+    var process = ScriptedProcess.builder().output(arrival.output()).build();
+
+    var producer =
+        renditionProducer(process).startSequenceNumber(LATER_SEGMENTS.getFirst()).start();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    var halfSecondStarts =
+        RENDITIONS.stream().map(ProducerRenditionTest::halfSecondStartsOfTheLaterSegments).toList();
+    assertThat(RENDITIONS.stream().map(this::sampleStartsOfTheLaterSegments).toList())
+        .isEqualTo(halfSecondStarts);
+    var source = Mp4Samples.read(arrival.output());
+    var sourceSamples =
+        RENDITIONS.stream()
+            .map(
+                rendition ->
+                    LATER_SEGMENTS.stream()
+                        .map(number -> sourceSamplesOf(source, rendition, number))
+                        .toList())
+            .toList();
+    assertThat(RENDITIONS.stream().map(this::samplesOfTheLaterSegments).toList())
+        .as("the samples, bytes included, of segments joined from several copies")
+        .isEqualTo(sourceSamples);
+  }
+
+  static Stream<Arrival> arrivalsOfTheRenditionsAudio() {
+    return Stream.of(
+        Arrival.builder()
+            .description(
+                "audio ahead of a 1 fps video up to the first segment's end, then behind it")
+            .fragments(
+                List.of(
+                    keyframeWithRenditions(5, new HalfSeconds(10, 2)),
+                    keyframeWithRenditions(6, new HalfSeconds(12, 1)),
+                    keyframeWithRenditions(7, new HalfSeconds(13, 2)),
+                    keyframeWithRenditions(8, new HalfSeconds(15, 3))))
+            .build(),
+        Arrival.builder()
+            .description("the whole video before any audio")
+            .fragments(
+                List.of(
+                    fragmentOf(videoTraf(5)),
+                    fragmentOf(videoTraf(6)),
+                    fragmentOf(videoTraf(7)),
+                    fragmentOf(videoTraf(8)),
+                    fragmentOf(renditionTrafs(new HalfSeconds(10, 8)))))
+            .build());
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("primings")
+  @DisplayName(
+      "Should drop each rendition sample that starts before media time zero when the rendition's"
+          + " encoder primes it")
+  void shouldDropEachRenditionSampleBeforeMediaTimeZeroWhenTheRenditionsEncoderPrimesIt(
+      Priming priming) {
+    var output = stereoOutput(fragmentOf(keyframeAt(0), priming.firstSecond()));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer = stereoProducer(process).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    assertThat(presentationTimesOf(STEREO, 0)).isEqualTo(priming.startsFromZero());
+  }
+
+  // The pinned FFmpeg's priming at 48 kHz: one AAC frame, the AC-3 and E-AC-3 encoders' 256
+  // samples, and libopus's pre-skip of 312 samples.
+  static Stream<Priming> primings() {
+    return Stream.of(
+        new Priming("AAC", 1024, 1024),
+        new Priming("AC-3", 256, 1536),
+        new Priming("E-AC-3", 256, 1536),
+        new Priming("Opus", 312, 960));
+  }
+
+  @Test
+  @DisplayName(
+      "Should deliver a rendition no media segment for an interval when the interval holds none of"
+          + " its samples")
+  void shouldDeliverARenditionNoMediaSegmentForAnIntervalWhenItHoldsNoneOfItsSamples() {
+    var output =
+        stereoOutput(
+            fragmentOf(keyframeAt(0), stereoTraf(HalfSeconds.ofSecond(0))),
+            fragmentOf(keyframeAt(1)),
+            fragmentOf(keyframeAt(2), stereoTraf(HalfSeconds.ofSecond(2))));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer = stereoProducer(process).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    assertThat(sink.acceptedPaths()).contains("segment1.m4s");
+    assertThat(renditionPaths(STEREO))
+        .containsExactly("stereo/init.mp4", "stereo/segment0.m4s", "stereo/segment2.m4s");
+  }
+
+  @Test
+  @DisplayName(
+      "Should number a rendition's media segments on the job's exact segment starts and drop its"
+          + " samples before the attempt's first segment when the attempt starts at a later one")
+  void shouldNumberARenditionsMediaSegmentsOnTheExactStartsWhenTheAttemptStartsAtALaterOne() {
+    // Segments start at 0 s, 1.5 s, 2.5 s and 4 s. The attempt starts at segment 1, and its sound
+    // track at 1 s.
+    var output =
+        stereoOutput(
+            fragmentOf(keyframe(36_000, 24_000), stereoTraf(new HalfSeconds(2, 4))),
+            fragmentOf(keyframe(60_000, 36_000), stereoTraf(new HalfSeconds(6, 2))),
+            fragmentOf(keyframe(96_000, 24_000), stereoTraf(new HalfSeconds(8, 2))));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer =
+        stereoProducer(process)
+            .intervals(
+                SegmentIntervals.onExactStarts(
+                    1, new ExactSegmentStarts(List.of(0L, 3L, 5L, 8L), 1, 2)))
+            .mediaSegmentCount(4)
+            .startSequenceNumber(1)
+            .start();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertThat(renditionPaths(STEREO))
+        .containsExactly(
+            "stereo/init.mp4", "stereo/segment1.m4s", "stereo/segment2.m4s", "stereo/segment3.m4s");
+    assertThat(List.of(1, 2, 3))
+        .map(number -> presentationTimesOf(STEREO, number))
+        .containsExactly(
+            List.of(72_000L, 96_000L),
+            List.of(120_000L, 144_000L, 168_000L),
+            List.of(192_000L, 216_000L));
+  }
+
+  // streamarr/streamarr-server#511: FFmpeg runs a padded rendition past the advertised end.
+  @Test
+  @DisplayName(
+      "Should stop at the advertised end only once every rendition has passed the final segment,"
+          + " and drop each rendition sample that starts at or after that end, when the video passes"
+          + " it first")
+  void shouldStopAtTheAdvertisedEndOnlyOnceEveryRenditionHasPassedItWhenTheVideoPassesItFirst() {
+    // The video passes the final segment at 2 s, before the rendition's audio of segment 1. The
+    // output then ends inside a fragment, which an attempt that reads on fails at.
+    var output =
+        concat(
+            stereoOutput(
+                fragmentOf(keyframeAt(0), stereoTraf(HalfSeconds.ofSecond(0))),
+                fragmentOf(keyframeAt(1)),
+                fragmentOf(keyframeAt(2)),
+                fragmentOf(stereoTraf(new HalfSeconds(2, 3)))),
+            truncated(fragmentOf(keyframeAt(3))));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer =
+        stereoProducer(process)
+            .intervals(
+                SegmentIntervals.onExactStarts(1, new ExactSegmentStarts(List.of(0L, 1L), 1, 1))
+                    .withAdvertisedEnd(Duration.ofSeconds(2)))
+            .mediaSegmentCount(2)
+            .start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    assertThat(renditionPaths(STEREO))
+        .containsExactly("stereo/init.mp4", "stereo/segment0.m4s", "stereo/segment1.m4s");
+    assertThat(presentationTimesOf(STEREO, 1)).containsExactly(48_000L, 72_000L);
+  }
+
+  @Test
+  @DisplayName(
+      "Should deliver a rendition's last segment when its own track passes the advertised end"
+          + " while the video still trails it")
+  void shouldDeliverARenditionsLastSegmentWhenItsOwnTrackPassesTheAdvertisedEndBeforeTheVideo() {
+    // The rendition's sample at 2 s passes the end of 2 s; FFmpeg then pauses before the video's
+    // keyframe at 1 s, which would close the video's first segment.
+    var videoAfterThePause = concat(fragmentOf(keyframeAt(1)), fragmentOf(keyframeAt(2)));
+    var output =
+        concat(
+            stereoOutput(fragmentOf(keyframeAt(0), stereoTraf(new HalfSeconds(0, 5)))),
+            videoAfterThePause);
+    var process =
+        ScriptedProcess.builder()
+            .output(output)
+            .pauseAfter(output.length - videoAfterThePause.length)
+            .build();
+    sink.holding(3);
+
+    var producer = advertisingTheEndAtTwoSeconds(stereoProducer(process)).start();
+
+    sink.awaitHeldDelivery();
+    assertThat(sink.startedNames())
+        .containsExactly("init.mp4", "init.mp4", "segment0.m4s", "segment1.m4s");
+    sink.release();
+    process.resume();
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertThat(renditionPaths(STEREO))
+        .containsExactly("stereo/init.mp4", "stereo/segment0.m4s", "stereo/segment1.m4s");
+  }
+
+  @Test
+  @DisplayName(
+      "Should keep a segment reserved in the worker's budget until its delivery ends when the unit"
+          + " that passes the advertised end closes it")
+  void shouldKeepASegmentReservedUntilItsDeliveryEndsWhenTheUnitThatPassesTheEndClosesIt() {
+    // The last fragment closes the rendition's segment 0 of 20 MiB, and its segment 1, which its
+    // sample at 2 s ends.
+    var output =
+        stereoOutput(
+            fragmentOf(keyframeAt(0), largeSoundSamples(STEREO_TRACK, new HalfSeconds(0, 1), 20)),
+            fragmentOf(keyframeAt(1)),
+            fragmentOf(keyframeAt(2)),
+            fragmentOf(stereoTraf(new HalfSeconds(2, 3))));
+    var process = ScriptedProcess.builder().output(output).build();
+    var workerBudget = SegmentMemoryBudget.forSlots(1);
+    sink.holding(3);
+
+    var producer =
+        advertisingTheEndAtTwoSeconds(stereoProducer(process)).memoryBudget(workerBudget).start();
+
+    sink.awaitHeldDelivery();
+    assertThat(sink.startedNames())
+        .as("the video's segment 1 closes with the last segments, after the rendition's")
+        .containsExactly("init.mp4", "init.mp4", "segment0.m4s", "segment0.m4s");
+    assertThat(workerBudget.tryReserveAtOnce(ONE_SLOT_CAPACITY - 20L * MEBIBYTE + 1))
+        .as("a byte of segment 0 in delivery")
+        .isFalse();
+    sink.release();
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertReleasesEveryReservedByte(workerBudget);
+  }
+
+  // Segments [0, 1) and [1, 2) of a source the server advertises to end at 2 s.
+  private static Producer.ProducerBuilder advertisingTheEndAtTwoSeconds(
+      Producer.ProducerBuilder producer) {
+    return producer
+        .intervals(
+            SegmentIntervals.onExactStarts(1, new ExactSegmentStarts(List.of(0L, 1L), 1, 1))
+                .withAdvertisedEnd(Duration.ofSeconds(2)))
+        .mediaSegmentCount(2);
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as malformed output when a rendition's sample starts before the"
+          + " sample before it")
+  void shouldFailAsMalformedOutputWhenARenditionsSampleStartsBeforeTheSampleBeforeIt() {
+    var output =
+        stereoOutput(
+            fragmentOf(keyframeAt(0), stereoTraf(new HalfSeconds(1, 2))),
+            fragmentOf(keyframeAt(1), stereoTraf(new HalfSeconds(0, 1))));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer = stereoProducer(process).start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
+  }
+
+  @Test
+  @DisplayName("Should time only the variant's media segments when the job names renditions")
+  void shouldTimeOnlyTheVariantsMediaSegmentsWhenTheJobNamesRenditions() {
+    var process = ScriptedProcess.builder().output(renditionOutput()).build();
+
+    var producer = renditionProducer(process).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    assertThat(sink.acceptedPaths()).contains("aac-stereo/segment0.m4s");
+    assertThat(sink.mediaTimings()).hasSize(SECONDS);
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as exceeding the segment cap when the renditions' open segments and"
+          + " the next fragment outgrow the worker's budget")
+  void shouldFailAsExceedingTheSegmentCapWhenTheRenditionsOpenSegmentsOutgrowTheBudget() {
+    // Once the variant delivers its segment 1, the renditions' open segments 0 still hold 160 MiB,
+    // so a keyframe of 100 MiB does not fit the budget of 256 MiB beside them.
+    var output =
+        concat(
+            ftyp(),
+            moov(video(1), sound(2), sound(3)),
+            fragmentOf(keyframeAt(0), largeSoundSamples(2, new HalfSeconds(0, 1), 80)),
+            fragmentOf(keyframeAt(1)),
+            fragmentOf(largeSoundSamples(3, new HalfSeconds(0, 1), 80)),
+            fragmentOf(keyframeAt(2)),
+            fragmentOf(
+                IsoBoxes.videoTraf()
+                    .baseMediaDecodeTime(3L * STEREO_VIDEO_TIMESCALE)
+                    .firstSampleFlags(SYNC_SAMPLE_FLAGS)
+                    .sampleDurations(List.of(STEREO_VIDEO_TIMESCALE))
+                    .sampleSize(100 * MEBIBYTE)
+                    .build()));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer =
+        producerLaunching(process)
+            .renditionLabel("first")
+            .renditionLabel("second")
+            .memoryBudget(SegmentMemoryBudget.forSlots(1))
+            .start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.SEGMENT_CAP_EXCEEDED);
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as exceeding the segment cap when a rendition's media segment"
+          + " outgrows the cap")
+  void shouldFailAsExceedingTheSegmentCapWhenARenditionsMediaSegmentOutgrowsIt() {
+    // Two 65 MiB samples of segment 0 make a segment over the cap of 128 MiB, while the budget of
+    // 256 MiB holds them and the fragment that carries the second.
+    var output =
+        stereoOutput(
+            fragmentOf(keyframeAt(0), largeSoundSamples(STEREO_TRACK, new HalfSeconds(0, 1), 65)),
+            fragmentOf(keyframeAt(1)),
+            fragmentOf(largeSoundSamples(STEREO_TRACK, new HalfSeconds(1, 1), 65)),
+            fragmentOf(stereoTraf(new HalfSeconds(2, 1))));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer = stereoProducer(process).start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.SEGMENT_CAP_EXCEEDED);
+  }
+
+  // Samples of this sound track at 48 kHz, one for each of these half seconds, each taking these
+  // MiB.
+  private static TrackFragment largeSoundSamples(int trackId, HalfSeconds halves, int mebibytes) {
+    return TrackFragment.builder()
+        .trackId(trackId)
+        .defaultSampleFlags(SYNC_SAMPLE_FLAGS)
+        .baseMediaDecodeTime((long) halves.first() * SOUND_TIMESCALE / 2)
+        .sampleDurations(Collections.nCopies(halves.count(), SOUND_TIMESCALE / 2))
+        .sampleSize(mebibytes * MEBIBYTE)
+        .build();
   }
 
   private static Failed failureOf(Producer producer) {
@@ -388,18 +841,138 @@ class ProducerRenditionTest {
   }
 
   private static TrackFragment audioTraf(int trackId, int second, int timescale) {
+    return soundTraf(trackId, timescale, HalfSeconds.ofSecond(second));
+  }
+
+  // A sound track's samples of half a second each, from the first of these half seconds on.
+  private static TrackFragment soundTraf(int trackId, int timescale, HalfSeconds halves) {
     return TrackFragment.builder()
         .trackId(trackId)
         .defaultSampleFlags(SYNC_SAMPLE_FLAGS)
-        .baseMediaDecodeTime((long) second * timescale)
-        .sampleDurations(List.of(timescale / 2, timescale / 2))
+        .baseMediaDecodeTime((long) halves.first() * timescale / 2)
+        .sampleDurations(Collections.nCopies(halves.count(), timescale / 2))
         .build();
   }
 
-  // A moof of these trafs and an mdat that holds their one-byte samples, track by track.
+  // The recorded output's video keyframe of this second, then each rendition's samples of these
+  // half seconds.
+  private static byte[] keyframeWithRenditions(int second, HalfSeconds halves) {
+    var renditions = Stream.of(renditionTrafs(halves));
+    return fragmentOf(
+        Stream.concat(Stream.of(videoTraf(second)), renditions).toArray(TrackFragment[]::new));
+  }
+
+  private static TrackFragment[] renditionTrafs(HalfSeconds halves) {
+    return RENDITIONS.stream()
+        .map(rendition -> soundTraf(rendition.trackId(), rendition.timescale(), halves))
+        .toArray(TrackFragment[]::new);
+  }
+
+  // The rendition's sample starts in each of the later segments, at each half second's start.
+  private static List<List<Long>> halfSecondStartsOfTheLaterSegments(Rendition rendition) {
+    var halfSecond = rendition.timescale() / 2L;
+    return LATER_SEGMENTS.stream()
+        .map(number -> List.of(2 * number * halfSecond, (2 * number + 1) * halfSecond))
+        .toList();
+  }
+
+  private List<List<Mp4Samples.Sample>> samplesOfTheLaterSegments(Rendition rendition) {
+    return LATER_SEGMENTS.stream()
+        .map(number -> deliveredSamplesOf(rendition.label(), number))
+        .toList();
+  }
+
+  private List<List<Long>> sampleStartsOfTheLaterSegments(Rendition rendition) {
+    return LATER_SEGMENTS.stream()
+        .map(number -> presentationTimesOf(rendition.label(), number))
+        .toList();
+  }
+
+  // A one-rendition job's output: the 24 kHz video of IsoBoxes and a 48 kHz sound track.
+  private static byte[] stereoOutput(byte[]... fragments) {
+    var initialization =
+        concat(ftyp(), moov(Track.video().build(), Track.audio().trackId(STEREO_TRACK).build()));
+    return concat(
+        Stream.concat(Stream.of(initialization), Stream.of(fragments)).toArray(byte[][]::new));
+  }
+
+  private Producer.ProducerBuilder stereoProducer(ScriptedProcess process) {
+    return producerLaunching(process).renditionLabel(STEREO);
+  }
+
+  private static TrackFragment stereoTraf(HalfSeconds halves) {
+    return soundTraf(STEREO_TRACK, SOUND_TIMESCALE, halves);
+  }
+
+  private static TrackFragment keyframeAt(int second) {
+    return keyframe(second * (long) STEREO_VIDEO_TIMESCALE, STEREO_VIDEO_TIMESCALE);
+  }
+
+  // A video keyframe in the 24 kHz timescale of a one-rendition job's output.
+  private static TrackFragment keyframe(long decodeTime, int duration) {
+    return IsoBoxes.videoTraf()
+        .baseMediaDecodeTime(decodeTime)
+        .firstSampleFlags(SYNC_SAMPLE_FLAGS)
+        .sampleDurations(List.of(duration))
+        .build();
+  }
+
+  // The rendition's media segment, read with the rendition's own initialization segment.
+  private Movie renditionSegment(String label, int number) {
+    return Mp4Samples.read(
+        concat(
+            sink.contentOf(label + "/init.mp4"),
+            sink.contentOf(label + "/segment" + number + ".m4s")));
+  }
+
+  private List<Long> presentationTimesOf(String label, int number) {
+    return deliveredSamplesOf(label, number).stream()
+        .map(Mp4Samples.Sample::presentationTime)
+        .toList();
+  }
+
+  private List<Mp4Samples.Sample> deliveredSamplesOf(String label, int number) {
+    var segment = renditionSegment(label, number);
+    return segment.samplesOf(segment.audioTrack());
+  }
+
+  private List<String> renditionPaths(String label) {
+    return sink.acceptedPaths().stream().filter(path -> path.startsWith(label + "/")).toList();
+  }
+
+  // The source's samples of the rendition's track that start in segment number's interval, as the
+  // rendition's own track 1.
+  private static List<Mp4Samples.Sample> sourceSamplesOf(
+      Movie source, Rendition rendition, int number) {
+    var start = (long) number * rendition.timescale();
+    var end = start + rendition.timescale();
+    return source.samplesOf(source.tracks().get((long) rendition.trackId())).stream()
+        .filter(sample -> sample.presentationTime() >= start && sample.presentationTime() < end)
+        .map(
+            sample ->
+                Mp4Samples.Sample.builder()
+                    .trackId(1)
+                    .decodeTime(sample.decodeTime())
+                    .presentationTime(sample.presentationTime())
+                    .duration(sample.duration())
+                    .size(sample.size())
+                    .flags(sample.flags())
+                    .data(sample.data())
+                    .build())
+        .toList();
+  }
+
+  // The first bytes of a fragment, which the output ends inside of.
+  private static byte[] truncated(byte[] fragment) {
+    return Arrays.copyOf(fragment, 12);
+  }
+
+  // A moof of these trafs and an mdat that holds their samples, track by track, each byte its own
+  // position in the mdat, so that no two adjacent samples hold the same bytes.
   private static byte[] fragmentOf(TrackFragment... trafs) {
-    var sampleBytes = Stream.of(trafs).mapToInt(TrackFragment::sampleBytes).sum();
-    return concat(moof(trafs), mdat(sampleBytes));
+    var sampleBytes = new byte[Stream.of(trafs).mapToInt(TrackFragment::sampleBytes).sum()];
+    IntStream.range(0, sampleBytes.length).forEach(index -> sampleBytes[index] = (byte) index);
+    return concat(moof(trafs), IsoBoxes.box("mdat", sampleBytes));
   }
 
   // An AV1 keyframe of one second at this time in the 24 kHz video timescale, whose temporal unit
@@ -444,9 +1017,87 @@ class ProducerRenditionTest {
 
   private record Rendition(String label, int timescale, String alone) {
 
+    // The rendition's sound track in the recorded output, after the video's track 1.
+    int trackId() {
+      return RENDITIONS.indexOf(this) + 2;
+    }
+
+    String pathOf(String name) {
+      return label + "/" + name;
+    }
+
     @Override
     public String toString() {
       return label;
+    }
+  }
+
+  /** The video of an AV1 encode after its renditions' first two segments of audio. */
+  record Av1Video(String description, List<byte[]> fragments) {
+
+    @Override
+    public String toString() {
+      return description;
+    }
+  }
+
+  /** Consecutive half seconds of a sound track's samples, from the first one's number on. */
+  private record HalfSeconds(int first, int count) {
+
+    static HalfSeconds ofSecond(int second) {
+      return new HalfSeconds(2 * second, 2);
+    }
+  }
+
+  /** The order in which the renditions' audio arrives beside the recorded output's video. */
+  @Builder
+  record Arrival(String description, List<byte[]> fragments) {
+
+    byte[] output() {
+      return concat(
+          Stream.concat(
+                  Stream.of(bytesOfInitializationSegment(RENDITION_OUTPUT)), fragments.stream())
+              .toArray(byte[][]::new));
+    }
+
+    @Override
+    public String toString() {
+      return description;
+    }
+  }
+
+  /**
+   * An encoder whose first frame starts this many 48 kHz ticks before zero, and whose frames each
+   * last this many.
+   */
+  record Priming(String encoder, int primingTicks, int frameTicks) {
+
+    // The frames of the first second, from the one that starts before zero on.
+    TrackFragment firstSecond() {
+      return TrackFragment.builder()
+          .trackId(STEREO_TRACK)
+          .defaultSampleFlags(SYNC_SAMPLE_FLAGS)
+          .decodeTimeVersion(1)
+          .baseMediaDecodeTime((long) -primingTicks)
+          .sampleDurations(Collections.nCopies(frames(), frameTicks))
+          .build();
+    }
+
+    // Every frame's start but the first's, which lies before zero.
+    List<Long> startsFromZero() {
+      return LongStream.range(1, frames())
+          .map(frame -> frame * frameTicks - primingTicks)
+          .boxed()
+          .toList();
+    }
+
+    private int frames() {
+      return (SOUND_TIMESCALE + primingTicks) / frameTicks;
+    }
+
+    @Override
+    public String toString() {
+      return encoder + ", primed by " + primingTicks + " ticks";
     }
   }
 

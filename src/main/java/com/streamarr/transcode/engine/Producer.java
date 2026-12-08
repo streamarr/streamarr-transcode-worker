@@ -853,7 +853,21 @@ public final class Producer {
   private Optional<ReadingEnding> deliverNextUnit() throws IOException {
     var closedSegments = new ArrayDeque<ClosedSegment>();
     var endingOnceHandedOff = closeSegmentsOfNextUnit(closedSegments);
-    return handOffInOrder(closedSegments).or(() -> endingOnceHandedOff);
+    var ending = handOffInOrder(closedSegments).or(() -> endingOnceHandedOff);
+    if (ending.isPresent() || !everyTrackHasPassedAdvertisedEnd()) {
+      return ending;
+    }
+
+    return Optional.of(deliverLastSegmentsAtTheAdvertisedEnd());
+  }
+
+  // The unit's own segments are handed off first, so the last segments' closing holds only what
+  // the assembler holds, and no closed segment loses its reservation before its delivery ends.
+  private ReadingEnding deliverLastSegmentsAtTheAdvertisedEnd() {
+    var closedSegments = new ArrayDeque<ClosedSegment>();
+    var finalSegments = closeLastSegments(closedSegments);
+    var ending = finalSegments instanceof Decided ? finalSegments : new AdvertisedEnd();
+    return handOffInOrder(closedSegments).orElse(ending);
   }
 
   // Moves the segments the next unit closes into the queue, the last segments at the end of the
@@ -869,20 +883,21 @@ public final class Producer {
     }
 
     advanceOutputEnd(unit.orElseThrow());
-    var ending = closeSegmentsOf(unit.orElseThrow(), closedSegments);
-    if (ending.isPresent() || !videoHasPassedAdvertisedEnd()) {
-      return ending;
+    // The renditions' copies of the unit's samples are admitted before the assembler makes them;
+    // an attempt decided meanwhile closes nothing further.
+    var copiedBytes = assembler.copiedBytesOf(unit.orElseThrow());
+    if (copiedBytes > 0) {
+      tryAdmit(copiedBytes);
     }
 
-    var finalSegments = closeLastSegments(closedSegments);
-    return Optional.of(finalSegments instanceof Decided ? finalSegments : new AdvertisedEnd());
+    return closeSegmentsOf(unit.orElseThrow(), closedSegments);
   }
 
-  private boolean videoHasPassedAdvertisedEnd() {
+  private boolean everyTrackHasPassedAdvertisedEnd() {
     synchronized (lock) {
       return sourceEndRule.intervals().advertisedEnd().isPresent()
           && sourceEndRule.mediaSegmentCount() > 0
-          && assembler.videoHasPassed(sourceEndRule.mediaSegmentCount() - 1L);
+          && assembler.everyTrackHasPassed(sourceEndRule.mediaSegmentCount() - 1L);
     }
   }
 

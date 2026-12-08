@@ -2288,6 +2288,45 @@ class ProducerTest {
 
   @Test
   @DisplayName(
+      "Should keep a segment reserved in the worker's budget until its delivery ends when the unit"
+          + " that passes the advertised end closes it")
+  void shouldKeepASegmentReservedUntilItsDeliveryEndsWhenTheUnitThatPassesTheEndClosesIt() {
+    var workerBudget = SegmentMemoryBudget.forSlots(1);
+    var twentyMebibytes = 20 * 1024 * 1024;
+    // The last fragment's two frames close segment 1, which holds a 20 MiB fragment, and run the
+    // video past the end of 3 s.
+    var output =
+        OneSecondSegments.of(
+            IsoBoxes.videoAndAudioMoov(),
+            TimedFragment.keyframeAt(0).audioFrom(0, 24_000).build(),
+            TimedFragment.keyframeAt(24_000)
+                .audioFrom(48_000, 24_000)
+                .paddingBytes(twentyMebibytes)
+                .build(),
+            TimedFragment.keyframeAt(48_000).videoSampleCount(2).build());
+    var process = ScriptedProcess.builder().output(output.bytes()).build();
+    sink.holding(2);
+
+    var producer =
+        producerOfOneSecondSegments(process)
+            .intervals(SegmentIntervals.onPlainGrid(1).withAdvertisedEnd(Duration.ofSeconds(3)))
+            .mediaSegmentCount(3)
+            .memoryBudget(workerBudget)
+            .start();
+
+    sink.awaitHeldDelivery();
+    assertThat(workerBudget.tryReserveAtOnce(ONE_SLOT_CAPACITY - twentyMebibytes + 1))
+        .as("a byte of segment 1 in delivery")
+        .isFalse();
+    sink.release();
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertThat(sink.acceptedNames())
+        .containsExactly("init.mp4", "segment0.m4s", "segment1.m4s", "segment2.m4s");
+    assertReleasesEveryReservedByte(workerBudget);
+  }
+
+  @Test
+  @DisplayName(
       "Should keep charging a fragment that the last delivered segments still share when the"
           + " output ends while an earlier delivery is in flight")
   void shouldKeepChargingAFragmentTheLastSegmentsStillShareWhenTheOutputEndsDuringADelivery() {

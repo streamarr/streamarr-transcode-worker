@@ -67,8 +67,8 @@ final class RebuiltSegment implements ClosedSegment {
   public ProducedSegment write(ProductionTimer timer) {
     var parts = new ArrayList<ByteBuffer>();
     parts.add(ByteBuffer.wrap(MovieFragmentWriter.header(sequenceNumber + 1L, tracks)));
-    addSampleBytes(parts, videoSamples);
-    addSampleBytes(parts, audioSamples);
+    parts.addAll(CarriedSample.bytesOf(videoSamples));
+    parts.addAll(CarriedSample.bytesOf(audioSamples));
     return ProducedSegment.Media.of(
         sequenceNumber, parts, new ProductionTiming(mediaDuration(), timer.lap()));
   }
@@ -96,23 +96,6 @@ final class RebuiltSegment implements ClosedSegment {
   private static MovieFragmentWriter.Track trackOf(List<CarriedSample> samples, long trackId) {
     return new MovieFragmentWriter.Track(
         trackId, samples.stream().map(CarriedSample::sample).toList());
-  }
-
-  // One view per run of samples that lie back to back in one fragment's mdat.
-  private static void addSampleBytes(List<ByteBuffer> parts, List<CarriedSample> samples) {
-    var index = 0;
-    while (index < samples.size()) {
-      var first = samples.get(index);
-      var end = first.sample().mediaDataPosition() + Math.toIntExact(first.sample().size());
-      index++;
-      while (index < samples.size() && samples.get(index).follows(first.fragment(), end)) {
-        end += Math.toIntExact(samples.get(index).sample().size());
-        index++;
-      }
-
-      var start = first.sample().mediaDataPosition();
-      parts.add(ByteBuffer.wrap(first.fragment().mediaDataBox(), start, end - start).slice());
-    }
   }
 
   private static Collection<Fragment> fragmentsOf(Stream<CarriedSample> samples) {
