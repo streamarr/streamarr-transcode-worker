@@ -21,12 +21,14 @@ record AssForWebVtt(@NonNull String document, int dialogueCount, int drawingDial
   private static final Pattern DRAWING_TAG = Pattern.compile("\\\\p(\\d+)");
   private static final String HARD_SPACE = "\\h";
   private static final String NO_BREAK_SPACE = "\u00A0";
+  private static final Set<String> LINE_BREAKS = Set.of("\\N", "\\n");
   private static final Set<String> ESCAPES = Set.of("\\N", "\\n", HARD_SPACE);
-  private static final Set<String> BLANK_TOKENS = Set.of(" ", NO_BREAK_SPACE, "\\N", "\\n");
+  private static final Set<String> BLANK_TOKENS = Set.of(" ", NO_BREAK_SPACE);
 
   /**
    * Turns each {@code \h} of a dialogue's text into a no-break space and removes its drawings,
-   * which WebVTT cannot hold and FFmpeg would show as text.
+   * which WebVTT cannot hold and FFmpeg would show as text. A line break of the text stays only
+   * between two lines that show text, so that no line of the WebVTT cue is empty.
    */
   static AssForWebVtt from(@NonNull String assDocument) {
     var prepared = new StringBuilder();
@@ -82,17 +84,16 @@ record AssForWebVtt(@NonNull String document, int dialogueCount, int drawingDial
   // Override blocks stay; text inside a drawing goes. A drawing runs from \p1 or higher to \p0 or
   // to the end of the dialogue.
   private static Optional<String> preparedText(String text) {
-    var prepared = new StringBuilder();
+    var lines = new ShownLines();
     var drawing = false;
     var drew = false;
-    var showsText = false;
     var at = 0;
     while (at < text.length()) {
       var blockEnd = text.charAt(at) == '{' ? text.indexOf('}', at) + 1 : 0;
       if (blockEnd > 0) {
         drawing = drawingAfter(text.substring(at, blockEnd), drawing);
         drew |= drawing;
-        prepared.append(text, at, blockEnd);
+        lines.add(text.substring(at, blockEnd), false);
         at = blockEnd;
         continue;
       }
@@ -100,17 +101,25 @@ record AssForWebVtt(@NonNull String document, int dialogueCount, int drawingDial
       var token = token(text, at);
       at += token.length();
       if (!drawing) {
-        var shown = HARD_SPACE.equals(token) ? NO_BREAK_SPACE : token;
-        prepared.append(shown);
-        showsText |= !BLANK_TOKENS.contains(shown);
+        addShown(lines, token);
       }
     }
 
-    if (drew && !showsText) {
+    if (drew && !lines.showsText()) {
       return Optional.empty();
     }
 
-    return Optional.of(prepared.toString());
+    return Optional.of(lines.text());
+  }
+
+  private static void addShown(ShownLines lines, String token) {
+    if (LINE_BREAKS.contains(token)) {
+      lines.breakLine(token);
+      return;
+    }
+
+    var shown = HARD_SPACE.equals(token) ? NO_BREAK_SPACE : token;
+    lines.add(shown, !BLANK_TOKENS.contains(shown));
   }
 
   private static boolean drawingAfter(String overrideBlock, boolean drawingBefore) {

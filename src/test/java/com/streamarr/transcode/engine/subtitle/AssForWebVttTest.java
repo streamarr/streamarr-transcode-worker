@@ -50,6 +50,44 @@ class AssForWebVttTest {
   }
 
   @Test
+  @DisplayName("Should keep one line break when a dialogue's lines hold an empty line between them")
+  void shouldKeepOneLineBreakWhenADialoguesLinesHoldAnEmptyLineBetweenThem() {
+    // FFmpeg 8.1.3 writes each break as a line, so two breaks would end the cue at the empty line
+    // and the timing-shaped line would start a cue of its own.
+    var prepared = prepared(document(dialogue("First\\N\\N00:05.000 --> 00:06.000\\NSecond")));
+
+    assertThat(prepared.document())
+        .isEqualTo(document(dialogue("First\\N00:05.000 --> 00:06.000\\NSecond")));
+    assertThat(prepared.dialogueCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("Should drop a line break when a dialogue's text starts or ends with it")
+  void shouldDropALineBreakWhenADialoguesTextStartsOrEndsWithIt() {
+    var prepared = prepared(document(dialogue("\\NLine\\n")));
+
+    assertThat(prepared.document()).isEqualTo(document(dialogue("Line")));
+  }
+
+  @Test
+  @DisplayName("Should join a line to the line before it when the line shows no text")
+  void shouldJoinALineToTheLineBeforeItWhenTheLineShowsNoText() {
+    var prepared =
+        prepared(
+            document(
+                dialogue("Line one\\N{\\an8}\\NLine two"),
+                dialogue("Line one\\N \\NLine two"),
+                dialogue("\\N{\\i1}\\N\\nTail\\N")));
+
+    assertThat(prepared.document())
+        .isEqualTo(
+            document(
+                dialogue("Line one{\\an8}\\NLine two"),
+                dialogue("Line one \\NLine two"),
+                dialogue("{\\i1}Tail")));
+  }
+
+  @Test
   @DisplayName("Should read the whole text field when the text holds a comma")
   void shouldReadTheWholeTextFieldWhenTheTextHoldsAComma() {
     // Read from a later comma, the text would show only a space beside its drawing.
