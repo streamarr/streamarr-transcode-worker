@@ -24,9 +24,8 @@ record RenditionSplit(
   /**
    * Splits the output's initialization segment, pairing its sound tracks with the labels in order.
    *
-   * @throws FragmentedMp4Exception with {@link Reason#OUTPUT_MISMATCH} when a job without
-   *     renditions gets several sound tracks, or a rendition job other than its video then one
-   *     sound track for each rendition
+   * @throws FragmentedMp4Exception with {@link Reason#OUTPUT_MISMATCH} when the tracks do not match
+   *     the labels
    */
   static RenditionSplit of(
       @NonNull VideoDecision video,

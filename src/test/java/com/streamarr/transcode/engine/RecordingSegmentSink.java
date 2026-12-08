@@ -184,7 +184,7 @@ final class RecordingSegmentSink implements SegmentSink {
     return accepted.stream().map(Accepted::path).toList();
   }
 
-  /** The bytes of the accepted segment at this path, which is a variant's segment's name. */
+  /** The bytes of the accepted segment at this path, as {@link #acceptedPaths()} lists it. */
   byte[] contentOf(String path) {
     return Optional.ofNullable(acceptedContent.get(path))
         .orElseThrow(() -> new AssertionError("the sink accepted no " + path));

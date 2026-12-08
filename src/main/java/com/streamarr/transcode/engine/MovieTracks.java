@@ -15,11 +15,9 @@ record MovieTracks(@NonNull Optional<VideoTrack> video, @NonNull List<AudioTrack
   }
 
   /**
-   * The movie's one sound track, which a variant's media segments carry; empty when it declares
-   * none.
+   * The movie's one sound track; empty when it declares none.
    *
-   * @throws IllegalStateException when the movie declares several sound tracks, which only a
-   *     rendition job's output does, and whose variant reads only the video
+   * @throws IllegalStateException when it declares several, as only a rendition job's output does
    */
   Optional<AudioTrack> audio() {
     if (soundTracks.size() > 1) {

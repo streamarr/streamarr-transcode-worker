@@ -8,11 +8,8 @@ import lombok.NonNull;
 
 /**
  * One {@code moof} with the {@code mdat} that follows it, each box's bytes exactly as read, the
- * tracks its movie declares, and the samples of its video and sound tracks in decode order.
- *
- * @param soundTrackSamples the samples of each sound track that the movie declares, in the order of
- *     {@link MovieTracks#soundTracks()}; a track's list is empty when the fragment carries none of
- *     its samples
+ * tracks its movie declares, and the samples of its video and of each sound track in decode order,
+ * the sound tracks in the order of {@link MovieTracks#soundTracks()}.
  */
 @Builder
 record Fragment(
