@@ -20,8 +20,8 @@ sealed interface CopiedTimeline permits GridTimeline, CopiedTimeline.ByHeaderPos
   }
 
   /**
-   * Where the sample goes; empty when it overlaps the samples before it by more than half its
-   * duration.
+   * Where the sample goes; empty when it overlaps the samples before it by half a grid step or
+   * more.
    *
    * @throws FragmentedMp4Exception when the timeline needs a header position the frame lacks
    */

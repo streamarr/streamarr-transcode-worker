@@ -4,8 +4,8 @@ import java.util.Optional;
 import java.util.OptionalLong;
 
 /**
- * An attempt starts the sum at the grid point nearest its first sample, and a source time more than
- * half a duration after the sum restarts it there, so every attempt keeps a source's gaps.
+ * Places each sample at its slot, the grid point nearest its source time and the earlier one at a
+ * tie, and drops a sample whose slot lies before the running sum, so every attempt places it alike.
  */
 final class GridTimeline implements CopiedTimeline {
 
@@ -20,34 +20,16 @@ final class GridTimeline implements CopiedTimeline {
 
   @Override
   public Optional<Placement> place(CopiedFrame frame) {
-    var start = startOf(frame);
-    if (start.isEmpty()) {
+    var slot = slotOf(frame.sourceTime());
+    if (runningSum.isPresent() && slot < runningSum.getAsLong()) {
       return Optional.empty();
     }
 
-    runningSum = OptionalLong.of(start.getAsLong() + frame.duration());
-    return Optional.of(new Placement(start.getAsLong(), frame.duration()));
+    runningSum = OptionalLong.of(slot + frame.duration());
+    return Optional.of(new Placement(slot, frame.duration()));
   }
 
-  private OptionalLong startOf(CopiedFrame frame) {
-    if (runningSum.isEmpty()) {
-      return OptionalLong.of(nearestGridPoint(frame.sourceTime()));
-    }
-
-    var sum = runningSum.getAsLong();
-    var lead = frame.sourceTime() - sum;
-    if (2 * lead > frame.duration()) {
-      return OptionalLong.of(nearestGridPoint(frame.sourceTime()));
-    }
-
-    if (-2 * lead > frame.duration()) {
-      return OptionalLong.empty();
-    }
-
-    return OptionalLong.of(sum);
-  }
-
-  private long nearestGridPoint(long time) {
-    return origin + Math.floorDiv(time - origin + step / 2, step) * step;
+  private long slotOf(long time) {
+    return origin + Math.ceilDiv(2 * (time - origin) - step, 2 * step) * step;
   }
 }
