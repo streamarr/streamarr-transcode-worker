@@ -7,11 +7,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.streamarr.transcode.engine.ProcessLauncher;
 import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
 import com.streamarr.transcode.engine.subtitle.SubtitleSource.SubtitleFile;
+import com.streamarr.transcode.fakes.ScriptedProcess;
+import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 
 /**
  * The extractor, requests, session limits and readings that the subtitle extraction tests share.
@@ -29,6 +33,39 @@ final class SubtitleExtractionFixtures {
         .ffmpegPath(FFMPEG)
         .ffprobePath(FFPROBE)
         .build();
+  }
+
+  /** A process that writes nothing and never exits until it is destroyed. */
+  static ScriptedProcess stalled() {
+    return ScriptedProcess.builder()
+        .output(new byte[0])
+        .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+        .build();
+  }
+
+  /**
+   * Runs the extraction on a thread of its own, interrupts that thread, as a cancel or a shutdown
+   * does, once the extraction waits for the stalled process to exit, and returns what it threw.
+   */
+  static Throwable interruptedWhileAwaiting(
+      SubtitleExtractor extractor, SubtitleExtractionRequest request, ScriptedProcess stalled)
+      throws InterruptedException, ExecutionException {
+    var thrown = new CompletableFuture<Throwable>();
+    var extracting =
+        Thread.ofVirtual()
+            .start(
+                () -> {
+                  try {
+                    extractor.extract(request);
+                    thrown.complete(new AssertionError("the extraction ended uninterrupted"));
+                  } catch (Throwable failure) {
+                    thrown.complete(failure);
+                  }
+                });
+
+    CompletableFuture.anyOf(stalled.exitAwaited(), thrown).get();
+    extracting.interrupt();
+    return thrown.get();
   }
 
   /** A request for the tracks of {@link #MEDIA}, under the limits of {@link #limits()}. */

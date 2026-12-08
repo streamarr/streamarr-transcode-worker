@@ -10,10 +10,12 @@ import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.MEDIA;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.extracted;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.extractor;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.interruptedWhileAwaiting;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.limits;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.lostLines;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.outcomes;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.request;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.stalled;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.track;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
@@ -29,7 +31,6 @@ import java.nio.charset.Charset;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -985,7 +986,6 @@ class SubtitleExtractorTest {
         .hasCauseInstanceOf(IOException.class);
   }
 
-  // An interrupt is how a cancel or a shutdown reaches the extraction.
   @ParameterizedTest
   @EnumSource(
       value = Run.class,
@@ -995,32 +995,14 @@ class SubtitleExtractorTest {
           + " interrupted")
   void shouldDestroyASilentProcessThatNeverExitsAndThrowWhenTheExtractionIsInterrupted(Run kind)
       throws InterruptedException, ExecutionException {
-    var stalled =
-        ScriptedProcess.builder()
-            .output(new byte[0])
-            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-            .build();
+    var stalled = stalled();
     var tools =
         new ScriptedSubtitleTools().probing(STREAMS).document(SUBRIP, utf8(SUBRIP_DOCUMENT));
     var extractor = extractor(tools.launcherStarting(kind, stalled));
-    var request = request(track(SUBRIP)).build();
-    var thrown = new CompletableFuture<Throwable>();
-    var extracting =
-        Thread.ofVirtual()
-            .start(
-                () -> {
-                  try {
-                    extractor.extract(request);
-                    thrown.complete(null);
-                  } catch (Throwable failure) {
-                    thrown.complete(failure);
-                  }
-                });
 
-    CompletableFuture.anyOf(stalled.exitAwaited(), thrown).get();
-    extracting.interrupt();
+    var thrown = interruptedWhileAwaiting(extractor, request(track(SUBRIP)).build(), stalled);
 
-    assertThat(thrown.get()).isInstanceOf(InterruptedException.class);
+    assertThat(thrown).isInstanceOf(InterruptedException.class);
     assertThat(stalled.wasDestroyedForcibly()).isTrue();
     assertThat(stalled.isAlive()).isFalse();
   }
