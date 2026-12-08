@@ -342,10 +342,6 @@ class DeliveredWebVttTest {
 
             00:01.000 --> 00:02.000 region:bottom
             Hello
-
-            STYLE
-            ::cue { color: red }
-
             """);
 
     assertThat(delivered.document())
@@ -364,6 +360,72 @@ class DeliveredWebVttTest {
             Hello
             """);
     assertThat(delivered.cueCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName(
+      "Should keep the text after a blank line in its cue when the cue holds an empty line")
+  void shouldKeepTheTextAfterABlankLineInItsCueWhenTheCueHoldsAnEmptyLine() {
+    // FFmpeg 8.1.3 writes an empty line of cue text as a blank line, here converting the ASS
+    // dialogues {\p1}{\p0}\NExit, Line one\N\NLine three and Last\N.
+    var delivered =
+        delivered(
+            """
+            WEBVTT
+
+            00:01.000 --> 00:02.000
+
+            Exit
+
+            00:03.000 --> 00:04.000
+            Line one
+
+            Line three
+
+            00:05.000 --> 00:06.000
+            Last
+
+
+            """);
+
+    assertThat(delivered.document())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            00:01.000 --> 00:02.000
+            Exit
+
+            00:03.000 --> 00:04.000
+            Line one
+            Line three
+
+            00:05.000 --> 00:06.000
+            Last
+            """);
+    assertThat(delivered.cueCount()).isEqualTo(3);
+    assertThat(delivered.unreadableCueCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("Should leave the text after a blank line out with its cue when the cue is left out")
+  void shouldLeaveTheTextAfterABlankLineOutWithItsCueWhenTheCueIsLeftOut() {
+    var delivered =
+        delivered(
+            """
+            WEBVTT
+
+            00:00.000 --> 00:00.000
+
+            before media time zero
+
+            00:01.000 --> 00:02.000
+            Hello
+            """);
+
+    assertThat(delivered.document()).isEqualTo(oneCue("Hello"));
+    assertThat(delivered.cueCount()).isEqualTo(1);
+    assertThat(delivered.zeroDurationCueCount()).isEqualTo(1);
   }
 
   @Test

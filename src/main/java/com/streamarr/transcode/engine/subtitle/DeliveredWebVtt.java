@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -57,19 +58,22 @@ record DeliveredWebVtt(
     private int zeroDurationCueCount;
     private int unreadableCueCount;
     private boolean cueSeen;
+    private Optional<Cue> openCue = Optional.empty();
 
     void add(List<String> lines) {
       var timingIndex = Cue.timingIndex(lines);
       if (timingIndex.isEmpty()) {
-        addHeaderBlock(lines);
+        addBlockWithoutTiming(lines);
         return;
       }
 
+      closeCue();
       Cue.of(lines, timingIndex.getAsInt())
           .ifPresentOrElse(this::addCue, () -> unreadableCueCount++);
     }
 
     DeliveredWebVtt delivered() {
+      closeCue();
       return DeliveredWebVtt.builder()
           .document(document.toString())
           .cueCount(cueCount)
@@ -78,9 +82,18 @@ record DeliveredWebVtt(
           .build();
     }
 
+    private void addBlockWithoutTiming(List<String> lines) {
+      if (cueSeen) {
+        openCue = openCue.map(cue -> cue.continuedBy(lines));
+        return;
+      }
+
+      addHeaderBlock(lines);
+    }
+
     // A WebVTT parser reads a region or style block only in the header, before the first cue.
     private void addHeaderBlock(List<String> lines) {
-      if (cueSeen || !REGION_OR_STYLE.matcher(lines.getFirst()).matches()) {
+      if (!REGION_OR_STYLE.matcher(lines.getFirst()).matches()) {
         return;
       }
 
@@ -97,8 +110,13 @@ record DeliveredWebVtt(
         return;
       }
 
-      cue.appendTo(document, rightToLeft);
+      openCue = Optional.of(cue);
       cueCount++;
+    }
+
+    private void closeCue() {
+      openCue.ifPresent(cue -> cue.appendTo(document, rightToLeft));
+      openCue = Optional.empty();
     }
   }
 
@@ -132,6 +150,11 @@ record DeliveredWebVtt(
       }
 
       return Optional.of(new Cue(lines, timingIndex, start.getAsLong(), end.getAsLong()));
+    }
+
+    Cue continuedBy(List<String> textLines) {
+      var continued = Stream.concat(lines.stream(), textLines.stream()).toList();
+      return new Cue(continued, timingIndex, startMillis, endMillis);
     }
 
     void appendTo(StringBuilder delivered, boolean rightToLeft) {
