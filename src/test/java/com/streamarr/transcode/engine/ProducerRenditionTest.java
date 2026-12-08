@@ -326,7 +326,7 @@ class ProducerRenditionTest {
 
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.SEGMENT_NOT_ACCEPTED);
-    assertThat(failure.detail()).contains("aac-stereo/init.mp4");
+    assertThat(failure.detail()).contains("init.mp4 of rendition aac-stereo");
   }
 
   private static void assertReleasesEveryReservedByte(SegmentMemoryBudget workerBudget) {
