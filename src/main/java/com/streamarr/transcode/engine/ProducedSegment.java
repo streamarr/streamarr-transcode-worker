@@ -53,7 +53,8 @@ public abstract sealed class ProducedSegment {
 
   @Override
   public String toString() {
-    return "ProducedSegment[" + name() + ", " + byteLength() + " bytes]";
+    var path = renditionLabel.map(label -> label + "/").orElse("") + name();
+    return "ProducedSegment[" + path + ", " + byteLength() + " bytes]";
   }
 
   /** The initialization segment. */

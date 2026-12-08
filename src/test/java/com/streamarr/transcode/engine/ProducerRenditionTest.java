@@ -314,6 +314,21 @@ class ProducerRenditionTest {
         new Av1Video("no video sample", List.of()));
   }
 
+  @Test
+  @DisplayName(
+      "Should name the rendition's segment in the failure when the sink refuses a rendition's"
+          + " segment")
+  void shouldNameTheRenditionsSegmentInTheFailureWhenTheSinkRefusesIt() {
+    var process = ScriptedProcess.builder().output(renditionOutput()).build();
+    sink.refusing(1);
+
+    var producer = renditionProducer(process).start();
+
+    var failure = failureOf(producer);
+    assertThat(failure.reason()).isEqualTo(ProducerFailure.SEGMENT_NOT_ACCEPTED);
+    assertThat(failure.detail()).contains("aac-stereo/init.mp4");
+  }
+
   private static void assertReleasesEveryReservedByte(SegmentMemoryBudget workerBudget) {
     await()
         .atMost(OUTCOME_LIMIT)
