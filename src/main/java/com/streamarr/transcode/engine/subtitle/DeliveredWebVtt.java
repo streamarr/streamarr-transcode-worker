@@ -61,15 +61,24 @@ record DeliveredWebVtt(
     private Optional<Cue> openCue = Optional.empty();
 
     void add(List<String> lines) {
-      var timingIndex = Cue.timingIndex(lines);
-      if (timingIndex.isEmpty()) {
-        addBlockWithoutTiming(lines);
+      var cue = Cue.parsed(lines);
+      if (cue.isPresent()) {
+        closeCue();
+        addCue(cue.get());
         return;
       }
 
-      closeCue();
-      Cue.of(lines, timingIndex.getAsInt())
-          .ifPresentOrElse(this::addCue, () -> unreadableCueCount++);
+      if (cueSeen) {
+        openCue = openCue.map(open -> open.continuedBy(lines));
+        return;
+      }
+
+      if (Cue.timingIndex(lines).isPresent()) {
+        unreadableCueCount++;
+        return;
+      }
+
+      addHeaderBlock(lines);
     }
 
     DeliveredWebVtt delivered() {
@@ -80,15 +89,6 @@ record DeliveredWebVtt(
           .zeroDurationCueCount(zeroDurationCueCount)
           .unreadableCueCount(unreadableCueCount)
           .build();
-    }
-
-    private void addBlockWithoutTiming(List<String> lines) {
-      if (cueSeen) {
-        openCue = openCue.map(cue -> cue.continuedBy(lines));
-        return;
-      }
-
-      addHeaderBlock(lines);
     }
 
     // A WebVTT parser reads a region or style block only in the header, before the first cue.
@@ -136,8 +136,13 @@ record DeliveredWebVtt(
       return OptionalInt.empty();
     }
 
-    // Empty when the timing line holds no two WebVTT timestamps.
-    static Optional<Cue> of(List<String> lines, int timingIndex) {
+    // Empty when the block has no timing line, or its timing line holds no two WebVTT timestamps.
+    static Optional<Cue> parsed(List<String> lines) {
+      var timingIndex = timingIndex(lines);
+      return timingIndex.isEmpty() ? Optional.empty() : of(lines, timingIndex.getAsInt());
+    }
+
+    private static Optional<Cue> of(List<String> lines, int timingIndex) {
       var timing = TIMING.matcher(lines.get(timingIndex));
       if (!timing.lookingAt()) {
         return Optional.empty();

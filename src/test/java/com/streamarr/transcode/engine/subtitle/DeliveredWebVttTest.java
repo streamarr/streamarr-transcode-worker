@@ -408,6 +408,40 @@ class DeliveredWebVttTest {
   }
 
   @Test
+  @DisplayName("Should keep a line with a timing arrow as cue text when it follows a blank line")
+  void shouldKeepALineWithATimingArrowAsCueTextWhenItFollowsABlankLine() {
+    // FFmpeg 8.1.3 converting the ASS dialogues Line one\N\NA --> B and Next.
+    var delivered =
+        delivered(
+            """
+            WEBVTT
+
+            00:01.000 --> 00:02.000
+            Line one
+
+            A --> B
+
+            00:03.000 --> 00:04.000
+            Next
+            """);
+
+    assertThat(delivered.document())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            00:01.000 --> 00:02.000
+            Line one
+            A --&gt; B
+
+            00:03.000 --> 00:04.000
+            Next
+            """);
+    assertThat(delivered.cueCount()).isEqualTo(2);
+    assertThat(delivered.unreadableCueCount()).isZero();
+  }
+
+  @Test
   @DisplayName("Should leave the text after a blank line out with its cue when the cue is left out")
   void shouldLeaveTheTextAfterABlankLineOutWithItsCueWhenTheCueIsLeftOut() {
     var delivered =
