@@ -163,25 +163,10 @@ class ProducerRenditionTest {
           + " video sample")
   void shouldDeliverEveryRenditionsInitializationSegmentAfterTheVariantsWhenAnAv1EncodeHoldsIt() {
     // The audio of segment 1 closes each rendition's segment 0 before the first video sample.
-    var output =
-        concat(
-            ftyp(),
-            moov(
-                Track.video().sampleEntry(av01Entry()).build(),
-                Track.audio().build(),
-                Track.audio().trackId(3).timescale(44_100).build()),
-            fragmentOf(audioTraf(2, 0, 48_000), audioTraf(3, 0, 44_100)),
-            fragmentOf(audioTraf(2, 1, 48_000), audioTraf(3, 1, 44_100)),
-            av1KeyframeFragment(0),
-            av1KeyframeFragment(24_000));
+    var output = av1RenditionOutput(av1KeyframeFragment(0), av1KeyframeFragment(24_000));
     var process = ScriptedProcess.builder().output(output).build();
 
-    var producer =
-        producerLaunching(process)
-            .videoDecision(av1Encode())
-            .renditionLabel("opus-stereo")
-            .renditionLabel("alac-lossless")
-            .start();
+    var producer = av1RenditionProducer(process).start();
 
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
@@ -303,11 +288,60 @@ class ProducerRenditionTest {
     assertThat(sink.acceptedPaths())
         .containsAll(
             RENDITIONS.stream().map(rendition -> rendition.pathOf("segment2.m4s")).toList());
+    assertReleasesEveryReservedByte(workerBudget);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("av1VideoAfterTheRenditionsSegments")
+  @DisplayName(
+      "Should release every byte it reserved in the worker's budget when an AV1 encode holds the"
+          + " renditions' media segments behind its initialization segment")
+  void shouldReleaseEveryByteItReservedWhenAnAv1EncodeHoldsTheRenditionsMediaSegments(
+      Av1Video video) {
+    var workerBudget = SegmentMemoryBudget.forSlots(1);
+    var output = av1RenditionOutput(video.fragments().toArray(byte[][]::new));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer = av1RenditionProducer(process).memoryBudget(workerBudget).start();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT);
+    assertReleasesEveryReservedByte(workerBudget);
+  }
+
+  static Stream<Av1Video> av1VideoAfterTheRenditionsSegments() {
+    return Stream.of(
+        new Av1Video("a first video sample", List.of(av1KeyframeFragment(0))),
+        new Av1Video("no video sample", List.of()));
+  }
+
+  private static void assertReleasesEveryReservedByte(SegmentMemoryBudget workerBudget) {
     await()
         .atMost(OUTCOME_LIMIT)
         .pollInterval(POLL_INTERVAL)
         .until(() -> workerBudget.tryReserveAtOnce(ONE_SLOT_CAPACITY));
     assertThat(workerBudget.tryReserveAtOnce(1)).as("a byte beyond the capacity").isFalse();
+  }
+
+  // An AV1 encode of two renditions whose audio of segments 0 and 1 precedes this video.
+  private static byte[] av1RenditionOutput(byte[]... videoFragments) {
+    var audio =
+        Stream.of(
+            concat(
+                ftyp(),
+                moov(
+                    Track.video().sampleEntry(av01Entry()).build(),
+                    Track.audio().build(),
+                    Track.audio().trackId(3).timescale(44_100).build())),
+            fragmentOf(audioTraf(2, 0, 48_000), audioTraf(3, 0, 44_100)),
+            fragmentOf(audioTraf(2, 1, 48_000), audioTraf(3, 1, 44_100)));
+    return concat(Stream.concat(audio, Stream.of(videoFragments)).toArray(byte[][]::new));
+  }
+
+  private Producer.ProducerBuilder av1RenditionProducer(ScriptedProcess process) {
+    return producerLaunching(process)
+        .videoDecision(av1Encode())
+        .renditionLabel("opus-stereo")
+        .renditionLabel("alac-lossless");
   }
 
   @Test
@@ -861,6 +895,15 @@ class ProducerRenditionTest {
     @Override
     public String toString() {
       return label;
+    }
+  }
+
+  /** The video of an AV1 encode after its renditions' first two segments of audio. */
+  record Av1Video(String description, List<byte[]> fragments) {
+
+    @Override
+    public String toString() {
+      return description;
     }
   }
 
