@@ -872,10 +872,16 @@ class SubtitleExtractorTest {
     assertThatNullPointerException().isThrownBy(building).withMessageContaining(component);
   }
 
+  // Lombok's builders refuse null themselves, so these values are built without the component.
   static Stream<Arguments> extractionValuesLackingARequiredComponent() {
     var launcher = new ScriptedSubtitleTools().launcher();
+    var media = Optional.of(MEDIA);
+    var noLimit = OptionalLong.empty();
+    var noOriginal = Optional.<OriginalSubtitleDocument>empty();
     return Stream.of(
-        lacking("launcher", () -> extractor(null)),
+        lacking(
+            "launcher",
+            () -> SubtitleExtractor.builder().ffmpegPath(FFMPEG).ffprobePath(FFPROBE).build()),
         lacking(
             "ffmpegPath",
             () -> SubtitleExtractor.builder().launcher(launcher).ffprobePath(FFPROBE).build()),
@@ -883,14 +889,18 @@ class SubtitleExtractorTest {
             "ffprobePath",
             () -> SubtitleExtractor.builder().launcher(launcher).ffmpegPath(FFMPEG).build()),
         lacking("request", () -> extractor(launcher).extract(null)),
-        lacking("attemptId", () -> request(track(SUBRIP)).attemptId(null).build()),
-        lacking("mediaFile", () -> request(track(SUBRIP)).mediaFile(null).build()),
-        lacking("tracks", () -> request(track(SUBRIP)).tracks(null).build()),
+        lacking("attemptId", () -> new SubtitleExtractionRequest(null, media, List.of(), noLimit)),
         lacking(
-            "documentLengthLimit", () -> request(track(SUBRIP)).documentLengthLimit(null).build()),
-        lacking("webVttDocument", () -> extractedTrack().webVttDocument(null).build()),
-        lacking("originalDocument", () -> extractedTrack().originalDocument(null).build()),
-        lacking("lostLines", () -> extractedTrack().lostLines(null).build()),
+            "mediaFile", () -> new SubtitleExtractionRequest(ATTEMPT_ID, null, List.of(), noLimit)),
+        lacking("tracks", () -> new SubtitleExtractionRequest(ATTEMPT_ID, media, null, noLimit)),
+        lacking(
+            "documentLengthLimit",
+            () -> new SubtitleExtractionRequest(ATTEMPT_ID, media, List.of(), null)),
+        lacking(
+            "webVttDocument", () -> new ExtractedSubtitleTrack(1, null, noOriginal, 0, Map.of())),
+        lacking(
+            "originalDocument", () -> new ExtractedSubtitleTrack(1, "WEBVTT\n", null, 0, Map.of())),
+        lacking("lostLines", () -> new ExtractedSubtitleTrack(1, "WEBVTT\n", noOriginal, 0, null)),
         lacking("tracks", () -> new SubtitleExtraction(null)));
   }
 
@@ -912,15 +922,6 @@ class SubtitleExtractorTest {
                 .map(SubtitleTrackRequest.SubtitleTrackRequestBuilder::build)
                 .toList())
         .documentLengthLimit(OptionalLong.empty());
-  }
-
-  private static ExtractedSubtitleTrack.ExtractedSubtitleTrackBuilder extractedTrack() {
-    return ExtractedSubtitleTrack.builder()
-        .trackNumber(trackNumber(SUBRIP))
-        .webVttDocument(ONE_CUE)
-        .originalDocument(Optional.empty())
-        .cueCount(1)
-        .lostLines(Map.of());
   }
 
   private static Arguments lacking(String component, ThrowingCallable building) {
