@@ -18,9 +18,9 @@ record AssForWebVtt(@NonNull String document, int dialogueCount, int drawingDial
   // FFmpeg's ASS muxer writes ten fields; the text is the last, so commas inside it stay text.
   private static final int FIELDS_BEFORE_TEXT = 9;
   private static final Pattern AFTER_LINE_BREAK = Pattern.compile("(?<=\n)");
-  private static final Pattern DRAWING_TAG = Pattern.compile("\\\\p([0-9]+)");
+  private static final Pattern DRAWING_TAG = Pattern.compile("\\\\p(\\d+)");
   private static final String HARD_SPACE = "\\h";
-  private static final String NO_BREAK_SPACE = " ";
+  private static final String NO_BREAK_SPACE = "\u00A0";
   private static final Set<String> ESCAPES = Set.of("\\N", "\\n", HARD_SPACE);
   private static final Set<String> BLANK_TOKENS = Set.of(" ", NO_BREAK_SPACE, "\\N", "\\n");
 
@@ -40,12 +40,8 @@ record AssForWebVtt(@NonNull String document, int dialogueCount, int drawingDial
 
       dialogueCount++;
       var dialogue = preparedDialogue(line);
-      if (dialogue.isEmpty()) {
-        drawingDialogueCount++;
-        continue;
-      }
-
-      prepared.append(dialogue.get());
+      prepared.append(dialogue.orElse(""));
+      drawingDialogueCount += dialogue.isEmpty() ? 1 : 0;
     }
 
     return new AssForWebVtt(prepared.toString(), dialogueCount, drawingDialogueCount);
@@ -103,13 +99,11 @@ record AssForWebVtt(@NonNull String document, int dialogueCount, int drawingDial
 
       var token = token(text, at);
       at += token.length();
-      if (drawing) {
-        continue;
+      if (!drawing) {
+        var shown = HARD_SPACE.equals(token) ? NO_BREAK_SPACE : token;
+        prepared.append(shown);
+        showsText |= !BLANK_TOKENS.contains(shown);
       }
-
-      var shown = HARD_SPACE.equals(token) ? NO_BREAK_SPACE : token;
-      prepared.append(shown);
-      showsText |= !BLANK_TOKENS.contains(shown);
     }
 
     if (drew && !showsText) {

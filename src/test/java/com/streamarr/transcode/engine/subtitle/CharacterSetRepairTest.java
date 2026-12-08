@@ -192,8 +192,16 @@ class CharacterSetRepairTest {
 
     assertThat(repaired.document())
         .isEqualTo(
-            "1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\n\r\n"
-                + "2\r\n00:00:03,000 --> 00:00:04,000\r\nCafé\r\n\r\n");
+            """
+            1\r
+            00:00:01,000 --> 00:00:02,000\r
+            Hello\r
+            \r
+            2\r
+            00:00:03,000 --> 00:00:04,000\r
+            Café\r
+            \r
+            """);
     assertThat(repaired.cueCount()).isEqualTo(2);
     assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }

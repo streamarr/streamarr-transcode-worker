@@ -70,7 +70,7 @@ class AssForWebVttTest {
     var prepared = prepared(source);
 
     assertThat(prepared.document())
-        .isEqualTo(document(dialogue("Hard space\r"), dialogue("Kept\r")));
+        .isEqualTo(document(dialogue("Hard\u00A0space\r"), dialogue("Kept\r")));
     assertThat(prepared.drawingDialogueCount()).isEqualTo(1);
   }
 

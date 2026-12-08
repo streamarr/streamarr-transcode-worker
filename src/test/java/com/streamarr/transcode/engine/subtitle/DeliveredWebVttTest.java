@@ -307,8 +307,15 @@ class DeliveredWebVttTest {
   void shouldReadEachCueWhenItsLinesEndInCarriageReturns() {
     var delivered =
         delivered(
-            "WEBVTT\r\n\r\n00:01.000 --> 00:02.000\r\nA & B\r\n\r\n"
-                + "00:03.000 --> 00:04.000\r\nC\r\n");
+            """
+            WEBVTT\r
+            \r
+            00:01.000 --> 00:02.000\r
+            A & B\r
+            \r
+            00:03.000 --> 00:04.000\r
+            C\r
+            """);
 
     assertThat(delivered.document())
         .isEqualTo(
