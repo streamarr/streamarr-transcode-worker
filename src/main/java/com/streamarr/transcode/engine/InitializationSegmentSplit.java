@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.SequencedMap;
 import java.util.Set;
+import lombok.Builder;
 
 /**
  * Splits the initialization segment of an output that holds several tracks, such as a rendition
@@ -168,7 +169,8 @@ final class InitializationSegmentSplit {
   }
 
   // One track of the output made lone: its ID in the output, its handler, and a rewritten copy of
-  // its trak, which its sample entries view. Every track's entries are read here, once.
+  // its trak, which its sample entries view.
+  @Builder
   private record LoneTrak(long trackId, String handler, List<BoxView> sampleEntries, BoxView trak) {
 
     // Each change writes a field of the copy through BoxView slices, which share its bytes; no
@@ -186,7 +188,12 @@ final class InitializationSegmentSplit {
             .forEach(LoneTrak::renumberElementaryStream);
       }
 
-      return new LoneTrak(trackId, handler, sampleEntries, copy);
+      return LoneTrak.builder()
+          .trackId(trackId)
+          .handler(handler)
+          .sampleEntries(sampleEntries)
+          .trak(copy)
+          .build();
     }
 
     private static void makeLone(BoxView tkhd, int alternateGroup) {

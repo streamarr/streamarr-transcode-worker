@@ -157,7 +157,6 @@ class InitializationSegmentSplitTest {
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
   }
 
-  // The recording's ftyp lists neither av01 nor dby1, so no brand decision reads its entries.
   @Test
   @DisplayName(
       "Should refuse the output when a video track's sample description counts other sample"
