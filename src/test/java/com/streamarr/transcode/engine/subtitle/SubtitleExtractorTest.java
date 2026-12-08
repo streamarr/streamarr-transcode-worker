@@ -126,6 +126,9 @@ class SubtitleExtractorTest {
 
   private static final String ONE_CUE = "WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n\n";
 
+  // ffprobe's JSON takes about 100 bytes for each stream, so 1 MiB holds over 10,000 streams.
+  private static final int PROBE_OUTPUT_LIMIT = 1024 * 1024;
+
   @Test
   @DisplayName("Should run each process at the lowest priority when the extraction converts tracks")
   void shouldRunEachProcessAtTheLowestPriorityWhenTheExtractionConvertsTracks()
@@ -809,13 +812,61 @@ class SubtitleExtractorTest {
             .probing(STREAMS)
             .document(
                 WEBVTT,
-                readingInput().output(utf8("x".repeat(21))).exitTiming(ExitTiming.WHEN_TEST_EXITS));
-    var request = request(track(WEBVTT)).documentLengthLimit(OptionalLong.of(10)).build();
+                readingInput().output(utf8("x".repeat(41))).exitTiming(ExitTiming.WHEN_TEST_EXITS));
+    var request = request(track(WEBVTT)).documentLengthLimit(OptionalLong.of(20)).build();
 
     var extraction = extractor(tools.launcher()).extract(request);
 
     assertThat(outcomes(extraction)).containsExactly("track 104 DOCUMENT_TOO_LARGE");
     assertThat(tools.documentProcess(WEBVTT).wasDestroyedForcibly()).isTrue();
+  }
+
+  @Test
+  @DisplayName("Should stop ffprobe and fail every track when its output passes the probe's limit")
+  void shouldStopFfprobeAndFailEveryTrackWhenItsOutputPassesTheProbesLimit()
+      throws InterruptedException {
+    var probe =
+        ScriptedProcess.builder()
+            .output(new byte[PROBE_OUTPUT_LIMIT + 1])
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var launcher = new ScriptedSubtitleTools().probe(probe).launcher();
+
+    var extraction = extractor(launcher).extract(request(track(SUBRIP), track(WEBVTT)).build());
+
+    assertThat(outcomes(extraction))
+        .containsExactly("track 102 EXTRACTION_FAILED", "track 104 EXTRACTION_FAILED");
+    assertThat(diagnostics(extraction)).allMatch(diagnostic -> diagnostic.contains("1048576"));
+    assertThat(probe.wasDestroyedForcibly()).isTrue();
+    assertThat(launcher.commands(ATTEMPT_ID)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName(
+      "Should stop the pass and fail its tracks as too large when it writes past twice their limits")
+  void shouldStopThePassAndFailItsTracksAsTooLargeWhenItWritesPastTwiceTheirLimits()
+      throws InterruptedException {
+    // The pass maps two tracks, so a limit of 8 bytes stops it after 2 x 8 x 2 = 32 bytes.
+    var pass =
+        ScriptedProcess.builder()
+            .output(new byte[33])
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var launcher = new ScriptedSubtitleTools().probing(STREAMS).pass(pass).launcher();
+    var request =
+        request(track(SUBRIP), track(TELETEXT), track(WEBVTT))
+            .documentLengthLimit(OptionalLong.of(8))
+            .build();
+
+    var extraction = extractor(launcher).extract(request);
+
+    assertThat(outcomes(extraction))
+        .containsExactly(
+            "track 102 DOCUMENT_TOO_LARGE",
+            "track 111 UNSUPPORTED_CODEC",
+            "track 104 DOCUMENT_TOO_LARGE");
+    assertThat(pass.wasDestroyedForcibly()).isTrue();
+    assertThat(launcher.commands(ATTEMPT_ID)).hasSize(2);
   }
 
   @Test

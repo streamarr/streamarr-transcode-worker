@@ -13,6 +13,9 @@ import lombok.NonNull;
  */
 public final class SubtitleExtractor {
 
+  // ffprobe's JSON takes about 100 bytes for each stream, so 1 MiB holds over 10,000 streams.
+  private static final long PROBE_OUTPUT_LIMIT = 1024 * 1024;
+
   private final ProcessLauncher launcher;
   private final SubtitleCommands commands;
 
@@ -47,9 +50,16 @@ public final class SubtitleExtractor {
             ProcessRun.builder()
                 .command(commands.probe(media))
                 .input(ByteBuffer.allocate(0))
-                .outputLimit(Long.MAX_VALUE)
+                .outputLimit(PROBE_OUTPUT_LIMIT)
                 .errorLines(_ -> {})
                 .build());
+    if (probe.outputExceeded()) {
+      return everyTrackFailed(
+          tracks,
+          SubtitleTrackFailureReason.EXTRACTION_FAILED,
+          "ffprobe wrote more than " + PROBE_OUTPUT_LIMIT + " bytes");
+    }
+
     if (probe.exitCode() != 0) {
       return everyTrackFailed(tracks, probe.mediaFailureReason(), probe.diagnostic());
     }
@@ -62,7 +72,9 @@ public final class SubtitleExtractor {
 
     var results = new TrackResults(tracks.size());
     var gated = SubtitleGate.gate(tracks, streams.get(), results);
-    var carrier = new CarrierPasses(processes, commands).run(media, gated, results);
+    var carrier =
+        new CarrierPasses(processes, commands, request.documentLengthLimit())
+            .run(media, gated, results);
     if (carrier.isPresent()) {
       new TrackDocuments(processes, commands, request.documentLengthLimit())
           .deliverEach(carrier.get(), results);

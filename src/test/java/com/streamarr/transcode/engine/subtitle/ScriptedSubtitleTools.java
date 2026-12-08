@@ -45,6 +45,12 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
     return this;
   }
 
+  /** The probe, as the test builds it. */
+  ScriptedSubtitleTools probe(ScriptedProcess process) {
+    probe = () -> process;
+    return this;
+  }
+
   /** ffprobe fails with the error output, writing the empty object it writes on a failure. */
   ScriptedSubtitleTools probeFailing(String errorOutput) {
     probe = () -> failing(1, errorOutput);
