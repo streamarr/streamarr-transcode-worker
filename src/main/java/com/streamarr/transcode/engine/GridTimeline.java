@@ -5,7 +5,8 @@ import java.util.OptionalLong;
 
 /**
  * Places each sample at its slot, the grid point nearest its source time and the earlier one at a
- * tie, and drops a sample whose slot lies before the running sum, so every attempt places it alike.
+ * tie, and drops a sample whose slot lies before the running sum, so two attempts that both keep a
+ * sample give it the same decode time.
  */
 final class GridTimeline implements CopiedTimeline {
 
