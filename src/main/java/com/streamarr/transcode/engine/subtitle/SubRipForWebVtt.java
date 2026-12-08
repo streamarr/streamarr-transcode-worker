@@ -18,9 +18,11 @@ record SubRipForWebVtt(@NonNull String document, int cueCount) {
   private static final Pattern CUE_NUMBER = Pattern.compile("\\d+");
   private static final String TIMING_ARROW = "-->";
   private static final String ESCAPED_TIMING_ARROW = "--&gt;";
-  // Tags and brace blocks show no text. A \N or \n breaks a line where FFmpeg's WebVTT encoder
-  // does, and a <br> where its SubRip decoder reads one (htmlsubtitles.c).
-  private static final Pattern MARKUP = Pattern.compile("<[^<>]*>|\\{[^}]*}|\\\\[nN]");
+  // Tags, override blocks and MicroDVD styles show no text: FFmpeg shows any other brace block. A
+  // \N or \n breaks a line where FFmpeg's WebVTT encoder does, and a <br> where its SubRip decoder
+  // reads one (htmlsubtitles.c).
+  private static final Pattern MARKUP =
+      Pattern.compile("<[^<>]*>|\\{(?:\\\\|[CcFfoPSsYy]:)[^}]*}|\\\\[nN]");
   private static final Pattern LINE_BREAK_TAG = Pattern.compile("(?i)</?\\s*br/?(?:\\s[^<>]*)?>");
 
   /**

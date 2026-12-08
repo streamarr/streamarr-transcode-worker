@@ -96,6 +96,18 @@ class SubRipForWebVttTest {
   }
 
   @Test
+  @DisplayName("Should keep a brace block's line when the block is no override or MicroDVD style")
+  void shouldKeepABraceBlocksLineWhenTheBlockIsNoOverrideOrMicroDvdStyle() {
+    // FFmpeg 8.1.3's SubRip decoder hides only {\...} and {X:...} with X one of CcFfoPSsYy.
+    var prepared =
+        SubRipForWebVtt.from(cue("A\n{applause}\nB") + cue("A\n{x:y}\nB") + cue("A\n{Y:i}\nB"));
+
+    assertThat(prepared.document())
+        .isEqualTo(cue("A\n{applause}\nB") + cue("A\n{x:y}\nB") + cue("A{Y:i}\nB"));
+    assertThat(prepared.cueCount()).isEqualTo(3);
+  }
+
+  @Test
   @DisplayName("Should end each line with a line feed when the document ends lines otherwise")
   void shouldEndEachLineWithALineFeedWhenTheDocumentEndsLinesOtherwise() {
     var prepared =
