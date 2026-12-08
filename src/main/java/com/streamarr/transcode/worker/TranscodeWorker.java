@@ -92,6 +92,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.Builder;
@@ -123,6 +124,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private final ProbeSummary probeSummary;
   private final ProbeCapacities probeCapacities;
   private final IgnoredCommands ignoredCommands;
+  private final Supplier<ScheduledExecutorService> holdBackReleases;
   private final MonotonicClock clock;
   // Changed under this monitor, and concurrent so that copyFullness reads them without it: a start
   // holds the monitor while it resolves the source and launches FFmpeg, which a stalled mount can
@@ -150,6 +152,7 @@ public final class TranscodeWorker implements AutoCloseable {
       @NonNull WorkerRuntime runtime,
       ProbeSummary probeSummary,
       IgnoredCommands ignoredCommands,
+      Supplier<ScheduledExecutorService> holdBackReleases,
       long maximumHeapBytes,
       @NonNull MonotonicClock clock) {
     this.configuration = configuration;
@@ -160,6 +163,7 @@ public final class TranscodeWorker implements AutoCloseable {
     uploadLimit = new AtomicReference<>(new SegmentUploadLimit(0, clock));
     this.probeSummary = probeSummary == null ? new ProbeSummary(clock) : probeSummary;
     this.ignoredCommands = ignoredCommands == null ? new IgnoredCommands() : ignoredCommands;
+    this.holdBackReleases = holdBackReleases == null ? HoldBacks::releaseThread : holdBackReleases;
     this.probeCapacities =
         ProbeCapacities.builder()
             .clock(clock)
@@ -1501,7 +1505,7 @@ public final class TranscodeWorker implements AutoCloseable {
     private volatile boolean sessionAccepted;
     private final WorkerProbeSession sessionProbes;
     private final SeekYields sessionYields = new SeekYields();
-    private final HoldBacks sessionHoldBacks = new HoldBacks();
+    private final HoldBacks sessionHoldBacks = new HoldBacks(holdBackReleases.get());
     private final CompletableFuture<Void> sessionDisconnected = disconnected;
 
     private WorkerResponseObserver(

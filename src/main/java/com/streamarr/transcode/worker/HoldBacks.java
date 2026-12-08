@@ -23,15 +23,23 @@ import lombok.NonNull;
  */
 final class HoldBacks implements AutoCloseable {
 
-  // Its own thread, so that no task that waits for the worker's monitor delays a release.
-  private final ScheduledExecutorService releases =
-      Executors.newSingleThreadScheduledExecutor(
-          Thread.ofVirtual().name("hold-back-releases").factory());
+  private final ScheduledExecutorService releases;
 
   // Guarded by this monitor.
   private final Map<UUID, HeldAttempt> held = new HashMap<>();
   private final Set<UUID> releasedAtTheirTime = new HashSet<>();
   private long holds;
+
+  /** Schedules each release on {@code releases}, which {@link #close()} shuts down. */
+  HoldBacks(@NonNull ScheduledExecutorService releases) {
+    this.releases = releases;
+  }
+
+  // Its own thread, so that no task that waits for the worker's monitor delays a release.
+  static ScheduledExecutorService releaseThread() {
+    return Executors.newSingleThreadScheduledExecutor(
+        Thread.ofVirtual().name("hold-back-releases").factory());
+  }
 
   /**
    * Holds back each listed attempt that runs until its release time, counted from now, and resumes
