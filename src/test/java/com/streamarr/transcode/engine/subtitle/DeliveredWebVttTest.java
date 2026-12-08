@@ -118,7 +118,8 @@ class DeliveredWebVttTest {
                 --> at the start
                 A --> B
                 a--->b
-                <v Ann-->Hi</v> <c.x-->y</c>"""));
+                <v Ann-->Hi</v> <c.x-->y</c>
+                > quoted, a->b"""));
 
     assertThat(delivered.document())
         .isEqualTo(
@@ -127,7 +128,8 @@ class DeliveredWebVttTest {
                 --&gt; at the start
                 A --&gt; B
                 a---&gt;b
-                &lt;v Ann--&gt;Hi</v> &lt;c.x--&gt;y</c>"""));
+                &lt;v Ann--&gt;Hi</v> &lt;c.x--&gt;y</c>
+                > quoted, a->b"""));
   }
 
   @Test
@@ -382,6 +384,9 @@ class DeliveredWebVttTest {
             00:01:00.000 --> 00:60:00.000
             sixty minutes
 
+            --> 00:02.000
+            no start time
+
             00:01.000 --> 00:02.000
             Hello
             """);
@@ -389,7 +394,7 @@ class DeliveredWebVttTest {
     assertThat(delivered.document()).isEqualTo(oneCue("Hello"));
     assertThat(delivered.cueCount()).isEqualTo(1);
     assertThat(delivered.zeroDurationCueCount()).isZero();
-    assertThat(delivered.unreadableCueCount()).isEqualTo(4);
+    assertThat(delivered.unreadableCueCount()).isEqualTo(5);
   }
 
   @Test
