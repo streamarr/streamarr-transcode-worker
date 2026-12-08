@@ -9,14 +9,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
+import lombok.With;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -184,42 +185,36 @@ class CopiedTimelineTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("sourcesThatLeaveTheirGrid")
   @DisplayName(
-      "Should give each copied sample the decode time that an attempt from any earlier sample gives"
-          + " it when the source leaves its grid")
-  void shouldGiveEachSampleTheDecodeTimeOfAnyEarlierStartWhenTheSourceLeavesItsGrid(
-      String source, long step, long duration, List<Long> sourceTimes) {
-    var throughout = placementsFrom(0, step, duration, sourceTimes);
+      "Should give each copied sample that two attempts both keep the same decode time, and keep"
+          + " the same samples in both after an overlap, when the source leaves its grid")
+  void shouldGiveEachSampleThatTwoAttemptsKeepTheSameDecodeTimeWhenTheSourceLeavesItsGrid(
+      Source source) {
+    var throughout = source.placementsFrom(0);
 
-    for (var start = 1; start < sourceTimes.size(); start++) {
-      var later = placementsFrom(start, step, duration, sourceTimes);
-      var first = start;
+    for (var start = 1; start < source.sourceTimes().size(); start++) {
+      var later = source.placementsFrom(start);
+      var after = Math.max(start, source.afterTheOverlap());
 
-      assertThat(later)
-          .as("an attempt from sample %d", start)
-          .containsAllEntriesOf(
-              throughout.entrySet().stream()
-                  .filter(entry -> entry.getKey() >= first)
-                  .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
-      assertThat(later.keySet())
-          .as("an attempt from sample %d keeps only its first sample besides", start)
-          .isSubsetOf(
-              Stream.concat(Stream.of(first), throughout.keySet().stream())
-                  .collect(Collectors.toSet()));
+      assertThat(keptWhere(later, throughout::containsKey))
+          .as("the samples that attempts from sample 0 and from sample %d both keep", start)
+          .isEqualTo(keptWhere(throughout, later::containsKey));
+      assertThat(keptWhere(later, sample -> sample >= after).keySet())
+          .as("the samples that an attempt from sample %d keeps after the overlap", start)
+          .isEqualTo(keptWhere(throughout, sample -> sample >= after).keySet());
     }
   }
 
-  static Stream<Arguments> sourcesThatLeaveTheirGrid() {
+  static Stream<Source> sourcesThatLeaveTheirGrid() {
     return Stream.of(
-        Arguments.of(
-            "AAC half a frame off its grid", 1_024L, 1_024L, List.of(0L, 1_536L, 2_560L, 3_584L)),
-        Arguments.of("AAC with a gap", 1_024L, 1_024L, List.of(0L, 1_024L, 3_372L, 4_396L)),
-        Arguments.of(
-            "AAC with an overlap", 1_024L, 1_024L, List.of(0L, 1_024L, 1_034L, 2_058L, 3_082L)),
-        Arguments.of("Opus with a one-step gap", 120L, 960L, List.of(0L, 1_080L, 2_040L)),
-        Arguments.of("Opus with a half-step gap", 120L, 960L, List.of(0L, 1_020L, 1_980L)),
-        Arguments.of("Opus with a half-step overlap", 120L, 960L, List.of(0L, 900L, 1_860L)),
-        Arguments.of(
-            "Opus with a one-step overlap", 120L, 960L, List.of(0L, 960L, 1_800L, 2_760L)));
+        Source.aac("AAC half a frame off its grid", 0, 1_536, 2_560, 3_584),
+        Source.aac("AAC with a gap", 0, 1_024, 3_372, 4_396),
+        Source.aac("AAC with an overlap", 0, 1_024, 1_034, 2_058, 3_082).withAfterTheOverlap(3),
+        Source.opus("Opus with a one-step gap", 0, 1_080, 2_040),
+        Source.opus("Opus with a half-step gap", 0, 1_020, 1_980),
+        Source.opus("Opus with a half-step overlap", 0, 900, 1_860).withAfterTheOverlap(2),
+        Source.opus("Opus with a one-step overlap", 0, 960, 1_800, 2_760).withAfterTheOverlap(3),
+        Source.opus("Opus with an overlap of two samples", 0, 864, 960, 1_920, 2_880)
+            .withAfterTheOverlap(3));
   }
 
   @Test
@@ -252,19 +247,10 @@ class CopiedTimelineTest {
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
   }
 
-  // The decode times that an attempt from this sample on gives each sample it keeps, by index.
-  private static Map<Integer, CopiedTimeline.Placement> placementsFrom(
-      int start, long step, long duration, List<Long> sourceTimes) {
-    var timeline = CopiedTimeline.onGrid(0, step);
-    var placements = new TreeMap<Integer, CopiedTimeline.Placement>();
-    for (var index = start; index < sourceTimes.size(); index++) {
-      var sample = index;
-      timeline
-          .place(frame(sourceTimes.get(index), duration))
-          .ifPresent(placement -> placements.put(sample, placement));
-    }
-
-    return placements;
+  private static <V> Map<Integer, V> keptWhere(Map<Integer, V> kept, Predicate<Integer> sample) {
+    return kept.entrySet().stream()
+        .filter(entry -> sample.test(entry.getKey()))
+        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
   }
 
   // Frame k's time in the 44.1 kHz track after the source rounded it to 1 ms.
@@ -283,6 +269,42 @@ class CopiedTimelineTest {
         .duration(duration)
         .headerPosition(OptionalLong.empty())
         .build();
+  }
+
+  /**
+   * A copy's frames of one duration on a grid of this step, at these source times, and the first
+   * sample after the source's overlap, 0 when it has none.
+   */
+  @With
+  record Source(
+      String description, long step, long duration, List<Long> sourceTimes, int afterTheOverlap) {
+
+    static Source aac(String description, long... sourceTimes) {
+      return new Source(description, 1_024, 1_024, LongStream.of(sourceTimes).boxed().toList(), 0);
+    }
+
+    static Source opus(String description, long... sourceTimes) {
+      return new Source(description, 120, 960, LongStream.of(sourceTimes).boxed().toList(), 0);
+    }
+
+    // What an attempt from this sample on places of each sample it keeps, by index.
+    Map<Integer, CopiedTimeline.Placement> placementsFrom(int start) {
+      var timeline = CopiedTimeline.onGrid(0, step);
+      var placements = new TreeMap<Integer, CopiedTimeline.Placement>();
+      for (var index = start; index < sourceTimes.size(); index++) {
+        var sample = index;
+        timeline
+            .place(frame(sourceTimes.get(index), duration))
+            .ifPresent(placement -> placements.put(sample, placement));
+      }
+
+      return placements;
+    }
+
+    @Override
+    public String toString() {
+      return description;
+    }
   }
 
   private static Optional<CopiedTimeline.Placement> placed(long decodeTime, long duration) {
