@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Records the initialization segments that CodecConfigurationReaderTest reads.
+# Records the initialization segments that CodecConfigurationReaderTest and
+# InitializationSegmentSplitTest read.
 #
 # Every FFmpeg run happens inside the pinned worker image, as record-fixtures.sh does. Each
 # recording is the worker's pipe recipe run over a short lavfi source, cut after its ftyp and moov
@@ -23,8 +24,9 @@ cd /work
 mkdir -p src out
 
 FF=(ffmpeg -hide_banner -nostdin -loglevel error -y)
-PIPE=(-map 0:v:0 -map 0:a:0 -map -0:s -map_metadata -1 -map_chapters -1 -copyts
-  -avoid_negative_ts disabled -start_at_zero -max_muxing_queue_size 128)
+TIMING=(-map_metadata -1 -map_chapters -1 -copyts -avoid_negative_ts disabled -start_at_zero
+  -max_muxing_queue_size 128)
+PIPE=(-map 0:v:0 -map 0:a:0 -map -0:s "${TIMING[@]}")
 AAC=(-c:a aac -ac 2 -b:a 128k)
 OUT=(-threads 1 -f mp4 -movflags cmaf+delay_moov+skip_trailer+frag_keyframe+frag_discont
   -frag_duration 1000000)
@@ -86,7 +88,57 @@ X265=(-c:v libx265 -profile:v main -x265-params level-idc=40:high-tier=0:pools=n
 "${FF[@]}" -i src/1080p30.mkv "${X265[@]}" "${AAC[@]}" src/hevc.mkv
 record copy-hvc1 src/hevc.mp4 -- -c:v copy -c:a copy -b:a 0
 record copy-hev1 src/hevc.mkv -- -c:v copy -c:a copy -b:a 0
+
+# A rendition job's one output holds the video and several audio tracks, and the producer splits
+# its initialization segment into one for each track. Each track-* recording is what FFmpeg writes
+# for that track alone, which the split must reproduce. The source lasts 3 s, so every output writes
+# its moov at its first fragment, before the FLAC encoder's last packet completes its STREAMINFO.
+"${FF[@]}" -f lavfi -i "testsrc2=size=64x36:rate=24:duration=3" \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=3" \
+  -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=3" \
+  -f lavfi -i "sine=frequency=880:sample_rate=44100:duration=3" \
+  -filter_complex "[1]aformat=channel_layouts=stereo[a];[2]aformat=channel_layouts=5.1(side)[b];[3]aformat=channel_layouts=stereo[c]" \
+  -map 0 -map "[a]" -map "[b]" -map "[c]" -c:v ffv1 -c:a pcm_s24le src/tracks.mkv
+"${FF[@]}" -i src/tracks.mkv -map 0:1 -c:a truehd -strict experimental src/truehd.mkv
+
+# The inputs and codec arguments into out/NAME.mp4, with the timing and output of the pipe recipe.
+tracks() {  # NAME -- ARGS...
+  local name=$1; shift 2
+  "${FF[@]}" "$@" "${TIMING[@]}" "${OUT[@]}" "out/$name.mp4"
+}
+
+X264=(-c:v libx264 -vf format=yuv420p)
+SVTAV1=(-c:v libsvtav1 -vf format=yuv420p -svtav1-params lp=1)
+DOLBY_VISION=(-c:v copy -tag:v dvh1)
+
+# FFmpeg's CLI gives the first audio track the default disposition, so only it is enabled.
+tracks renditions-libx264-aac-ac3-flac -- -i src/tracks.mkv -map 0:0 -map 0:1 -map 0:2 -map 0:3 \
+  "${X264[@]}" -c:a:0 aac -b:a:0 128k -c:a:1 ac3 -b:a:1 448k -c:a:2 flac
+# Two default audio tracks make FFmpeg give every track an alternate group of its own.
+tracks renditions-libsvtav1-opus-eac3-alac -- -i src/tracks.mkv -map 0:0 -map 0:1 -map 0:2 \
+  -map 0:3 "${SVTAV1[@]}" -c:a:0 libopus -b:a:0 160k -vbr:a:0 constrained -c:a:1 eac3 \
+  -b:a:1 640k -c:a:2 alac -disposition:a:0 default -disposition:a:1 default -disposition:a:2 0
+# A Dolby Vision copy keeps its dvcC record only when the compliance is unofficial or lower, and a
+# TrueHD copy needs experimental.
+tracks renditions-dolby-vision-truehd-aac -- -i dolby-vision-5-dvh1.mp4 -i src/truehd.mkv \
+  -i src/tracks.mkv -map 0:v:0 -map 1:a:0 -map 2:1 "${DOLBY_VISION[@]}" -c:a:0 copy -b:a:0 0 \
+  -c:a:1 aac -b:a:1 128k -strict experimental
+
+tracks track-libx264 -- -i src/tracks.mkv -map 0:0 "${X264[@]}"
+tracks track-libsvtav1 -- -i src/tracks.mkv -map 0:0 "${SVTAV1[@]}"
+tracks track-dolby-vision -- -i dolby-vision-5-dvh1.mp4 -map 0:v:0 "${DOLBY_VISION[@]}" \
+  -strict experimental
+tracks track-aac -- -i src/tracks.mkv -map 0:1 -c:a aac -b:a 128k
+tracks track-ac3 -- -i src/tracks.mkv -map 0:2 -c:a ac3 -b:a 448k
+tracks track-flac -- -i src/tracks.mkv -map 0:3 -c:a flac
+tracks track-opus -- -i src/tracks.mkv -map 0:1 -c:a libopus -b:a 160k -vbr constrained
+tracks track-eac3 -- -i src/tracks.mkv -map 0:2 -c:a eac3 -b:a 640k
+tracks track-alac -- -i src/tracks.mkv -map 0:3 -c:a alac
+tracks track-truehd -- -i src/truehd.mkv -map 0:a:0 -c:a copy -b:a 0 -strict experimental
 CONTAINER
+
+# The Dolby Vision source of the rendition recordings, which FFmpeg's test sources cannot generate.
+cp "$HERE/../resources/sample-entries/dolby-vision-5-dvh1.mp4" "$WORK/"
 
 # The buildpack launcher prints JVM memory lines on its own stdout, so FFmpeg writes only to files.
 docker run --rm --user "$(id -u):$(id -g)" --entrypoint /cnb/lifecycle/launcher \

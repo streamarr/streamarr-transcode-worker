@@ -1,0 +1,227 @@
+package com.streamarr.transcode.engine;
+
+import static com.streamarr.transcode.engine.BoxBytes.box;
+import static com.streamarr.transcode.engine.BoxBytes.bytesOf;
+import static com.streamarr.transcode.engine.BoxBytes.concat;
+
+import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.SequencedMap;
+import java.util.Set;
+
+/**
+ * Splits the initialization segment of an output that holds several tracks, such as a rendition
+ * job's video and its renditions' audio, into the initialization segment that FFmpeg writes for
+ * each track alone (ADR 0043). Each keeps the output's {@code ftyp} without the brands that only
+ * another track earns, and the output's {@code moov} with that track's {@code trak} and {@code
+ * trex} alone, where the track is track 1, enabled, in the alternate group that FFmpeg gives a lone
+ * track of its type. Every box it writes has a compact header, as FFmpeg writes them.
+ */
+final class InitializationSegmentSplit {
+
+  private static final String VIDEO_HANDLER = "vide";
+  private static final String SOUND_HANDLER = "soun";
+  // FFmpeg's mp4 muxer lists av01 when any track is AV1, and dby1 when any track is AC-3, E-AC-3
+  // or TrueHD or carries a Dolby Vision record (libavformat/movenc.c, mov_write_ftyp_tag).
+  private static final String AV1_BRAND = "av01";
+  private static final String DOLBY_BRAND = "dby1";
+  private static final Set<String> DOLBY_AUDIO_SAMPLE_ENTRIES = Set.of("ac-3", "ec-3", "mlpa");
+  // The ftyp's major brand and minor version, before its compatible brands.
+  private static final int FTYP_FIELDS = 8;
+  private static final int BRAND_BYTES = 4;
+  // The last byte of a full box's flags, whose lowest bit is tkhd's track_enabled.
+  private static final int LAST_FLAGS_BYTE = 3;
+  private static final int TRACK_ENABLED = 0x01;
+  // A trex's track_ID, after its version and flags (ISO/IEC 14496-12 8.8.3).
+  private static final int TREX_TRACK_ID = 4;
+  // An esds's version and flags, before its ES_Descriptor.
+  private static final int ESDS_FIELDS = 4;
+  private static final int LONE_TRACK_ID = 1;
+
+  private InitializationSegmentSplit() {}
+
+  /**
+   * The initialization segment of each track that the output's {@code moov} declares, keyed by the
+   * track's ID in the output, in the order of its {@code trak} boxes.
+   *
+   * @throws FragmentedMp4Exception with {@link FragmentedMp4Exception.Reason#MALFORMED_BOX} when a
+   *     box on the way to a track's fields is missing or too short, or the {@code mvex} holds no
+   *     {@code trex} of a track; with {@link FragmentedMp4Exception.Reason#OUTPUT_MISMATCH} when a
+   *     track is neither video nor sound
+   */
+  static SequencedMap<Long, InitializationSegment> byTrack(InitializationSegment output) {
+    var segment = new BoxView("initialization segment", ByteBuffer.wrap(output.bytes()));
+    var ftyp = segment.requiredChild("ftyp");
+    var moov = segment.requiredChild("moov");
+    var mvex = moov.requiredChild("mvex");
+    var split = new LinkedHashMap<Long, InitializationSegment>();
+    for (var trak : moov.children("trak")) {
+      var trackId = new TrackBox(trak).trackId();
+      requireTrex(mvex, trackId);
+      split.put(
+          trackId, new InitializationSegment(concat(ftypOf(ftyp, trak), moovOf(moov, trackId))));
+    }
+
+    return Collections.unmodifiableSequencedMap(split);
+  }
+
+  private static void requireTrex(BoxView mvex, long trackId) {
+    if (mvex.children("trex").stream().noneMatch(trex -> trackIdOfTrex(trex) == trackId)) {
+      throw FragmentedMp4Exception.malformed("mvex holds no trex of track " + trackId);
+    }
+  }
+
+  private static byte[] ftypOf(BoxView ftyp, BoxView trak) {
+    var brands = ftyp.after(FTYP_FIELDS).fields();
+    var kept = new ByteArrayOutputStream();
+    kept.writeBytes(bytesOf(ftyp.body().slice(0, FTYP_FIELDS)));
+    while (brands.remaining() > 0) {
+      var brand = brands.bytes(BRAND_BYTES);
+      if (earns(trak, new String(brand, StandardCharsets.US_ASCII))) {
+        kept.writeBytes(brand);
+      }
+    }
+
+    return box("ftyp", kept.toByteArray());
+  }
+
+  private static boolean earns(BoxView trak, String brand) {
+    return switch (brand) {
+      case AV1_BRAND -> sampleEntryOf(trak).type().equals(AV1_BRAND);
+      case DOLBY_BRAND -> earnsDolbyBrand(trak);
+      default -> true;
+    };
+  }
+
+  private static boolean earnsDolbyBrand(BoxView trak) {
+    var sampleEntry = sampleEntryOf(trak);
+    if (DOLBY_AUDIO_SAMPLE_ENTRIES.contains(sampleEntry.type())) {
+      return true;
+    }
+
+    return new TrackBox(trak).handler().equals(VIDEO_HANDLER)
+        && sampleEntry.after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES).children().stream()
+            .anyMatch(child -> DolbyVisionRecord.BOX_TYPES.contains(child.type()));
+  }
+
+  private static byte[] moovOf(BoxView moov, long trackId) {
+    var children =
+        moov.children().stream().map(child -> moovChildOf(child, trackId)).toArray(byte[][]::new);
+    return box("moov", concat(children));
+  }
+
+  private static byte[] moovChildOf(BoxView child, long trackId) {
+    return switch (child.type()) {
+      case "trak" -> trakOf(child, trackId);
+      case "mvex" -> mvexOf(child, trackId);
+      default -> box(child.type(), bytesOf(child.body()));
+    };
+  }
+
+  private static byte[] trakOf(BoxView trak, long trackId) {
+    if (new TrackBox(trak).trackId() != trackId) {
+      return new byte[0];
+    }
+
+    return box("trak", loneTrakBody(trak));
+  }
+
+  // Each change writes a field of a copy of the trak's body through BoxView slices, which share
+  // the copy's bytes; no field changes its size.
+  private static byte[] loneTrakBody(BoxView trak) {
+    var body = bytesOf(trak.body());
+    var copy = new BoxView("trak", ByteBuffer.wrap(body));
+    var handler = new TrackBox(copy).handler();
+    makeLone(copy.requiredChild("tkhd"), alternateGroupOf(handler));
+    if (handler.equals(SOUND_HANDLER)) {
+      CodecConfigurationReader.audioChildrenOf(sampleEntryOf(copy))
+          .children("esds")
+          .forEach(InitializationSegmentSplit::renumberElementaryStream);
+    }
+
+    return body;
+  }
+
+  private static void makeLone(BoxView tkhd, int alternateGroup) {
+    var offsets = TrackHeaderOffsets.of(tkhd.fields().u8());
+    var fields = tkhd.body();
+    if (fields.remaining() < offsets.alternateGroup() + Short.BYTES) {
+      throw FragmentedMp4Exception.malformed("tkhd ends before its alternate_group");
+    }
+
+    fields.put(LAST_FLAGS_BYTE, (byte) (fields.get(LAST_FLAGS_BYTE) | TRACK_ENABLED));
+    fields.putInt(offsets.trackId(), LONE_TRACK_ID);
+    fields.putShort(offsets.alternateGroup(), (short) alternateGroup);
+  }
+
+  // The alternate group that FFmpeg gives a track when no other track of its type is default: its
+  // media type, 0 for video and 1 for audio (libavformat/movenc.c, mov_write_tkhd_tag).
+  private static int alternateGroupOf(String handler) {
+    return switch (handler) {
+      case VIDEO_HANDLER -> 0;
+      case SOUND_HANDLER -> 1;
+      default ->
+          throw new FragmentedMp4Exception(
+              Reason.OUTPUT_MISMATCH, "the output holds a " + handler + " track");
+    };
+  }
+
+  // The ES_Descriptor's ES_ID, which FFmpeg sets to the track's ID (ISO/IEC 14496-1 7.2.6.5).
+  private static void renumberElementaryStream(BoxView esds) {
+    var fields = esds.fields().skip(ESDS_FIELDS);
+    CodecConfigurationReader.requireDescriptor(fields, CodecConfigurationReader.ES_DESCRIPTOR);
+    if (fields.remaining() < Short.BYTES) {
+      throw FragmentedMp4Exception.malformed("esds ends before its ES_ID");
+    }
+
+    esds.body().putShort(esds.body().remaining() - fields.remaining(), (short) LONE_TRACK_ID);
+  }
+
+  private static byte[] mvexOf(BoxView mvex, long trackId) {
+    var children =
+        mvex.children().stream().map(child -> mvexChildOf(child, trackId)).toArray(byte[][]::new);
+    return box("mvex", concat(children));
+  }
+
+  private static byte[] mvexChildOf(BoxView child, long trackId) {
+    if (!child.type().equals("trex")) {
+      return box(child.type(), bytesOf(child.body()));
+    }
+
+    if (trackIdOfTrex(child) != trackId) {
+      return new byte[0];
+    }
+
+    var body = bytesOf(child.body());
+    ByteBuffer.wrap(body).putInt(TREX_TRACK_ID, LONE_TRACK_ID);
+    return box("trex", body);
+  }
+
+  private static long trackIdOfTrex(BoxView trex) {
+    return trex.fields().skip(TREX_TRACK_ID).u32();
+  }
+
+  private static BoxView sampleEntryOf(BoxView trak) {
+    return CodecConfigurationReader.sampleEntryOf(trak.requiredChild("mdia"));
+  }
+
+  // The offsets of a tkhd body's track_ID and alternate_group. Version 0 has 32-bit times and
+  // duration before them, and version 1 64-bit ones (ISO/IEC 14496-12 8.3.2).
+  private record TrackHeaderOffsets(int trackId, int alternateGroup) {
+
+    private static final TrackHeaderOffsets VERSION_0 = new TrackHeaderOffsets(12, 34);
+    private static final TrackHeaderOffsets VERSION_1 = new TrackHeaderOffsets(20, 46);
+
+    static TrackHeaderOffsets of(int version) {
+      if (version == 1) {
+        return VERSION_1;
+      }
+
+      return VERSION_0;
+    }
+  }
+}
