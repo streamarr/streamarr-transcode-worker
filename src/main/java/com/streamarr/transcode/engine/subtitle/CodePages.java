@@ -6,10 +6,10 @@ import java.util.Optional;
 import lombok.NonNull;
 
 /**
- * The code page of a SubRip track's cues that are not UTF-8: the Windows ANSI code page of the
- * track's language (streamarr/streamarr-server#60).
+ * The code page of a track's SubRip cues and ASS lines that are not UTF-8: the Windows ANSI code
+ * page of the track's language (streamarr/streamarr-server#60).
  */
-final class SubRipCodePages {
+final class CodePages {
 
   private static final Charset WINDOWS_1250 = Charset.forName("windows-1250");
   private static final Charset WINDOWS_1251 = Charset.forName("windows-1251");
@@ -26,17 +26,14 @@ final class SubRipCodePages {
   private static final Charset WINDOWS_950 = Charset.forName("x-windows-950");
   private static final Charset GBK = Charset.forName("GBK");
 
-  private SubRipCodePages() {}
+  private CodePages() {}
 
   /**
    * The code page of the language that this BCP 47 tag names; windows-1252 when the tag is absent,
    * is malformed or names a language without a code page of its own.
    */
   static Charset forLanguage(@NonNull Optional<String> languageTag) {
-    return languageTag
-        .map(Locale::forLanguageTag)
-        .map(SubRipCodePages::codePage)
-        .orElse(WINDOWS_1252);
+    return languageTag.map(Locale::forLanguageTag).map(CodePages::codePage).orElse(WINDOWS_1252);
   }
 
   private static Charset codePage(Locale locale) {

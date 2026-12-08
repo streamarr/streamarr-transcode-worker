@@ -14,8 +14,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 // The expected code pages are the Windows ANSI code pages of each language, which SubRip files
 // written on Windows use when they are not UTF-8.
 @Tag("UnitTest")
-@DisplayName("SubRip Code Page Tests")
-class SubRipCodePagesTest {
+@DisplayName("Code Page Tests")
+class CodePagesTest {
 
   private static final Charset WINDOWS_1252 = Charset.forName("windows-1252");
 
@@ -119,18 +119,18 @@ class SubRipCodePagesTest {
   @Test
   @DisplayName("Should read windows-1252 when the track names no language")
   void shouldReadWindows1252WhenTheTrackNamesNoLanguage() {
-    assertThat(SubRipCodePages.forLanguage(Optional.empty())).isEqualTo(WINDOWS_1252);
+    assertThat(CodePages.forLanguage(Optional.empty())).isEqualTo(WINDOWS_1252);
   }
 
   @ParameterizedTest(name = "\"{0}\"")
   @ValueSource(strings = {"", "not a tag!", "x-private", "qaa", "und"})
   @DisplayName("Should read windows-1252 when the tag names no language with a code page")
   void shouldReadWindows1252WhenTheTagNamesNoLanguageWithACodePage(String languageTag) {
-    assertThat(SubRipCodePages.forLanguage(Optional.of(languageTag))).isEqualTo(WINDOWS_1252);
+    assertThat(CodePages.forLanguage(Optional.of(languageTag))).isEqualTo(WINDOWS_1252);
   }
 
   private static void assertThatTagReads(String languageTag, String codePage) {
-    assertThat(SubRipCodePages.forLanguage(Optional.of(languageTag)))
+    assertThat(CodePages.forLanguage(Optional.of(languageTag)))
         .isEqualTo(Charset.forName(codePage));
   }
 }
