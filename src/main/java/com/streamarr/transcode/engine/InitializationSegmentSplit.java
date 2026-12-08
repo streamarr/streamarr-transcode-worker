@@ -143,41 +143,6 @@ final class InitializationSegmentSplit {
     return box("trak", bytesOf(lone.trak().body()));
   }
 
-  private static void makeLone(BoxView tkhd, int alternateGroup) {
-    var offsets = TrackHeaderOffsets.of(tkhd.fields().u8());
-    var fields = tkhd.body();
-    if (fields.remaining() < offsets.alternateGroup() + Short.BYTES) {
-      throw FragmentedMp4Exception.malformed("tkhd ends before its alternate_group");
-    }
-
-    fields.put(LAST_FLAGS_BYTE, (byte) (fields.get(LAST_FLAGS_BYTE) | TRACK_ENABLED));
-    fields.putInt(offsets.trackId(), LONE_TRACK_ID);
-    fields.putShort(offsets.alternateGroup(), (short) alternateGroup);
-  }
-
-  // The alternate group that FFmpeg gives a track when no other track of its type is default: its
-  // media type, 0 for video and 1 for audio (libavformat/movenc.c, mov_write_tkhd_tag).
-  private static int alternateGroupOf(String handler) {
-    return switch (handler) {
-      case VIDEO_HANDLER -> 0;
-      case SOUND_HANDLER -> 1;
-      default ->
-          throw new FragmentedMp4Exception(
-              Reason.OUTPUT_MISMATCH, "the output holds a " + handler + " track");
-    };
-  }
-
-  // The ES_Descriptor's ES_ID, which FFmpeg sets to the track's ID (ISO/IEC 14496-1 7.2.6.5).
-  private static void renumberElementaryStream(BoxView esds) {
-    var fields = esds.fields().skip(FULL_BOX_FIELDS);
-    CodecConfigurationReader.requireDescriptor(fields, CodecConfigurationReader.ES_DESCRIPTOR);
-    if (fields.remaining() < Short.BYTES) {
-      throw FragmentedMp4Exception.malformed("esds ends before its ES_ID");
-    }
-
-    esds.body().putShort(esds.body().remaining() - fields.remaining(), (short) LONE_TRACK_ID);
-  }
-
   private static byte[] mvexOf(BoxView mvex, long trackId) {
     var children =
         mvex.children().stream().map(child -> mvexChildOf(child, trackId)).toArray(byte[][]::new);
@@ -202,24 +167,6 @@ final class InitializationSegmentSplit {
     return trex.fields().skip(TREX_TRACK_ID).u32();
   }
 
-  // Every sample entry of the track's stsd, which FFmpeg lists one more of when a copied packet
-  // carries new codec configuration (libavformat/movenc.c, mov_write_stsd_tag).
-  private static List<BoxView> sampleEntriesOf(BoxView trak) {
-    var stsd =
-        trak.requiredChild("mdia")
-            .requiredChild("minf")
-            .requiredChild("stbl")
-            .requiredChild("stsd");
-    var entryCount = stsd.fields().skip(FULL_BOX_FIELDS).u32();
-    var entries = stsd.after(SAMPLE_DESCRIPTION_FIELDS).children();
-    if (entries.isEmpty() || entries.size() != entryCount) {
-      throw FragmentedMp4Exception.malformed(
-          "stsd counts " + entryCount + " sample entries and holds " + entries.size());
-    }
-
-    return entries;
-  }
-
   // One track of the output made lone: its ID in the output, its handler, and a rewritten copy of
   // its trak, which its sample entries view. Every track's entries are read here, once.
   private record LoneTrak(long trackId, String handler, List<BoxView> sampleEntries, BoxView trak) {
@@ -236,10 +183,63 @@ final class InitializationSegmentSplit {
         sampleEntries.stream()
             .flatMap(
                 entry -> CodecConfigurationReader.audioChildrenOf(entry).children("esds").stream())
-            .forEach(InitializationSegmentSplit::renumberElementaryStream);
+            .forEach(LoneTrak::renumberElementaryStream);
       }
 
       return new LoneTrak(trackId, handler, sampleEntries, copy);
+    }
+
+    private static void makeLone(BoxView tkhd, int alternateGroup) {
+      var offsets = TrackHeaderOffsets.of(tkhd.fields().u8());
+      var fields = tkhd.body();
+      if (fields.remaining() < offsets.alternateGroup() + Short.BYTES) {
+        throw FragmentedMp4Exception.malformed("tkhd ends before its alternate_group");
+      }
+
+      fields.put(LAST_FLAGS_BYTE, (byte) (fields.get(LAST_FLAGS_BYTE) | TRACK_ENABLED));
+      fields.putInt(offsets.trackId(), LONE_TRACK_ID);
+      fields.putShort(offsets.alternateGroup(), (short) alternateGroup);
+    }
+
+    // The alternate group that FFmpeg gives a track when no other track of its type is default:
+    // its media type, 0 for video and 1 for audio (libavformat/movenc.c, mov_write_tkhd_tag).
+    private static int alternateGroupOf(String handler) {
+      return switch (handler) {
+        case VIDEO_HANDLER -> 0;
+        case SOUND_HANDLER -> 1;
+        default ->
+            throw new FragmentedMp4Exception(
+                Reason.OUTPUT_MISMATCH, "the output holds a " + handler + " track");
+      };
+    }
+
+    // Every sample entry of the track's stsd, which FFmpeg lists one more of when a copied packet
+    // carries new codec configuration (libavformat/movenc.c, mov_write_stsd_tag).
+    private static List<BoxView> sampleEntriesOf(BoxView trak) {
+      var stsd =
+          trak.requiredChild("mdia")
+              .requiredChild("minf")
+              .requiredChild("stbl")
+              .requiredChild("stsd");
+      var entryCount = stsd.fields().skip(FULL_BOX_FIELDS).u32();
+      var entries = stsd.after(SAMPLE_DESCRIPTION_FIELDS).children();
+      if (entries.isEmpty() || entries.size() != entryCount) {
+        throw FragmentedMp4Exception.malformed(
+            "stsd counts " + entryCount + " sample entries and holds " + entries.size());
+      }
+
+      return entries;
+    }
+
+    // The ES_Descriptor's ES_ID, which FFmpeg sets to the track's ID (ISO/IEC 14496-1 7.2.6.5).
+    private static void renumberElementaryStream(BoxView esds) {
+      var fields = esds.fields().skip(FULL_BOX_FIELDS);
+      CodecConfigurationReader.requireDescriptor(fields, CodecConfigurationReader.ES_DESCRIPTOR);
+      if (fields.remaining() < Short.BYTES) {
+        throw FragmentedMp4Exception.malformed("esds ends before its ES_ID");
+      }
+
+      esds.body().putShort(esds.body().remaining() - fields.remaining(), (short) LONE_TRACK_ID);
     }
   }
 
