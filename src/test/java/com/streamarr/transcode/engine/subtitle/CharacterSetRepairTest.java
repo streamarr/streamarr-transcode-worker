@@ -86,7 +86,15 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document()).isEqualTo("1\n00:00:01,000 --> 00:00:02,000\nÃ¼ber\nCafé\n\n");
+    assertThat(repaired.document())
+        .isEqualTo(
+            """
+            1
+            00:00:01,000 --> 00:00:02,000
+            Ã¼ber
+            Café
+
+            """);
     assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
@@ -100,7 +108,14 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document()).isEqualTo("1\n00:00:01,000 --> 00:00:02,000\nA\uFFFDB\n\n");
+    assertThat(repaired.document())
+        .isEqualTo(
+            """
+            1
+            00:00:01,000 --> 00:00:02,000
+            A\uFFFDB
+
+            """);
     assertThat(repaired.cueCount()).isEqualTo(1);
     assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
@@ -116,7 +131,14 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1251);
 
-    assertThat(repaired.document()).isEqualTo("1\n00:00:01,000 --> 00:00:02,000\nПривет, мир\n\n");
+    assertThat(repaired.document())
+        .isEqualTo(
+            """
+            1
+            00:00:01,000 --> 00:00:02,000
+            Привет, мир
+
+            """);
     assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
@@ -131,7 +153,14 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_31J);
 
-    assertThat(repaired.document()).isEqualTo("1\n00:00:01,000 --> 00:00:02,000\nこんにちは、世界\n\n");
+    assertThat(repaired.document())
+        .isEqualTo(
+            """
+            1
+            00:00:01,000 --> 00:00:02,000
+            こんにちは、世界
+
+            """);
   }
 
   @Test
@@ -146,7 +175,14 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document()).isEqualTo("1\n00:00:01,000 --> 00:00:02,000\nxÀ¯\n\n");
+    assertThat(repaired.document())
+        .isEqualTo(
+            """
+            1
+            00:00:01,000 --> 00:00:02,000
+            xÀ¯
+
+            """);
     assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
@@ -306,7 +342,15 @@ class CharacterSetRepairTest {
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
     assertThat(repaired.document())
-        .isEqualTo("Café\n\n1\n00:00:01,000 --> 00:00:02,000\nHello\n\n");
+        .isEqualTo(
+            """
+            Café
+
+            1
+            00:00:01,000 --> 00:00:02,000
+            Hello
+
+            """);
     assertThat(repaired.cueCount()).isEqualTo(1);
     assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
@@ -318,7 +362,12 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document()).isEqualTo("1\nno timing line, café\n");
+    assertThat(repaired.document())
+        .isEqualTo(
+            """
+            1
+            no timing line, café
+            """);
     assertThat(repaired.cueCount()).isZero();
     assertThat(repaired.convertedCueCount()).isZero();
   }

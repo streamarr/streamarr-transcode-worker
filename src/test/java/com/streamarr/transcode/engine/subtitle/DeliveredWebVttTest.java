@@ -17,9 +17,6 @@ import org.junit.jupiter.api.Test;
 @DisplayName("Delivered WebVTT Tests")
 class DeliveredWebVttTest {
 
-  private static final String RLE = "\u202B";
-  private static final String PDF = "\u202C";
-
   @Test
   @DisplayName("Should escape an ampersand when it begins no character reference")
   void shouldEscapeAnAmpersandWhenItBeginsNoCharacterReference() {
@@ -197,11 +194,17 @@ class DeliveredWebVttTest {
 
     assertThat(delivered.document())
         .isEqualTo(
-            "WEBVTT\n\ngreeting\n00:01.000 --> 00:02.000\n"
-                + (RLE + "שלום" + PDF + "\n")
-                + (RLE + "مرحبا" + PDF + "\n")
-                + "\n00:03.000 --> 00:04.000\n"
-                + (RLE + "<i>עולם</i>" + PDF + "\n"));
+            """
+            WEBVTT
+
+            greeting
+            00:01.000 --> 00:02.000
+            \u202Bשלום\u202C
+            \u202Bمرحبا\u202C
+
+            00:03.000 --> 00:04.000
+            \u202B<i>עולם</i>\u202C
+            """);
   }
 
   @Test
@@ -440,6 +443,12 @@ class DeliveredWebVttTest {
   }
 
   private static String oneCue(String text) {
-    return "WEBVTT\n\n00:01.000 --> 00:02.000\n" + text + "\n";
+    return """
+        WEBVTT
+
+        00:01.000 --> 00:02.000
+        %s
+        """
+        .formatted(text);
   }
 }
