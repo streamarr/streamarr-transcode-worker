@@ -6,28 +6,31 @@ import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.carr
 import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.readingInput;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.join;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.ATTEMPT_ID;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.MEDIA;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.extracted;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.extractor;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.interruptedWhileAwaiting;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.limits;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.lostLines;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.outcomes;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.request;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.stalled;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.track;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.streamarr.transcode.engine.ProcessLauncher;
 import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.OriginalSubtitleFormat;
 import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.Run;
-import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
-import com.streamarr.transcode.fakes.EndlessOutputProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import java.io.IOException;
 import java.nio.charset.Charset;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -47,8 +50,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 @Timeout(value = 10, unit = TimeUnit.SECONDS)
 class SubtitleExtractorTest {
 
-  private static final UUID ATTEMPT_ID = UUID.fromString("00000000-0000-0000-0000-000000000060");
-  private static final Path MEDIA = Path.of("/media/movies/Synthetic (2026)/Synthetic (2026).mkv");
   private static final Charset WINDOWS_1251 = Charset.forName("windows-1251");
   private static final Charset WINDOWS_1252 = Charset.forName("windows-1252");
 
@@ -937,15 +938,14 @@ class SubtitleExtractorTest {
       "Should stop the pass and fail its tracks as too large after 512 MiB when no limit is stated")
   void shouldStopThePassAndFailItsTracksAsTooLargeAfter512MibWhenNoLimitIsStated()
       throws InterruptedException {
-    var pass = writingWithoutEnd();
-    var launcher =
-        new ScriptedSubtitleTools().probing(STREAMS).launcherWritingWithoutEnd(Run.PASS, pass);
+    var tools = new ScriptedSubtitleTools().probing(STREAMS);
+    var launcher = tools.launcherWritingWithoutEnd(Run.PASS);
 
     var extraction = extractor(launcher).extract(request(track(SUBRIP), track(WEBVTT)).build());
 
     assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE", "DOCUMENT_TOO_LARGE");
     assertThat(diagnostics(extraction)).allMatch(diagnostic -> diagnostic.contains("536870912"));
-    assertThat(pass.isAlive()).isFalse();
+    assertThat(tools.endlessProcesses()).singleElement().matches(pass -> !pass.isAlive());
   }
 
   @ParameterizedTest(name = "{0}")
@@ -954,14 +954,13 @@ class SubtitleExtractorTest {
       "Should stop FFmpeg and fail the track as too large after 512 MiB when no limit is stated")
   void shouldStopFfmpegAndFailTheTrackAsTooLargeAfter512MibWhenNoLimitIsStated(
       Run kind, ScriptedSubtitleTools tools) throws InterruptedException {
-    var process = writingWithoutEnd();
-    var launcher = tools.probing(STREAMS).launcherWritingWithoutEnd(kind, process);
+    var launcher = tools.probing(STREAMS).launcherWritingWithoutEnd(kind);
 
     var extraction = extractor(launcher).extract(request(track(SUBRIP)).build());
 
     assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
     assertThat(diagnostics(extraction)).allMatch(diagnostic -> diagnostic.contains("536870912"));
-    assertThat(process.isAlive()).isFalse();
+    assertThat(tools.endlessProcesses()).singleElement().matches(process -> !process.isAlive());
   }
 
   static Stream<Arguments> documentRunsWithoutEnd() {
@@ -987,40 +986,23 @@ class SubtitleExtractorTest {
         .hasCauseInstanceOf(IOException.class);
   }
 
-  // An interrupt is how a cancel or a shutdown reaches the extraction.
   @ParameterizedTest
-  @EnumSource(Run.class)
+  @EnumSource(
+      value = Run.class,
+      names = {"PROBE", "PASS", "DOCUMENT", "CONVERSION"})
   @DisplayName(
       "Should destroy a silent process that never exits and throw when the extraction is"
           + " interrupted")
   void shouldDestroyASilentProcessThatNeverExitsAndThrowWhenTheExtractionIsInterrupted(Run kind)
       throws InterruptedException, ExecutionException {
-    var stalled =
-        ScriptedProcess.builder()
-            .output(new byte[0])
-            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-            .build();
+    var stalled = stalled();
     var tools =
         new ScriptedSubtitleTools().probing(STREAMS).document(SUBRIP, utf8(SUBRIP_DOCUMENT));
     var extractor = extractor(tools.launcherStarting(kind, stalled));
-    var request = request(track(SUBRIP)).build();
-    var thrown = new CompletableFuture<Throwable>();
-    var extracting =
-        Thread.ofVirtual()
-            .start(
-                () -> {
-                  try {
-                    extractor.extract(request);
-                    thrown.complete(null);
-                  } catch (Throwable failure) {
-                    thrown.complete(failure);
-                  }
-                });
 
-    CompletableFuture.anyOf(stalled.exitAwaited(), thrown).get();
-    extracting.interrupt();
+    var thrown = interruptedWhileAwaiting(extractor, request(track(SUBRIP)).build(), stalled);
 
-    assertThat(thrown.get()).isInstanceOf(InterruptedException.class);
+    assertThat(thrown).isInstanceOf(InterruptedException.class);
     assertThat(stalled.wasDestroyedForcibly()).isTrue();
     assertThat(stalled.isAlive()).isFalse();
   }
@@ -1059,31 +1041,8 @@ class SubtitleExtractorTest {
         lacking("fontLengthLimit", () -> limits().fontLengthLimit(null).build()),
         lacking("webVttDocument", () -> new ExtractedSubtitleTrack(null, noOriginal, 0, 0, 0, 0)),
         lacking("originalDocument", () -> new ExtractedSubtitleTrack("WEBVTT\n", null, 0, 0, 0, 0)),
-        lacking("tracks", () -> new SubtitleExtraction(null)));
-  }
-
-  private static EndlessOutputProcess writingWithoutEnd() {
-    return new EndlessOutputProcess(_ -> "x".repeat(1023));
-  }
-
-  private static SubtitleExtractor extractor(ProcessLauncher launcher) {
-    return SubtitleExtractor.builder()
-        .launcher(launcher)
-        .ffmpegPath(FFMPEG)
-        .ffprobePath(FFPROBE)
-        .build();
-  }
-
-  private static SubtitleExtractionRequest.SubtitleExtractionRequestBuilder request(
-      SubtitleTrackRequest.SubtitleTrackRequestBuilder... tracks) {
-    return SubtitleExtractionRequest.builder()
-        .attemptId(ATTEMPT_ID)
-        .mediaFile(Optional.of(MEDIA))
-        .tracks(
-            List.of(tracks).stream()
-                .map(SubtitleTrackRequest.SubtitleTrackRequestBuilder::build)
-                .toList())
-        .limits(limits().build());
+        lacking("tracks", () -> new SubtitleExtraction(null, List.of())),
+        lacking("fonts", () -> new SubtitleExtraction(List.of(), null)));
   }
 
   private static SubtitleExtractionLimits documentLengthLimit(long limit) {
@@ -1092,29 +1051,6 @@ class SubtitleExtractorTest {
 
   private static Arguments lacking(String component, ThrowingCallable building) {
     return Arguments.of(component, building);
-  }
-
-  private static SubtitleTrackRequest.SubtitleTrackRequestBuilder track(int streamIndex) {
-    return SubtitleTrackRequest.builder()
-        .source(new MediaStream(streamIndex))
-        .language(Optional.empty())
-        .rightToLeft(false);
-  }
-
-  private static ExtractedSubtitleTrack extracted(SubtitleExtraction extraction, int position) {
-    assertThat(extraction.tracks().get(position)).isInstanceOf(ExtractedSubtitleTrack.class);
-    return (ExtractedSubtitleTrack) extraction.tracks().get(position);
-  }
-
-  private static List<String> outcomes(SubtitleExtraction extraction) {
-    return extraction.tracks().stream()
-        .map(
-            result ->
-                switch (result) {
-                  case ExtractedSubtitleTrack _ -> "extracted";
-                  case FailedSubtitleTrack(var reason, _) -> reason.name();
-                })
-        .toList();
   }
 
   // The diagnostic of each failed track holds the cause: the codec, or FFmpeg's or ffprobe's error.

@@ -2,13 +2,15 @@ package com.streamarr.transcode.engine.subtitle;
 
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.join;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.fileTrack;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.limits;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.lostLines;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.track;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.engine.ProcessBuilderLauncher;
 import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.OriginalSubtitleFormat;
-import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -104,16 +106,108 @@ class SubtitleExtractionSmokeTest {
       <ruby>漢<rt>kan</rt></ruby> &lrm;x
       """;
 
+  // Synthetic bytes stand in for fonts: the font rule reads only the media type and file name.
+  private static final byte[] TRUETYPE = utf8("synthetic TrueType ".repeat(150));
+  private static final byte[] OPENTYPE = utf8("synthetic OpenType ".repeat(54));
+  private static final int FONTS_SUBRIP = 1;
+  private static final int TRUETYPE_ATTACHMENT = 2;
+  private static final int OPENTYPE_ATTACHMENT = 3;
+
   @TempDir static Path root;
   private static Path library;
   private static Path subtitleAheadOfVideo;
   private static Path movText;
+  private static Path mediaWithFonts;
 
   @BeforeAll
   static void synthesizeMedia() throws Exception {
     library = synthesizeLibrary();
     subtitleAheadOfVideo = synthesizeSubtitleAheadOfVideo();
     movText = synthesizeMovTextWithACueThatIsNotUtf8();
+    mediaWithFonts = synthesizeMediaWithFonts();
+  }
+
+  @Test
+  @DisplayName(
+      "Should keep a subtitle file's cue times when the media file starts at 601.4 seconds")
+  void shouldKeepASubtitleFilesCueTimesWhenTheMediaFileStartsAt6014Seconds() throws Exception {
+    var subtitleFile =
+        write(
+            "beside.ru.srt",
+            join(
+                utf8("1\n00:00:05,000 --> 00:00:06,000\n"),
+                "Привет, мир".getBytes(WINDOWS_1251),
+                utf8("\n\n")));
+
+    var track = extractedTrack(library, fileTrack(subtitleFile).language(Optional.of("ru")));
+
+    assertThat(track.webVttDocument())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            00:05.000 --> 00:06.000
+            Привет, мир
+            """);
+    assertThat(track.originalDocument().orElseThrow().text()).contains("Привет, мир");
+  }
+
+  @Test
+  @DisplayName(
+      "Should deliver the media file's fonts when a subtitle file delivers an ASS document")
+  void shouldDeliverTheMediaFilesFontsWhenASubtitleFileDeliversAnAssDocument() throws Exception {
+    var subtitleFile = write("beside.ja.ass", utf8(ASS_DOCUMENT));
+
+    var extraction = extract(mediaWithFonts, fileTrack(subtitleFile));
+
+    assertThat(extraction.tracks().getFirst()).isInstanceOf(ExtractedSubtitleTrack.class);
+    assertThat(extraction.fonts())
+        .containsExactly(
+            SubtitleFont.builder()
+                .streamIndex(TRUETYPE_ATTACHMENT)
+                .fileName(Optional.of("Synthetic.ttf"))
+                .mediaType(Optional.of("font/ttf"))
+                .result(new ExtractedSubtitleFont(ByteBuffer.wrap(TRUETYPE)))
+                .build(),
+            SubtitleFont.builder()
+                .streamIndex(OPENTYPE_ATTACHMENT)
+                .fileName(Optional.of("Fallback.OTF"))
+                .mediaType(Optional.of("application/octet-stream"))
+                .result(new ExtractedSubtitleFont(ByteBuffer.wrap(OPENTYPE)))
+                .build());
+  }
+
+  @Test
+  @DisplayName("Should read no font when the report holds no ASS document")
+  void shouldReadNoFontWhenTheReportHoldsNoAssDocument() throws Exception {
+    var extraction = extract(mediaWithFonts, track(FONTS_SUBRIP));
+
+    assertThat(extraction.tracks().getFirst()).isInstanceOf(ExtractedSubtitleTrack.class);
+    assertThat(extraction.fonts()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Should count a mov_text file's cue as not UTF-8 when FFmpeg's decoder rejects it")
+  void shouldCountAMovTextFilesCueAsNotUtf8WhenFfmpegsDecoderRejectsIt() throws Exception {
+    var track = extractedTrack(library, fileTrack(movText));
+
+    assertThat(track.webVttDocument()).isEqualTo(oneCue("Hello"));
+    assertThat(lostLines(track)).containsExactly(1, 0, 0);
+  }
+
+  @Test
+  @DisplayName("Should fail a subtitle file's track by its file when the file holds no subtitle")
+  void shouldFailASubtitleFilesTrackByItsFileWhenTheFileHoldsNoSubtitle() throws Exception {
+    var audio = root.resolve("commentary.mka");
+    ffmpeg(List.of("-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "1", audio.toString()));
+
+    var extraction = extract(library, fileTrack(audio), fileTrack(root.resolve("missing.srt")));
+
+    assertThat(extraction.tracks())
+        .extracting(result -> ((FailedSubtitleTrack) result).reason())
+        .containsExactly(
+            SubtitleTrackFailureReason.NOT_A_SUBTITLE_STREAM,
+            SubtitleTrackFailureReason.SOURCE_UNAVAILABLE);
   }
 
   @Test
@@ -403,6 +497,25 @@ class SubtitleExtractionSmokeTest {
     return media;
   }
 
+  // A SubRip track and three attachments, two of them fonts; the video starts 601.4 s in.
+  private static Path synthesizeMediaWithFonts() throws Exception {
+    var subRip = write("hello.srt", utf8("1\n00:00:01,000 --> 00:00:02,000\nHello\n\n"));
+    var trueType = write("Synthetic.ttf", TRUETYPE);
+    var openType = write("Fallback.OTF", OPENTYPE);
+    var notes = write("notes.txt", utf8("plain notes"));
+    var media = root.resolve("fonts.mkv");
+    var arguments = new ArrayList<>(VIDEO);
+    arguments.addAll(List.of("-i", subRip.toString(), "-map", "0:v", "-map", "1", "-c:s", "copy"));
+    arguments.addAll(H264);
+    arguments.addAll(List.of("-attach", trueType.toString(), "-attach", openType.toString()));
+    arguments.addAll(List.of("-attach", notes.toString(), "-metadata:s:t:0", "mimetype=font/ttf"));
+    arguments.addAll(List.of("-metadata:s:t:1", "mimetype=application/octet-stream"));
+    arguments.addAll(List.of("-metadata:s:t:2", "mimetype=text/plain"));
+    arguments.addAll(List.of("-output_ts_offset", "601.4", media.toString()));
+    ffmpeg(arguments);
+    return media;
+  }
+
   private static ExtractedSubtitleTrack extractedTrack(
       Path media, SubtitleTrackRequest.SubtitleTrackRequestBuilder track) throws Exception {
     var result = extract(media, track).tracks().getFirst();
@@ -428,13 +541,6 @@ class SubtitleExtractionSmokeTest {
         .ffprobePath("ffprobe")
         .build()
         .extract(request);
-  }
-
-  private static SubtitleTrackRequest.SubtitleTrackRequestBuilder track(int streamIndex) {
-    return SubtitleTrackRequest.builder()
-        .source(new MediaStream(streamIndex))
-        .language(Optional.empty())
-        .rightToLeft(false);
   }
 
   private static String oneCue(String text) {

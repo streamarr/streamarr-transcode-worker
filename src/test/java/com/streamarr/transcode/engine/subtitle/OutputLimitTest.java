@@ -39,6 +39,24 @@ class OutputLimitTest {
   }
 
   @Test
+  @DisplayName("Should allow a font its length limit when one is stated")
+  void shouldAllowAFontItsLengthLimitWhenOneIsStated() {
+    assertThat(OutputLimit.forFont(OptionalLong.of(1_000))).isEqualTo(1_000);
+  }
+
+  @Test
+  @DisplayName("Should allow a font 512 MiB when the request states no font length limit")
+  void shouldAllowAFont512MibWhenTheRequestStatesNoFontLengthLimit() {
+    assertThat(OutputLimit.forFont(OptionalLong.empty())).isEqualTo(536_870_912L);
+  }
+
+  @Test
+  @DisplayName("Should refuse the font length limit when it is missing")
+  void shouldRefuseTheFontLengthLimitWhenItIsMissing() {
+    assertThatNullPointerException().isThrownBy(() -> OutputLimit.forFont(null));
+  }
+
+  @Test
   @DisplayName("Should refuse the document length limit when it is missing")
   void shouldRefuseTheDocumentLengthLimitWhenItIsMissing() {
     assertThatNullPointerException().isThrownBy(() -> OutputLimit.forDocuments(1, null));

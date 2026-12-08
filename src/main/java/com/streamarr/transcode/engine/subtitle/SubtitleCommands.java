@@ -20,12 +20,29 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
           + ",setts=duration=if(lt(PTS\\,0)\\,PTS+DURATION\\,DURATION)"
           + ":pts=max(PTS\\,0):dts=max(DTS\\,0)";
 
+  /** Lists every stream of a media or subtitle file by its index, codec type and codec name. */
   List<String> probe(@NonNull Path media) {
+    return ffprobe(List.of(), "stream=index,codec_type,codec_name", media);
+  }
+
+  /**
+   * Lists only the media file's attachments, with their lengths, file names and media types, whose
+   * tags can be of any length.
+   */
+  List<String> attachmentProbe(@NonNull Path media) {
+    return ffprobe(
+        List.of("-select_streams", "t"),
+        "stream=index,codec_type,extradata_size:stream_tags=filename,mimetype",
+        media);
+  }
+
+  private List<String> ffprobe(List<String> selection, String entries, Path file) {
     return Stream.of(
             LOWEST_PRIORITY,
             List.of(ffprobePath, "-v", "error"),
-            List.of("-show_entries", "stream=index,codec_type,codec_name", "-of", "json"),
-            List.of(media.toString()))
+            selection,
+            List.of("-show_entries", entries, "-of", "json"),
+            List.of(file.toString()))
         .flatMap(List::stream)
         .toList();
   }
@@ -57,6 +74,36 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
     arguments.addAll(List.of("-map", "0:" + position, "-c", "copy"));
     arguments.addAll(toStandardOutput(codec.format()));
     return ffmpeg(arguments);
+  }
+
+  /**
+   * Writes the document of a subtitle file's first mapped subtitle stream, from the file itself; a
+   * mov_text stream is encoded to WebVTT as the document is written.
+   */
+  List<String> subtitleFileDocument(
+      @NonNull Path file, int streamIndex, @NonNull TextSubtitleCodec codec) {
+    var arguments = new ArrayList<>(List.of("-i", file.toString(), "-map", "0:" + streamIndex));
+    arguments.addAll(
+        codec == TextSubtitleCodec.MOV_TEXT
+            ? List.of("-c:s", WEBVTT, "-max_error_rate", "1")
+            : List.of("-c", "copy"));
+    arguments.addAll(toStandardOutput(codec.format()));
+    return ffmpeg(arguments);
+  }
+
+  /** Dumps the media file's attachment stream to standard output without reading the media. */
+  List<String> fontDump(@NonNull Path media, int streamIndex) {
+    return ffmpeg(
+        List.of(
+            "-dump_attachment:" + streamIndex,
+            "pipe:1",
+            "-i",
+            media.toString(),
+            "-t",
+            "0",
+            "-f",
+            "null",
+            "-"));
   }
 
   /** Converts a SubRip or ASS document on standard input to WebVTT. */

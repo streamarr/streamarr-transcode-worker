@@ -4,10 +4,13 @@ import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.engine.ProcessLauncher;
+import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
+import com.streamarr.transcode.engine.subtitle.SubtitleSource.SubtitleFile;
 import com.streamarr.transcode.fakes.EndlessOutputProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -15,13 +18,15 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
  * Stands in for ffprobe and FFmpeg in a subtitle extraction by the kind of command each launch has:
- * the probe, a pass, a track's document from the carrier, or its conversion to WebVTT. A track's
- * document and conversion are scripted by the media stream that the track reads.
+ * a probe, a pass, a track's document from the carrier or from a subtitle file, its conversion to
+ * WebVTT, or a font's dump. A track's document and conversion are scripted by the track's source: a
+ * media stream or a subtitle file.
  */
 final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScript {
 
@@ -30,32 +35,65 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
   private static final List<String> CARRIER_INPUT = List.of("-f", "matroska", "-i", "pipe:0");
   private static final List<String> STANDARD_INPUT = List.of("-i", "pipe:0");
+  private static final String DUMP_ATTACHMENT = "-dump_attachment:";
 
   private Supplier<ScriptedProcess> probe = () -> failing(1, "ffprobe was not scripted");
+  private final Map<Path, Supplier<ScriptedProcess>> fileProbes = new HashMap<>();
+  // Unscripted, the listing of attachments is the media file's own listing, which holds them.
+  private Optional<Supplier<ScriptedProcess>> attachmentProbe = Optional.empty();
   private final Deque<ScriptedProcess> passes = new ArrayDeque<>();
-  private final Map<Integer, ScriptedProcess.ScriptedProcessBuilder> documents = new HashMap<>();
-  private final Map<Integer, ScriptedProcess.ScriptedProcessBuilder> conversions = new HashMap<>();
+  private final Map<SubtitleSource, ScriptedProcess.ScriptedProcessBuilder> documents =
+      new HashMap<>();
+  private final Map<SubtitleSource, ScriptedProcess.ScriptedProcessBuilder> conversions =
+      new HashMap<>();
+  private final Map<Integer, ScriptedProcess.ScriptedProcessBuilder> fonts = new HashMap<>();
   private final List<ScriptedProcess> passProcesses = new ArrayList<>();
-  private final Map<Integer, ScriptedProcess> documentProcesses = new HashMap<>();
-  private final Map<Integer, ScriptedProcess> conversionProcesses = new HashMap<>();
+  private final Map<SubtitleSource, ScriptedProcess> documentProcesses = new HashMap<>();
+  private final Map<SubtitleSource, ScriptedProcess> conversionProcesses = new HashMap<>();
+  private final Map<Integer, ScriptedProcess> fontProcesses = new HashMap<>();
+  private final List<EndlessOutputProcess> endlessProcesses = new ArrayList<>();
   private List<Integer> carrierStreams = List.of();
-  private int lastDocumentStream = -1;
+  private Optional<SubtitleSource> lastDocumentSource = Optional.empty();
 
   /** ffprobe lists the streams of the media file. */
   ScriptedSubtitleTools probing(String streamsJson) {
-    probe = () -> ScriptedProcess.builder().output(utf8(streamsJson)).build();
+    probe = () -> listing(streamsJson);
     return this;
   }
 
-  /** The probe, as the test builds it. */
+  /** ffprobe lists the streams of the subtitle file. */
+  ScriptedSubtitleTools probing(Path subtitleFile, String streamsJson) {
+    fileProbes.put(subtitleFile, () -> listing(streamsJson));
+    return this;
+  }
+
+  /** The probe of the media file, as the test builds it. */
   ScriptedSubtitleTools probe(ScriptedProcess process) {
     probe = () -> process;
     return this;
   }
 
-  /** ffprobe fails with the error output, writing the empty object it writes on a failure. */
+  /** The probe of the subtitle file, as the test builds it. */
+  ScriptedSubtitleTools probe(Path subtitleFile, ScriptedProcess process) {
+    fileProbes.put(subtitleFile, () -> process);
+    return this;
+  }
+
+  /** The listing of the media file's attachments, as the test builds it. */
+  ScriptedSubtitleTools attachmentProbe(ScriptedProcess process) {
+    attachmentProbe = Optional.of(() -> process);
+    return this;
+  }
+
+  /** ffprobe fails on the media file with the error output, writing the empty object it writes. */
   ScriptedSubtitleTools probeFailing(String errorOutput) {
     probe = () -> failing(1, errorOutput);
+    return this;
+  }
+
+  /** ffprobe fails on the subtitle file with the error output. */
+  ScriptedSubtitleTools probeFailing(Path subtitleFile, String errorOutput) {
+    fileProbes.put(subtitleFile, () -> failing(1, errorOutput));
     return this;
   }
 
@@ -85,7 +123,18 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   }
 
   ScriptedSubtitleTools document(int streamIndex, ScriptedProcess.ScriptedProcessBuilder process) {
-    documents.put(streamIndex, process);
+    documents.put(new MediaStream(streamIndex), process);
+    return this;
+  }
+
+  /** The document that FFmpeg's muxer writes for the subtitle file's first subtitle stream. */
+  ScriptedSubtitleTools fileDocument(Path subtitleFile, byte[] document) {
+    return fileDocument(subtitleFile, ScriptedProcess.builder().output(document));
+  }
+
+  ScriptedSubtitleTools fileDocument(
+      Path subtitleFile, ScriptedProcess.ScriptedProcessBuilder process) {
+    documents.put(fileSource(subtitleFile), process);
     return this;
   }
 
@@ -96,7 +145,23 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
   ScriptedSubtitleTools conversion(
       int streamIndex, ScriptedProcess.ScriptedProcessBuilder process) {
-    conversions.put(streamIndex, process);
+    conversions.put(new MediaStream(streamIndex), process);
+    return this;
+  }
+
+  /** The WebVTT document that FFmpeg's conversion writes for the subtitle file's track. */
+  ScriptedSubtitleTools fileConversion(Path subtitleFile, String webVtt) {
+    conversions.put(fileSource(subtitleFile), readingInput().output(utf8(webVtt)));
+    return this;
+  }
+
+  /** The bytes that FFmpeg dumps for the media file's attachment stream. */
+  ScriptedSubtitleTools font(int attachmentIndex, byte[] content) {
+    return font(attachmentIndex, ScriptedProcess.builder().output(content));
+  }
+
+  ScriptedSubtitleTools font(int attachmentIndex, ScriptedProcess.ScriptedProcessBuilder process) {
+    fonts.put(attachmentIndex, process);
     return this;
   }
 
@@ -105,15 +170,24 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   }
 
   /** A launcher whose runs of the kind write without end until destroyed; the rest are scripted. */
-  ProcessLauncher launcherWritingWithoutEnd(Run kind, EndlessOutputProcess process) {
-    return launcherStarting(kind, process);
+  ProcessLauncher launcherWritingWithoutEnd(Run kind) {
+    return launching(kind, this::writingWithoutEnd);
   }
 
   /** A launcher that starts the process for the runs of the kind; the rest are scripted. */
   ProcessLauncher launcherStarting(Run kind, Process process) {
+    return launching(kind, () -> process);
+  }
+
+  private ProcessLauncher launching(Run kind, Supplier<Process> processes) {
     var scripted = launcher();
     return (command, attemptId) ->
-        Run.of(command) == kind ? process : scripted.launch(command, attemptId);
+        Run.of(command) == kind ? processes.get() : scripted.launch(command, attemptId);
+  }
+
+  /** The runs that wrote without end, in the order they were launched. */
+  List<EndlessOutputProcess> endlessProcesses() {
+    return List.copyOf(endlessProcesses);
   }
 
   /** A process that reads its whole standard input and exits 0 once it has written its output. */
@@ -134,23 +208,40 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   }
 
   ScriptedProcess documentProcess(int streamIndex) {
-    assertThat(documentProcesses).as("document runs by media stream").containsKey(streamIndex);
-    return documentProcesses.get(streamIndex);
+    return launched(documentProcesses, new MediaStream(streamIndex), "document");
+  }
+
+  ScriptedProcess fileDocumentProcess(Path subtitleFile) {
+    return launched(documentProcesses, fileSource(subtitleFile), "document");
   }
 
   ScriptedProcess conversionProcess(int streamIndex) {
-    assertThat(conversionProcesses).as("conversion runs by media stream").containsKey(streamIndex);
-    return conversionProcesses.get(streamIndex);
+    return launched(conversionProcesses, new MediaStream(streamIndex), "conversion");
+  }
+
+  ScriptedProcess fontProcess(int attachmentIndex) {
+    assertThat(fontProcesses).as("font dumps by attachment stream").containsKey(attachmentIndex);
+    return fontProcesses.get(attachmentIndex);
   }
 
   @Override
   public ScriptedProcess launch(List<String> command, UUID attemptId) {
     return switch (Run.of(command)) {
-      case PROBE -> probe.get();
+      case PROBE -> fileProbes.getOrDefault(Path.of(command.getLast()), probe).get();
+      case ATTACHMENT_PROBE -> attachmentProbe.orElse(probe).get();
       case PASS -> launchPass(command);
-      case DOCUMENT -> launchDocument(command);
+      case FONT_DUMP -> launchFont(command);
+      case DOCUMENT -> launchCarrierDocument(command);
       case CONVERSION -> launchConversion();
+      case FILE_DOCUMENT ->
+          launchDocument(fileSource(Path.of(command.get(command.indexOf("-i") + 1))));
     };
+  }
+
+  private EndlessOutputProcess writingWithoutEnd() {
+    var process = new EndlessOutputProcess(_ -> "x".repeat(1023));
+    endlessProcesses.add(process);
+    return process;
   }
 
   private ScriptedProcess launchPass(List<String> command) {
@@ -161,25 +252,53 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
     return process;
   }
 
-  private ScriptedProcess launchDocument(List<String> command) {
+  private ScriptedProcess launchFont(List<String> command) {
+    var dump =
+        command.stream().filter(argument -> argument.startsWith(DUMP_ATTACHMENT)).findFirst();
+    var attachmentIndex = Integer.parseInt(dump.orElseThrow().substring(DUMP_ATTACHMENT.length()));
+    assertThat(fonts).as("font dumps by attachment stream").containsKey(attachmentIndex);
+    var process = fonts.get(attachmentIndex).build();
+    fontProcesses.put(attachmentIndex, process);
+    return process;
+  }
+
+  private ScriptedProcess launchCarrierDocument(List<String> command) {
     var outputs = mappedStreams(command, "0:");
     assertThat(outputs).as("carrier streams mapped by %s", command).hasSize(1);
-    lastDocumentStream = carrierStreams.get(outputs.getFirst());
-    var process = scripted(documents, lastDocumentStream, "document").build();
-    documentProcesses.put(lastDocumentStream, process);
+    return launchDocument(new MediaStream(carrierStreams.get(outputs.getFirst())));
+  }
+
+  private ScriptedProcess launchDocument(SubtitleSource source) {
+    lastDocumentSource = Optional.of(source);
+    var process = scripted(documents, source, "document").build();
+    documentProcesses.put(source, process);
     return process;
   }
 
   private ScriptedProcess launchConversion() {
-    var process = scripted(conversions, lastDocumentStream, "conversion").build();
-    conversionProcesses.put(lastDocumentStream, process);
+    assertThat(lastDocumentSource).as("a document run before the conversion").isPresent();
+    var source = lastDocumentSource.get();
+    var process = scripted(conversions, source, "conversion").build();
+    conversionProcesses.put(source, process);
     return process;
   }
 
   private static ScriptedProcess.ScriptedProcessBuilder scripted(
-      Map<Integer, ScriptedProcess.ScriptedProcessBuilder> scripts, int stream, String kind) {
-    assertThat(scripts).as("%s scripts by media stream", kind).containsKey(stream);
-    return scripts.get(stream);
+      Map<SubtitleSource, ScriptedProcess.ScriptedProcessBuilder> scripts,
+      SubtitleSource source,
+      String kind) {
+    assertThat(scripts).as("%s scripts by track source", kind).containsKey(source);
+    return scripts.get(source);
+  }
+
+  private static ScriptedProcess launched(
+      Map<SubtitleSource, ScriptedProcess> processes, SubtitleSource source, String kind) {
+    assertThat(processes).as("%s runs by track source", kind).containsKey(source);
+    return processes.get(source);
+  }
+
+  private static SubtitleSource fileSource(Path subtitleFile) {
+    return new SubtitleFile(Optional.of(subtitleFile));
   }
 
   private static List<Integer> mappedStreams(List<String> command, String inputPrefix) {
@@ -194,6 +313,10 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
     return streams;
   }
 
+  private static ScriptedProcess listing(String streamsJson) {
+    return ScriptedProcess.builder().output(utf8(streamsJson)).build();
+  }
+
   private static ScriptedProcess.ScriptedProcessBuilder carrierBuilder(int passNumber) {
     return ScriptedProcess.builder().output(utf8(carrier(passNumber)));
   }
@@ -201,17 +324,24 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   /** The kinds of process that an extraction runs. */
   enum Run {
     PROBE,
+    ATTACHMENT_PROBE,
     PASS,
+    FONT_DUMP,
     DOCUMENT,
-    CONVERSION;
+    CONVERSION,
+    FILE_DOCUMENT;
 
     static Run of(List<String> command) {
       if (command.contains(FFPROBE)) {
-        return PROBE;
+        return command.contains("-select_streams") ? ATTACHMENT_PROBE : PROBE;
       }
 
       if (command.contains("-start_at_zero")) {
         return PASS;
+      }
+
+      if (command.stream().anyMatch(argument -> argument.startsWith(DUMP_ATTACHMENT))) {
+        return FONT_DUMP;
       }
 
       if (Collections.indexOfSubList(command, CARRIER_INPUT) >= 0) {
@@ -220,6 +350,10 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
       if (Collections.indexOfSubList(command, STANDARD_INPUT) >= 0) {
         return CONVERSION;
+      }
+
+      if (command.contains("-i")) {
+        return FILE_DOCUMENT;
       }
 
       throw new AssertionError("Unexpected command " + command);
