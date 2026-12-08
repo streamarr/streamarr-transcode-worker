@@ -43,7 +43,7 @@ final class CodecConfigurationReader {
   private static final int MPEG4_AUDIO = 0x40;
   static final int ES_DESCRIPTOR = 0x03;
   private static final int DECODER_CONFIG_DESCRIPTOR = 0x04;
-  private static final int DECODER_SPECIFIC_INFO = 0x05;
+  static final int DECODER_SPECIFIC_INFO = 0x05;
   private static final int ESCAPED_AUDIO_OBJECT_TYPE = 31;
 
   private CodecConfigurationReader() {}
