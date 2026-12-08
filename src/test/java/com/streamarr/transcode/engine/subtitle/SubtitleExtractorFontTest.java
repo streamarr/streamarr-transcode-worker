@@ -215,6 +215,35 @@ class SubtitleExtractorFontTest {
   }
 
   @Test
+  @DisplayName("Should read a font when a limit is stated and the probe states no length for it")
+  void shouldReadAFontWhenALimitIsStatedAndTheProbeStatesNoLengthForIt()
+      throws InterruptedException {
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(
+                """
+                {"streams": [
+                  {"index": 1, "codec_name": "ass", "codec_type": "subtitle"},
+                  {"index": 4, "codec_type": "attachment",
+                   "tags": {"filename": "Fallback.OTF", "mimetype": "font/otf"}}
+                ]}
+                """)
+            .document(ASS, utf8(ASS_DOCUMENT))
+            .conversion(ASS, ONE_CUE)
+            .font(OPENTYPE, OPENTYPE_BYTES);
+    var launcher = tools.launcher();
+    var request =
+        request(track(ASS)).limits(limits().fontLengthLimit(OptionalLong.of(2000)).build());
+
+    var extraction = extractor(launcher).extract(request.build());
+
+    assertThat(extraction.fonts())
+        .extracting(SubtitleFont::result)
+        .containsExactly(new ExtractedSubtitleFont(ByteBuffer.wrap(OPENTYPE_BYTES)));
+    assertThat(launcher.commands(ATTEMPT_ID)).endsWith(fontDump(OPENTYPE));
+  }
+
+  @Test
   @DisplayName("Should stop FFmpeg and fail a font as too large when it writes past the limit")
   void shouldStopFfmpegAndFailAFontAsTooLargeWhenItWritesPastTheLimit()
       throws InterruptedException {
