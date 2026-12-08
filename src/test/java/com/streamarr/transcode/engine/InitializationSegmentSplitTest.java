@@ -157,6 +157,26 @@ class InitializationSegmentSplitTest {
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
   }
 
+  // The recording's ftyp lists neither av01 nor dby1, so no brand decision reads its entries.
+  @Test
+  @DisplayName(
+      "Should refuse the output when a video track's sample description counts other sample"
+          + " entries than it holds")
+  void shouldRefuseTheOutputWhenAVideoTracksSampleDescriptionCountsOtherSampleEntriesThanItHolds() {
+    var output =
+        SampleDescription.builder()
+            .trackId(VIDEO_TRACK_ID)
+            .entryCount(2)
+            .entries(1)
+            .build()
+            .appliedTo(bytesOfInitializationSegment("libx264-1080p30.mp4"));
+
+    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(new InitializationSegment(output)))
+        .isInstanceOfSatisfying(
+            FragmentedMp4Exception.class,
+            exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
+  }
+
   static Stream<SampleDescription> sampleDescriptionsCountingOtherEntries() {
     return Stream.of(
         SampleDescription.builder().trackId(2).entryCount(2).entries(1).build(),

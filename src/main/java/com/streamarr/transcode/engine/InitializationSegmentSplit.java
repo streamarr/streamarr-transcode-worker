@@ -64,10 +64,11 @@ final class InitializationSegmentSplit {
     var mvex = moov.requiredChild("mvex");
     var split = new LinkedHashMap<Long, InitializationSegment>();
     for (var trak : moov.children("trak")) {
-      var trackId = new TrackBox(trak).trackId();
-      requireTrex(mvex, trackId);
+      var lone = LoneTrak.of(trak);
+      requireTrex(mvex, lone.trackId());
       split.put(
-          trackId, new InitializationSegment(concat(ftypOf(ftyp, trak), moovOf(moov, trackId))));
+          lone.trackId(),
+          new InitializationSegment(concat(ftypOf(ftyp, lone), moovOf(moov, lone))));
     }
 
     return Collections.unmodifiableSequencedMap(split);
@@ -79,7 +80,7 @@ final class InitializationSegmentSplit {
     }
   }
 
-  private static byte[] ftypOf(BoxView ftyp, BoxView trak) {
+  private static byte[] ftypOf(BoxView ftyp, LoneTrak trak) {
     var brands = ftyp.after(FTYP_FIELDS).fields();
     var kept = new ByteArrayOutputStream();
     kept.writeBytes(bytesOf(ftyp.body().slice(0, FTYP_FIELDS)));
@@ -94,18 +95,18 @@ final class InitializationSegmentSplit {
   }
 
   // FFmpeg decides both brands from the track's stream, which every sample entry describes.
-  private static boolean earns(BoxView trak, String brand) {
+  private static boolean earns(LoneTrak trak, String brand) {
     return switch (brand) {
       case AV1_BRAND ->
-          sampleEntriesOf(trak).stream().anyMatch(entry -> entry.type().equals(AV1_BRAND));
+          trak.sampleEntries().stream().anyMatch(entry -> entry.type().equals(AV1_BRAND));
       case DOLBY_BRAND -> earnsDolbyBrand(trak);
       default -> true;
     };
   }
 
-  private static boolean earnsDolbyBrand(BoxView trak) {
-    var video = new TrackBox(trak).handler().equals(VIDEO_HANDLER);
-    return sampleEntriesOf(trak).stream()
+  private static boolean earnsDolbyBrand(LoneTrak trak) {
+    var video = trak.handler().equals(VIDEO_HANDLER);
+    return trak.sampleEntries().stream()
         .anyMatch(
             entry ->
                 DOLBY_AUDIO_SAMPLE_ENTRIES.contains(entry.type())
@@ -120,43 +121,26 @@ final class InitializationSegmentSplit {
         .anyMatch(child -> DolbyVisionRecord.BOX_TYPES.contains(child.type()));
   }
 
-  private static byte[] moovOf(BoxView moov, long trackId) {
+  private static byte[] moovOf(BoxView moov, LoneTrak lone) {
     var children =
-        moov.children().stream().map(child -> moovChildOf(child, trackId)).toArray(byte[][]::new);
+        moov.children().stream().map(child -> moovChildOf(child, lone)).toArray(byte[][]::new);
     return box("moov", concat(children));
   }
 
-  private static byte[] moovChildOf(BoxView child, long trackId) {
+  private static byte[] moovChildOf(BoxView child, LoneTrak lone) {
     return switch (child.type()) {
-      case "trak" -> trakOf(child, trackId);
-      case "mvex" -> mvexOf(child, trackId);
+      case "trak" -> trakOf(child, lone);
+      case "mvex" -> mvexOf(child, lone.trackId());
       default -> box(child.type(), bytesOf(child.body()));
     };
   }
 
-  private static byte[] trakOf(BoxView trak, long trackId) {
-    if (new TrackBox(trak).trackId() != trackId) {
+  private static byte[] trakOf(BoxView trak, LoneTrak lone) {
+    if (new TrackBox(trak).trackId() != lone.trackId()) {
       return new byte[0];
     }
 
-    return box("trak", loneTrakBody(trak));
-  }
-
-  // Each change writes a field of a copy of the trak's body through BoxView slices, which share
-  // the copy's bytes; no field changes its size.
-  private static byte[] loneTrakBody(BoxView trak) {
-    var body = bytesOf(trak.body());
-    var copy = new BoxView("trak", ByteBuffer.wrap(body));
-    var handler = new TrackBox(copy).handler();
-    makeLone(copy.requiredChild("tkhd"), alternateGroupOf(handler));
-    if (handler.equals(SOUND_HANDLER)) {
-      sampleEntriesOf(copy).stream()
-          .flatMap(
-              entry -> CodecConfigurationReader.audioChildrenOf(entry).children("esds").stream())
-          .forEach(InitializationSegmentSplit::renumberElementaryStream);
-    }
-
-    return body;
+    return box("trak", bytesOf(lone.trak().body()));
   }
 
   private static void makeLone(BoxView tkhd, int alternateGroup) {
@@ -234,6 +218,29 @@ final class InitializationSegmentSplit {
     }
 
     return entries;
+  }
+
+  // One track of the output made lone: its ID in the output, its handler, and a rewritten copy of
+  // its trak, which its sample entries view. Every track's entries are read here, once.
+  private record LoneTrak(long trackId, String handler, List<BoxView> sampleEntries, BoxView trak) {
+
+    // Each change writes a field of the copy through BoxView slices, which share its bytes; no
+    // field changes its size.
+    static LoneTrak of(BoxView trak) {
+      var copy = new BoxView("trak", ByteBuffer.wrap(bytesOf(trak.body())));
+      var trackId = new TrackBox(copy).trackId();
+      var handler = new TrackBox(copy).handler();
+      makeLone(copy.requiredChild("tkhd"), alternateGroupOf(handler));
+      var sampleEntries = sampleEntriesOf(copy);
+      if (handler.equals(SOUND_HANDLER)) {
+        sampleEntries.stream()
+            .flatMap(
+                entry -> CodecConfigurationReader.audioChildrenOf(entry).children("esds").stream())
+            .forEach(InitializationSegmentSplit::renumberElementaryStream);
+      }
+
+      return new LoneTrak(trackId, handler, sampleEntries, copy);
+    }
   }
 
   // The offsets of a tkhd body's track_ID and alternate_group. Version 0 has 32-bit times and
