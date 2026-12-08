@@ -19,6 +19,7 @@ final class TrackDocuments {
   private final ExtractionProcesses processes;
   private final SubtitleCommands commands;
   private final long documentLengthLimit;
+  private final long outputLimit;
 
   TrackDocuments(
       @NonNull ExtractionProcesses processes,
@@ -27,6 +28,7 @@ final class TrackDocuments {
     this.processes = processes;
     this.commands = commands;
     this.documentLengthLimit = documentLengthLimit.orElse(Long.MAX_VALUE);
+    this.outputLimit = OutputLimit.forDocuments(1, documentLengthLimit);
   }
 
   void deliverEach(@NonNull PassCarrier carrier, @NonNull TrackResults results)
@@ -98,7 +100,7 @@ final class TrackDocuments {
         ProcessRun.builder()
             .command(command)
             .input(input)
-            .outputLimit(saturatingDouble(documentLengthLimit))
+            .outputLimit(outputLimit)
             .errorLines(_ -> {})
             .build());
   }
@@ -108,7 +110,7 @@ final class TrackDocuments {
       return Optional.of(
           track.failed(
               SubtitleTrackFailureReason.DOCUMENT_TOO_LARGE,
-              "FFmpeg wrote more than twice the limit of " + documentLengthLimit + " bytes"));
+              "FFmpeg wrote more than " + outputLimit + " bytes"));
     }
 
     if (run.exitCode() != 0) {
@@ -142,10 +144,6 @@ final class TrackDocuments {
         .webVttDocument(webVtt.document())
         .originalDocument(Optional.empty())
         .cueCount(webVtt.cueCount());
-  }
-
-  private static long saturatingDouble(long limit) {
-    return limit > Long.MAX_VALUE / 2 ? Long.MAX_VALUE : limit * 2;
   }
 
   /**

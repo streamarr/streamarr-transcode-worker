@@ -938,6 +938,29 @@ class SubtitleExtractorTest {
     assertThat(pass.isAlive()).isFalse();
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("documentRunsWithoutEnd")
+  @DisplayName(
+      "Should stop FFmpeg and fail the track as too large after 512 MiB when no limit is stated")
+  void shouldStopFfmpegAndFailTheTrackAsTooLargeAfter512MibWhenNoLimitIsStated(
+      Run kind, ScriptedSubtitleTools tools) throws InterruptedException {
+    var process = writingWithoutEnd();
+    var launcher = tools.probing(STREAMS).launcherWritingWithoutEnd(kind, process);
+
+    var extraction = extractor(launcher).extract(request(track(SUBRIP)).build());
+
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
+    assertThat(diagnostics(extraction)).allMatch(diagnostic -> diagnostic.contains("536870912"));
+    assertThat(process.isAlive()).isFalse();
+  }
+
+  static Stream<Arguments> documentRunsWithoutEnd() {
+    return Stream.of(
+        Arguments.of(Run.DOCUMENT, new ScriptedSubtitleTools()),
+        Arguments.of(
+            Run.CONVERSION, new ScriptedSubtitleTools().document(SUBRIP, utf8(SUBRIP_DOCUMENT))));
+  }
+
   @Test
   @DisplayName("Should throw when FFmpeg or ffprobe cannot start")
   void shouldThrowWhenFfmpegOrFfprobeCannotStart() {
