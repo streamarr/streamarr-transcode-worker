@@ -192,14 +192,7 @@ final class RenditionAssembler {
   }
 
   private static Sample movedTo(Sample sample, int mediaDataPosition) {
-    return Sample.builder()
-        .decodeTime(sample.decodeTime())
-        .compositionOffset(sample.compositionOffset())
-        .duration(sample.duration())
-        .size(sample.size())
-        .flags(sample.flags())
-        .mediaDataPosition(mediaDataPosition)
-        .build();
+    return sample.toBuilder().mediaDataPosition(mediaDataPosition).build();
   }
 
   private record NumberedSample(long number, Sample sample) {}

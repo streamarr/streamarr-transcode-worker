@@ -7,7 +7,7 @@ import lombok.Builder;
  * timescale, its duration, size and flags, and where its bytes start in the fragment's {@code mdat}
  * box, counted from that box's first byte.
  */
-@Builder
+@Builder(toBuilder = true)
 record Sample(
     long decodeTime,
     long compositionOffset,

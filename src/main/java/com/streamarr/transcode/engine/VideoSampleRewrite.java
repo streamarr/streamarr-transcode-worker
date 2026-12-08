@@ -244,14 +244,7 @@ final class VideoSampleRewrite {
   }
 
   private static Sample withPlacement(Sample sample, int mediaDataPosition, int size) {
-    return Sample.builder()
-        .decodeTime(sample.decodeTime())
-        .compositionOffset(sample.compositionOffset())
-        .duration(sample.duration())
-        .size(size)
-        .flags(sample.flags())
-        .mediaDataPosition(mediaDataPosition)
-        .build();
+    return sample.toBuilder().size(size).mediaDataPosition(mediaDataPosition).build();
   }
 
   private static ByteBuffer bytesOf(byte[] mdat, Sample sample) {
