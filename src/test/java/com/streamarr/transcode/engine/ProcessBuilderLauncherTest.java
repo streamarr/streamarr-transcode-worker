@@ -8,6 +8,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -110,6 +113,52 @@ class ProcessBuilderLauncherTest {
     } finally {
       process.destroyForcibly();
     }
+  }
+
+  // FFmpeg reads its sources on demuxer threads, not on its first thread. The process here is this
+  // JVM, and a thread that the test starts reads a file from the page cache. Other threads of the
+  // JVM may read meanwhile, so the count grows by at least the bytes that this thread reads.
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  @DisplayName(
+      "Should count the bytes that a process has read when a thread other than its first reads"
+          + " them")
+  void shouldCountTheBytesThatAProcessHasReadWhenAThreadOtherThanItsFirstReadsThem()
+      throws Exception {
+    var file = Files.write(tempDir.resolve("read-on-another-thread"), new byte[10_000]);
+    var self = ProcessHandle.current();
+    var process = new ProcessNamingPid(self.pid(), self);
+    var readBefore = launcher.bytesRead(process);
+    assertThat(readBefore).as("the bytes that this JVM had read before").isPresent();
+
+    try (var thread = Executors.newSingleThreadExecutor()) {
+      var bytes = thread.submit(() -> Files.readAllBytes(file));
+      assertThat(bytes.get(OUTCOME_LIMIT.toSeconds(), TimeUnit.SECONDS)).hasSize(10_000);
+    }
+
+    var read = launcher.bytesRead(process);
+    assertThat(read).isPresent();
+    assertThat(read.getAsLong() - readBefore.getAsLong())
+        .as("the bytes that this JVM has read since")
+        .isGreaterThanOrEqualTo(10_000);
+  }
+
+  // A child that has exited and been reaped, whose pid now names this JVM: /proc/<pid>/io then
+  // holds another process's count.
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  @DisplayName(
+      "Should count no bytes read when the pid of a process that has exited names another process")
+  void shouldCountNoBytesReadWhenThePidOfAProcessThatHasExitedNamesAnotherProcess() {
+    var self = ProcessHandle.current();
+    var exited = mock(ProcessHandle.class);
+    when(exited.pid()).thenReturn(self.pid());
+    when(exited.isAlive()).thenReturn(false);
+    assertThat(launcher.bytesRead(new ProcessNamingPid(self.pid(), self)))
+        .as("the count of the process that the pid names")
+        .isPresent();
+
+    assertThat(launcher.bytesRead(new ProcessNamingPid(self.pid(), exited))).isEmpty();
   }
 
   @Test
