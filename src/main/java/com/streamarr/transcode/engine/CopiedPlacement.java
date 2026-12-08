@@ -5,7 +5,8 @@ import java.util.Optional;
 
 /**
  * Places a copied rendition's samples by their codec's sample counts on the copy's own frame grid,
- * so that the producer never moves a copied track (ADR 0037) and every attempt places it alike.
+ * so that the producer never moves a copied track (ADR 0037) and two attempts that both keep a
+ * sample give it the same decode time.
  */
 final class CopiedPlacement {
 
