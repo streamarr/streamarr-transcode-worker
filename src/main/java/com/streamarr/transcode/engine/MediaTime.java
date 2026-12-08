@@ -76,6 +76,13 @@ record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime>
     return parts[0].longValueExact();
   }
 
+  /** This time in ticks of the other time base, rounded to the nearest, a half tick up. */
+  long roundedIn(TimeBase other) {
+    var halfTicks =
+        floorIn(new TimeBase(other.numerator(), Math.multiplyExact(2, other.denominator())));
+    return Math.floorDiv(halfTicks + 1, 2);
+  }
+
   // The quotient, truncated toward zero, and the remainder of this time over the other's tick.
   private BigInteger[] dividedBy(TimeBase other) {
     return seconds()

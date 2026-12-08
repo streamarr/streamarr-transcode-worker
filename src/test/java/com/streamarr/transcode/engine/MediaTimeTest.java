@@ -71,6 +71,26 @@ class MediaTimeTest {
     assertThat(time.ceilIn(slots)).isEqualTo(ceiling);
   }
 
+  @ParameterizedTest(name = "{0} ticks of 1/90,000 s in 3 s slots")
+  @CsvSource({
+    "-135001, -1",
+    "-135000, 0",
+    "-134999, 0",
+    "0, 0",
+    "134999, 0",
+    "135000, 1",
+    "270000, 1",
+    "404999, 1",
+    "405000, 2"
+  })
+  @DisplayName(
+      "Should round a time to the nearest whole tick of another time base, a half tick up, when it"
+          + " lies on either side of zero")
+  void shouldRoundATimeToTheNearestWholeTickOfAnotherTimeBaseOnEitherSideOfZero(
+      long ticks, long nearest) {
+    assertThat(new MediaTime(ticks, MPEG_TS).roundedIn(new TimeBase(3, 1))).isEqualTo(nearest);
+  }
+
   @Test
   @DisplayName("Should truncate a negative time toward zero when converting it to nanoseconds")
   void shouldTruncateANegativeTimeTowardZeroWhenConvertingItToNanoseconds() {
