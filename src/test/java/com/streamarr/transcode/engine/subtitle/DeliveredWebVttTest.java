@@ -106,6 +106,29 @@ class DeliveredWebVttTest {
   }
 
   @Test
+  @DisplayName(
+      "Should escape the greater-than sign of each timing arrow when the cue text holds one")
+  void shouldEscapeTheGreaterThanSignOfEachTimingArrowWhenTheCueTextHoldsOne() {
+    // A WebVTT parser reads a cue line holding --> as the next cue's timing line. A tag that would
+    // end in --> is no tag, so its < is escaped too.
+    var delivered =
+        delivered(
+            oneCue(
+                """
+                A --> B
+                a--->b
+                <v Ann-->Hi</v> <c.x-->y</c>"""));
+
+    assertThat(delivered.document())
+        .isEqualTo(
+            oneCue(
+                """
+                A --&gt; B
+                a---&gt;b
+                &lt;v Ann--&gt;Hi</v> &lt;c.x--&gt;y</c>"""));
+  }
+
+  @Test
   @DisplayName("Should escape an ampersand when a voice annotation holds it")
   void shouldEscapeAnAmpersandWhenAVoiceAnnotationHoldsIt() {
     var delivered = delivered(oneCue("<v Tom & Jerry>Hi</v>"));

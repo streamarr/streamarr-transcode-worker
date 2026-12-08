@@ -37,7 +37,9 @@ final class WebVttCueText {
    * Escapes each {@code &} of a cue text line that begins no character reference, numeric or named
    * by HTML, and each {@code <} that begins no WebVTT tag. A kept tag is read as a unit, as a
    * WebVTT parser reads it: everything up to its first {@code >} belongs to the tag, so a {@code <}
-   * inside it begins no tag and is escaped like any other.
+   * inside it begins no tag and is escaped like any other. No escaped line holds {@code -->}, which
+   * a parser would read as the next cue's timing: the {@code >} of each one becomes {@code &gt;},
+   * and a tag that would end in it is no tag.
    */
   static String escaped(@NonNull String line) {
     var escaped = new StringBuilder();
@@ -69,7 +71,12 @@ final class WebVttCueText {
     }
 
     var end = line.indexOf('>', at);
-    if (end < 0 || !isKeptTag(line.substring(at + 1, end))) {
+    if (end < 0) {
+      return -1;
+    }
+
+    var inside = line.substring(at + 1, end);
+    if (inside.endsWith("--") || !isKeptTag(inside)) {
       return -1;
     }
 
@@ -93,8 +100,13 @@ final class WebVttCueText {
     return switch (line.charAt(at)) {
       case '<' -> "&lt;";
       case '&' -> beginsCharacterReference(line, at) ? "&" : "&amp;";
+      case '>' -> endsTimingArrow(line, at) ? "&gt;" : ">";
       default -> String.valueOf(line.charAt(at));
     };
+  }
+
+  private static boolean endsTimingArrow(String line, int at) {
+    return at >= 2 && line.charAt(at - 1) == '-' && line.charAt(at - 2) == '-';
   }
 
   private static boolean beginsCharacterReference(String line, int at) {
