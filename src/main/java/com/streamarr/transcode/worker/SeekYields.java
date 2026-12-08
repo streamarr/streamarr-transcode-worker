@@ -1,7 +1,6 @@
 package com.streamarr.transcode.worker;
 
 import com.streamarr.transcode.engine.Producer;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -34,12 +33,11 @@ final class SeekYields implements AutoCloseable {
   /**
    * Pauses each listed attempt that runs, and resumes each paused attempt that is not listed. A
    * listed attempt resumes once the hold limit has passed since the yield that paused it; listing
-   * an attempt that is still paused keeps that deadline. The hold limit is positive and at most
-   * {@link Long#MAX_VALUE} nanoseconds.
+   * an attempt that is still paused keeps that deadline.
    */
   synchronized void yieldTo(
       @NonNull Set<UUID> attemptIds,
-      @NonNull Duration holdLimit,
+      @NonNull ReleaseDelay holdLimit,
       @NonNull Function<UUID, Optional<Producer>> runningProducers) {
     resumeEachBut(attemptIds);
     attemptIds.stream()
@@ -70,15 +68,14 @@ final class SeekYields implements AutoCloseable {
   }
 
   // Guarded by this monitor.
-  private void hold(UUID attemptId, Producer producer, Duration holdLimit) {
+  private void hold(UUID attemptId, Producer producer, ReleaseDelay holdLimit) {
     if (!producer.pauseFfmpeg()) {
       return;
     }
 
     var hold = ++holds;
     var release =
-        releases.schedule(
-            () -> release(attemptId, hold), holdLimit.toNanos(), TimeUnit.NANOSECONDS);
+        releases.schedule(() -> release(attemptId, hold), holdLimit.nanos(), TimeUnit.NANOSECONDS);
     paused.put(attemptId, new PausedAttempt(producer, hold, release));
   }
 
