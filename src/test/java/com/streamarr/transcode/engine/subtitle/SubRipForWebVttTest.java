@@ -91,8 +91,16 @@ class SubRipForWebVttTest {
   void shouldEndEachLineWithALineFeedWhenTheDocumentEndsLinesOtherwise() {
     var prepared =
         SubRipForWebVtt.from(
-            "1\r\n00:00:01,000 --> 00:00:02,000\r\nLine one\rLine two\r\n\r\n"
-                + "2\r\n00:00:03,000 --> 00:00:04,000\r\nThird\r\n\r\n");
+            """
+            1\r
+            00:00:01,000 --> 00:00:02,000\r
+            Line one\rLine two\r
+            \r
+            2\r
+            00:00:03,000 --> 00:00:04,000\r
+            Third\r
+            \r
+            """);
 
     assertThat(prepared.document())
         .isEqualTo(cue("Line one\nLine two") + "2\n00:00:03,000 --> 00:00:04,000\nThird\n\n");

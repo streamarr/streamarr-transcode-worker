@@ -1,7 +1,6 @@
 package com.streamarr.transcode.engine.subtitle;
 
 import java.util.List;
-import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import lombok.NonNull;
 
@@ -19,10 +18,10 @@ record SubRipForWebVtt(@NonNull String document, int cueCount) {
   private static final Pattern CUE_NUMBER = Pattern.compile("\\d+");
   private static final String TIMING_ARROW = "-->";
   private static final String ESCAPED_TIMING_ARROW = "--&gt;";
-  // Group 1 is a line break: a <br> as FFmpeg's SubRip decoder reads one (htmlsubtitles.c), or a
-  // \N or \n, where its WebVTT encoder breaks a line. Other tags and brace blocks show no text.
-  private static final Pattern MARKUP =
-      Pattern.compile("(?i)(</?\\s*br/?(?:\\s[^<>]*)?>|\\\\n)|<[^<>]*>|\\{[^}]*}");
+  // Tags and brace blocks show no text. A \N or \n breaks a line where FFmpeg's WebVTT encoder
+  // does, and a <br> where its SubRip decoder reads one (htmlsubtitles.c).
+  private static final Pattern MARKUP = Pattern.compile("<[^<>]*>|\\{[^}]*}|\\\\[nN]");
+  private static final Pattern LINE_BREAK_TAG = Pattern.compile("(?i)</?\\s*br/?(?:\\s[^<>]*)?>");
 
   /**
    * Escapes each timing arrow of a cue's text, which FFmpeg's SubRip demuxer could read as a cue's
@@ -75,20 +74,20 @@ record SubRipForWebVtt(@NonNull String document, int cueCount) {
     var at = 0;
     while (markup.find()) {
       addText(shown, line.substring(at, markup.start()));
-      addMarkup(shown, markup);
+      addMarkup(shown, markup.group());
       at = markup.end();
     }
 
     addText(shown, line.substring(at));
   }
 
-  private static void addMarkup(ShownLines shown, MatchResult markup) {
-    if (markup.group(1) == null) {
-      shown.add(markup.group(), false);
+  private static void addMarkup(ShownLines shown, String markup) {
+    if (markup.startsWith("\\") || LINE_BREAK_TAG.matcher(markup).matches()) {
+      shown.breakLine(markup);
       return;
     }
 
-    shown.breakLine(markup.group());
+    shown.add(markup, false);
   }
 
   private static void addText(ShownLines shown, String text) {
