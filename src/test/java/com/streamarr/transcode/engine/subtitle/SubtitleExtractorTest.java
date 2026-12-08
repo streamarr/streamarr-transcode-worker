@@ -160,7 +160,7 @@ class SubtitleExtractorTest {
                 "-v",
                 "error",
                 "-show_entries",
-                "stream=index,codec_type,codec_name",
+                "stream=index,codec_type,codec_name,extradata_size:stream_tags=filename,mimetype",
                 "-of",
                 "json",
                 MEDIA.toString()),

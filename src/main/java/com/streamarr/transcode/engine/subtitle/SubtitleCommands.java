@@ -24,7 +24,11 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
     return Stream.of(
             LOWEST_PRIORITY,
             List.of(ffprobePath, "-v", "error"),
-            List.of("-show_entries", "stream=index,codec_type,codec_name", "-of", "json"),
+            List.of(
+                "-show_entries",
+                "stream=index,codec_type,codec_name,extradata_size:stream_tags=filename,mimetype",
+                "-of",
+                "json"),
             List.of(media.toString()))
         .flatMap(List::stream)
         .toList();

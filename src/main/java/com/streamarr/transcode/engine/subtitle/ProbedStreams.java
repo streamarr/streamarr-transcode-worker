@@ -2,6 +2,8 @@ package com.streamarr.transcode.engine.subtitle;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
+import lombok.Builder;
 import lombok.NonNull;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -45,12 +47,52 @@ final class ProbedStreams {
     }
 
     return Optional.of(
-        new ProbedStream(
-            index.intValue(),
-            stream.path("codec_type").stringValue(""),
-            stream.path("codec_name").stringValue("")));
+        ProbedStream.builder()
+            .index(index.intValue())
+            .codecType(stream.path("codec_type").stringValue(""))
+            .codecName(stream.path("codec_name").stringValue(""))
+            .extradataSize(extradataSize(stream.path("extradata_size")))
+            .fileName(tag(stream, "filename"))
+            .mediaType(tag(stream, "mimetype"))
+            .build());
   }
 
-  /** One stream of a media file, by its ffprobe index. */
-  record ProbedStream(int index, @NonNull String codecType, @NonNull String codecName) {}
+  // A string such as "3000" or a number such as 2.5 states no integer length.
+  private static OptionalLong extradataSize(JsonNode extradata) {
+    if (!extradata.isInt()) {
+      return OptionalLong.empty();
+    }
+
+    return OptionalLong.of(extradata.longValue());
+  }
+
+  private static Optional<String> tag(JsonNode stream, String name) {
+    var tags = stream.path("tags");
+    if (!tags.isObject()) {
+      return Optional.empty();
+    }
+
+    var member = tags.path(name);
+    if (!member.isString()) {
+      return Optional.empty();
+    }
+
+    return Optional.of(member.stringValue(""));
+  }
+
+  /**
+   * One stream of a media file, by its ffprobe index.
+   *
+   * @param extradataSize the stream's extradata length, which is an attachment's own length
+   * @param fileName an attachment's file name tag
+   * @param mediaType an attachment's media type tag
+   */
+  @Builder
+  record ProbedStream(
+      int index,
+      @NonNull String codecType,
+      @NonNull String codecName,
+      @NonNull OptionalLong extradataSize,
+      @NonNull Optional<String> fileName,
+      @NonNull Optional<String> mediaType) {}
 }
