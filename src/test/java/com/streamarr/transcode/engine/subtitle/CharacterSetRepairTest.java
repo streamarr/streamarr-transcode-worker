@@ -384,29 +384,88 @@ class CharacterSetRepairTest {
         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,こんにちは
         """;
 
-    assertThat(CharacterSetRepair.ass(utf8(document))).isEqualTo(document);
+    assertThat(CharacterSetRepair.ass(utf8(document), WINDOWS_1252)).isEqualTo(document);
   }
 
   @Test
-  @DisplayName("Should replace each sequence that is not UTF-8 when an ASS document holds one")
-  void shouldReplaceEachSequenceThatIsNotUtf8WhenAnAssDocumentHoldsOne() {
-    // The code page repair covers SubRip cues only, so the ASS line keeps its UTF-8 word.
+  @DisplayName("Should convert each ASS line that is not UTF-8 when the lines mix character sets")
+  void shouldConvertEachAssLineThatIsNotUtf8WhenTheLinesMixCharacterSets() {
     var document =
         join(
             utf8("[Script Info]\nTitle: "),
             "Señor".getBytes(WINDOWS_1252),
-            utf8("\n\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,über "),
-            "Café".getBytes(WINDOWS_1252),
+            utf8("\n\n[V4+ Styles]\nStyle: Default,"),
+            "Café Sans".getBytes(WINDOWS_1252),
+            utf8(",20\n\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,über\n"),
+            utf8("Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,"),
+            "À bientôt".getBytes(WINDOWS_1252),
             utf8("\n"));
 
-    assertThat(CharacterSetRepair.ass(document))
+    assertThat(CharacterSetRepair.ass(document, WINDOWS_1252))
         .isEqualTo(
             """
             [Script Info]
-            Title: Se�or
+            Title: Señor
+
+            [V4+ Styles]
+            Style: Default,Café Sans,20
 
             [Events]
-            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,über Caf�
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,über
+            Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,À bientôt
+            """);
+  }
+
+  @Test
+  @DisplayName("Should read an ASS line from the given code page when the track's language has one")
+  void shouldReadAnAssLineFromTheGivenCodePageWhenTheTracksLanguageHasOne() {
+    var document =
+        join(
+            utf8("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,"),
+            "Привет, мир".getBytes(WINDOWS_1251),
+            utf8("\n"));
+
+    assertThat(CharacterSetRepair.ass(document, WINDOWS_1251))
+        .isEqualTo(
+            """
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Привет, мир
+            """);
+  }
+
+  @Test
+  @DisplayName(
+      "Should keep the ASS line with a replacement character when the code page leaves a byte"
+          + " undefined")
+  void shouldKeepTheAssLineWithAReplacementCharacterWhenTheCodePageLeavesAByteUndefined() {
+    // windows-1252 defines no character at 0x81.
+    var document =
+        join(
+            utf8("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,A"),
+            new byte[] {(byte) 0x81},
+            utf8("B\n"));
+
+    assertThat(CharacterSetRepair.ass(document, WINDOWS_1252))
+        .isEqualTo(
+            """
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,A\uFFFDB
+            """);
+  }
+
+  @Test
+  @DisplayName("Should keep each carriage return when the ASS lines end in carriage returns")
+  void shouldKeepEachCarriageReturnWhenTheAssLinesEndInCarriageReturns() {
+    var document =
+        join(
+            utf8("[Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,"),
+            "Café".getBytes(WINDOWS_1252),
+            utf8("\r\nDialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,über\r\n"));
+
+    assertThat(CharacterSetRepair.ass(document, WINDOWS_1252))
+        .isEqualTo(
+            """
+            [Events]\r
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Café\r
+            Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,über\r
             """);
   }
 }

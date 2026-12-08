@@ -13,7 +13,7 @@ import lombok.NonNull;
 
 /**
  * Makes the UTF-8 text of an original document from its source bytes, before FFmpeg's decoder reads
- * the document (streamarr/streamarr-server#60). The code page repair covers SubRip cues only.
+ * the document (streamarr/streamarr-server#60): each SubRip cue and ASS or SSA line on its own.
  */
 final class CharacterSetRepair {
 
@@ -48,10 +48,20 @@ final class CharacterSetRepair {
   }
 
   /**
-   * Reads an ASS or SSA document as UTF-8: each sequence that is not valid UTF-8 becomes U+FFFD.
+   * Converts each ASS or SSA line that is not valid UTF-8 from the code page, and keeps every other
+   * line's bytes. A byte that the code page leaves undefined becomes U+FFFD.
    */
-  static String ass(byte @NonNull [] document) {
-    return new String(document, UTF_8);
+  static String ass(byte @NonNull [] document, @NonNull Charset codePage) {
+    var repaired = new StringBuilder();
+    var lineStart = 0;
+    while (lineStart < document.length) {
+      var nextLine = Math.min(lineEnd(document, lineStart) + 1, document.length);
+      var line = ByteBuffer.wrap(document, lineStart, nextLine - lineStart);
+      repaired.append(decoded(line, codePage).text());
+      lineStart = nextLine;
+    }
+
+    return repaired.toString();
   }
 
   private static byte[] withoutByteOrderMark(byte[] document) {
