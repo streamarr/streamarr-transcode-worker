@@ -628,9 +628,9 @@ class ProducerRenditionTest {
         concat(
             ftyp(),
             moov(video(1), sound(2), sound(3)),
-            fragmentOf(keyframeAt(0), largeSoundSample(2, 0, 80)),
+            fragmentOf(keyframeAt(0), largeSoundSamples(2, new HalfSeconds(0, 1), 80)),
             fragmentOf(keyframeAt(1)),
-            fragmentOf(largeSoundSample(3, 0, 80)),
+            fragmentOf(largeSoundSamples(3, new HalfSeconds(0, 1), 80)),
             fragmentOf(keyframeAt(2)),
             fragmentOf(
                 IsoBoxes.videoTraf()
@@ -660,9 +660,9 @@ class ProducerRenditionTest {
     // 256 MiB holds them and the fragment that carries the second.
     var output =
         stereoOutput(
-            fragmentOf(keyframeAt(0), largeSoundSample(STEREO_TRACK, 0, 65)),
+            fragmentOf(keyframeAt(0), largeSoundSamples(STEREO_TRACK, new HalfSeconds(0, 1), 65)),
             fragmentOf(keyframeAt(1)),
-            fragmentOf(largeSoundSample(STEREO_TRACK, 1, 65)),
+            fragmentOf(largeSoundSamples(STEREO_TRACK, new HalfSeconds(1, 1), 65)),
             fragmentOf(stereoTraf(new HalfSeconds(2, 1))));
     var process = ScriptedProcess.builder().output(output).build();
 
@@ -671,13 +671,14 @@ class ProducerRenditionTest {
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.SEGMENT_CAP_EXCEEDED);
   }
 
-  // A sample of this sound track at 48 kHz that lasts this half second and takes these MiB.
-  private static TrackFragment largeSoundSample(int trackId, int halfSecond, int mebibytes) {
+  // Samples of this sound track at 48 kHz, one for each of these half seconds, each taking these
+  // MiB.
+  private static TrackFragment largeSoundSamples(int trackId, HalfSeconds halves, int mebibytes) {
     return TrackFragment.builder()
         .trackId(trackId)
         .defaultSampleFlags(SYNC_SAMPLE_FLAGS)
-        .baseMediaDecodeTime((long) halfSecond * SOUND_TIMESCALE / 2)
-        .sampleDurations(List.of(SOUND_TIMESCALE / 2))
+        .baseMediaDecodeTime((long) halves.first() * SOUND_TIMESCALE / 2)
+        .sampleDurations(Collections.nCopies(halves.count(), SOUND_TIMESCALE / 2))
         .sampleSize(mebibytes * MEBIBYTE)
         .build();
   }
