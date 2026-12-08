@@ -6,10 +6,8 @@ import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.Original
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.stream.Collectors;
 import lombok.NonNull;
 
 /**
@@ -74,31 +72,25 @@ final class TrackDocuments {
 
     var webVtt = DeliveredWebVtt.from(conversion.outputBytes(), track.request().rightToLeft());
     var lostCues = source.cueCount() - webVtt.cueCount() - webVtt.zeroDurationCueCount();
-    var lostLines =
-        lostLines(
-            Map.of(
-                SubtitleLineLoss.ASS_DRAWING,
-                source.drawingCount(),
-                SubtitleLineLoss.OTHER,
-                lostCues));
     return withinLimit(
         track,
-        extracted(track, webVtt)
+        extracted(webVtt)
             .originalDocument(Optional.of(source.original()))
-            .lostLines(lostLines)
+            .lostNotUtf8LineCount(0)
+            .lostAssDrawingLineCount(source.drawingCount())
+            .lostOtherLineCount(Math.max(0, lostCues))
             .build());
   }
 
   private SubtitleTrackResult copied(GatedTrack track, byte[] document, int rejectedCues) {
     var webVtt = DeliveredWebVtt.from(document, track.request().rightToLeft());
-    var lostLines =
-        lostLines(
-            Map.of(
-                SubtitleLineLoss.NOT_UTF8,
-                rejectedCues,
-                SubtitleLineLoss.OTHER,
-                webVtt.unreadableCueCount()));
-    return withinLimit(track, extracted(track, webVtt).lostLines(lostLines).build());
+    return withinLimit(
+        track,
+        extracted(webVtt)
+            .lostNotUtf8LineCount(rejectedCues)
+            .lostAssDrawingLineCount(0)
+            .lostOtherLineCount(webVtt.unreadableCueCount())
+            .build());
   }
 
   private ProcessOutcome run(List<String> command, ByteBuffer input) throws InterruptedException {
@@ -145,18 +137,11 @@ final class TrackDocuments {
   }
 
   private static ExtractedSubtitleTrack.ExtractedSubtitleTrackBuilder extracted(
-      GatedTrack track, DeliveredWebVtt webVtt) {
+      DeliveredWebVtt webVtt) {
     return ExtractedSubtitleTrack.builder()
-        .trackNumber(track.request().trackNumber())
         .webVttDocument(webVtt.document())
         .originalDocument(Optional.empty())
         .cueCount(webVtt.cueCount());
-  }
-
-  private static Map<SubtitleLineLoss, Integer> lostLines(Map<SubtitleLineLoss, Integer> counts) {
-    return counts.entrySet().stream()
-        .filter(count -> count.getValue() > 0)
-        .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
   }
 
   private static long saturatingDouble(long limit) {

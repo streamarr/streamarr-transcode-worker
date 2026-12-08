@@ -8,9 +8,6 @@ import lombok.NonNull;
 /** Which attachments of a media file are fonts, and what the worker reports of their names. */
 final class FontAttachments {
 
-  /** The most bytes of UTF-8 in a reported file name or media type. */
-  static final int MOST_REPORTED_BYTES = 512;
-
   private FontAttachments() {}
 
   /**
@@ -24,11 +21,14 @@ final class FontAttachments {
         || fileName.map(FontAttachments::isFontFileName).orElse(false);
   }
 
-  /** The file name or media type as reported: empty when it is missing or longer than 512 bytes. */
-  static Optional<String> reported(@NonNull Optional<String> nameOrType) {
+  /**
+   * The file name or media type as reported: empty when it is missing or holds more bytes of UTF-8
+   * than the stated length limit.
+   */
+  static Optional<String> reported(@NonNull Optional<String> nameOrType, long lengthLimit) {
     return nameOrType
         .filter(name -> !name.isEmpty())
-        .filter(name -> name.getBytes(StandardCharsets.UTF_8).length <= MOST_REPORTED_BYTES);
+        .filter(name -> name.getBytes(StandardCharsets.UTF_8).length <= lengthLimit);
   }
 
   private static boolean isFontType(String mediaType) {

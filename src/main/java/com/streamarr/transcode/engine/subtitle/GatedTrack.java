@@ -19,6 +19,6 @@ record GatedTrack(
 
   FailedSubtitleTrack failed(
       @NonNull SubtitleTrackFailureReason reason, @NonNull String diagnostic) {
-    return new FailedSubtitleTrack(request.trackNumber(), reason, diagnostic);
+    return new FailedSubtitleTrack(reason, diagnostic);
   }
 }

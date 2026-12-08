@@ -1,6 +1,5 @@
 package com.streamarr.transcode.engine.subtitle;
 
-import java.util.Map;
 import java.util.Optional;
 import lombok.Builder;
 import lombok.NonNull;
@@ -12,19 +11,19 @@ import lombok.NonNull;
  * @param originalDocument the original document of a SubRip, ASS or SSA track; empty for WebVTT and
  *     mov_text
  * @param cueCount the cues of the WebVTT document
- * @param lostLines the source lines that the WebVTT document lacks, by reason; a reason without a
- *     lost line is absent
+ * @param lostNotUtf8LineCount the source lines that FFmpeg's decoder rejected and no character set
+ *     repair covers
+ * @param lostAssDrawingLineCount the source lines that showed only an ASS drawing, which WebVTT
+ *     cannot hold
+ * @param lostOtherLineCount the source lines that the WebVTT document lacks for a reason the worker
+ *     cannot tell
  */
 @Builder
 public record ExtractedSubtitleTrack(
-    int trackNumber,
     @NonNull String webVttDocument,
     @NonNull Optional<OriginalSubtitleDocument> originalDocument,
     int cueCount,
-    @NonNull Map<SubtitleLineLoss, Integer> lostLines)
-    implements SubtitleTrackResult {
-
-  public ExtractedSubtitleTrack {
-    lostLines = Map.copyOf(lostLines);
-  }
-}
+    int lostNotUtf8LineCount,
+    int lostAssDrawingLineCount,
+    int lostOtherLineCount)
+    implements SubtitleTrackResult {}

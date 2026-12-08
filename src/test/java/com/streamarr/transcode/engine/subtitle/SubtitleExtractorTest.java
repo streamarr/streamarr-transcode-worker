@@ -6,6 +6,8 @@ import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.carr
 import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.readingInput;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.join;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.limits;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.lostLines;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -19,7 +21,6 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
@@ -292,14 +293,15 @@ class SubtitleExtractorTest {
     assertThat(extraction.tracks())
         .containsExactly(
             ExtractedSubtitleTrack.builder()
-                .trackNumber(trackNumber(SUBRIP))
                 .webVttDocument(DELIVERED_SUBRIP)
                 .originalDocument(
                     Optional.of(
                         new OriginalSubtitleDocument(
                             OriginalSubtitleFormat.SUBRIP, SUBRIP_DOCUMENT)))
                 .cueCount(2)
-                .lostLines(Map.of())
+                .lostNotUtf8LineCount(0)
+                .lostAssDrawingLineCount(0)
+                .lostOtherLineCount(0)
                 .build());
     assertThat(tools.conversionProcess(SUBRIP).stdinText()).isEqualTo(SUBRIP_DOCUMENT);
   }
@@ -346,12 +348,13 @@ class SubtitleExtractorTest {
     assertThat(extraction.tracks())
         .containsExactly(
             ExtractedSubtitleTrack.builder()
-                .trackNumber(trackNumber(ASS))
                 .webVttDocument("WEBVTT\n\n00:01.000 --> 00:02.000\nHard\u00a0space\n")
                 .originalDocument(
                     Optional.of(new OriginalSubtitleDocument(OriginalSubtitleFormat.ASS, source)))
                 .cueCount(1)
-                .lostLines(Map.of(SubtitleLineLoss.ASS_DRAWING, 1))
+                .lostNotUtf8LineCount(0)
+                .lostAssDrawingLineCount(1)
+                .lostOtherLineCount(0)
                 .build());
     assertThat(tools.conversionProcess(ASS).stdinText())
         .isEqualTo(
@@ -415,11 +418,12 @@ class SubtitleExtractorTest {
     assertThat(extraction.tracks())
         .containsExactly(
             ExtractedSubtitleTrack.builder()
-                .trackNumber(trackNumber(WEBVTT))
                 .webVttDocument("WEBVTT\n\n00:01.000 --> 00:02.000\nA <b>bold</b> &amp; C\n")
                 .originalDocument(Optional.empty())
                 .cueCount(1)
-                .lostLines(Map.of())
+                .lostNotUtf8LineCount(0)
+                .lostAssDrawingLineCount(0)
+                .lostOtherLineCount(0)
                 .build());
   }
 
@@ -460,9 +464,8 @@ class SubtitleExtractorTest {
     var extraction =
         extractor(tools.launcher()).extract(request(track(SUBRIP), track(MOV_TEXT)).build());
 
-    assertThat(extracted(extraction, 0).lostLines()).isEmpty();
-    assertThat(extracted(extraction, 1).lostLines())
-        .isEqualTo(Map.of(SubtitleLineLoss.NOT_UTF8, 2));
+    assertThat(lostLines(extracted(extraction, 0))).containsExactly(0, 0, 0);
+    assertThat(lostLines(extracted(extraction, 1))).containsExactly(2, 0, 0);
   }
 
   @Test
@@ -480,7 +483,24 @@ class SubtitleExtractorTest {
 
     // Of three source cues, one is delivered and one has no duration, which loses no line.
     assertThat(extracted(extraction, 0).cueCount()).isEqualTo(1);
-    assertThat(extracted(extraction, 0).lostLines()).isEqualTo(Map.of(SubtitleLineLoss.OTHER, 1));
+    assertThat(lostLines(extracted(extraction, 0))).containsExactly(0, 0, 1);
+  }
+
+  @Test
+  @DisplayName(
+      "Should count no lost line when FFmpeg's conversion delivers more cues than the source")
+  void shouldCountNoLostLineWhenFfmpegsConversionDeliversMoreCuesThanTheSource()
+      throws InterruptedException {
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(STREAMS)
+            .document(SUBRIP, utf8(SUBRIP_DOCUMENT))
+            .conversion(SUBRIP, CONVERTED_SUBRIP + "00:05.000 --> 00:06.000\nExtra\n\n");
+
+    var extraction = extractor(tools.launcher()).extract(request(track(SUBRIP)).build());
+
+    assertThat(extracted(extraction, 0).cueCount()).isEqualTo(3);
+    assertThat(lostLines(extracted(extraction, 0))).containsExactly(0, 0, 0);
   }
 
   @Test
@@ -500,8 +520,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(tools.launcher()).extract(request(track(ASS)).build());
 
-    assertThat(extracted(extraction, 0).lostLines())
-        .isEqualTo(Map.of(SubtitleLineLoss.ASS_DRAWING, 1, SubtitleLineLoss.OTHER, 1));
+    assertThat(lostLines(extracted(extraction, 0))).containsExactly(0, 1, 1);
   }
 
   @Test
@@ -516,7 +535,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(tools.launcher()).extract(request(track(WEBVTT)).build());
 
-    assertThat(extracted(extraction, 0).lostLines()).isEqualTo(Map.of(SubtitleLineLoss.OTHER, 1));
+    assertThat(lostLines(extracted(extraction, 0))).containsExactly(0, 0, 1);
   }
 
   @Test
@@ -531,10 +550,10 @@ class SubtitleExtractorTest {
 
     assertThat(outcomes(extraction))
         .containsExactly(
-            "track 107 IMAGE_SUBTITLE_CODEC",
-            "track 108 IMAGE_SUBTITLE_CODEC",
-            "track 109 IMAGE_SUBTITLE_CODEC",
-            "track 110 IMAGE_SUBTITLE_CODEC");
+            "IMAGE_SUBTITLE_CODEC",
+            "IMAGE_SUBTITLE_CODEC",
+            "IMAGE_SUBTITLE_CODEC",
+            "IMAGE_SUBTITLE_CODEC");
     assertThat(diagnostics(extraction))
         .containsExactly("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub");
     assertThat(launcher.commands(ATTEMPT_ID)).hasSize(1);
@@ -547,7 +566,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(tools.launcher()).extract(request(track(TELETEXT)).build());
 
-    assertThat(outcomes(extraction)).containsExactly("track 111 UNSUPPORTED_CODEC");
+    assertThat(outcomes(extraction)).containsExactly("UNSUPPORTED_CODEC");
     assertThat(diagnostics(extraction)).containsExactly("dvb_teletext");
   }
 
@@ -562,7 +581,7 @@ class SubtitleExtractorTest {
         extractor(tools.launcher()).extract(request(track(AUDIO), track(MISSING)).build());
 
     assertThat(outcomes(extraction))
-        .containsExactly("track 101 NOT_A_SUBTITLE_STREAM", "track 142 NOT_A_SUBTITLE_STREAM");
+        .containsExactly("NOT_A_SUBTITLE_STREAM", "NOT_A_SUBTITLE_STREAM");
     assertThat(diagnostics(extraction))
         .containsExactly("stream 1 has the codec type 'audio'", "the media file has no stream 42");
   }
@@ -584,11 +603,7 @@ class SubtitleExtractorTest {
     var extraction = extractor(launcher).extract(request);
 
     assertThat(outcomes(extraction))
-        .containsExactly(
-            "track 111 UNSUPPORTED_CODEC",
-            "track 104 extracted",
-            "track 107 IMAGE_SUBTITLE_CODEC",
-            "track 102 extracted");
+        .containsExactly("UNSUPPORTED_CODEC", "extracted", "IMAGE_SUBTITLE_CODEC", "extracted");
     assertThat(passCommands(launcher))
         .singleElement()
         .satisfies(pass -> assertThat(pass).containsSubsequence("-map", "0:4", "-map", "0:2"));
@@ -604,8 +619,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(launcher).extract(request);
 
-    assertThat(outcomes(extraction))
-        .containsExactly("track 102 SOURCE_UNAVAILABLE", "track 104 SOURCE_UNAVAILABLE");
+    assertThat(outcomes(extraction)).containsExactly("SOURCE_UNAVAILABLE", "SOURCE_UNAVAILABLE");
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -619,8 +633,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(launcher).extract(request(track(SUBRIP), track(WEBVTT)).build());
 
-    assertThat(outcomes(extraction))
-        .containsExactly("track 102 SOURCE_UNAVAILABLE", "track 104 SOURCE_UNAVAILABLE");
+    assertThat(outcomes(extraction)).containsExactly("SOURCE_UNAVAILABLE", "SOURCE_UNAVAILABLE");
     assertThat(launcher.commands(ATTEMPT_ID)).hasSize(1);
   }
 
@@ -634,7 +647,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(tools.launcher()).extract(request(track(SUBRIP)).build());
 
-    assertThat(outcomes(extraction)).containsExactly("track 102 EXTRACTION_FAILED");
+    assertThat(outcomes(extraction)).containsExactly("EXTRACTION_FAILED");
     assertThat(diagnostics(extraction).getFirst())
         .contains("Invalid data found when processing input");
   }
@@ -646,7 +659,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(tools.launcher()).extract(request(track(SUBRIP)).build());
 
-    assertThat(outcomes(extraction)).containsExactly("track 102 EXTRACTION_FAILED");
+    assertThat(outcomes(extraction)).containsExactly("EXTRACTION_FAILED");
   }
 
   @Test
@@ -668,9 +681,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(launcher).extract(request);
 
-    assertThat(outcomes(extraction))
-        .containsExactly(
-            "track 102 extracted", "track 104 EXTRACTION_FAILED", "track 103 extracted");
+    assertThat(outcomes(extraction)).containsExactly("extracted", "EXTRACTION_FAILED", "extracted");
     assertThat(diagnostics(extraction)).containsExactly("Invalid data found when processing input");
     assertThat(passCommands(launcher)).hasSize(2);
     assertThat(passCommands(launcher).getLast())
@@ -693,10 +704,7 @@ class SubtitleExtractorTest {
     var extraction = extractor(launcher).extract(request);
 
     assertThat(outcomes(extraction))
-        .containsExactly(
-            "track 102 EXTRACTION_FAILED",
-            "track 111 UNSUPPORTED_CODEC",
-            "track 104 EXTRACTION_FAILED");
+        .containsExactly("EXTRACTION_FAILED", "UNSUPPORTED_CODEC", "EXTRACTION_FAILED");
     assertThat(diagnostics(extraction).getFirst()).contains("Could not write header");
     assertThat(passCommands(launcher)).hasSize(1);
   }
@@ -714,7 +722,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(tools.launcher()).extract(request(track(SUBRIP)).build());
 
-    assertThat(outcomes(extraction)).containsExactly("track 102 SOURCE_UNAVAILABLE");
+    assertThat(outcomes(extraction)).containsExactly("SOURCE_UNAVAILABLE");
   }
 
   @Test
@@ -731,8 +739,7 @@ class SubtitleExtractorTest {
     var extraction =
         extractor(tools.launcher()).extract(request(track(SUBRIP), track(WEBVTT)).build());
 
-    assertThat(outcomes(extraction))
-        .containsExactly("track 102 EXTRACTION_FAILED", "track 104 extracted");
+    assertThat(outcomes(extraction)).containsExactly("EXTRACTION_FAILED", "extracted");
     assertThat(diagnostics(extraction)).containsExactly("Error muxing a packet");
   }
 
@@ -748,7 +755,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(tools.launcher()).extract(request(track(SUBRIP)).build());
 
-    assertThat(outcomes(extraction)).containsExactly("track 102 EXTRACTION_FAILED");
+    assertThat(outcomes(extraction)).containsExactly("EXTRACTION_FAILED");
     assertThat(diagnostics(extraction)).containsExactly("Error opening input");
   }
 
@@ -759,11 +766,11 @@ class SubtitleExtractorTest {
     var delivered = "WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n";
     var tools = new ScriptedSubtitleTools().probing(STREAMS).document(WEBVTT, utf8(ONE_CUE));
     var request =
-        request(track(WEBVTT)).documentLengthLimit(OptionalLong.of(utf8(delivered).length)).build();
+        request(track(WEBVTT)).limits(documentLengthLimit(utf8(delivered).length)).build();
 
     var extraction = extractor(tools.launcher()).extract(request);
 
-    assertThat(outcomes(extraction)).containsExactly("track 104 extracted");
+    assertThat(outcomes(extraction)).containsExactly("extracted");
   }
 
   @Test
@@ -773,13 +780,11 @@ class SubtitleExtractorTest {
     var delivered = "WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n";
     var tools = new ScriptedSubtitleTools().probing(STREAMS).document(WEBVTT, utf8(ONE_CUE));
     var request =
-        request(track(WEBVTT))
-            .documentLengthLimit(OptionalLong.of(utf8(delivered).length - 1L))
-            .build();
+        request(track(WEBVTT)).limits(documentLengthLimit(utf8(delivered).length - 1L)).build();
 
     var extraction = extractor(tools.launcher()).extract(request);
 
-    assertThat(outcomes(extraction)).containsExactly("track 104 DOCUMENT_TOO_LARGE");
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
   }
 
   @Test
@@ -794,12 +799,12 @@ class SubtitleExtractorTest {
             .document(SUBRIP, utf8(source))
             .conversion(SUBRIP, ONE_CUE);
     var request =
-        request(track(SUBRIP)).documentLengthLimit(OptionalLong.of(utf8(delivered).length)).build();
+        request(track(SUBRIP)).limits(documentLengthLimit(utf8(delivered).length)).build();
 
     var extraction = extractor(tools.launcher()).extract(request);
 
     assertThat(utf8(source)).hasSizeGreaterThan(utf8(delivered).length);
-    assertThat(outcomes(extraction)).containsExactly("track 102 DOCUMENT_TOO_LARGE");
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
   }
 
   @Test
@@ -813,11 +818,11 @@ class SubtitleExtractorTest {
             .document(
                 WEBVTT,
                 readingInput().output(utf8("x".repeat(41))).exitTiming(ExitTiming.WHEN_TEST_EXITS));
-    var request = request(track(WEBVTT)).documentLengthLimit(OptionalLong.of(20)).build();
+    var request = request(track(WEBVTT)).limits(documentLengthLimit(20)).build();
 
     var extraction = extractor(tools.launcher()).extract(request);
 
-    assertThat(outcomes(extraction)).containsExactly("track 104 DOCUMENT_TOO_LARGE");
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
     assertThat(tools.documentProcess(WEBVTT).wasDestroyedForcibly()).isTrue();
   }
 
@@ -834,8 +839,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(launcher).extract(request(track(SUBRIP), track(WEBVTT)).build());
 
-    assertThat(outcomes(extraction))
-        .containsExactly("track 102 EXTRACTION_FAILED", "track 104 EXTRACTION_FAILED");
+    assertThat(outcomes(extraction)).containsExactly("EXTRACTION_FAILED", "EXTRACTION_FAILED");
     assertThat(diagnostics(extraction)).allMatch(diagnostic -> diagnostic.contains("1048576"));
     assertThat(probe.wasDestroyedForcibly()).isTrue();
     assertThat(launcher.commands(ATTEMPT_ID)).hasSize(1);
@@ -855,16 +859,13 @@ class SubtitleExtractorTest {
     var launcher = new ScriptedSubtitleTools().probing(STREAMS).pass(pass).launcher();
     var request =
         request(track(SUBRIP), track(TELETEXT), track(WEBVTT))
-            .documentLengthLimit(OptionalLong.of(8))
+            .limits(documentLengthLimit(8))
             .build();
 
     var extraction = extractor(launcher).extract(request);
 
     assertThat(outcomes(extraction))
-        .containsExactly(
-            "track 102 DOCUMENT_TOO_LARGE",
-            "track 111 UNSUPPORTED_CODEC",
-            "track 104 DOCUMENT_TOO_LARGE");
+        .containsExactly("DOCUMENT_TOO_LARGE", "UNSUPPORTED_CODEC", "DOCUMENT_TOO_LARGE");
     assertThat(pass.wasDestroyedForcibly()).isTrue();
     assertThat(launcher.commands(ATTEMPT_ID)).hasSize(2);
   }
@@ -927,7 +928,7 @@ class SubtitleExtractorTest {
   static Stream<Arguments> extractionValuesLackingARequiredComponent() {
     var launcher = new ScriptedSubtitleTools().launcher();
     var media = Optional.of(MEDIA);
-    var noLimit = OptionalLong.empty();
+    var limits = limits().build();
     var noOriginal = Optional.<OriginalSubtitleDocument>empty();
     return Stream.of(
         lacking(
@@ -940,18 +941,15 @@ class SubtitleExtractorTest {
             "ffprobePath",
             () -> SubtitleExtractor.builder().launcher(launcher).ffmpegPath(FFMPEG).build()),
         lacking("request", () -> extractor(launcher).extract(null)),
-        lacking("attemptId", () -> new SubtitleExtractionRequest(null, media, List.of(), noLimit)),
+        lacking("attemptId", () -> new SubtitleExtractionRequest(null, media, List.of(), limits)),
         lacking(
-            "mediaFile", () -> new SubtitleExtractionRequest(ATTEMPT_ID, null, List.of(), noLimit)),
-        lacking("tracks", () -> new SubtitleExtractionRequest(ATTEMPT_ID, media, null, noLimit)),
-        lacking(
-            "documentLengthLimit",
-            () -> new SubtitleExtractionRequest(ATTEMPT_ID, media, List.of(), null)),
-        lacking(
-            "webVttDocument", () -> new ExtractedSubtitleTrack(1, null, noOriginal, 0, Map.of())),
-        lacking(
-            "originalDocument", () -> new ExtractedSubtitleTrack(1, "WEBVTT\n", null, 0, Map.of())),
-        lacking("lostLines", () -> new ExtractedSubtitleTrack(1, "WEBVTT\n", noOriginal, 0, null)),
+            "mediaFile", () -> new SubtitleExtractionRequest(ATTEMPT_ID, null, List.of(), limits)),
+        lacking("tracks", () -> new SubtitleExtractionRequest(ATTEMPT_ID, media, null, limits)),
+        lacking("limits", () -> new SubtitleExtractionRequest(ATTEMPT_ID, media, List.of(), null)),
+        lacking("documentLengthLimit", () -> limits().documentLengthLimit(null).build()),
+        lacking("fontLengthLimit", () -> limits().fontLengthLimit(null).build()),
+        lacking("webVttDocument", () -> new ExtractedSubtitleTrack(null, noOriginal, 0, 0, 0, 0)),
+        lacking("originalDocument", () -> new ExtractedSubtitleTrack("WEBVTT\n", null, 0, 0, 0, 0)),
         lacking("tracks", () -> new SubtitleExtraction(null)));
   }
 
@@ -972,24 +970,22 @@ class SubtitleExtractorTest {
             List.of(tracks).stream()
                 .map(SubtitleTrackRequest.SubtitleTrackRequestBuilder::build)
                 .toList())
-        .documentLengthLimit(OptionalLong.empty());
+        .limits(limits().build());
+  }
+
+  private static SubtitleExtractionLimits documentLengthLimit(long limit) {
+    return limits().documentLengthLimit(OptionalLong.of(limit)).build();
   }
 
   private static Arguments lacking(String component, ThrowingCallable building) {
     return Arguments.of(component, building);
   }
 
-  // A track numbered 100 above the media stream it reads, so a mix-up of the two shows.
   private static SubtitleTrackRequest.SubtitleTrackRequestBuilder track(int streamIndex) {
     return SubtitleTrackRequest.builder()
-        .trackNumber(trackNumber(streamIndex))
         .source(new MediaStream(streamIndex))
         .language(Optional.empty())
         .rightToLeft(false);
-  }
-
-  private static int trackNumber(int streamIndex) {
-    return 100 + streamIndex;
   }
 
   private static ExtractedSubtitleTrack extracted(SubtitleExtraction extraction, int position) {
@@ -1002,10 +998,8 @@ class SubtitleExtractorTest {
         .map(
             result ->
                 switch (result) {
-                  case ExtractedSubtitleTrack(var trackNumber, _, _, _, _) ->
-                      "track " + trackNumber + " extracted";
-                  case FailedSubtitleTrack(var trackNumber, var reason, _) ->
-                      "track " + trackNumber + " " + reason;
+                  case ExtractedSubtitleTrack _ -> "extracted";
+                  case FailedSubtitleTrack(var reason, _) -> reason.name();
                 })
         .toList();
   }

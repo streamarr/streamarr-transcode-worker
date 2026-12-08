@@ -9,5 +9,5 @@ import lombok.NonNull;
  *     FFmpeg's or ffprobe's error output
  */
 public record FailedSubtitleTrack(
-    int trackNumber, @NonNull SubtitleTrackFailureReason reason, @NonNull String diagnostic)
+    @NonNull SubtitleTrackFailureReason reason, @NonNull String diagnostic)
     implements SubtitleTrackResult {}

@@ -12,7 +12,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-// The font rule and the 512-byte rule are the worker contract's SubtitleFont rules.
+// The font rule and the stated length of a name are the worker contract's SubtitleFont rules.
 @Tag("UnitTest")
 @DisplayName("Font Attachment Tests")
 class FontAttachmentsTest {
@@ -66,28 +66,34 @@ class FontAttachmentsTest {
   }
 
   @Test
-  @DisplayName("Should report a name when it holds at most 512 bytes of UTF-8")
-  void shouldReportANameWhenItHoldsAtMost512BytesOfUtf8() {
+  @DisplayName("Should report a name when it holds at most the stated bytes of UTF-8")
+  void shouldReportANameWhenItHoldsAtMostTheStatedBytesOfUtf8() {
     var ascii = "a".repeat(512);
     var twoByteCharacters = "é".repeat(256);
 
-    assertThat(FontAttachments.reported(Optional.of(ascii))).contains(ascii);
-    assertThat(FontAttachments.reported(Optional.of(twoByteCharacters)))
+    assertThat(FontAttachments.reported(Optional.of(ascii), 512)).contains(ascii);
+    assertThat(FontAttachments.reported(Optional.of(twoByteCharacters), 512))
         .contains(twoByteCharacters);
   }
 
   @Test
-  @DisplayName("Should leave a name out when it holds more than 512 bytes of UTF-8")
-  void shouldLeaveANameOutWhenItHoldsMoreThan512BytesOfUtf8() {
+  @DisplayName("Should leave a name out when it holds more than the stated bytes of UTF-8")
+  void shouldLeaveANameOutWhenItHoldsMoreThanTheStatedBytesOfUtf8() {
     // 257 characters of two bytes each: 514 bytes, though only 257 characters.
-    assertThat(FontAttachments.reported(Optional.of("a".repeat(513)))).isEmpty();
-    assertThat(FontAttachments.reported(Optional.of("é".repeat(257)))).isEmpty();
+    assertThat(FontAttachments.reported(Optional.of("a".repeat(513)), 512)).isEmpty();
+    assertThat(FontAttachments.reported(Optional.of("é".repeat(257)), 512)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Should leave every name out when the stated length is 0")
+  void shouldLeaveEveryNameOutWhenTheStatedLengthIs0() {
+    assertThat(FontAttachments.reported(Optional.of("a"), 0)).isEmpty();
   }
 
   @Test
   @DisplayName("Should leave a name out when it is missing")
   void shouldLeaveANameOutWhenItIsMissing() {
-    assertThat(FontAttachments.reported(Optional.empty())).isEmpty();
-    assertThat(FontAttachments.reported(Optional.of(""))).isEmpty();
+    assertThat(FontAttachments.reported(Optional.empty(), 512)).isEmpty();
+    assertThat(FontAttachments.reported(Optional.of(""), 512)).isEmpty();
   }
 }

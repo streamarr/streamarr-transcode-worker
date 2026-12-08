@@ -22,8 +22,7 @@ final class SubtitleGate {
       switch (decide(track.source(), streams)) {
         case Passed(var codec) -> gated.add(new GatedTrack(requestIndex, track, codec));
         case Failed(var reason, var diagnostic) ->
-            results.settle(
-                requestIndex, new FailedSubtitleTrack(track.trackNumber(), reason, diagnostic));
+            results.settle(requestIndex, new FailedSubtitleTrack(reason, diagnostic));
       }
     }
 

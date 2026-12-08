@@ -72,11 +72,11 @@ public final class SubtitleExtractor {
 
     var results = new TrackResults(tracks.size());
     var gated = SubtitleGate.gate(tracks, streams.get(), results);
+    var documentLengthLimit = request.limits().documentLengthLimit();
     var carrier =
-        new CarrierPasses(processes, commands, request.documentLengthLimit())
-            .run(media, gated, results);
+        new CarrierPasses(processes, commands, documentLengthLimit).run(media, gated, results);
     if (carrier.isPresent()) {
-      new TrackDocuments(processes, commands, request.documentLengthLimit())
+      new TrackDocuments(processes, commands, documentLengthLimit)
           .deliverEach(carrier.get(), results);
     }
 
@@ -87,8 +87,7 @@ public final class SubtitleExtractor {
       List<SubtitleTrackRequest> tracks, SubtitleTrackFailureReason reason, String diagnostic) {
     return new SubtitleExtraction(
         tracks.stream()
-            .<SubtitleTrackResult>map(
-                track -> new FailedSubtitleTrack(track.trackNumber(), reason, diagnostic))
+            .<SubtitleTrackResult>map(_ -> new FailedSubtitleTrack(reason, diagnostic))
             .toList());
   }
 }

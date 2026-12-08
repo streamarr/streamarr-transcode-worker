@@ -14,7 +14,4 @@ import lombok.NonNull;
  */
 @Builder
 public record SubtitleTrackRequest(
-    int trackNumber,
-    @NonNull SubtitleSource source,
-    @NonNull Optional<String> language,
-    boolean rightToLeft) {}
+    @NonNull SubtitleSource source, @NonNull Optional<String> language, boolean rightToLeft) {}

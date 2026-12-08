@@ -2,6 +2,8 @@ package com.streamarr.transcode.engine.subtitle;
 
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.join;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.limits;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.lostLines;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.engine.ProcessBuilderLauncher;
@@ -13,9 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeAll;
@@ -115,7 +115,7 @@ class SubtitleExtractionSmokeTest {
                 Tom & Jerry
 
                 """));
-    assertThat(track.lostLines()).isEmpty();
+    assertThat(lostLines(track)).containsExactly(0, 0, 0);
   }
 
   @Test
@@ -144,7 +144,7 @@ class SubtitleExtractionSmokeTest {
             Sign
             """);
     assertThat(track.cueCount()).isEqualTo(2);
-    assertThat(track.lostLines()).isEqualTo(Map.of(SubtitleLineLoss.ASS_DRAWING, 1));
+    assertThat(lostLines(track)).containsExactly(0, 1, 0);
     assertThat(track.originalDocument().orElseThrow().format())
         .isEqualTo(OriginalSubtitleFormat.ASS);
     assertThat(track.originalDocument().orElseThrow().text().lines())
@@ -200,7 +200,7 @@ class SubtitleExtractionSmokeTest {
             00:02.000 --> 00:03.000
             after zero
             """);
-    assertThat(track.lostLines()).isEmpty();
+    assertThat(lostLines(track)).containsExactly(0, 0, 0);
   }
 
   @Test
@@ -209,7 +209,7 @@ class SubtitleExtractionSmokeTest {
     var track = extractedTrack(movText, track(MOV_TEXT));
 
     assertThat(track.webVttDocument()).isEqualTo(oneCue("Hello"));
-    assertThat(track.lostLines()).isEqualTo(Map.of(SubtitleLineLoss.NOT_UTF8, 1));
+    assertThat(lostLines(track)).containsExactly(1, 0, 0);
   }
 
   @Test
@@ -330,7 +330,7 @@ class SubtitleExtractionSmokeTest {
                 List.of(tracks).stream()
                     .map(SubtitleTrackRequest.SubtitleTrackRequestBuilder::build)
                     .toList())
-            .documentLengthLimit(OptionalLong.empty())
+            .limits(limits().build())
             .build();
     return SubtitleExtractor.builder()
         .launcher(new ProcessBuilderLauncher())
@@ -342,7 +342,6 @@ class SubtitleExtractionSmokeTest {
 
   private static SubtitleTrackRequest.SubtitleTrackRequestBuilder track(int streamIndex) {
     return SubtitleTrackRequest.builder()
-        .trackNumber(streamIndex)
         .source(new MediaStream(streamIndex))
         .language(Optional.empty())
         .rightToLeft(false);
