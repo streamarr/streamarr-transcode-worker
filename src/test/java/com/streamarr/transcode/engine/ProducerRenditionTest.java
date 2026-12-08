@@ -76,7 +76,7 @@ class ProducerRenditionTest {
   @DisplayName(
       "Should deliver each rendition the initialization segment that FFmpeg writes for its track"
           + " alone when the job names renditions")
-  void shouldDeliverEachRenditionTheInitializationSegmentThatFfmpegWritesForItsTrackAlone(
+  void shouldDeliverEachRenditionFfmpegsInitializationSegmentOfItsTrackWhenTheJobNamesRenditions(
       Rendition rendition) {
     var process = ScriptedProcess.builder().output(renditionOutput()).build();
 
@@ -98,7 +98,7 @@ class ProducerRenditionTest {
   @DisplayName(
       "Should deliver the variant the segments that a job of the video alone delivers when the job"
           + " names renditions")
-  void shouldDeliverTheVariantTheSegmentsThatAJobOfTheVideoAloneDelivers() {
+  void shouldDeliverTheVariantAVideoAloneJobsSegmentsWhenTheJobNamesRenditions() {
     var videoAloneSink = new RecordingSegmentSink();
     var videoAlone =
         producerLaunching(ScriptedProcess.builder().output(videoAloneOutput()).build())
@@ -147,7 +147,7 @@ class ProducerRenditionTest {
   @DisplayName(
       "Should deliver every rendition's initialization segment right after the variant's when an"
           + " AV1 encode holds the variant's until its first video sample")
-  void shouldDeliverEveryRenditionsInitializationSegmentRightAfterTheVariantsHeldOne() {
+  void shouldDeliverEveryRenditionsInitializationSegmentAfterTheVariantsWhenAnAv1EncodeHoldsIt() {
     var output =
         concat(
             ftyp(),
@@ -233,8 +233,9 @@ class ProducerRenditionTest {
 
   @Test
   @DisplayName(
-      "Should refuse a rendition job that also requires a sound track before it launches FFmpeg")
-  void shouldRefuseARenditionJobThatAlsoRequiresASoundTrackBeforeItLaunchesFfmpeg() {
+      "Should refuse to start before it launches FFmpeg when a rendition job also requires a sound"
+          + " track")
+  void shouldRefuseToStartBeforeLaunchingFfmpegWhenARenditionJobAlsoRequiresASoundTrack() {
     var process = ScriptedProcess.builder().output(renditionOutput()).build();
     var launcher = new ScriptedProcessLauncher(_ -> process);
     var producer = renditionProducer(process).launcher(launcher).requiresSoundTrack(true);
