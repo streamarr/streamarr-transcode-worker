@@ -58,12 +58,7 @@ record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime>
 
   /** This time in ticks of the other time base, rounded down. */
   long floorIn(TimeBase other) {
-    var parts = dividedBy(other);
-    if (parts[1].signum() < 0) {
-      return parts[0].subtract(BigInteger.ONE).longValueExact();
-    }
-
-    return parts[0].longValueExact();
+    return floorOf(dividedBy(other));
   }
 
   /** This time in ticks of the other time base, rounded up. */
@@ -71,6 +66,30 @@ record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime>
     var parts = dividedBy(other);
     if (parts[1].signum() > 0) {
       return parts[0].add(BigInteger.ONE).longValueExact();
+    }
+
+    return parts[0].longValueExact();
+  }
+
+  /**
+   * This time in ticks of the other time base, rounded to the nearest, a half tick up; throws
+   * ArithmeticException when it does not fit.
+   */
+  long roundedIn(TimeBase other) {
+    var tick = denominator().multiply(BigInteger.valueOf(other.numerator()));
+    return floorOf(
+        seconds()
+            .multiply(BigInteger.valueOf(other.denominator()))
+            .shiftLeft(1)
+            .add(tick)
+            .divideAndRemainder(tick.shiftLeft(1)));
+  }
+
+  // The quotient, rounded down, of a division by a positive divisor, from its truncated quotient
+  // and its remainder.
+  private static long floorOf(BigInteger[] parts) {
+    if (parts[1].signum() < 0) {
+      return parts[0].subtract(BigInteger.ONE).longValueExact();
     }
 
     return parts[0].longValueExact();

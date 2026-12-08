@@ -1,13 +1,18 @@
 package com.streamarr.transcode.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("UnitTest")
 @DisplayName("Media Time Tests")
@@ -15,6 +20,7 @@ class MediaTimeTest {
 
   private static final TimeBase MPEG_TS = new TimeBase(1, 90_000);
   private static final TimeBase AVI = new TimeBase(1001, 24_000);
+  private static final TimeBase SECONDS = new TimeBase(1, 1);
 
   @Test
   @DisplayName(
@@ -69,6 +75,65 @@ class MediaTimeTest {
 
     assertThat(time.floorIn(slots)).isEqualTo(floor);
     assertThat(time.ceilIn(slots)).isEqualTo(ceiling);
+  }
+
+  @ParameterizedTest(name = "{0} ticks of 1/90,000 s in 3 s slots")
+  @CsvSource({
+    "-135001, -1",
+    "-135000, 0",
+    "-134999, 0",
+    "0, 0",
+    "134999, 0",
+    "135000, 1",
+    "270000, 1",
+    "404999, 1",
+    "405000, 2"
+  })
+  @DisplayName(
+      "Should round a time to the nearest whole tick of another time base, a half tick up, when it"
+          + " lies on either side of zero")
+  void shouldRoundATimeToTheNearestWholeTickOfAnotherTimeBaseOnEitherSideOfZero(
+      long ticks, long nearest) {
+    assertThat(new MediaTime(ticks, MPEG_TS).roundedIn(new TimeBase(3, 1))).isEqualTo(nearest);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("timesWhoseRoundingReachesTheEndsOfALong")
+  @DisplayName(
+      "Should round a time to the nearest whole tick of another time base, a half tick up, when the"
+          + " result lies at either end of a signed 64-bit count")
+  void shouldRoundATimeExactlyWhenTheResultLiesAtEitherEndOfASigned64BitCount(
+      String time, MediaTime source, long nearest) {
+    assertThat(source.roundedIn(SECONDS)).isEqualTo(nearest);
+  }
+
+  static Stream<Arguments> timesWhoseRoundingReachesTheEndsOfALong() {
+    var halves = new TimeBase(1, 2);
+    return Stream.of(
+        Arguments.of(
+            "the most half seconds, a tie",
+            new MediaTime(Long.MAX_VALUE, halves),
+            Long.MAX_VALUE / 2 + 1),
+        Arguments.of(
+            "the fewest half seconds", new MediaTime(Long.MIN_VALUE, halves), Long.MIN_VALUE / 2),
+        Arguments.of(
+            "one more than the fewest half seconds, a tie",
+            new MediaTime(Long.MIN_VALUE + 1, halves),
+            Long.MIN_VALUE / 2 + 1),
+        Arguments.of("the most seconds", new MediaTime(Long.MAX_VALUE, SECONDS), Long.MAX_VALUE),
+        Arguments.of("the fewest seconds", new MediaTime(Long.MIN_VALUE, SECONDS), Long.MIN_VALUE));
+  }
+
+  @ParameterizedTest(name = "{0} seconds")
+  @ValueSource(longs = {Long.MAX_VALUE, Long.MIN_VALUE})
+  @DisplayName(
+      "Should fail with an arithmetic exception when a time rounded to whole ticks of another time"
+          + " base does not fit a signed 64-bit count")
+  void shouldFailWhenATimeRoundedToWholeTicksDoesNotFitASigned64BitCount(long seconds) {
+    var time = new MediaTime(seconds, SECONDS);
+    var halves = new TimeBase(1, 2);
+
+    assertThatThrownBy(() -> time.roundedIn(halves)).isInstanceOf(ArithmeticException.class);
   }
 
   @Test
