@@ -869,10 +869,11 @@ public final class Producer {
     }
 
     advanceOutputEnd(unit.orElseThrow());
-    // The renditions' copies of the unit's samples are admitted before the assembler makes them.
+    // The renditions' copies of the unit's samples are admitted before the assembler makes them;
+    // an attempt decided meanwhile closes nothing further.
     var copiedBytes = assembler.copiedBytesOf(unit.orElseThrow());
-    if (copiedBytes > 0 && !tryAdmit(copiedBytes)) {
-      return Optional.of(new Decided());
+    if (copiedBytes > 0) {
+      tryAdmit(copiedBytes);
     }
 
     var ending = closeSegmentsOf(unit.orElseThrow(), closedSegments);
