@@ -124,6 +124,30 @@ class SubtitleExtractorFontTest {
   }
 
   @Test
+  @DisplayName("Should read no font from a stream that is not an attachment when its tag names one")
+  void shouldReadNoFontFromAStreamThatIsNotAnAttachmentWhenItsTagNamesOne()
+      throws InterruptedException {
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(
+                """
+                {"streams": [
+                  {"index": 0, "codec_name": "h264", "codec_type": "video",
+                   "tags": {"filename": "Misleading.ttf"}},
+                  {"index": 1, "codec_name": "ass", "codec_type": "subtitle"}
+                ]}
+                """)
+            .document(ASS, utf8(ASS_DOCUMENT))
+            .conversion(ASS, ONE_CUE);
+    var launcher = tools.launcher();
+
+    var extraction = extractor(launcher).extract(request(track(ASS)).build());
+
+    assertThat(extraction.fonts()).isEmpty();
+    assertThat(launcher.commands(ATTEMPT_ID)).noneMatch(SubtitleExtractorFontTest::isFontDump);
+  }
+
+  @Test
   @DisplayName("Should read no font when the ASS track fails")
   void shouldReadNoFontWhenTheAssTrackFails() throws InterruptedException {
     var tools =

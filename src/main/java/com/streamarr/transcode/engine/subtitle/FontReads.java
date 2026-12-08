@@ -12,6 +12,8 @@ import lombok.NonNull;
 /** The media file's font attachments, each read once, in the order the probe lists them. */
 final class FontReads {
 
+  private static final String ATTACHMENT = "attachment";
+
   private final ExtractionProcesses processes;
   private final SubtitleCommands commands;
 
@@ -34,8 +36,10 @@ final class FontReads {
     return List.copyOf(fonts);
   }
 
+  // Only an attachment holds a font; another stream's tags never make it one.
   private static boolean isFont(ProbedStream stream) {
-    return FontAttachments.isFont(stream.mediaType(), stream.fileName());
+    return stream.codecType().equals(ATTACHMENT)
+        && FontAttachments.isFont(stream.mediaType(), stream.fileName());
   }
 
   private SubtitleFont read(Path media, ProbedStream stream, SubtitleExtractionLimits limits)
