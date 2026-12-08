@@ -1,12 +1,55 @@
 package com.streamarr.transcode.engine.subtitle;
 
-import java.util.List;
-import java.util.OptionalLong;
+import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.FFMPEG;
+import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.FFPROBE;
+import static org.assertj.core.api.Assertions.assertThat;
 
-/** The session limits and the lost lines that the subtitle extraction tests share. */
+import com.streamarr.transcode.engine.ProcessLauncher;
+import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.UUID;
+
+/**
+ * The extractor, requests, session limits and readings that the subtitle extraction tests share.
+ */
 final class SubtitleExtractionFixtures {
 
+  static final UUID ATTEMPT_ID = UUID.fromString("00000000-0000-0000-0000-000000000060");
+  static final Path MEDIA = Path.of("/media/movies/Synthetic (2026)/Synthetic (2026).mkv");
+
   private SubtitleExtractionFixtures() {}
+
+  static SubtitleExtractor extractor(ProcessLauncher launcher) {
+    return SubtitleExtractor.builder()
+        .launcher(launcher)
+        .ffmpegPath(FFMPEG)
+        .ffprobePath(FFPROBE)
+        .build();
+  }
+
+  /** A request for the tracks of {@link #MEDIA}, under the limits of {@link #limits()}. */
+  static SubtitleExtractionRequest.SubtitleExtractionRequestBuilder request(
+      SubtitleTrackRequest.SubtitleTrackRequestBuilder... tracks) {
+    return SubtitleExtractionRequest.builder()
+        .attemptId(ATTEMPT_ID)
+        .mediaFile(Optional.of(MEDIA))
+        .tracks(
+            List.of(tracks).stream()
+                .map(SubtitleTrackRequest.SubtitleTrackRequestBuilder::build)
+                .toList())
+        .limits(limits().build());
+  }
+
+  /** A track of the media stream, with no language and not right to left. */
+  static SubtitleTrackRequest.SubtitleTrackRequestBuilder track(int streamIndex) {
+    return SubtitleTrackRequest.builder()
+        .source(new MediaStream(streamIndex))
+        .language(Optional.empty())
+        .rightToLeft(false);
+  }
 
   /**
    * The limits that the server states when it accepts a session, with no document or font length
@@ -20,6 +63,23 @@ final class SubtitleExtractionFixtures {
         .fontMediaTypeLengthLimit(512)
         .documentLengthLimit(OptionalLong.empty())
         .fontLengthLimit(OptionalLong.empty());
+  }
+
+  static ExtractedSubtitleTrack extracted(SubtitleExtraction extraction, int position) {
+    assertThat(extraction.tracks().get(position)).isInstanceOf(ExtractedSubtitleTrack.class);
+    return (ExtractedSubtitleTrack) extraction.tracks().get(position);
+  }
+
+  /** Each track's outcome: {@code extracted}, or the reason it failed. */
+  static List<String> outcomes(SubtitleExtraction extraction) {
+    return extraction.tracks().stream()
+        .map(
+            result ->
+                switch (result) {
+                  case ExtractedSubtitleTrack _ -> "extracted";
+                  case FailedSubtitleTrack(var reason, _) -> reason.name();
+                })
+        .toList();
   }
 
   /** A track's lost lines in the contract's order: not UTF-8, ASS drawings, then other. */

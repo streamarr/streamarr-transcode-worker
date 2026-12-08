@@ -6,27 +6,30 @@ import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.carr
 import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.readingInput;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.join;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.ATTEMPT_ID;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.MEDIA;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.extracted;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.extractor;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.limits;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.lostLines;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.outcomes;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.request;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.track;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.streamarr.transcode.engine.ProcessLauncher;
 import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.OriginalSubtitleFormat;
 import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.Run;
-import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
 import com.streamarr.transcode.fakes.EndlessOutputProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import java.io.IOException;
 import java.nio.charset.Charset;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -47,8 +50,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 @Timeout(value = 10, unit = TimeUnit.SECONDS)
 class SubtitleExtractorTest {
 
-  private static final UUID ATTEMPT_ID = UUID.fromString("00000000-0000-0000-0000-000000000060");
-  private static final Path MEDIA = Path.of("/media/movies/Synthetic (2026)/Synthetic (2026).mkv");
   private static final Charset WINDOWS_1251 = Charset.forName("windows-1251");
   private static final Charset WINDOWS_1252 = Charset.forName("windows-1252");
 
@@ -1066,55 +1067,12 @@ class SubtitleExtractorTest {
     return new EndlessOutputProcess(_ -> "x".repeat(1023));
   }
 
-  private static SubtitleExtractor extractor(ProcessLauncher launcher) {
-    return SubtitleExtractor.builder()
-        .launcher(launcher)
-        .ffmpegPath(FFMPEG)
-        .ffprobePath(FFPROBE)
-        .build();
-  }
-
-  private static SubtitleExtractionRequest.SubtitleExtractionRequestBuilder request(
-      SubtitleTrackRequest.SubtitleTrackRequestBuilder... tracks) {
-    return SubtitleExtractionRequest.builder()
-        .attemptId(ATTEMPT_ID)
-        .mediaFile(Optional.of(MEDIA))
-        .tracks(
-            List.of(tracks).stream()
-                .map(SubtitleTrackRequest.SubtitleTrackRequestBuilder::build)
-                .toList())
-        .limits(limits().build());
-  }
-
   private static SubtitleExtractionLimits documentLengthLimit(long limit) {
     return limits().documentLengthLimit(OptionalLong.of(limit)).build();
   }
 
   private static Arguments lacking(String component, ThrowingCallable building) {
     return Arguments.of(component, building);
-  }
-
-  private static SubtitleTrackRequest.SubtitleTrackRequestBuilder track(int streamIndex) {
-    return SubtitleTrackRequest.builder()
-        .source(new MediaStream(streamIndex))
-        .language(Optional.empty())
-        .rightToLeft(false);
-  }
-
-  private static ExtractedSubtitleTrack extracted(SubtitleExtraction extraction, int position) {
-    assertThat(extraction.tracks().get(position)).isInstanceOf(ExtractedSubtitleTrack.class);
-    return (ExtractedSubtitleTrack) extraction.tracks().get(position);
-  }
-
-  private static List<String> outcomes(SubtitleExtraction extraction) {
-    return extraction.tracks().stream()
-        .map(
-            result ->
-                switch (result) {
-                  case ExtractedSubtitleTrack _ -> "extracted";
-                  case FailedSubtitleTrack(var reason, _) -> reason.name();
-                })
-        .toList();
   }
 
   // The diagnostic of each failed track holds the cause: the codec, or FFmpeg's or ffprobe's error.
