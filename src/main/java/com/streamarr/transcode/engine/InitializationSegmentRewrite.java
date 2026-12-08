@@ -1,5 +1,9 @@
 package com.streamarr.transcode.engine;
 
+import static com.streamarr.transcode.engine.BoxBytes.box;
+import static com.streamarr.transcode.engine.BoxBytes.bytesOf;
+import static com.streamarr.transcode.engine.BoxBytes.concat;
+
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -396,28 +400,5 @@ final class InitializationSegmentRewrite {
     }
 
     return box.putInt(0, box.capacity()).array();
-  }
-
-  private static byte[] box(String type, byte[] body) {
-    return ByteBuffer.allocate(BoxHeader.COMPACT_LENGTH + body.length)
-        .putInt(BoxHeader.COMPACT_LENGTH + body.length)
-        .put(type.getBytes(StandardCharsets.US_ASCII))
-        .put(body)
-        .array();
-  }
-
-  private static byte[] bytesOf(ByteBuffer buffer) {
-    var bytes = new byte[buffer.remaining()];
-    buffer.duplicate().get(bytes);
-    return bytes;
-  }
-
-  private static byte[] concat(byte[]... parts) {
-    var joined = new ByteArrayOutputStream();
-    for (var part : parts) {
-      joined.writeBytes(part);
-    }
-
-    return joined.toByteArray();
   }
 }

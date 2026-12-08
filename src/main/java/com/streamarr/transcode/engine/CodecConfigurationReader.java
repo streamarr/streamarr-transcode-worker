@@ -42,7 +42,7 @@ final class CodecConfigurationReader {
   // The NAL unit types of prefix and suffix SEI messages (ITU-T H.265 table 7-1).
   private static final Set<Integer> HEVC_SEI_TYPES = Set.of(39, 40);
   private static final int MPEG4_AUDIO = 0x40;
-  private static final int ES_DESCRIPTOR = 0x03;
+  static final int ES_DESCRIPTOR = 0x03;
   private static final int DECODER_CONFIG_DESCRIPTOR = 0x04;
   private static final int DECODER_SPECIFIC_INFO = 0x05;
   private static final int ESCAPED_AUDIO_OBJECT_TYPE = 31;
@@ -422,9 +422,14 @@ final class CodecConfigurationReader {
       return new Audio(entry.type());
     }
 
+    return new Audio(
+        mp4aCodecString(audioChildrenOf(entry).requiredChild("esds").fields().skip(4)));
+  }
+
+  /** The child boxes of an audio sample entry, after the fields of its sound description. */
+  static BoxView audioChildrenOf(BoxView entry) {
     var version = entry.fields().skip(8).u16();
-    var children = entry.after(AUDIO_SAMPLE_ENTRY_BYTES + soundDescriptionExtraBytes(version));
-    return new Audio(mp4aCodecString(children.requiredChild("esds").fields().skip(4)));
+    return entry.after(AUDIO_SAMPLE_ENTRY_BYTES + soundDescriptionExtraBytes(version));
   }
 
   private static int soundDescriptionExtraBytes(int version) {
@@ -468,8 +473,13 @@ final class CodecConfigurationReader {
     return 32 + (((first & 0x07) << 3) | (config.u8() >> 5));
   }
 
-  // Reads a descriptor's tag and its expandable size, leaving the fields at its body.
-  private static void requireDescriptor(BoxFields esds, int tag) {
+  /**
+   * Reads a descriptor's tag and its expandable size (ISO/IEC 14496-1 8.3.3), leaving the fields at
+   * its body.
+   *
+   * @throws FragmentedMp4Exception when the tag is another descriptor's
+   */
+  static void requireDescriptor(BoxFields esds, int tag) {
     var actual = esds.u8();
     if (actual != tag) {
       throw FragmentedMp4Exception.malformed(

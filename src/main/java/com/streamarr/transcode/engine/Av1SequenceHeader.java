@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import static com.streamarr.transcode.engine.BoxBytes.bytesOf;
+
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -252,12 +254,6 @@ final class Av1SequenceHeader {
     }
 
     return 0x08 | (bits.read(1) << 2);
-  }
-
-  private static byte[] bytesOf(ByteBuffer buffer) {
-    var bytes = new byte[buffer.remaining()];
-    buffer.duplicate().get(bytes);
-    return bytes;
   }
 
   private record OperatingPoint(int level, int tier) {}

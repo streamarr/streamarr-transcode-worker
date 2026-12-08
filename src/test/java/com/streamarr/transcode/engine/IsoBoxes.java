@@ -201,6 +201,7 @@ final class IsoBoxes {
       int defaultSampleDuration,
       int defaultSampleFlags,
       int headerVersion,
+      int alternateGroup,
       byte[] sampleEntry) {
 
     // H.264 High at level 1.0, 8-bit 4:2:0, as the libx264 recordings declare it: avc1.64000A.
@@ -259,10 +260,26 @@ final class IsoBoxes {
     private byte[] tkhd() {
       var versionAndFlags = headerVersion << 24 | TKHD_ENABLED_IN_MOVIE;
       if (headerVersion == 1) {
-        return fullBox("tkhd", versionAndFlags, u64(0), u64(0), u32(trackId), new byte[68]);
+        return fullBox(
+            "tkhd",
+            versionAndFlags,
+            u64(0),
+            u64(0),
+            u32(trackId),
+            new byte[22],
+            u16(alternateGroup),
+            new byte[44]);
       }
 
-      return fullBox("tkhd", versionAndFlags, u32(0), u32(0), u32(trackId), new byte[64]);
+      return fullBox(
+          "tkhd",
+          versionAndFlags,
+          u32(0),
+          u32(0),
+          u32(trackId),
+          new byte[18],
+          u16(alternateGroup),
+          new byte[44]);
     }
 
     private byte[] mdhd() {

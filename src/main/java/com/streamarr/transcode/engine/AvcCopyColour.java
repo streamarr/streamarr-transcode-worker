@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import static com.streamarr.transcode.engine.BoxBytes.box;
+
 import com.streamarr.transcode.engine.AvcSequenceParameterSet.ColourDescription;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -100,14 +102,6 @@ final class AvcCopyColour {
         .putShort((short) (colour.transfer() == 2 ? 1 : colour.transfer()))
         .putShort((short) colour.matrix())
         .put((byte) (colour.fullRange() ? 0x80 : 0))
-        .array();
-  }
-
-  private static byte[] box(String type, byte[] body) {
-    return ByteBuffer.allocate(8 + body.length)
-        .putInt(8 + body.length)
-        .put(type.getBytes(StandardCharsets.US_ASCII))
-        .put(body)
         .array();
   }
 
