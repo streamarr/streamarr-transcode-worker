@@ -21,6 +21,8 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.Builder;
@@ -44,6 +46,8 @@ class InitializationSegmentSplitTest {
   // An stsd's version, flags and entry_count, before its sample entries.
   private static final int SAMPLE_DESCRIPTION_FIELDS = 8;
   private static final int ESDS_BYTES_BEFORE_ES_ID = 9;
+  // The split reads only whether a copy strips Dolby Vision, which no encode does.
+  private static final VideoDecision ENCODE = VideoDecisionFixtures.encodeBuilder().build();
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("tracksOfRecordedOutputs")
@@ -53,7 +57,8 @@ class InitializationSegmentSplitTest {
   void
       shouldGiveEachTrackTheInitializationSegmentThatFfmpegWritesForItAloneWhenTheOutputHoldsSeveralTracks(
           TrackOfOutput track) {
-    var split = InitializationSegmentSplit.byTrack(initializationSegment(track.output()));
+    var split =
+        InitializationSegmentSplit.byTrack(track.video(), initializationSegment(track.output()));
 
     assertThat(split)
         .hasEntrySatisfying(
@@ -68,12 +73,20 @@ class InitializationSegmentSplitTest {
     return Stream.of(
             RecordedOutput.builder()
                 .file("renditions-libx264-aac-ac3-flac.mp4")
+                .video(ENCODE)
                 .tracksAlone(
                     List.of(
                         "track-libx264.mp4", "track-aac.mp4", "track-ac3.mp4", "track-flac.mp4"))
                 .build(),
             RecordedOutput.builder()
                 .file("renditions-libsvtav1-opus-eac3-alac.mp4")
+                .video(
+                    VideoDecisionFixtures.encodeBuilder()
+                        .codecProfile(VideoCodecProfile.AV1_MAIN)
+                        .tier(Optional.of(VideoCodecTier.MAIN))
+                        .level(0)
+                        .codecString("av01.0.00M.08")
+                        .build())
                 .tracksAlone(
                     List.of(
                         "track-libsvtav1.mp4",
@@ -83,7 +96,18 @@ class InitializationSegmentSplitTest {
                 .build(),
             RecordedOutput.builder()
                 .file("renditions-dolby-vision-truehd-aac.mp4")
+                .video(VideoDecisionFixtures.copyOf("dvh1.05.01"))
                 .tracksAlone(List.of("track-dolby-vision.mp4", "track-truehd.mp4", "track-aac.mp4"))
+                .build(),
+            RecordedOutput.builder()
+                .file("renditions-stripped-dolby-vision-ac3-aac.mp4")
+                .video(
+                    VideoDecisionFixtures.copyBuilder()
+                        .codecString("hvc1.2.4.L60.90")
+                        .bitstreamRewrites(Set.of(BitstreamRewrite.STRIP_DOLBY_VISION))
+                        .build())
+                .tracksAlone(
+                    List.of("track-stripped-dolby-vision.mp4", "track-ac3.mp4", "track-aac.mp4"))
                 .build())
         .flatMap(RecordedOutput::tracks);
   }
@@ -106,7 +130,8 @@ class InitializationSegmentSplitTest {
             .build()
             .appliedTo(bytesOfInitializationSegment(track.output()));
 
-    var split = InitializationSegmentSplit.byTrack(new InitializationSegment(output));
+    var split =
+        InitializationSegmentSplit.byTrack(track.video(), new InitializationSegment(output));
 
     var alone =
         SampleDescription.builder()
@@ -134,7 +159,7 @@ class InitializationSegmentSplitTest {
             .build()
             .appliedTo(bytesOfInitializationSegment("renditions-libx264-aac-ac3-flac.mp4"));
 
-    var split = InitializationSegmentSplit.byTrack(new InitializationSegment(output));
+    var split = InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output));
 
     assertThat(split)
         .hasEntrySatisfying(
@@ -151,7 +176,8 @@ class InitializationSegmentSplitTest {
     var output =
         description.appliedTo(bytesOfInitializationSegment("renditions-libx264-aac-ac3-flac.mp4"));
 
-    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(new InitializationSegment(output)))
+    assertThatThrownBy(
+            () -> InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output)))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
@@ -170,7 +196,8 @@ class InitializationSegmentSplitTest {
             .build()
             .appliedTo(bytesOfInitializationSegment("libx264-1080p30.mp4"));
 
-    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(new InitializationSegment(output)))
+    assertThatThrownBy(
+            () -> InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output)))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
@@ -187,7 +214,8 @@ class InitializationSegmentSplitTest {
             .build()
             .appliedTo(bytesOfInitializationSegment("renditions-libx264-aac-ac3-flac.mp4"));
 
-    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(new InitializationSegment(output)))
+    assertThatThrownBy(
+            () -> InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output)))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
@@ -206,7 +234,7 @@ class InitializationSegmentSplitTest {
   void shouldKeyEveryTrackByItsTrackIdInTheOrderOfTheMovieBoxWhenTheOutputHoldsSeveralTracks() {
     var split =
         InitializationSegmentSplit.byTrack(
-            initializationSegment("renditions-libsvtav1-opus-eac3-alac.mp4"));
+            ENCODE, initializationSegment("renditions-libsvtav1-opus-eac3-alac.mp4"));
 
     assertThat(split.sequencedKeySet()).containsExactly(1L, 2L, 3L, 4L);
   }
@@ -225,7 +253,7 @@ class InitializationSegmentSplitTest {
                     Track.video().build(),
                     Track.audio().trackId(2).headerVersion(1).alternateGroup(2).build())));
 
-    var split = InitializationSegmentSplit.byTrack(output);
+    var split = InitializationSegmentSplit.byTrack(ENCODE, output);
 
     var trackAlone =
         concat(ftyp(), moov(Track.audio().trackId(1).headerVersion(1).alternateGroup(1).build()));
@@ -254,7 +282,7 @@ class InitializationSegmentSplitTest {
                     audio.trak(),
                     box("mvex", mehd, video.trex(), audio.trex()))));
 
-    var split = InitializationSegmentSplit.byTrack(output);
+    var split = InitializationSegmentSplit.byTrack(ENCODE, output);
 
     var audioAlone = Track.audio().trackId(1).alternateGroup(1).build();
     var trackAlone =
@@ -280,7 +308,7 @@ class InitializationSegmentSplitTest {
                     audio.trak(),
                     box("mvex", video.trex()))));
 
-    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(output))
+    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(ENCODE, output))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
@@ -295,7 +323,7 @@ class InitializationSegmentSplitTest {
                 ftyp(),
                 moov(Track.video().build(), Track.audio().trackId(2).handler("text").build())));
 
-    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(output))
+    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(ENCODE, output))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.OUTPUT_MISMATCH));
@@ -318,7 +346,7 @@ class InitializationSegmentSplitTest {
                     trak,
                     box("mvex", Track.video().build().trex()))));
 
-    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(output))
+    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(ENCODE, output))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
@@ -335,7 +363,7 @@ class InitializationSegmentSplitTest {
                 ftyp(),
                 moov(Track.video().build(), Track.audio().sampleEntry(sampleEntry).build())));
 
-    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(output))
+    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(ENCODE, output))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
@@ -419,15 +447,23 @@ class InitializationSegmentSplitTest {
   // A recorded output and FFmpeg's own output of each of its tracks, in the order of its trak
   // boxes, whose track IDs FFmpeg counts from 1.
   @Builder
-  private record RecordedOutput(String file, List<String> tracksAlone) {
+  private record RecordedOutput(String file, VideoDecision video, List<String> tracksAlone) {
 
     Stream<TrackOfOutput> tracks() {
       return IntStream.range(0, tracksAlone.size())
-          .mapToObj(index -> new TrackOfOutput(file, index + 1L, tracksAlone.get(index)));
+          .mapToObj(
+              index ->
+                  TrackOfOutput.builder()
+                      .output(file)
+                      .video(video)
+                      .trackId(index + 1L)
+                      .alone(tracksAlone.get(index))
+                      .build());
     }
   }
 
-  record TrackOfOutput(String output, long trackId, String alone) {
+  @Builder
+  record TrackOfOutput(String output, VideoDecision video, long trackId, String alone) {
 
     @Override
     public String toString() {

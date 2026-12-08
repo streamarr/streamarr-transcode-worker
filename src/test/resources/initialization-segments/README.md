@@ -38,12 +38,15 @@ the `track-*` file that FFmpeg writes for that track alone.
 | `renditions-libx264-aac-ac3-flac.mp4` | libx264; AAC stereo at 48 kHz, the only default audio track; AC-3 5.1 at 48 kHz; FLAC stereo at 44.1 kHz | `track-libx264.mp4`, `track-aac.mp4`, `track-ac3.mp4`, `track-flac.mp4` |
 | `renditions-libsvtav1-opus-eac3-alac.mp4` | libsvtav1; Opus stereo and E-AC-3 5.1, both default audio tracks; ALAC stereo at 44.1 kHz | `track-libsvtav1.mp4`, `track-opus.mp4`, `track-eac3.mp4`, `track-alac.mp4` |
 | `renditions-dolby-vision-truehd-aac.mp4` | a `dvh1` copy of `../sample-entries/dolby-vision-5-dvh1.mp4` with its `dvcC` record; a copy of a TrueHD stereo encode; AAC stereo | `track-dolby-vision.mp4`, `track-truehd.mp4`, `track-aac.mp4` |
+| `renditions-stripped-dolby-vision-ac3-aac.mp4` | an `hvc1` copy of the same source at normal compliance, as a copy that strips Dolby Vision runs, so without its `dvcC` record; AC-3 5.1; AAC stereo | `track-stripped-dolby-vision.mp4`, `track-ac3.mp4`, `track-aac.mp4` |
 
 Where FFmpeg writes a fact of the whole output, the files differ. The output's `ftyp` lists `av01`
-when any track is AV1, and `dby1` when any track is AC-3, E-AC-3 or TrueHD or holds a Dolby Vision
-record. Each track keeps its own track ID in `tkhd`, `trex` and an `esds` box's ES_ID. FFmpeg
-enables only the default or first track of each type. When two audio tracks are default, every track
-gets an alternate group of its own.
+when any track is AV1, and `dby1` when any track is AC-3, E-AC-3 or TrueHD or carries a Dolby Vision
+configuration. The muxer writes that configuration's record only at unofficial compliance or lower,
+so the stripped copy lists `dby1` alone too, with no record that shows why. Each track keeps its
+own track ID in `tkhd`, `trex` and an `esds` box's ES_ID. FFmpeg enables only the default or first
+track of each type. When two audio tracks are default, every track gets an alternate group of its
+own.
 
 The source is 3 seconds of lavfi `testsrc2` pictures and sine tones, and it is not committed. It
 lasts longer than a fragment, so every output writes its `moov` at its first fragment. A FLAC

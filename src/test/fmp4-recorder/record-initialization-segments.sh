@@ -124,10 +124,20 @@ tracks renditions-dolby-vision-truehd-aac -- -i dolby-vision-5-dvh1.mp4 -i src/t
   -i src/tracks.mkv -map 0:v:0 -map 1:a:0 -map 2:1 "${DOLBY_VISION[@]}" -c:a:0 copy -b:a:0 0 \
   -c:a:1 aac -b:a:1 128k -strict experimental
 
+# A copy that strips Dolby Vision runs at normal compliance, so FFmpeg drops the dvcC record but
+# still lists dby1 for the stream's Dolby Vision configuration. The AC-3 track earns dby1 as well,
+# and the AAC track does not.
+STRIPPED_DOLBY_VISION=(-c:v copy -tag:v hvc1)
+tracks renditions-stripped-dolby-vision-ac3-aac -- -i dolby-vision-5-dvh1.mp4 -i src/tracks.mkv \
+  -map 0:v:0 -map 1:2 -map 1:1 "${STRIPPED_DOLBY_VISION[@]}" -c:a:0 ac3 -b:a:0 448k -c:a:1 aac \
+  -b:a:1 128k
+
 tracks track-libx264 -- -i src/tracks.mkv -map 0:0 "${X264[@]}"
 tracks track-libsvtav1 -- -i src/tracks.mkv -map 0:0 "${SVTAV1[@]}"
 tracks track-dolby-vision -- -i dolby-vision-5-dvh1.mp4 -map 0:v:0 "${DOLBY_VISION[@]}" \
   -strict experimental
+tracks track-stripped-dolby-vision -- -i dolby-vision-5-dvh1.mp4 -map 0:v:0 \
+  "${STRIPPED_DOLBY_VISION[@]}"
 tracks track-aac -- -i src/tracks.mkv -map 0:1 -c:a aac -b:a 128k
 tracks track-ac3 -- -i src/tracks.mkv -map 0:2 -c:a ac3 -b:a 448k
 tracks track-flac -- -i src/tracks.mkv -map 0:3 -c:a flac

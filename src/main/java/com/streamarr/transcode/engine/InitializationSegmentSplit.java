@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.SequencedMap;
 import java.util.Set;
 import lombok.Builder;
+import lombok.NonNull;
 
 /**
  * Splits the initialization segment of an output that holds several tracks, such as a rendition
@@ -28,7 +29,7 @@ final class InitializationSegmentSplit {
   private static final String VIDEO_HANDLER = "vide";
   private static final String SOUND_HANDLER = "soun";
   // FFmpeg's mp4 muxer lists av01 when any track is AV1, and dby1 when any track is AC-3, E-AC-3
-  // or TrueHD or carries a Dolby Vision record (libavformat/movenc.c, mov_write_ftyp_tag).
+  // or TrueHD or carries a Dolby Vision configuration (libavformat/movenc.c, mov_write_ftyp_tag).
   private static final String AV1_BRAND = "av01";
   private static final String DOLBY_BRAND = "dby1";
   private static final Set<String> DOLBY_AUDIO_SAMPLE_ENTRIES = Set.of("ac-3", "ec-3", "mlpa");
@@ -52,13 +53,16 @@ final class InitializationSegmentSplit {
    * The initialization segment of each track that the output's {@code moov} declares, keyed by the
    * track's ID in the output, in the order of its {@code trak} boxes.
    *
+   * @param video the job's video decision, whose copy that strips Dolby Vision leaves out of the
+   *     video's sample entry the Dolby Vision configuration for which FFmpeg lists {@code dby1}
    * @throws FragmentedMp4Exception with {@link FragmentedMp4Exception.Reason#MALFORMED_BOX} when a
    *     box on the way to a track's fields is missing or too short, a track's {@code stsd} counts
    *     other sample entries than it holds, or the {@code mvex} holds no {@code trex} of a track;
    *     with {@link FragmentedMp4Exception.Reason#OUTPUT_MISMATCH} when a track is neither video
    *     nor sound
    */
-  static SequencedMap<Long, InitializationSegment> byTrack(InitializationSegment output) {
+  static SequencedMap<Long, InitializationSegment> byTrack(
+      @NonNull VideoDecision video, @NonNull InitializationSegment output) {
     var segment = new BoxView("initialization segment", ByteBuffer.wrap(output.bytes()));
     var ftyp = segment.requiredChild("ftyp");
     var moov = segment.requiredChild("moov");
@@ -69,7 +73,7 @@ final class InitializationSegmentSplit {
       requireTrex(mvex, lone.trackId());
       split.put(
           lone.trackId(),
-          new InitializationSegment(concat(ftypOf(ftyp, lone), moovOf(moov, lone))));
+          new InitializationSegment(concat(ftypOf(ftyp, lone, video), moovOf(moov, lone))));
     }
 
     return Collections.unmodifiableSequencedMap(split);
@@ -81,13 +85,13 @@ final class InitializationSegmentSplit {
     }
   }
 
-  private static byte[] ftypOf(BoxView ftyp, LoneTrak trak) {
+  private static byte[] ftypOf(BoxView ftyp, LoneTrak trak, VideoDecision video) {
     var brands = ftyp.after(FTYP_FIELDS).fields();
     var kept = new ByteArrayOutputStream();
     kept.writeBytes(bytesOf(ftyp.body().slice(0, FTYP_FIELDS)));
     while (brands.remaining() > 0) {
       var brand = brands.bytes(BRAND_BYTES);
-      if (earns(trak, new String(brand, StandardCharsets.US_ASCII))) {
+      if (earns(trak, new String(brand, StandardCharsets.US_ASCII), video)) {
         kept.writeBytes(brand);
       }
     }
@@ -95,23 +99,28 @@ final class InitializationSegmentSplit {
     return box("ftyp", kept.toByteArray());
   }
 
-  // FFmpeg decides both brands from the track's stream, which every sample entry describes.
-  private static boolean earns(LoneTrak trak, String brand) {
+  // FFmpeg decides both brands from the track's stream. Its sample entries show its codec, and its
+  // Dolby Vision configuration only where the muxer writes the record.
+  private static boolean earns(LoneTrak trak, String brand, VideoDecision video) {
     return switch (brand) {
       case AV1_BRAND ->
           trak.sampleEntries().stream().anyMatch(entry -> entry.type().equals(AV1_BRAND));
-      case DOLBY_BRAND -> earnsDolbyBrand(trak);
+      case DOLBY_BRAND -> earnsDolbyBrand(trak, video);
       default -> true;
     };
   }
 
-  private static boolean earnsDolbyBrand(LoneTrak trak) {
-    var video = trak.handler().equals(VIDEO_HANDLER);
-    return trak.sampleEntries().stream()
-        .anyMatch(
-            entry ->
-                DOLBY_AUDIO_SAMPLE_ENTRIES.contains(entry.type())
-                    || (video && holdsDolbyVisionRecord(entry)));
+  // The muxer writes a Dolby Vision record only at unofficial compliance or lower, which a copy
+  // that strips Dolby Vision does not run at, but lists dby1 for the configuration all the same.
+  private static boolean earnsDolbyBrand(LoneTrak trak, VideoDecision video) {
+    if (trak.handler().equals(SOUND_HANDLER)) {
+      return trak.sampleEntries().stream()
+          .anyMatch(entry -> DOLBY_AUDIO_SAMPLE_ENTRIES.contains(entry.type()));
+    }
+
+    return video.lists(BitstreamRewrite.STRIP_DOLBY_VISION)
+        || trak.sampleEntries().stream()
+            .anyMatch(InitializationSegmentSplit::holdsDolbyVisionRecord);
   }
 
   private static boolean holdsDolbyVisionRecord(BoxView videoSampleEntry) {
