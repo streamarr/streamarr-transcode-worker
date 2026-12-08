@@ -6,6 +6,7 @@ import java.util.EnumMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
 
 /**
  * The seek yields and hold-backs that a worker ignored as a whole, by reason. A command that sets
@@ -15,6 +16,7 @@ import lombok.NonNull;
 final class IgnoredCommands {
 
   /** Why the worker ignored a command, named by the command and reason tags of its meter. */
+  @RequiredArgsConstructor
   enum Reason {
     YIELD_WITHOUT_ACTION("yield_to_seek", "no_action"),
     PAUSE_WITHOUT_JOB_ATTEMPTS("yield_to_seek", "no_job_attempts"),
@@ -27,11 +29,6 @@ final class IgnoredCommands {
 
     private final String command;
     private final String tag;
-
-    Reason(String command, String tag) {
-      this.command = command;
-      this.tag = tag;
-    }
   }
 
   private final Map<Reason, AtomicLong> counts = new EnumMap<>(Reason.class);
