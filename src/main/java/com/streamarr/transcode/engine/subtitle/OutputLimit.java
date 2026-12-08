@@ -6,7 +6,7 @@ import lombok.NonNull;
 /** How many bytes a process of the extraction may write, held in memory, before it is stopped. */
 final class OutputLimit {
 
-  private static final long UNSTATED_DOCUMENT_LIMIT = 512L * 1024 * 1024;
+  private static final long UNSTATED_LIMIT = 512L * 1024 * 1024;
 
   private OutputLimit() {}
 
@@ -16,11 +16,16 @@ final class OutputLimit {
    */
   static long forDocuments(int documentCount, @NonNull OptionalLong documentLengthLimit) {
     if (documentLengthLimit.isEmpty()) {
-      return UNSTATED_DOCUMENT_LIMIT;
+      return UNSTATED_LIMIT;
     }
 
     var perDocument = 2L * documentCount;
     var limit = documentLengthLimit.getAsLong();
     return limit > Long.MAX_VALUE / perDocument ? Long.MAX_VALUE : limit * perDocument;
+  }
+
+  /** The font length limit; 512 MiB when the request states no font length limit. */
+  static long forFont(@NonNull OptionalLong fontLengthLimit) {
+    return fontLengthLimit.orElse(UNSTATED_LIMIT);
   }
 }

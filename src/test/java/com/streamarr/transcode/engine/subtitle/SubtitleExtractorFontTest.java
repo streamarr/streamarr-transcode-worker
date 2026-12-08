@@ -13,6 +13,7 @@ import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
+import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.Run;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import java.nio.ByteBuffer;
@@ -230,6 +231,32 @@ class SubtitleExtractorFontTest {
 
     assertThat(fontOutcomes(extraction)).containsExactly("TOO_LARGE", "TOO_LARGE");
     assertThat(tools.fontProcess(OPENTYPE).wasDestroyedForcibly()).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should stop FFmpeg and fail each font as too large after 512 MiB when no limit is stated")
+  void shouldStopFfmpegAndFailEachFontAsTooLargeAfter512MibWhenNoLimitIsStated()
+      throws InterruptedException {
+    var tools = assTrackWithFonts();
+    var launcher = tools.launcherWritingWithoutEnd(Run.FONT_DUMP);
+
+    var extraction = extractor(launcher).extract(request(track(ASS)).build());
+
+    assertThat(extraction.fonts())
+        .extracting(SubtitleFont::result)
+        .allSatisfy(
+            result ->
+                assertThat(result)
+                    .isInstanceOfSatisfying(
+                        FailedSubtitleFont.class,
+                        failed -> {
+                          assertThat(failed.reason())
+                              .isEqualTo(SubtitleFontFailureReason.TOO_LARGE);
+                          assertThat(failed.diagnostic()).contains("536870912");
+                        }))
+        .hasSize(2);
+    assertThat(tools.endlessProcesses()).hasSize(2).noneMatch(Process::isAlive);
   }
 
   @Test

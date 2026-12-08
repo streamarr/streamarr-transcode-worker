@@ -85,7 +85,7 @@ final class FontReads {
 
   private SubtitleFontResult dumped(Path media, ProbedStream stream, OptionalLong lengthLimit)
       throws InterruptedException {
-    var limit = lengthLimit.orElse(Long.MAX_VALUE);
+    var limit = OutputLimit.forFont(lengthLimit);
     var dump =
         processes.run(
             ProcessRun.builder()
@@ -96,8 +96,7 @@ final class FontReads {
                 .build());
     if (dump.outputExceeded()) {
       return new FailedSubtitleFont(
-          SubtitleFontFailureReason.TOO_LARGE,
-          "FFmpeg wrote more than the limit of " + limit + " bytes");
+          SubtitleFontFailureReason.TOO_LARGE, "FFmpeg wrote more than " + limit + " bytes");
     }
 
     if (dump.exitCode() != 0) {
