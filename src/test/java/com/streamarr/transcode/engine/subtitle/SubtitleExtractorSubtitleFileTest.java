@@ -9,10 +9,12 @@ import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.extracted;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.extractor;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.fileTrack;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.interruptedWhileAwaiting;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.limits;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.lostLines;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.outcomes;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.request;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.stalled;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.track;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,12 +29,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 @Tag("UnitTest")
 @DisplayName("Subtitle File Extraction Tests")
@@ -445,6 +450,28 @@ class SubtitleExtractorSubtitleFileTest {
     assertThat(diagnostics(extraction))
         .containsExactly("the media file did not resolve under the source root");
     assertThat(launcher.commands(ATTEMPT_ID)).doesNotContain(ffprobe(MEDIA));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Run.class,
+      names = {"PROBE", "FILE_DOCUMENT"})
+  @DisplayName(
+      "Should destroy a subtitle file's silent process that never exits and throw when the"
+          + " extraction is interrupted")
+  void shouldDestroyASubtitleFilesSilentProcessThatNeverExitsAndThrowWhenTheExtractionIsInterrupted(
+      Run kind) throws InterruptedException, ExecutionException {
+    var stalled = stalled();
+    var tools = new ScriptedSubtitleTools().probing(SUBRIP_FILE, SUBRIP_FILE_STREAMS);
+    var extractor = extractor(tools.launcherStarting(kind, stalled));
+    // Without a media file, the subtitle file's probe is the extraction's first ffprobe run.
+    var request = request(fileTrack(SUBRIP_FILE)).mediaFile(Optional.empty()).build();
+
+    var thrown = interruptedWhileAwaiting(extractor, request, stalled);
+
+    assertThat(thrown).isInstanceOf(InterruptedException.class);
+    assertThat(stalled.wasDestroyedForcibly()).isTrue();
+    assertThat(stalled.isAlive()).isFalse();
   }
 
   @Test

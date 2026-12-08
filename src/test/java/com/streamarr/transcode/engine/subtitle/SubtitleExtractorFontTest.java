@@ -6,9 +6,11 @@ import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.MEDIA;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.extractor;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.fileTrack;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.interruptedWhileAwaiting;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.limits;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.outcomes;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.request;
+import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.stalled;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.track;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
@@ -23,6 +25,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -32,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 @Tag("UnitTest")
@@ -292,6 +296,25 @@ class SubtitleExtractorFontTest {
                         }))
         .hasSize(2);
     assertThat(tools.endlessProcesses()).hasSize(2).noneMatch(Process::isAlive);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Run.class,
+      names = {"FONT_DUMP"})
+  @DisplayName(
+      "Should destroy a silent font run that never exits and throw when the extraction is"
+          + " interrupted")
+  void shouldDestroyASilentFontRunThatNeverExitsAndThrowWhenTheExtractionIsInterrupted(Run kind)
+      throws InterruptedException, ExecutionException {
+    var stalled = stalled();
+    var extractor = extractor(assTrackWithFonts().launcherStarting(kind, stalled));
+
+    var thrown = interruptedWhileAwaiting(extractor, request(track(ASS)).build(), stalled);
+
+    assertThat(thrown).isInstanceOf(InterruptedException.class);
+    assertThat(stalled.wasDestroyedForcibly()).isTrue();
+    assertThat(stalled.isAlive()).isFalse();
   }
 
   @Test
