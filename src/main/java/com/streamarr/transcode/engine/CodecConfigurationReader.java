@@ -219,7 +219,8 @@ final class CodecConfigurationReader {
     };
   }
 
-  private static BoxView sampleEntryOf(BoxView mdia) {
+  /** The first sample entry of a track's media. */
+  static BoxView sampleEntryOf(BoxView mdia) {
     var stsd = mdia.requiredChild("minf").requiredChild("stbl").requiredChild("stsd");
     return stsd.after(8).children().stream()
         .findFirst()

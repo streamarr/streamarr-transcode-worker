@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
@@ -192,6 +193,7 @@ public final class Producer {
       @NonNull VideoDecision videoDecision,
       boolean requiresSoundTrack,
       @Singular List<String> renditionLabels,
+      @Singular Map<String, MediaTime> copiedRenditionOrigins,
       @NonNull Optional<Duration> paddedAudioEnd,
       @NonNull SegmentMemoryBudget memoryBudget,
       @NonNull ProducerPauses pauses,
@@ -211,6 +213,7 @@ public final class Producer {
                     .videoDecision(videoDecision)
                     .requiresSoundTrack(requiresSoundTrack)
                     .renditionLabels(renditionLabels)
+                    .copiedRenditionOrigins(copiedRenditionOrigins)
                     .paddedAudioEnd(paddedAudioEnd)
                     .readsFromAKeyframeSeek(readsFromAKeyframeSeek)
                     .build())

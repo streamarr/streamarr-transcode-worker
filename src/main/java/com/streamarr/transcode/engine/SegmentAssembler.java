@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.IntStream;
@@ -83,6 +84,7 @@ final class SegmentAssembler {
       @NonNull VideoDecision videoDecision,
       boolean requiresSoundTrack,
       @Singular List<String> renditionLabels,
+      @Singular Map<String, MediaTime> copiedRenditionOrigins,
       @NonNull Optional<Duration> paddedAudioEnd,
       boolean readsFromAKeyframeSeek) {
     if (requiresSoundTrack && !renditionLabels.isEmpty()) {
@@ -114,6 +116,9 @@ final class SegmentAssembler {
                         .intervals(intervals)
                         .startSequenceNumber(startSequenceNumber)
                         .maximumSegmentBytes(maximumSegmentBytes)
+                        .copiedOrigin(
+                            Optional.ofNullable(
+                                copiedRenditionOrigins.get(renditionLabels.get(index))))
                         .build())
             .toList();
   }
@@ -136,9 +141,12 @@ final class SegmentAssembler {
     return switch (unit) {
       case InitializationSegment output -> {
         requireSoundTrack(output);
-        yield closingOf(
-            new ReadInitialization(
-                RenditionSplit.of(videoDecision, output, renditionLabels), output.bytes().length));
+        var split = RenditionSplit.of(videoDecision, output, renditionLabels);
+        for (var index = 0; index < renditions.size(); index++) {
+          renditions.get(index).readInitialization(split.renditions().get(index).segment());
+        }
+
+        yield closingOf(new ReadInitialization(split, output.bytes().length));
       }
       case Fragment fragment -> closingOf(fragment);
     };

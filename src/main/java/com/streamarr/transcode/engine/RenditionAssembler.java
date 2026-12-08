@@ -1,6 +1,7 @@
 package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -20,6 +21,8 @@ final class RenditionAssembler {
   private final SegmentIntervals intervals;
   private final int startSequenceNumber;
   private final long maximumSegmentBytes;
+  private final Optional<MediaTime> copiedOrigin;
+  private Optional<CopiedPlacement> placement = Optional.empty();
   // The open segment's samples, each carried by a copy that holds that segment's samples alone.
   private final List<CarriedSample> openSamples = new ArrayList<>();
   private long openNumber;
@@ -28,6 +31,9 @@ final class RenditionAssembler {
 
   /**
    * @param soundTrack the rendition's position among the output's sound tracks
+   * @param copiedOrigin a copy's first sample on the output's timeline, from which its samples are
+   *     placed by their sample counts; empty for an encode, whose samples stay where FFmpeg put
+   *     them
    */
   @Builder
   private RenditionAssembler(
@@ -35,12 +41,23 @@ final class RenditionAssembler {
       int soundTrack,
       @NonNull SegmentIntervals intervals,
       int startSequenceNumber,
-      long maximumSegmentBytes) {
+      long maximumSegmentBytes,
+      @NonNull Optional<MediaTime> copiedOrigin) {
     this.label = label;
     this.soundTrack = soundTrack;
     this.intervals = intervals;
     this.startSequenceNumber = startSequenceNumber;
     this.maximumSegmentBytes = maximumSegmentBytes;
+    this.copiedOrigin = copiedOrigin;
+  }
+
+  /**
+   * Reads a copy's codec from the rendition's own initialization segment, before any fragment.
+   *
+   * @throws FragmentedMp4Exception when the producer cannot count the samples of a copy's codec
+   */
+  void readInitialization(InitializationSegment rendition) {
+    placement = copiedOrigin.map(origin -> CopiedPlacement.of(rendition, origin));
   }
 
   /**
@@ -52,8 +69,7 @@ final class RenditionAssembler {
   List<RenditionSegment> accept(Fragment fragment) {
     var track = fragment.tracks().soundTracks().get(soundTrack);
     var kept = new ArrayList<NumberedSample>();
-    for (var sample : fragment.soundTrackSamples().get(soundTrack).samples()) {
-      requireNoRegression(sample);
+    for (var sample : placedSamplesOf(fragment)) {
       numberOfKept(sample, track.timescale())
           .ifPresent(number -> kept.add(new NumberedSample(number, sample)));
     }
@@ -98,6 +114,25 @@ final class RenditionAssembler {
 
   void discard() {
     openSamples.clear();
+  }
+
+  // The track's samples in the fragment, a copy's at their rebuilt times without those it drops.
+  private List<Sample> placedSamplesOf(Fragment fragment) {
+    var placed = new ArrayList<Sample>();
+    for (var sample : fragment.soundTrackSamples().get(soundTrack).samples()) {
+      requireNoRegression(sample);
+      placement
+          .map(copy -> copy.place(sample, bytesOf(fragment, sample)))
+          .orElseGet(() -> Optional.of(sample))
+          .ifPresent(placed::add);
+    }
+
+    return placed;
+  }
+
+  private static ByteBuffer bytesOf(Fragment fragment, Sample sample) {
+    return ByteBuffer.wrap(
+        fragment.mediaDataBox(), sample.mediaDataPosition(), Math.toIntExact(sample.size()));
   }
 
   private OptionalLong numberOfKept(Sample sample, long timescale) {
