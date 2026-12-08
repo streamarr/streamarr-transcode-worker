@@ -491,18 +491,26 @@ class SubtitleExtractorTest {
 
   @Test
   @DisplayName(
-      "Should count no lost line when FFmpeg's conversion delivers more cues than the source")
-  void shouldCountNoLostLineWhenFfmpegsConversionDeliversMoreCuesThanTheSource()
+      "Should convert a SubRip cue as one cue when its text holds an empty line and a timing line")
+  void shouldConvertASubRipCueAsOneCueWhenItsTextHoldsAnEmptyLineAndATimingLine()
       throws InterruptedException {
+    var source =
+        "1\n00:00:01,000 --> 00:00:02,000\nFirst\n\n00:00:05,000 --> 00:00:06,000\nSecond\n\n";
     var tools =
         new ScriptedSubtitleTools()
             .probing(STREAMS)
-            .document(SUBRIP, utf8(SUBRIP_DOCUMENT))
-            .conversion(SUBRIP, CONVERTED_SUBRIP + "00:05.000 --> 00:06.000\nExtra\n\n");
+            .document(SUBRIP, utf8(source))
+            .conversion(
+                SUBRIP,
+                "WEBVTT\n\n00:01.000 --> 00:02.000\nFirst\n00:00:05,000 --&gt; 00:00:06,000\nSecond\n\n");
 
     var extraction = extractor(tools.launcher()).extract(request(track(SUBRIP)).build());
 
-    assertThat(extracted(extraction, 0).cueCount()).isEqualTo(3);
+    assertThat(tools.conversionProcess(SUBRIP).stdinText())
+        .isEqualTo(
+            "1\n00:00:01,000 --> 00:00:02,000\nFirst\n00:00:05,000 --&gt; 00:00:06,000\nSecond\n\n");
+    assertThat(extracted(extraction, 0).originalDocument().orElseThrow().text()).isEqualTo(source);
+    assertThat(extracted(extraction, 0).cueCount()).isEqualTo(1);
     assertThat(lostLines(extracted(extraction, 0))).containsExactly(0, 0, 0);
   }
 

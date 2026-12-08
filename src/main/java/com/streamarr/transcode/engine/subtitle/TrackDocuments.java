@@ -73,14 +73,14 @@ final class TrackDocuments {
     }
 
     var webVtt = DeliveredWebVtt.from(conversion.outputBytes(), track.request().rightToLeft());
-    var lostCues = source.cueCount() - webVtt.cueCount() - webVtt.zeroDurationCueCount();
     return withinLimit(
         track,
         extracted(webVtt)
             .originalDocument(Optional.of(source.original()))
             .lostNotUtf8LineCount(0)
             .lostAssDrawingLineCount(source.drawingCount())
-            .lostOtherLineCount(Math.max(0, lostCues))
+            .lostOtherLineCount(
+                source.cueCount() - webVtt.cueCount() - webVtt.zeroDurationCueCount())
             .build());
   }
 
@@ -149,17 +149,21 @@ final class TrackDocuments {
   /**
    * A SubRip or ASS document prepared for FFmpeg's conversion to WebVTT.
    *
-   * @param cueCount the cues that the conversion should deliver
+   * @param cueCount the cues of the prepared document, each of which the conversion delivers as one
+   *     cue at most
    * @param drawingCount the ASS dialogues removed because a drawing was all they showed
    */
   private record ConvertibleDocument(
       OriginalSubtitleDocument original, String conversionInput, int cueCount, int drawingCount) {
 
     static ConvertibleDocument subRip(byte[] document, Charset codePage) {
-      var repaired = CharacterSetRepair.subRip(document, codePage);
-      var original =
-          new OriginalSubtitleDocument(OriginalSubtitleFormat.SUBRIP, repaired.document());
-      return new ConvertibleDocument(original, repaired.document(), repaired.cueCount(), 0);
+      var repaired = CharacterSetRepair.subRip(document, codePage).document();
+      var prepared = SubRipForWebVtt.from(repaired);
+      return new ConvertibleDocument(
+          new OriginalSubtitleDocument(OriginalSubtitleFormat.SUBRIP, repaired),
+          prepared.document(),
+          prepared.cueCount(),
+          0);
     }
 
     static ConvertibleDocument ass(byte[] document, Charset codePage) {
