@@ -901,7 +901,7 @@ class ProducerRenditionTest {
     var sourceTimes = Stream.concat(numbers.stream(), Stream.of(21_480L)).toList();
     var process =
         ScriptedProcess.builder()
-            .output(outputOf(List.of(flacTrack()), flacFragment(0, sourceTimes, frames)))
+            .output(outputOf(List.of(flacTrack()), copiedFragment(0, sourceTimes, frames)))
             .build();
 
     var producer = stereoProducer(process).copiedRenditionOrigin(STEREO, atFlacTick(0)).start();
@@ -1242,11 +1242,13 @@ class ProducerRenditionTest {
             .boxed()
             .toList();
     var header = HexFormat.of().parseHex(FLAC_FRAME_HEADER);
-    return flacFragment(second, sourceTimes, Collections.nCopies(FLAC_FRAMES_PER_SEGMENT, header));
+    return copiedFragment(
+        second, sourceTimes, Collections.nCopies(FLAC_FRAMES_PER_SEGMENT, header));
   }
 
-  // The second's keyframe and these FLAC frames of one size, each from its source time to the next.
-  private static byte[] flacFragment(int second, List<Long> sourceTimes, List<byte[]> frames) {
+  // The second's keyframe and these copied frames of one size in the stereo track, each from its
+  // source time to the next.
+  private static byte[] copiedFragment(int second, List<Long> sourceTimes, List<byte[]> frames) {
     var flac =
         TrackFragment.builder()
             .trackId(STEREO_TRACK)
