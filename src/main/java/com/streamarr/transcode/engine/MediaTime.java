@@ -71,11 +71,18 @@ record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime>
     return parts[0].longValueExact();
   }
 
-  /** This time in ticks of the other time base, rounded to the nearest, a half tick up. */
+  /**
+   * This time in ticks of the other time base, rounded to the nearest, a half tick up; throws
+   * ArithmeticException when it does not fit.
+   */
   long roundedIn(TimeBase other) {
-    var halfTicks =
-        floorIn(new TimeBase(other.numerator(), Math.multiplyExact(2, other.denominator())));
-    return Math.floorDiv(halfTicks + 1, 2);
+    var tick = denominator().multiply(BigInteger.valueOf(other.numerator()));
+    return floorOf(
+        seconds()
+            .multiply(BigInteger.valueOf(other.denominator()))
+            .shiftLeft(1)
+            .add(tick)
+            .divideAndRemainder(tick.shiftLeft(1)));
   }
 
   // The quotient, rounded down, of a division by a positive divisor, from its truncated quotient
