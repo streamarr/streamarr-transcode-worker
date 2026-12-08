@@ -4,6 +4,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
 import lombok.NonNull;
@@ -14,8 +15,11 @@ import lombok.RequiredArgsConstructor;
  * that it leaves out (streamarr/streamarr-server#60).
  *
  * @param zeroDurationCueCount the cues left out because they end no later than they start
+ * @param unreadableCueCount the cues left out because their timing line holds no two WebVTT
+ *     timestamps
  */
-record DeliveredWebVtt(@NonNull String document, int cueCount, int zeroDurationCueCount) {
+record DeliveredWebVtt(
+    @NonNull String document, int cueCount, int zeroDurationCueCount, int unreadableCueCount) {
 
   private static final String HEADER = "WEBVTT\n";
   private static final String TIMING_ARROW = "-->";
@@ -48,13 +52,21 @@ record DeliveredWebVtt(@NonNull String document, int cueCount, int zeroDurationC
     private final StringBuilder document = new StringBuilder(HEADER);
     private int cueCount;
     private int zeroDurationCueCount;
+    private int unreadableCueCount;
 
     void add(List<String> lines) {
-      Cue.of(lines).ifPresent(this::addCue);
+      var timingIndex = Cue.timingIndex(lines);
+      if (timingIndex.isEmpty()) {
+        return;
+      }
+
+      Cue.of(lines, timingIndex.getAsInt())
+          .ifPresentOrElse(this::addCue, () -> unreadableCueCount++);
     }
 
     DeliveredWebVtt delivered() {
-      return new DeliveredWebVtt(document.toString(), cueCount, zeroDurationCueCount);
+      return new DeliveredWebVtt(
+          document.toString(), cueCount, zeroDurationCueCount, unreadableCueCount);
     }
 
     private void addCue(Cue cue) {
@@ -70,13 +82,22 @@ record DeliveredWebVtt(@NonNull String document, int cueCount, int zeroDurationC
 
   private record Cue(List<String> lines, int timingIndex, long startMillis, long endMillis) {
 
-    // Empty for the header, a note, a style block, or a block whose timing line does not parse.
-    static Optional<Cue> of(List<String> lines) {
-      var timingIndex = lines.getFirst().contains(TIMING_ARROW) ? 0 : 1;
-      if (timingIndex >= lines.size()) {
-        return Optional.empty();
+    // A cue's timing line is its first line, or its second after a cue identifier. A block
+    // without one, such as a note, is no cue.
+    static OptionalInt timingIndex(List<String> lines) {
+      if (lines.getFirst().contains(TIMING_ARROW)) {
+        return OptionalInt.of(0);
       }
 
+      if (lines.size() > 1 && lines.get(1).contains(TIMING_ARROW)) {
+        return OptionalInt.of(1);
+      }
+
+      return OptionalInt.empty();
+    }
+
+    // Empty when the timing line holds no two WebVTT timestamps.
+    static Optional<Cue> of(List<String> lines, int timingIndex) {
       var timing = TIMING.matcher(lines.get(timingIndex));
       if (!timing.lookingAt()) {
         return Optional.empty();

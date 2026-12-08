@@ -278,11 +278,13 @@ class DeliveredWebVttTest {
 
     assertThat(delivered.document()).isEqualTo(oneCue("Hello"));
     assertThat(delivered.cueCount()).isEqualTo(1);
+    assertThat(delivered.unreadableCueCount()).isZero();
   }
 
   @Test
-  @DisplayName("Should leave a block out uncounted when its timing line holds no WebVTT timestamps")
-  void shouldLeaveABlockOutUncountedWhenItsTimingLineHoldsNoWebVttTimestamps() {
+  @DisplayName("Should count a cue as unreadable when its timing line holds no WebVTT timestamps")
+  void shouldCountACueAsUnreadableWhenItsTimingLineHoldsNoWebVttTimestamps() {
+    // A source cue that the delivered document lacks is a lost line of the track.
     var delivered =
         delivered(
             """
@@ -301,6 +303,7 @@ class DeliveredWebVttTest {
     assertThat(delivered.document()).isEqualTo(oneCue("Hello"));
     assertThat(delivered.cueCount()).isEqualTo(1);
     assertThat(delivered.zeroDurationCueCount()).isZero();
+    assertThat(delivered.unreadableCueCount()).isEqualTo(2);
   }
 
   @Test
