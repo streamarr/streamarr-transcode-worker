@@ -693,8 +693,8 @@ class SubtitleExtractorTest {
 
   @Test
   @DisplayName(
-      "Should fail the pass's tracks as unavailable when the pass cannot open the media file")
-  void shouldFailThePassesTracksAsUnavailableWhenThePassCannotOpenTheMediaFile()
+      "Should fail every track of the pass as unavailable when the pass cannot open the media file")
+  void shouldFailEveryTrackOfThePassAsUnavailableWhenThePassCannotOpenTheMediaFile()
       throws InterruptedException {
     var tools =
         new ScriptedSubtitleTools()
