@@ -19,8 +19,8 @@ final class CarrierPasses {
   /**
    * After a failed pass, the tracks whose streams its error output names fail, and a further pass
    * maps the rest; when it names none, every track of the pass fails. A pass that writes more than
-   * {@link PassOutputLimit} allows is stopped, and its tracks fail as too large. Empty when no pass
-   * succeeds.
+   * {@link OutputLimit} allows for its tracks is stopped, and its tracks fail as too large. Empty
+   * when no pass succeeds.
    */
   Optional<PassCarrier> run(
       @NonNull Path media, @NonNull List<GatedTrack> tracks, @NonNull TrackResults results)
@@ -28,7 +28,7 @@ final class CarrierPasses {
     var remaining = tracks;
     while (!remaining.isEmpty()) {
       var errors = new PassErrors(remaining.stream().map(GatedTrack::streamIndex).toList());
-      var outputLimit = PassOutputLimit.forTracks(remaining.size(), documentLengthLimit);
+      var outputLimit = OutputLimit.forDocuments(remaining.size(), documentLengthLimit);
       var pass =
           processes.run(
               ProcessRun.builder()
