@@ -322,6 +322,25 @@ class TranscodeWorkerHoldBackTest {
     }
   }
 
+  @Test
+  @DisplayName(
+      "Should resume a held job attempt at its own release time when an ignored hold lists it with a"
+          + " release time too long to schedule")
+  void shouldResumeAHeldJobAttemptAtItsOwnReleaseTimeWhenAnIgnoredHoldListsItWithATooLongOne()
+      throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      holdBack(connection, Map.of(ahead, Duration.ofSeconds(1)));
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+
+      holdBack(connection, Map.of(ahead, Duration.ofSeconds(10_000_000_000L)));
+
+      promptly().until(() -> ignored("release_time_too_long") == 1);
+      promptly().until(() -> heldAttempts().isEmpty());
+      exitAll();
+    }
+  }
+
   // A release is scheduled in nanoseconds, so a release time can be at most what a long counts.
   static Stream<Duration> releaseTimesTooLongToSchedule() {
     return Stream.of(
