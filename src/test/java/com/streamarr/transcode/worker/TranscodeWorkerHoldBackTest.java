@@ -24,6 +24,7 @@ import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
 import build.buf.gen.streamarr.transcode.v1.YieldToSeekCommand;
 import com.streamarr.transcode.engine.FfmpegTranscodeEngine;
+import com.streamarr.transcode.fakes.ManualScheduledExecutor;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
@@ -328,14 +329,18 @@ class TranscodeWorkerHoldBackTest {
           + " release time too long to schedule")
   void shouldResumeAHeldJobAttemptAtItsOwnReleaseTimeWhenAnIgnoredHoldListsItWithATooLongOne()
       throws Exception {
-    try (var worker = worker()) {
+    var releases = new ManualScheduledExecutor();
+    try (var worker = holdBackWorkerBuilder().holdBackReleases(() -> releases).build()) {
       var connection = startThreeAttempts(worker);
       holdBack(connection, Map.of(ahead, Duration.ofSeconds(1)));
       promptly().until(() -> heldAttempts().equals(List.of(ahead)));
-
       holdBack(connection, Map.of(ahead, Duration.ofSeconds(10_000_000_000L)));
-
       promptly().until(() -> ignored("release_time_too_long") == 1);
+      releases.advance(Duration.ofSeconds(1).minusNanos(1));
+      assertThat(heldAttempts()).containsExactly(ahead);
+
+      releases.advance(Duration.ofNanos(1));
+
       promptly().until(() -> heldAttempts().isEmpty());
       exitAll();
     }
@@ -501,6 +506,10 @@ class TranscodeWorkerHoldBackTest {
   }
 
   private TranscodeWorker worker() {
+    return holdBackWorkerBuilder().build();
+  }
+
+  private TranscodeWorker.TranscodeWorkerBuilder holdBackWorkerBuilder() {
     return workerBuilder(tempDir)
         .configuration(
             workerConfigurationBuilder()
@@ -509,8 +518,7 @@ class TranscodeWorkerHoldBackTest {
                 .build())
         .runtime(runtime)
         .engine(engine)
-        .ignoredCommands(ignoredCommands)
-        .build();
+        .ignoredCommands(ignoredCommands);
   }
 
   private ScriptedWorkerRuntime.Connection startThreeAttempts(TranscodeWorker worker)
