@@ -7,6 +7,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import lombok.NonNull;
 
@@ -16,26 +17,29 @@ import lombok.NonNull;
  */
 final class CharacterSetRepair {
 
+  private static final byte[] BYTE_ORDER_MARK = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
+
   private CharacterSetRepair() {}
 
   /**
    * Converts each SubRip cue that is not valid UTF-8 from the code page, and keeps every other
    * cue's bytes. A byte that the code page leaves undefined becomes U+FFFD, so the repair drops no
    * cue. Bytes before the first cue belong to the first cue; a document without a cue is read as
-   * one piece and counts none.
+   * one piece and counts none. A leading UTF-8 byte order mark is dropped first.
    */
   static RepairedSubRip subRip(byte @NonNull [] document, @NonNull Charset codePage) {
-    var cueStarts = cueStarts(document);
+    var body = withoutByteOrderMark(document);
+    var cueStarts = cueStarts(body);
     if (cueStarts.isEmpty()) {
-      return new RepairedSubRip(decoded(ByteBuffer.wrap(document), codePage).text(), 0, 0);
+      return new RepairedSubRip(decoded(ByteBuffer.wrap(body), codePage).text(), 0, 0);
     }
 
     var repaired = new StringBuilder();
     var convertedCueCount = 0;
     for (var cue = 0; cue < cueStarts.size(); cue++) {
       var from = cue == 0 ? 0 : cueStarts.get(cue);
-      var to = cue + 1 < cueStarts.size() ? cueStarts.get(cue + 1) : document.length;
-      var decoded = decoded(ByteBuffer.wrap(document, from, to - from), codePage);
+      var to = cue + 1 < cueStarts.size() ? cueStarts.get(cue + 1) : body.length;
+      var decoded = decoded(ByteBuffer.wrap(body, from, to - from), codePage);
       repaired.append(decoded.text());
       convertedCueCount += decoded.converted() ? 1 : 0;
     }
@@ -48,6 +52,15 @@ final class CharacterSetRepair {
    */
   static String ass(byte @NonNull [] document) {
     return new String(document, UTF_8);
+  }
+
+  private static byte[] withoutByteOrderMark(byte[] document) {
+    var mark = BYTE_ORDER_MARK.length;
+    if (document.length < mark || !Arrays.equals(document, 0, mark, BYTE_ORDER_MARK, 0, mark)) {
+      return document;
+    }
+
+    return Arrays.copyOfRange(document, mark, document.length);
   }
 
   private record Decoded(String text, boolean converted) {}

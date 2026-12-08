@@ -18,6 +18,7 @@ class CharacterSetRepairTest {
   private static final Charset WINDOWS_1251 = Charset.forName("windows-1251");
   private static final Charset WINDOWS_1252 = Charset.forName("windows-1252");
   private static final Charset WINDOWS_31J = Charset.forName("windows-31j");
+  private static final byte[] UTF_8_BYTE_ORDER_MARK = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
 
   @Test
   @DisplayName("Should keep every cue unchanged when every cue is UTF-8")
@@ -204,6 +205,45 @@ class CharacterSetRepairTest {
             """);
     assertThat(repaired.cueCount()).isEqualTo(2);
     assertThat(repaired.convertedCueCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName(
+      "Should drop the byte order mark and judge each cue alone when one starts the document")
+  void shouldDropTheByteOrderMarkAndJudgeEachCueAloneWhenOneStartsTheDocument() {
+    var document =
+        join(
+            UTF_8_BYTE_ORDER_MARK,
+            utf8("1\n00:00:01,000 --> 00:00:02,000\nüber\n\n2\n00:00:03,000 --> 00:00:04,000\n"),
+            "Café".getBytes(WINDOWS_1252),
+            utf8("\n\n"));
+
+    var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
+
+    assertThat(repaired.document())
+        .isEqualTo(
+            """
+            1
+            00:00:01,000 --> 00:00:02,000
+            über
+
+            2
+            00:00:03,000 --> 00:00:04,000
+            Café
+
+            """);
+    assertThat(repaired.cueCount()).isEqualTo(2);
+    assertThat(repaired.convertedCueCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("Should drop the byte order mark when it starts a document without cues")
+  void shouldDropTheByteOrderMarkWhenItStartsADocumentWithoutCues() {
+    var repaired =
+        CharacterSetRepair.subRip(join(UTF_8_BYTE_ORDER_MARK, utf8("no cue\n")), WINDOWS_1252);
+
+    assertThat(repaired.document()).isEqualTo("no cue\n");
+    assertThat(repaired.cueCount()).isZero();
   }
 
   @Test
