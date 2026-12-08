@@ -115,6 +115,7 @@ class DeliveredWebVttTest {
         delivered(
             oneCue(
                 """
+                --> at the start
                 A --> B
                 a--->b
                 <v Ann-->Hi</v> <c.x-->y</c>"""));
@@ -123,6 +124,7 @@ class DeliveredWebVttTest {
         .isEqualTo(
             oneCue(
                 """
+                --&gt; at the start
                 A --&gt; B
                 a---&gt;b
                 &lt;v Ann--&gt;Hi</v> &lt;c.x--&gt;y</c>"""));

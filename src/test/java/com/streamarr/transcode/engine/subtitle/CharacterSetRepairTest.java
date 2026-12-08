@@ -247,6 +247,15 @@ class CharacterSetRepairTest {
   }
 
   @Test
+  @DisplayName("Should return an empty document when the document is only a byte order mark")
+  void shouldReturnAnEmptyDocumentWhenTheDocumentIsOnlyAByteOrderMark() {
+    var repaired = CharacterSetRepair.subRip(UTF_8_BYTE_ORDER_MARK, WINDOWS_1252);
+
+    assertThat(repaired.document()).isEmpty();
+    assertThat(repaired.cueCount()).isZero();
+  }
+
+  @Test
   @DisplayName("Should return an empty document when the track has no cues")
   void shouldReturnAnEmptyDocumentWhenTheTrackHasNoCues() {
     var repaired = CharacterSetRepair.subRip(new byte[0], WINDOWS_1252);
