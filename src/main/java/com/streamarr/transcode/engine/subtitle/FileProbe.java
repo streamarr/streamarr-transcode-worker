@@ -1,0 +1,57 @@
+package com.streamarr.transcode.engine.subtitle;
+
+import com.streamarr.transcode.engine.subtitle.ProbedStreams.ProbedStream;
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.List;
+import lombok.NonNull;
+
+/** The ffprobe of one file of an extraction, be it the media file or a subtitle file. */
+final class FileProbe {
+
+  // ffprobe's JSON takes about 100 bytes for each stream, so 1 MiB holds over 10,000 streams.
+  private static final long PROBE_OUTPUT_LIMIT = 1024L * 1024;
+
+  private final ExtractionProcesses processes;
+  private final SubtitleCommands commands;
+
+  FileProbe(@NonNull ExtractionProcesses processes, @NonNull SubtitleCommands commands) {
+    this.processes = processes;
+    this.commands = commands;
+  }
+
+  /** The file's streams, or the reason the probe failed; each caller settles its own tracks. */
+  ProbeOutcome probe(@NonNull Path file) throws InterruptedException {
+    var run =
+        processes.run(
+            ProcessRun.builder()
+                .command(commands.probe(file))
+                .input(ByteBuffer.allocate(0))
+                .outputLimit(PROBE_OUTPUT_LIMIT)
+                .errorLines(_ -> {})
+                .build());
+    if (run.outputExceeded()) {
+      return new Failure(
+          SubtitleTrackFailureReason.EXTRACTION_FAILED,
+          "ffprobe wrote more than " + PROBE_OUTPUT_LIMIT + " bytes");
+    }
+
+    if (run.exitCode() != 0) {
+      return new Failure(run.mediaFailureReason(), run.diagnostic());
+    }
+
+    var streams = ProbedStreams.read(run.outputBytes());
+    if (streams.isEmpty()) {
+      return new Failure(
+          SubtitleTrackFailureReason.EXTRACTION_FAILED, "ffprobe wrote no stream list");
+    }
+
+    return new Streams(streams.get());
+  }
+
+  sealed interface ProbeOutcome {}
+
+  record Streams(List<ProbedStream> streams) implements ProbeOutcome {}
+
+  record Failure(SubtitleTrackFailureReason reason, String diagnostic) implements ProbeOutcome {}
+}

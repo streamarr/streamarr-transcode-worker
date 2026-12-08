@@ -4,7 +4,10 @@ package com.streamarr.transcode.engine.subtitle;
 public enum SubtitleTrackFailureReason {
   /** The worker cannot read the file that holds the track. */
   SOURCE_UNAVAILABLE,
-  /** The media file has no subtitle stream at the track's stream index. */
+  /**
+   * The media file has no subtitle stream at the track's stream index, or the subtitle file holds
+   * no subtitle stream.
+   */
   NOT_A_SUBTITLE_STREAM,
   /** The track's codec is an image subtitle codec, such as PGS, VobSub or DVB. */
   IMAGE_SUBTITLE_CODEC,

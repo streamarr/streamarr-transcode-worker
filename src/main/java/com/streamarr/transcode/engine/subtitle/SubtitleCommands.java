@@ -63,6 +63,21 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
     return ffmpeg(arguments);
   }
 
+  /**
+   * Writes the document of a subtitle file's first mapped subtitle stream, from the file itself; a
+   * mov_text stream is encoded to WebVTT as the document is written.
+   */
+  List<String> subtitleFileDocument(
+      @NonNull Path file, int streamIndex, @NonNull TextSubtitleCodec codec) {
+    var arguments = new ArrayList<>(List.of("-i", file.toString(), "-map", "0:" + streamIndex));
+    arguments.addAll(
+        codec == TextSubtitleCodec.MOV_TEXT
+            ? List.of("-c:s", WEBVTT, "-max_error_rate", "1")
+            : List.of("-c", "copy"));
+    arguments.addAll(toStandardOutput(codec.format()));
+    return ffmpeg(arguments);
+  }
+
   /** Converts a SubRip or ASS document on standard input to WebVTT. */
   List<String> conversion(@NonNull TextSubtitleCodec codec) {
     var arguments = new ArrayList<>(fromStandardInput(codec.format()));

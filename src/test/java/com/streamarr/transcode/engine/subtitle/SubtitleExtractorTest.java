@@ -990,7 +990,9 @@ class SubtitleExtractorTest {
 
   // An interrupt is how a cancel or a shutdown reaches the extraction.
   @ParameterizedTest
-  @EnumSource(Run.class)
+  @EnumSource(
+      value = Run.class,
+      names = {"PROBE", "PASS", "DOCUMENT", "CONVERSION"})
   @DisplayName(
       "Should destroy a silent process that never exits and throw when the extraction is"
           + " interrupted")

@@ -1,20 +1,20 @@
 package com.streamarr.transcode.engine.subtitle;
 
 import com.streamarr.transcode.engine.ProcessLauncher;
-import java.nio.ByteBuffer;
+import com.streamarr.transcode.engine.subtitle.ProbedStreams.ProbedStream;
+import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
 import java.util.List;
+import java.util.Optional;
 import lombok.Builder;
 import lombok.NonNull;
 
 /**
- * Extracts the text subtitle tracks of a media file as WebVTT documents, each SubRip, ASS and SSA
- * track also as its original document (streamarr/streamarr-server#60). FFmpeg and ffprobe run at
- * the lowest scheduling priority, one process at a time.
+ * Extracts the text subtitle tracks of a media file and of each subtitle file beside it as WebVTT
+ * documents, each SubRip, ASS and SSA track also as its original document
+ * (streamarr/streamarr-server#60). FFmpeg and ffprobe run at the lowest scheduling priority, one
+ * process at a time.
  */
 public final class SubtitleExtractor {
-
-  // ffprobe's JSON takes about 100 bytes for each stream, so 1 MiB holds over 10,000 streams.
-  private static final long PROBE_OUTPUT_LIMIT = 1024L * 1024;
 
   private final ProcessLauncher launcher;
   private final SubtitleCommands commands;
@@ -36,58 +36,63 @@ public final class SubtitleExtractor {
   public SubtitleExtraction extract(@NonNull SubtitleExtractionRequest request)
       throws InterruptedException {
     var tracks = request.tracks();
-    if (request.mediaFile().isEmpty()) {
-      return everyTrackFailed(
-          tracks,
-          SubtitleTrackFailureReason.SOURCE_UNAVAILABLE,
-          "the media file did not resolve under the source root");
-    }
-
-    var media = request.mediaFile().get();
-    var processes = new ExtractionProcesses(launcher, request.attemptId());
-    var probe =
-        processes.run(
-            ProcessRun.builder()
-                .command(commands.probe(media))
-                .input(ByteBuffer.allocate(0))
-                .outputLimit(PROBE_OUTPUT_LIMIT)
-                .errorLines(_ -> {})
-                .build());
-    if (probe.outputExceeded()) {
-      return everyTrackFailed(
-          tracks,
-          SubtitleTrackFailureReason.EXTRACTION_FAILED,
-          "ffprobe wrote more than " + PROBE_OUTPUT_LIMIT + " bytes");
-    }
-
-    if (probe.exitCode() != 0) {
-      return everyTrackFailed(tracks, probe.mediaFailureReason(), probe.diagnostic());
-    }
-
-    var streams = ProbedStreams.read(probe.outputBytes());
-    if (streams.isEmpty()) {
-      return everyTrackFailed(
-          tracks, SubtitleTrackFailureReason.EXTRACTION_FAILED, "ffprobe wrote no stream list");
-    }
-
     var results = new TrackResults(tracks.size());
-    var gated = SubtitleGate.gate(tracks, streams.get(), results);
-    var documentLengthLimit = request.limits().documentLengthLimit();
-    var carrier =
-        new CarrierPasses(processes, commands, documentLengthLimit).run(media, gated, results);
-    if (carrier.isPresent()) {
-      new TrackDocuments(processes, commands, documentLengthLimit)
-          .deliverEach(carrier.get(), results);
+    var processes = new ExtractionProcesses(launcher, request.attemptId());
+    var limits = request.limits();
+    var documents = new TrackDocuments(processes, commands, limits.documentLengthLimit());
+    var probe = new FileProbe(processes, commands);
+    var files = new SubtitleFiles(probe, documents);
+
+    var streams = mediaStreams(request, probe, results);
+    if (streams.isEmpty()) {
+      files.run(tracks, results);
+      return results.extraction();
     }
 
+    var media = request.mediaFile().orElseThrow();
+    var gated = SubtitleGate.gate(tracks, streams.get(), results);
+    var carrier =
+        new CarrierPasses(processes, commands, limits.documentLengthLimit())
+            .run(media, gated, results);
+    if (carrier.isPresent()) {
+      documents.deliverEach(carrier.get(), results);
+    }
+
+    files.run(tracks, results);
     return results.extraction();
   }
 
-  private static SubtitleExtraction everyTrackFailed(
-      List<SubtitleTrackRequest> tracks, SubtitleTrackFailureReason reason, String diagnostic) {
-    return new SubtitleExtraction(
-        tracks.stream()
-            .<SubtitleTrackResult>map(_ -> new FailedSubtitleTrack(reason, diagnostic))
-            .toList());
+  /** The media file's probed streams, or empty when it is absent or its probe failed. */
+  private static Optional<List<ProbedStream>> mediaStreams(
+      SubtitleExtractionRequest request, FileProbe probe, TrackResults results)
+      throws InterruptedException {
+    if (request.mediaFile().isEmpty()) {
+      settleMediaTracks(
+          request.tracks(),
+          results,
+          new FailedSubtitleTrack(
+              SubtitleTrackFailureReason.SOURCE_UNAVAILABLE,
+              "the media file did not resolve under the source root"));
+      return Optional.empty();
+    }
+
+    return switch (probe.probe(request.mediaFile().get())) {
+      case FileProbe.Streams(var streams) -> Optional.of(streams);
+      case FileProbe.Failure(var reason, var diagnostic) -> {
+        settleMediaTracks(request.tracks(), results, new FailedSubtitleTrack(reason, diagnostic));
+        yield Optional.empty();
+      }
+    };
+  }
+
+  // A media file that is absent or cannot be probed settles only the media file's tracks; each
+  // subtitle file still runs on its own.
+  private static void settleMediaTracks(
+      List<SubtitleTrackRequest> tracks, TrackResults results, FailedSubtitleTrack failure) {
+    for (var requestIndex = 0; requestIndex < tracks.size(); requestIndex++) {
+      if (tracks.get(requestIndex).source() instanceof MediaStream) {
+        results.settle(requestIndex, failure);
+      }
+    }
   }
 }

@@ -5,14 +5,16 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.OriginalSubtitleFormat;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import lombok.NonNull;
 
 /**
- * Delivers each track of a carrier as a WebVTT document, with its original document and the source
- * lines that the WebVTT document lacks (streamarr/streamarr-server#60).
+ * Delivers each track as a WebVTT document, with its original document and the source lines that
+ * the WebVTT document lacks (streamarr/streamarr-server#60): a carrier's track from the carrier, a
+ * subtitle file's track from its file's own document run.
  */
 final class TrackDocuments {
 
@@ -39,6 +41,26 @@ final class TrackDocuments {
     }
   }
 
+  /** Runs a subtitle file's document from the file itself and delivers its track from it. */
+  SubtitleTrackResult deliverFileTrack(@NonNull GatedTrack track, @NonNull Path file)
+      throws InterruptedException {
+    var errors = new PassErrors(List.of(track.streamIndex()));
+    var run =
+        processes.run(
+            ProcessRun.builder()
+                .command(commands.subtitleFileDocument(file, track.streamIndex(), track.codec()))
+                .input(ByteBuffer.allocate(0))
+                .outputLimit(outputLimit)
+                .errorLines(errors::read)
+                .build());
+    var failure = failure(track, run);
+    if (failure.isPresent()) {
+      return failure.get();
+    }
+
+    return deliveredFrom(track, run.outputBytes(), errors.decodeErrors(track.streamIndex()));
+  }
+
   private SubtitleTrackResult delivered(PassCarrier carrier, int carrierStream)
       throws InterruptedException {
     var track = carrier.tracks().get(carrierStream);
@@ -48,13 +70,18 @@ final class TrackDocuments {
       return failure.get();
     }
 
-    var document = run.outputBytes();
+    return deliveredFrom(
+        track, run.outputBytes(), carrier.errors().decodeErrors(track.streamIndex()));
+  }
+
+  private SubtitleTrackResult deliveredFrom(GatedTrack track, byte[] document, int decodeErrors)
+      throws InterruptedException {
     var codePage = CodePages.forLanguage(track.request().language());
     return switch (track.codec()) {
       case SUBRIP -> converted(track, ConvertibleDocument.subRip(document, codePage));
       case ASS -> converted(track, ConvertibleDocument.ass(document, codePage));
       case WEBVTT -> copied(track, document, 0);
-      case MOV_TEXT -> copied(track, document, carrier.errors().decodeErrors(track.streamIndex()));
+      case MOV_TEXT -> copied(track, document, decodeErrors);
     };
   }
 
