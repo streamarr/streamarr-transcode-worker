@@ -22,10 +22,19 @@ final class FileProbe {
 
   /** The file's streams, or the reason the probe failed; each caller settles its own tracks. */
   ProbeOutcome probe(@NonNull Path file) throws InterruptedException {
+    return run(commands.probe(file));
+  }
+
+  /** The media file's attachments, or the reason their listing failed. */
+  ProbeOutcome attachments(@NonNull Path file) throws InterruptedException {
+    return run(commands.attachmentProbe(file));
+  }
+
+  private ProbeOutcome run(List<String> command) throws InterruptedException {
     var run =
         processes.run(
             ProcessRun.builder()
-                .command(commands.probe(file))
+                .command(command)
                 .input(ByteBuffer.allocate(0))
                 .outputLimit(PROBE_OUTPUT_LIMIT)
                 .errorLines(_ -> {})

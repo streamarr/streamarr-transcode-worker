@@ -39,6 +39,8 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
   private Supplier<ScriptedProcess> probe = () -> failing(1, "ffprobe was not scripted");
   private final Map<Path, Supplier<ScriptedProcess>> fileProbes = new HashMap<>();
+  // Unscripted, the listing of attachments is the media file's own listing, which holds them.
+  private Optional<Supplier<ScriptedProcess>> attachmentProbe = Optional.empty();
   private final Deque<ScriptedProcess> passes = new ArrayDeque<>();
   private final Map<SubtitleSource, ScriptedProcess.ScriptedProcessBuilder> documents =
       new HashMap<>();
@@ -74,6 +76,12 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   /** The probe of the subtitle file, as the test builds it. */
   ScriptedSubtitleTools probe(Path subtitleFile, ScriptedProcess process) {
     fileProbes.put(subtitleFile, () -> process);
+    return this;
+  }
+
+  /** The listing of the media file's attachments, as the test builds it. */
+  ScriptedSubtitleTools attachmentProbe(ScriptedProcess process) {
+    attachmentProbe = Optional.of(() -> process);
     return this;
   }
 
@@ -220,6 +228,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   public ScriptedProcess launch(List<String> command, UUID attemptId) {
     return switch (Run.of(command)) {
       case PROBE -> fileProbes.getOrDefault(Path.of(command.getLast()), probe).get();
+      case ATTACHMENT_PROBE -> attachmentProbe.orElse(probe).get();
       case PASS -> launchPass(command);
       case FONT_DUMP -> launchFont(command);
       case DOCUMENT -> launchCarrierDocument(command);
@@ -315,6 +324,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   /** The kinds of process that an extraction runs. */
   enum Run {
     PROBE,
+    ATTACHMENT_PROBE,
     PASS,
     FONT_DUMP,
     DOCUMENT,
@@ -323,7 +333,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
     static Run of(List<String> command) {
       if (command.contains(FFPROBE)) {
-        return PROBE;
+        return command.contains("-select_streams") ? ATTACHMENT_PROBE : PROBE;
       }
 
       if (command.contains("-start_at_zero")) {

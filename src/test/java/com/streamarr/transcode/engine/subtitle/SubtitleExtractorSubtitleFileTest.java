@@ -510,7 +510,7 @@ class SubtitleExtractorSubtitleFileTest {
         "-v",
         "error",
         "-show_entries",
-        "stream=index,codec_type,codec_name,extradata_size:stream_tags=filename,mimetype",
+        "stream=index,codec_type,codec_name",
         "-of",
         "json",
         file.toString());

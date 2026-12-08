@@ -1,6 +1,7 @@
 package com.streamarr.transcode.engine.subtitle;
 
 import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.FFMPEG;
+import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.FFPROBE;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.ATTEMPT_ID;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.MEDIA;
@@ -15,6 +16,7 @@ import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.Run;
 import com.streamarr.transcode.fakes.ScriptedProcess;
@@ -106,6 +108,75 @@ class SubtitleExtractorFontTest {
                 .result(new ExtractedSubtitleFont(ByteBuffer.wrap(OPENTYPE_BYTES)))
                 .build());
     assertThat(launcher.commands(ATTEMPT_ID)).endsWith(fontDump(TRUETYPE), fontDump(OPENTYPE));
+  }
+
+  @Test
+  @DisplayName("Should list the media file's attachments in a probe of their own before its fonts")
+  void shouldListTheMediaFilesAttachmentsInAProbeOfTheirOwnBeforeItsFonts()
+      throws InterruptedException {
+    var launcher = assTrackWithFonts().launcher();
+
+    extractor(launcher).extract(request(track(ASS)).build());
+
+    assertThat(launcher.commands(ATTEMPT_ID))
+        .endsWith(attachmentProbe(), fontDump(TRUETYPE), fontDump(OPENTYPE));
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail each attachment as an unreadable font and keep the track when its listing"
+          + " passes the limit")
+  void shouldFailEachAttachmentAsAnUnreadableFontAndKeepTheTrackWhenItsListingPassesTheLimit()
+      throws InterruptedException {
+    var tools = assTrackWithFonts();
+    var launcher = tools.launcherWritingWithoutEnd(Run.ATTACHMENT_PROBE);
+
+    var extraction = extractor(launcher).extract(request(track(ASS)).build());
+
+    assertThat(outcomes(extraction)).containsExactly("extracted");
+    assertThat(extraction.fonts())
+        .containsExactly(
+            unreadable(TRUETYPE, "ffprobe wrote more than 1048576 bytes"),
+            unreadable(OPENTYPE, "ffprobe wrote more than 1048576 bytes"),
+            unreadable(NOTES, "ffprobe wrote more than 1048576 bytes"));
+    assertThat(tools.endlessProcesses()).singleElement().matches(process -> !process.isAlive());
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail each attachment as an unreadable font and keep the track when its listing fails")
+  void shouldFailEachAttachmentAsAnUnreadableFontAndKeepTheTrackWhenItsListingFails()
+      throws InterruptedException {
+    var tools =
+        assTrackWithFonts()
+            .attachmentProbe(
+                ScriptedProcess.builder()
+                    .output(utf8("{\n\n}\n"))
+                    .exitCode(1)
+                    .stderr("Synthetic (2026).mkv: Invalid data found when processing input\n")
+                    .build());
+
+    var extraction = extractor(tools.launcher()).extract(request(track(ASS)).build());
+
+    assertThat(outcomes(extraction)).containsExactly("extracted");
+    assertThat(extraction.fonts())
+        .extracting(SubtitleFont::streamIndex, SubtitleFont::fileName, SubtitleFont::mediaType)
+        .containsExactly(
+            tuple(TRUETYPE, Optional.empty(), Optional.empty()),
+            tuple(OPENTYPE, Optional.empty(), Optional.empty()),
+            tuple(NOTES, Optional.empty(), Optional.empty()));
+    assertThat(extraction.fonts())
+        .extracting(SubtitleFont::result)
+        .allSatisfy(
+            result ->
+                assertThat(result)
+                    .isInstanceOfSatisfying(
+                        FailedSubtitleFont.class,
+                        failed -> {
+                          assertThat(failed.reason())
+                              .isEqualTo(SubtitleFontFailureReason.UNREADABLE);
+                          assertThat(failed.diagnostic()).contains("Invalid data found");
+                        }));
   }
 
   @Test
@@ -345,7 +416,7 @@ class SubtitleExtractorFontTest {
   @ParameterizedTest
   @EnumSource(
       value = Run.class,
-      names = {"FONT_DUMP"})
+      names = {"ATTACHMENT_PROBE", "FONT_DUMP"})
   @DisplayName(
       "Should destroy a silent font run that never exits and throw when the extraction is"
           + " interrupted")
@@ -504,6 +575,32 @@ class SubtitleExtractorFontTest {
                 .formatted(length))
         .document(ASS, utf8(ASS_DOCUMENT))
         .conversion(ASS, ONE_CUE);
+  }
+
+  private static SubtitleFont unreadable(int attachmentIndex, String diagnostic) {
+    return SubtitleFont.builder()
+        .streamIndex(attachmentIndex)
+        .fileName(Optional.empty())
+        .mediaType(Optional.empty())
+        .result(new FailedSubtitleFont(SubtitleFontFailureReason.UNREADABLE, diagnostic))
+        .build();
+  }
+
+  private static List<String> attachmentProbe() {
+    return List.of(
+        "nice",
+        "-n",
+        "19",
+        FFPROBE,
+        "-v",
+        "error",
+        "-select_streams",
+        "t",
+        "-show_entries",
+        "stream=index,codec_type,extradata_size:stream_tags=filename,mimetype",
+        "-of",
+        "json",
+        MEDIA.toString());
   }
 
   private static List<String> fontDump(int attachmentIndex) {

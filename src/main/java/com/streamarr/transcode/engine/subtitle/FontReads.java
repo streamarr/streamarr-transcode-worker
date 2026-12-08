@@ -16,30 +16,64 @@ final class FontReads {
 
   private final ExtractionProcesses processes;
   private final SubtitleCommands commands;
+  private final FileProbe probe;
 
   FontReads(@NonNull ExtractionProcesses processes, @NonNull SubtitleCommands commands) {
     this.processes = processes;
     this.commands = commands;
+    this.probe = new FileProbe(processes, commands);
   }
 
-  /** Each font of the media file's probed streams, as its dump comes to. */
+  /**
+   * Each font that the listing of the media file's attachments names, as its dump comes to; when
+   * the listing fails, each attachment among the media file's probed streams fails as unreadable.
+   */
   List<SubtitleFont> read(
       @NonNull Path media,
       @NonNull List<ProbedStream> streams,
       @NonNull SubtitleExtractionLimits limits)
       throws InterruptedException {
+    return switch (probe.attachments(media)) {
+      case FileProbe.Streams(var attachments) -> readEach(media, attachments, limits);
+      case FileProbe.Failure(_, var diagnostic) -> unreadable(streams, diagnostic);
+    };
+  }
+
+  private List<SubtitleFont> readEach(
+      Path media, List<ProbedStream> attachments, SubtitleExtractionLimits limits)
+      throws InterruptedException {
     var fonts = new ArrayList<SubtitleFont>();
-    for (var stream : streams.stream().filter(FontReads::isFont).toList()) {
+    for (var stream : attachments.stream().filter(FontReads::isFont).toList()) {
       fonts.add(read(media, stream, limits));
     }
 
     return List.copyOf(fonts);
   }
 
+  // Without the listing, a font cannot be told from another attachment, so each attachment fails
+  // as an unreadable font, and no track fails with it.
+  private static List<SubtitleFont> unreadable(List<ProbedStream> streams, String diagnostic) {
+    return streams.stream()
+        .filter(FontReads::isAttachment)
+        .map(
+            stream ->
+                SubtitleFont.builder()
+                    .streamIndex(stream.index())
+                    .fileName(Optional.empty())
+                    .mediaType(Optional.empty())
+                    .result(
+                        new FailedSubtitleFont(SubtitleFontFailureReason.UNREADABLE, diagnostic))
+                    .build())
+        .toList();
+  }
+
+  private static boolean isAttachment(ProbedStream stream) {
+    return stream.codecType().equals(ATTACHMENT);
+  }
+
   // Only an attachment holds a font; another stream's tags never make it one.
   private static boolean isFont(ProbedStream stream) {
-    return stream.codecType().equals(ATTACHMENT)
-        && FontAttachments.isFont(stream.mediaType(), stream.fileName());
+    return isAttachment(stream) && FontAttachments.isFont(stream.mediaType(), stream.fileName());
   }
 
   private SubtitleFont read(Path media, ProbedStream stream, SubtitleExtractionLimits limits)

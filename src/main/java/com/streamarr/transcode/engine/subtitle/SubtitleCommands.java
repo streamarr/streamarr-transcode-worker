@@ -20,16 +20,29 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
           + ",setts=duration=if(lt(PTS\\,0)\\,PTS+DURATION\\,DURATION)"
           + ":pts=max(PTS\\,0):dts=max(DTS\\,0)";
 
+  /** Lists every stream of a media or subtitle file by its index, codec type and codec name. */
   List<String> probe(@NonNull Path media) {
+    return ffprobe(List.of(), "stream=index,codec_type,codec_name", media);
+  }
+
+  /**
+   * Lists only the media file's attachments, with their lengths, file names and media types, whose
+   * tags can be of any length.
+   */
+  List<String> attachmentProbe(@NonNull Path media) {
+    return ffprobe(
+        List.of("-select_streams", "t"),
+        "stream=index,codec_type,extradata_size:stream_tags=filename,mimetype",
+        media);
+  }
+
+  private List<String> ffprobe(List<String> selection, String entries, Path file) {
     return Stream.of(
             LOWEST_PRIORITY,
             List.of(ffprobePath, "-v", "error"),
-            List.of(
-                "-show_entries",
-                "stream=index,codec_type,codec_name,extradata_size:stream_tags=filename,mimetype",
-                "-of",
-                "json"),
-            List.of(media.toString()))
+            selection,
+            List.of("-show_entries", entries, "-of", "json"),
+            List.of(file.toString()))
         .flatMap(List::stream)
         .toList();
   }
