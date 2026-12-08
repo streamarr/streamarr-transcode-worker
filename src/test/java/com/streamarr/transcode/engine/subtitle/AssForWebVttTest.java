@@ -147,6 +147,15 @@ class AssForWebVttTest {
   }
 
   @Test
+  @DisplayName("Should keep a dialogue's text when its drawing follows a line of text")
+  void shouldKeepADialoguesTextWhenItsDrawingFollowsALineOfText() {
+    var prepared = prepared(document(dialogue("Sign\\N{\\p1}m 0 0 l 10 0 10 10{\\p0}")));
+
+    assertThat(prepared.document()).isEqualTo(document(dialogue("Sign{\\p1}{\\p0}")));
+    assertThat(prepared.drawingDialogueCount()).isZero();
+  }
+
+  @Test
   @DisplayName("Should end the drawing when its dialogue ends without closing it")
   void shouldEndTheDrawingWhenItsDialogueEndsWithoutClosingIt() {
     var prepared = prepared(document(dialogue("{\\p1}m 0 0 l 1 1"), dialogue("Plain text")));

@@ -67,6 +67,15 @@ class SubRipForWebVttTest {
   }
 
   @Test
+  @DisplayName("Should keep a number line in a cue's text when no timing line follows it")
+  void shouldKeepANumberLineInACuesTextWhenNoTimingLineFollowsIt() {
+    var prepared = SubRipForWebVtt.from(cue("First\n\n42\nSecond"));
+
+    assertThat(prepared.document()).isEqualTo(cue("First\n42\nSecond"));
+    assertThat(prepared.cueCount()).isEqualTo(1);
+  }
+
+  @Test
   @DisplayName("Should join a line to the line before it when the line shows no text")
   void shouldJoinALineToTheLineBeforeItWhenTheLineShowsNoText() {
     var prepared =
