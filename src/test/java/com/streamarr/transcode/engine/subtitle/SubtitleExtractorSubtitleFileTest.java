@@ -105,9 +105,14 @@ class SubtitleExtractorSubtitleFileTest {
   void shouldReadASubtitleFilesFirstSubtitleStreamWhenOtherStreamsComeFirst()
       throws InterruptedException {
     var assDocument =
-        "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name,"
-            + " MarginL, MarginR, MarginV, Effect, Text\nDialogue:"
-            + " 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Konnichiwa\n";
+        """
+        [Script Info]
+        ScriptType: v4.00+
+
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Konnichiwa
+        """;
     var tools =
         new ScriptedSubtitleTools()
             .probing(MEDIA_STREAMS)

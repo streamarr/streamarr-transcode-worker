@@ -63,9 +63,14 @@ class SubtitleExtractorFontTest {
       """;
 
   private static final String ASS_DOCUMENT =
-      "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name,"
-          + " MarginL, MarginR, MarginV, Effect, Text\nDialogue:"
-          + " 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n";
+      """
+      [Script Info]
+      ScriptType: v4.00+
+
+      [Events]
+      Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+      Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello
+      """;
   private static final String ONE_CUE = "WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n\n";
   private static final String SUBRIP_DOCUMENT = "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n";
 
