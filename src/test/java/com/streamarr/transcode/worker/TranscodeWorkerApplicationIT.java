@@ -63,8 +63,10 @@ class TranscodeWorkerApplicationIT {
 
   @Test
   @DisplayName(
-      "Should list the pause and hold meters when an operator exposes the metrics endpoint")
-  void shouldListThePauseAndHoldMetersWhenAnOperatorExposesTheMetricsEndpoint() throws Exception {
+      "Should list the pause, hold and ignored command meters when an operator exposes the metrics"
+          + " endpoint")
+  void shouldListThePauseHoldAndIgnoredCommandMetersWhenAnOperatorExposesTheMetricsEndpoint()
+      throws Exception {
     var response =
         getFromRegisteredWorker(
             "/actuator/metrics",
@@ -77,7 +79,8 @@ class TranscodeWorkerApplicationIT {
             "\"streamarr.worker.seek_yield_resumes\"",
             "\"streamarr.worker.hold_backs\"",
             "\"streamarr.worker.hold_back_releases\"",
-            "\"streamarr.worker.paused_producers\"");
+            "\"streamarr.worker.paused_producers\"",
+            "\"streamarr.worker.ignored_commands\"");
   }
 
   @Test

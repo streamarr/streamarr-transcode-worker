@@ -1,7 +1,6 @@
 package com.streamarr.transcode.worker;
 
 import com.streamarr.transcode.engine.Producer;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -24,50 +23,67 @@ import lombok.NonNull;
  */
 final class HoldBacks implements AutoCloseable {
 
-  // Its own thread, so that no task that waits for the worker's monitor delays a release.
-  private final ScheduledExecutorService releases =
-      Executors.newSingleThreadScheduledExecutor(
-          Thread.ofVirtual().name("hold-back-releases").factory());
+  private final ScheduledExecutorService releases;
 
   // Guarded by this monitor.
   private final Map<UUID, HeldAttempt> held = new HashMap<>();
   private final Set<UUID> releasedAtTheirTime = new HashSet<>();
   private long holds;
 
+  /** Schedules each release on {@code releases}, which {@link #close()} shuts down. */
+  HoldBacks(@NonNull ScheduledExecutorService releases) {
+    this.releases = releases;
+  }
+
+  // Its own thread, so that no task that waits for the worker's monitor delays a release.
+  static ScheduledExecutorService releaseThread() {
+    return Executors.newSingleThreadScheduledExecutor(
+        Thread.ofVirtual().name("hold-back-releases").factory());
+  }
+
   /**
    * Holds back each listed attempt that runs until its release time, counted from now, and resumes
-   * each held attempt that is not listed. A release time that is not positive holds nothing.
+   * each held attempt that is not listed.
    */
   synchronized void holdBack(
-      @NonNull Map<UUID, Duration> releaseAfter,
+      @NonNull Map<UUID, ReleaseDelay> releaseAfter,
       @NonNull Function<UUID, Optional<Producer>> runningProducers) {
+    releaseEachBut(releaseAfter.keySet());
+    releaseAfter.forEach(
+        (attemptId, after) -> {
+          if (!releasedAtTheirTime.contains(attemptId)) {
+            hold(attemptId, after, runningProducers);
+          }
+        });
+  }
+
+  /** Resumes every held attempt. */
+  synchronized void releaseEvery() {
+    releaseEachBut(Set.of());
+  }
+
+  // Guarded by this monitor. An attempt whose hold ended at its release time stays unheld only
+  // while hold-backs keep listing it.
+  private void releaseEachBut(Set<UUID> kept) {
     var released = held.entrySet().iterator();
     while (released.hasNext()) {
       var entry = released.next();
-      if (!isPositive(releaseAfter.get(entry.getKey()))) {
+      if (!kept.contains(entry.getKey())) {
         entry.getValue().release().cancel(false);
         entry.getValue().producer().releaseHeldFfmpeg();
         released.remove();
       }
     }
 
-    releasedAtTheirTime.removeIf(attemptId -> !isPositive(releaseAfter.get(attemptId)));
-    releaseAfter.forEach(
-        (attemptId, after) -> {
-          if (isPositive(after) && !releasedAtTheirTime.contains(attemptId)) {
-            hold(attemptId, after, runningProducers);
-          }
-        });
-  }
-
-  private static boolean isPositive(Duration releaseAfter) {
-    return releaseAfter != null && releaseAfter.isPositive();
+    releasedAtTheirTime.retainAll(kept);
   }
 
   // Guarded by this monitor. Listing a held attempt again only moves its release earlier: a
   // command that arrives late must not extend a hold while the viewer's lead runs down.
   private void hold(
-      UUID attemptId, Duration releaseAfter, Function<UUID, Optional<Producer>> runningProducers) {
+      UUID attemptId,
+      ReleaseDelay releaseAfter,
+      Function<UUID, Optional<Producer>> runningProducers) {
     var current = held.get(attemptId);
     if (current != null) {
       moveReleaseEarlier(attemptId, current, releaseAfter);
@@ -81,8 +97,8 @@ final class HoldBacks implements AutoCloseable {
   }
 
   // Guarded by this monitor.
-  private void moveReleaseEarlier(UUID attemptId, HeldAttempt current, Duration releaseAfter) {
-    if (releaseAfter.toNanos() >= current.release().getDelay(TimeUnit.NANOSECONDS)) {
+  private void moveReleaseEarlier(UUID attemptId, HeldAttempt current, ReleaseDelay releaseAfter) {
+    if (releaseAfter.nanos() >= current.release().getDelay(TimeUnit.NANOSECONDS)) {
       return;
     }
 
@@ -91,11 +107,11 @@ final class HoldBacks implements AutoCloseable {
   }
 
   // Guarded by this monitor.
-  private void schedule(UUID attemptId, Producer producer, Duration releaseAfter) {
+  private void schedule(UUID attemptId, Producer producer, ReleaseDelay releaseAfter) {
     var hold = ++holds;
     var release =
         releases.schedule(
-            () -> release(attemptId, hold), releaseAfter.toNanos(), TimeUnit.NANOSECONDS);
+            () -> release(attemptId, hold), releaseAfter.nanos(), TimeUnit.NANOSECONDS);
     held.put(attemptId, new HeldAttempt(producer, hold, release));
   }
 

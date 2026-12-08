@@ -8,12 +8,14 @@ import build.buf.gen.streamarr.transcode.v1.ContainerFormat;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.HoldBackCommand;
+import build.buf.gen.streamarr.transcode.v1.HoldBackJobAttempts;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptCompleted;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptFailed;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptFailure;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptProgress;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptStarted;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptStopped;
+import build.buf.gen.streamarr.transcode.v1.PauseJobAttempts;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptEndedWithoutReport;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReportMetadata;
 import build.buf.gen.streamarr.transcode.v1.ProbeCapacityChanged;
@@ -69,6 +71,7 @@ import io.grpc.StatusException;
 import io.grpc.stub.BlockingClientCall;
 import io.grpc.stub.StreamObserver;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.HashSet;
@@ -89,6 +92,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.Builder;
@@ -118,6 +122,8 @@ public final class TranscodeWorker implements AutoCloseable {
   private final SegmentMemoryBudget copyMemoryBudget;
   private final ProbeSummary probeSummary;
   private final ProbeCapacities probeCapacities;
+  private final IgnoredCommands ignoredCommands;
+  private final Supplier<ScheduledExecutorService> holdBackReleases;
   private final MonotonicClock clock;
   // Changed under this monitor, and concurrent so that copyFullness reads them without it: a start
   // holds the monitor while it resolves the source and launches FFmpeg, which a stalled mount can
@@ -144,6 +150,8 @@ public final class TranscodeWorker implements AutoCloseable {
       @NonNull FfprobeExecutor ffprobe,
       @NonNull WorkerRuntime runtime,
       ProbeSummary probeSummary,
+      IgnoredCommands ignoredCommands,
+      Supplier<ScheduledExecutorService> holdBackReleases,
       long maximumHeapBytes,
       @NonNull MonotonicClock clock) {
     this.configuration = configuration;
@@ -153,6 +161,8 @@ public final class TranscodeWorker implements AutoCloseable {
     this.clock = clock;
     uploadLimit = new AtomicReference<>(new SegmentUploadLimit(0, clock));
     this.probeSummary = probeSummary == null ? new ProbeSummary(clock) : probeSummary;
+    this.ignoredCommands = ignoredCommands == null ? new IgnoredCommands() : ignoredCommands;
+    this.holdBackReleases = holdBackReleases == null ? HoldBacks::releaseThread : holdBackReleases;
     this.probeCapacities =
         ProbeCapacities.builder()
             .clock(clock)
@@ -1150,17 +1160,40 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
-    var holdLimit =
-        Duration.ofSeconds(command.getHoldLimit().getSeconds(), command.getHoldLimit().getNanos());
+    var ignored =
+        switch (command.getActionCase()) {
+          case PAUSE -> pause(command.getPause(), session);
+          case RESUME -> resumeEvery(session);
+          case ACTION_NOT_SET -> Optional.of(IgnoredCommands.Reason.YIELD_WITHOUT_ACTION);
+        };
+    ignored.ifPresent(ignoredCommands::ignored);
+  }
+
+  // Guarded by this monitor. Returns why it ignored the pause, or nothing once the pause applies.
+  private Optional<IgnoredCommands.Reason> pause(
+      PauseJobAttempts pause, WorkerResponseObserver session) {
+    if (pause.getJobAttemptIdsCount() == 0) {
+      return Optional.of(IgnoredCommands.Reason.PAUSE_WITHOUT_JOB_ATTEMPTS);
+    }
+
+    var holdLimit = ContractDuration.of(pause.getHoldLimit());
+    if (!holdLimit.isPositive()) {
+      return Optional.of(IgnoredCommands.Reason.PAUSE_WITHOUT_POSITIVE_HOLD_LIMIT);
+    }
+
+    if (!holdLimit.isSchedulable()) {
+      return Optional.of(IgnoredCommands.Reason.PAUSE_WITH_TOO_LONG_HOLD_LIMIT);
+    }
+
     var attemptIds =
-        command.getJobAttemptIdsList().stream()
-            .map(ProtoUuid::fromProto)
-            .collect(Collectors.toSet());
-    session.sessionYields.yieldTo(
-        attemptIds,
-        holdLimit,
-        attemptId ->
-            Optional.ofNullable(activeAttempts.get(attemptId)).map(ActiveAttempt::producer));
+        pause.getJobAttemptIdsList().stream().map(ProtoUuid::fromProto).collect(Collectors.toSet());
+    session.sessionYields.yieldTo(attemptIds, holdLimit.releaseDelay(), this::runningProducer);
+    return Optional.empty();
+  }
+
+  private static Optional<IgnoredCommands.Reason> resumeEvery(WorkerResponseObserver session) {
+    session.sessionYields.resumeEvery();
+    return Optional.empty();
   }
 
   @SuppressWarnings("java:S3398") // Job lifecycle belongs to the worker, not its gRPC observer.
@@ -1170,19 +1203,57 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
+    var ignored =
+        switch (command.getActionCase()) {
+          case HOLD -> hold(command.getHold(), session);
+          case RELEASE -> releaseEvery(session);
+          case ACTION_NOT_SET -> Optional.of(IgnoredCommands.Reason.HOLD_BACK_WITHOUT_ACTION);
+        };
+    ignored.ifPresent(ignoredCommands::ignored);
+  }
+
+  // Guarded by this monitor. Returns why it ignored the hold, or nothing once the hold applies.
+  private Optional<IgnoredCommands.Reason> hold(
+      HoldBackJobAttempts hold, WorkerResponseObserver session) {
+    if (hold.getJobAttemptsCount() == 0) {
+      return Optional.of(IgnoredCommands.Reason.HOLD_WITHOUT_JOB_ATTEMPTS);
+    }
+
+    var listed =
+        hold.getJobAttemptsList().stream()
+            .map(
+                held ->
+                    Map.entry(
+                        ProtoUuid.fromProto(held.getJobAttemptId()),
+                        ContractDuration.of(held.getReleaseAfter())))
+            .toList();
+    if (listed.stream().anyMatch(entry -> !entry.getValue().isPositive())) {
+      return Optional.of(IgnoredCommands.Reason.HOLD_WITHOUT_POSITIVE_RELEASE_TIME);
+    }
+
+    if (listed.stream().anyMatch(entry -> !entry.getValue().isSchedulable())) {
+      return Optional.of(IgnoredCommands.Reason.HOLD_WITH_TOO_LONG_RELEASE_TIME);
+    }
+
     var releaseAfter =
-        command.getJobAttemptsList().stream()
+        listed.stream()
             .collect(
                 Collectors.toMap(
-                    held -> ProtoUuid.fromProto(held.getJobAttemptId()),
-                    held ->
-                        Duration.ofSeconds(
-                            held.getReleaseAfter().getSeconds(), held.getReleaseAfter().getNanos()),
+                    Map.Entry::getKey,
+                    entry -> entry.getValue().releaseDelay(),
                     (first, _) -> first));
-    session.sessionHoldBacks.holdBack(
-        releaseAfter,
-        attemptId ->
-            Optional.ofNullable(activeAttempts.get(attemptId)).map(ActiveAttempt::producer));
+    session.sessionHoldBacks.holdBack(releaseAfter, this::runningProducer);
+    return Optional.empty();
+  }
+
+  private static Optional<IgnoredCommands.Reason> releaseEvery(WorkerResponseObserver session) {
+    session.sessionHoldBacks.releaseEvery();
+    return Optional.empty();
+  }
+
+  // Guarded by this monitor.
+  private Optional<Producer> runningProducer(UUID attemptId) {
+    return Optional.ofNullable(activeAttempts.get(attemptId)).map(ActiveAttempt::producer);
   }
 
   // An attempt that is still reading its audio stream has no producer, so its stop is settled at
@@ -1426,7 +1497,7 @@ public final class TranscodeWorker implements AutoCloseable {
     private volatile boolean sessionAccepted;
     private final WorkerProbeSession sessionProbes;
     private final SeekYields sessionYields = new SeekYields();
-    private final HoldBacks sessionHoldBacks = new HoldBacks();
+    private final HoldBacks sessionHoldBacks = new HoldBacks(holdBackReleases.get());
     private final CompletableFuture<Void> sessionDisconnected = disconnected;
 
     private WorkerResponseObserver(
@@ -1520,6 +1591,35 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   private record ClosedSession(WorkerProbeSession probes, List<Producer> attempts) {}
+
+  // A hold limit or release time as the contract carries it, counted exactly so that none
+  // overflows before the worker checks that it makes a release delay.
+  private record ContractDuration(@NonNull BigInteger nanos) {
+
+    private static final BigInteger NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000);
+    private static final BigInteger LONGEST = BigInteger.valueOf(Long.MAX_VALUE);
+
+    // The contract's Duration shares its simple name with java.time.Duration.
+    @SuppressWarnings("checkstyle:fullyQualifiedName")
+    static ContractDuration of(com.google.protobuf.Duration duration) {
+      return new ContractDuration(
+          BigInteger.valueOf(duration.getSeconds())
+              .multiply(NANOS_PER_SECOND)
+              .add(BigInteger.valueOf(duration.getNanos())));
+    }
+
+    boolean isPositive() {
+      return nanos.signum() > 0;
+    }
+
+    boolean isSchedulable() {
+      return nanos.compareTo(LONGEST) <= 0;
+    }
+
+    ReleaseDelay releaseDelay() {
+      return new ReleaseDelay(nanos.longValueExact());
+    }
+  }
 
   private record ActiveAttempt(
       VariantJob job, Producer producer, Optional<EncoderBackend> encoder) {}

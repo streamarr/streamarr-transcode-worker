@@ -1,7 +1,6 @@
 package com.streamarr.transcode.worker;
 
 import com.streamarr.transcode.engine.Producer;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -34,25 +33,14 @@ final class SeekYields implements AutoCloseable {
   /**
    * Pauses each listed attempt that runs, and resumes each paused attempt that is not listed. A
    * listed attempt resumes once the hold limit has passed since the yield that paused it; listing
-   * an attempt that is still paused keeps that deadline. A hold limit that is not positive pauses
-   * nothing.
+   * an attempt that is still paused keeps that deadline.
    */
   synchronized void yieldTo(
       @NonNull Set<UUID> attemptIds,
-      @NonNull Duration holdLimit,
+      @NonNull ReleaseDelay holdLimit,
       @NonNull Function<UUID, Optional<Producer>> runningProducers) {
-    var listed = holdLimit.isPositive() ? attemptIds : Set.<UUID>of();
-    var resumed = paused.entrySet().iterator();
-    while (resumed.hasNext()) {
-      var entry = resumed.next();
-      if (!listed.contains(entry.getKey())) {
-        entry.getValue().release().cancel(false);
-        entry.getValue().producer().resumeFfmpeg();
-        resumed.remove();
-      }
-    }
-
-    listed.stream()
+    resumeEachBut(attemptIds);
+    attemptIds.stream()
         .filter(attemptId -> !paused.containsKey(attemptId))
         .forEach(
             attemptId ->
@@ -61,16 +49,33 @@ final class SeekYields implements AutoCloseable {
                     .ifPresent(producer -> hold(attemptId, producer, holdLimit)));
   }
 
+  /** Resumes every paused attempt. */
+  synchronized void resumeEvery() {
+    resumeEachBut(Set.of());
+  }
+
   // Guarded by this monitor.
-  private void hold(UUID attemptId, Producer producer, Duration holdLimit) {
+  private void resumeEachBut(Set<UUID> kept) {
+    var resumed = paused.entrySet().iterator();
+    while (resumed.hasNext()) {
+      var entry = resumed.next();
+      if (!kept.contains(entry.getKey())) {
+        entry.getValue().release().cancel(false);
+        entry.getValue().producer().resumeFfmpeg();
+        resumed.remove();
+      }
+    }
+  }
+
+  // Guarded by this monitor.
+  private void hold(UUID attemptId, Producer producer, ReleaseDelay holdLimit) {
     if (!producer.pauseFfmpeg()) {
       return;
     }
 
     var hold = ++holds;
     var release =
-        releases.schedule(
-            () -> release(attemptId, hold), holdLimit.toNanos(), TimeUnit.NANOSECONDS);
+        releases.schedule(() -> release(attemptId, hold), holdLimit.nanos(), TimeUnit.NANOSECONDS);
     paused.put(attemptId, new PausedAttempt(producer, hold, release));
   }
 
