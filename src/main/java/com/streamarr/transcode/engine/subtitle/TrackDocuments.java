@@ -157,7 +157,7 @@ final class TrackDocuments {
       OriginalSubtitleDocument original, String conversionInput, int cueCount, int drawingCount) {
 
     static ConvertibleDocument subRip(byte[] document, Charset codePage) {
-      var repaired = CharacterSetRepair.subRip(document, codePage).document();
+      var repaired = CharacterSetRepair.subRip(document, codePage);
       var prepared = SubRipForWebVtt.from(repaired);
       return new ConvertibleDocument(
           new OriginalSubtitleDocument(OriginalSubtitleFormat.SUBRIP, repaired),

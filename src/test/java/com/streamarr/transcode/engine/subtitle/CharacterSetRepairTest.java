@@ -37,9 +37,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(utf8(document), WINDOWS_1252);
 
-    assertThat(repaired.document()).isEqualTo(document);
-    assertThat(repaired.cueCount()).isEqualTo(2);
-    assertThat(repaired.convertedCueCount()).isZero();
+    assertThat(repaired).isEqualTo(document);
   }
 
   @Test
@@ -54,7 +52,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1
@@ -70,8 +68,6 @@ class CharacterSetRepairTest {
             À bientôt
 
             """);
-    assertThat(repaired.cueCount()).isEqualTo(3);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
@@ -86,7 +82,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1
@@ -95,7 +91,6 @@ class CharacterSetRepairTest {
             Café
 
             """);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
@@ -108,7 +103,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1
@@ -116,8 +111,6 @@ class CharacterSetRepairTest {
             A\uFFFDB
 
             """);
-    assertThat(repaired.cueCount()).isEqualTo(1);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
@@ -131,7 +124,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1251);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1
@@ -139,7 +132,6 @@ class CharacterSetRepairTest {
             Привет, мир
 
             """);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
@@ -153,7 +145,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_31J);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1
@@ -175,7 +167,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1
@@ -183,7 +175,6 @@ class CharacterSetRepairTest {
             xÀ¯
 
             """);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
@@ -197,7 +188,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             9
@@ -211,8 +202,6 @@ class CharacterSetRepairTest {
             Next
 
             """);
-    assertThat(repaired.cueCount()).isEqualTo(2);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
@@ -227,7 +216,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1\r
@@ -239,8 +228,6 @@ class CharacterSetRepairTest {
             Café\r
             \r
             """);
-    assertThat(repaired.cueCount()).isEqualTo(2);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
@@ -256,7 +243,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1
@@ -268,8 +255,6 @@ class CharacterSetRepairTest {
             Café
 
             """);
-    assertThat(repaired.cueCount()).isEqualTo(2);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
@@ -278,8 +263,7 @@ class CharacterSetRepairTest {
     var repaired =
         CharacterSetRepair.subRip(join(UTF_8_BYTE_ORDER_MARK, utf8("no cue\n")), WINDOWS_1252);
 
-    assertThat(repaired.document()).isEqualTo("no cue\n");
-    assertThat(repaired.cueCount()).isZero();
+    assertThat(repaired).isEqualTo("no cue\n");
   }
 
   @Test
@@ -287,8 +271,7 @@ class CharacterSetRepairTest {
   void shouldReturnAnEmptyDocumentWhenTheDocumentIsOnlyAByteOrderMark() {
     var repaired = CharacterSetRepair.subRip(UTF_8_BYTE_ORDER_MARK, WINDOWS_1252);
 
-    assertThat(repaired.document()).isEmpty();
-    assertThat(repaired.cueCount()).isZero();
+    assertThat(repaired).isEmpty();
   }
 
   @Test
@@ -296,9 +279,7 @@ class CharacterSetRepairTest {
   void shouldReturnAnEmptyDocumentWhenTheTrackHasNoCues() {
     var repaired = CharacterSetRepair.subRip(new byte[0], WINDOWS_1252);
 
-    assertThat(repaired.document()).isEmpty();
-    assertThat(repaired.cueCount()).isZero();
-    assertThat(repaired.convertedCueCount()).isZero();
+    assertThat(repaired).isEmpty();
   }
 
   @Test
@@ -313,7 +294,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1
@@ -328,8 +309,6 @@ class CharacterSetRepairTest {
             Next
 
             """);
-    assertThat(repaired.cueCount()).isEqualTo(2);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
@@ -341,7 +320,7 @@ class CharacterSetRepairTest {
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             Café
@@ -351,25 +330,21 @@ class CharacterSetRepairTest {
             Hello
 
             """);
-    assertThat(repaired.cueCount()).isEqualTo(1);
-    assertThat(repaired.convertedCueCount()).isEqualTo(1);
   }
 
   @Test
-  @DisplayName("Should keep the text and count no cue when no line starts a cue")
-  void shouldKeepTheTextAndCountNoCueWhenNoLineStartsACue() {
+  @DisplayName("Should read the document as one piece when no line starts a cue")
+  void shouldReadTheDocumentAsOnePieceWhenNoLineStartsACue() {
     var document = join(utf8("1\nno timing line, "), "café".getBytes(WINDOWS_1252), utf8("\n"));
 
     var repaired = CharacterSetRepair.subRip(document, WINDOWS_1252);
 
-    assertThat(repaired.document())
+    assertThat(repaired)
         .isEqualTo(
             """
             1
             no timing line, café
             """);
-    assertThat(repaired.cueCount()).isZero();
-    assertThat(repaired.convertedCueCount()).isZero();
   }
 
   @Test
