@@ -3,6 +3,8 @@ package com.streamarr.transcode.engine.subtitle;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.streamarr.transcode.engine.ProcessLauncher;
+import com.streamarr.transcode.fakes.EndlessOutputProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
@@ -102,6 +104,13 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
     return ScriptedProcessLauncher.forCommands(this);
   }
 
+  /** A launcher whose runs of the kind write without end until destroyed; the rest are scripted. */
+  ProcessLauncher launcherWritingWithoutEnd(Run kind, EndlessOutputProcess process) {
+    var scripted = launcher();
+    return (command, attemptId) ->
+        Run.of(command) == kind ? process : scripted.launch(command, attemptId);
+  }
+
   /** A process that reads its whole standard input and exits 0 once it has written its output. */
   static ScriptedProcess.ScriptedProcessBuilder readingInput() {
     return ScriptedProcess.builder()
@@ -131,23 +140,12 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
   @Override
   public ScriptedProcess launch(List<String> command, UUID attemptId) {
-    if (command.contains(FFPROBE)) {
-      return probe.get();
-    }
-
-    if (command.contains("-start_at_zero")) {
-      return launchPass(command);
-    }
-
-    if (Collections.indexOfSubList(command, CARRIER_INPUT) >= 0) {
-      return launchDocument(command);
-    }
-
-    if (Collections.indexOfSubList(command, STANDARD_INPUT) >= 0) {
-      return launchConversion();
-    }
-
-    throw new AssertionError("Unexpected command " + command);
+    return switch (Run.of(command)) {
+      case PROBE -> probe.get();
+      case PASS -> launchPass(command);
+      case DOCUMENT -> launchDocument(command);
+      case CONVERSION -> launchConversion();
+    };
   }
 
   private ScriptedProcess launchPass(List<String> command) {
@@ -193,6 +191,34 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
   private static ScriptedProcess.ScriptedProcessBuilder carrierBuilder(int passNumber) {
     return ScriptedProcess.builder().output(utf8(carrier(passNumber)));
+  }
+
+  /** The kinds of process that an extraction runs. */
+  enum Run {
+    PROBE,
+    PASS,
+    DOCUMENT,
+    CONVERSION;
+
+    static Run of(List<String> command) {
+      if (command.contains(FFPROBE)) {
+        return PROBE;
+      }
+
+      if (command.contains("-start_at_zero")) {
+        return PASS;
+      }
+
+      if (Collections.indexOfSubList(command, CARRIER_INPUT) >= 0) {
+        return DOCUMENT;
+      }
+
+      if (Collections.indexOfSubList(command, STANDARD_INPUT) >= 0) {
+        return CONVERSION;
+      }
+
+      throw new AssertionError("Unexpected command " + command);
+    }
   }
 
   private static ScriptedProcess failing(int exitCode, String errorOutput) {

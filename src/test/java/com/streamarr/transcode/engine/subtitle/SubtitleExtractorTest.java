@@ -12,8 +12,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.streamarr.transcode.engine.ProcessLauncher;
 import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.OriginalSubtitleFormat;
+import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.Run;
 import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
+import com.streamarr.transcode.fakes.EndlessOutputProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
@@ -871,6 +874,71 @@ class SubtitleExtractorTest {
   }
 
   @Test
+  @DisplayName(
+      "Should stop FFmpeg and fail the track as too large when its conversion passes twice the limit")
+  void shouldStopFfmpegAndFailTheTrackAsTooLargeWhenItsConversionPassesTwiceTheLimit()
+      throws InterruptedException {
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(STREAMS)
+            .document(SUBRIP, utf8(SUBRIP_DOCUMENT))
+            .conversion(
+                SUBRIP,
+                readingInput()
+                    .output(utf8("x".repeat(201)))
+                    .exitTiming(ExitTiming.WHEN_TEST_EXITS));
+    var request = request(track(SUBRIP)).limits(documentLengthLimit(100)).build();
+
+    var extraction = extractor(tools.launcher()).extract(request);
+
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
+    assertThat(tools.conversionProcess(SUBRIP).wasDestroyedForcibly()).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should bound a further pass by the tracks it still maps when an earlier pass names a stream")
+  void shouldBoundAFurtherPassByTheTracksItStillMapsWhenAnEarlierPassNamesAStream()
+      throws InterruptedException {
+    // The further pass maps one track, so a limit of 8 bytes stops it after 1 x 8 x 2 = 16 bytes.
+    var further =
+        ScriptedProcess.builder()
+            .output(new byte[17])
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var launcher =
+        new ScriptedSubtitleTools()
+            .probing(STREAMS)
+            .passFailing(
+                "[sist#0:4/webvtt @ 0xaaaab48e0a10] Invalid data found when processing input\n")
+            .pass(further)
+            .launcher();
+    var request = request(track(SUBRIP), track(WEBVTT)).limits(documentLengthLimit(8)).build();
+
+    var extraction = extractor(launcher).extract(request);
+
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE", "EXTRACTION_FAILED");
+    assertThat(further.wasDestroyedForcibly()).isTrue();
+    assertThat(passCommands(launcher)).hasSize(2);
+  }
+
+  @Test
+  @DisplayName(
+      "Should stop the pass and fail its tracks as too large after 512 MiB when no limit is stated")
+  void shouldStopThePassAndFailItsTracksAsTooLargeAfter512MibWhenNoLimitIsStated()
+      throws InterruptedException {
+    var pass = writingWithoutEnd();
+    var launcher =
+        new ScriptedSubtitleTools().probing(STREAMS).launcherWritingWithoutEnd(Run.PASS, pass);
+
+    var extraction = extractor(launcher).extract(request(track(SUBRIP), track(WEBVTT)).build());
+
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE", "DOCUMENT_TOO_LARGE");
+    assertThat(diagnostics(extraction)).allMatch(diagnostic -> diagnostic.contains("536870912"));
+    assertThat(pass.isAlive()).isFalse();
+  }
+
+  @Test
   @DisplayName("Should throw when FFmpeg or ffprobe cannot start")
   void shouldThrowWhenFfmpegOrFfprobeCannotStart() {
     var launcher =
@@ -953,7 +1021,11 @@ class SubtitleExtractorTest {
         lacking("tracks", () -> new SubtitleExtraction(null)));
   }
 
-  private static SubtitleExtractor extractor(ScriptedProcessLauncher launcher) {
+  private static EndlessOutputProcess writingWithoutEnd() {
+    return new EndlessOutputProcess(_ -> "x".repeat(1023));
+  }
+
+  private static SubtitleExtractor extractor(ProcessLauncher launcher) {
     return SubtitleExtractor.builder()
         .launcher(launcher)
         .ffmpegPath(FFMPEG)
