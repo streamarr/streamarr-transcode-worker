@@ -97,7 +97,11 @@ public abstract sealed class ProducedSegment {
 
     @Override
     public String name() {
-      return "segment" + sequenceNumber + ".m4s";
+      return mediaSegmentName(sequenceNumber);
     }
+  }
+
+  private static String mediaSegmentName(int sequenceNumber) {
+    return "segment" + sequenceNumber + ".m4s";
   }
 }
