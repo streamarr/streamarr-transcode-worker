@@ -2671,7 +2671,7 @@ class ProducerTest {
                         .sampleDurations(List.of(1024))
                         .build()),
                 IsoBoxes.mdat(2)),
-            "neither the movie's video track nor its sound track"),
+            "neither the movie's video track nor one of its sound tracks"),
         Arguments.of(
             "an audio traf with samples but no tfdt",
             IsoBoxes.concat(

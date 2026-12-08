@@ -6,7 +6,8 @@ import lombok.NonNull;
  * A segment the assembler closed. The producer reserves the memory that writing and delivering it
  * holds beyond what the reader already holds for it, then writes it and hands it to the sink.
  */
-sealed interface ClosedSegment permits ClosedSegment.Initialization, RebuiltSegment {
+sealed interface ClosedSegment
+    permits ClosedSegment.Initialization, ClosedSegment.RenditionInitialization, RebuiltSegment {
 
   /** The bytes the reader holds for the segment, which its delivery takes over. */
   long heldBytes();
@@ -39,6 +40,30 @@ sealed interface ClosedSegment permits ClosedSegment.Initialization, RebuiltSegm
     @Override
     public ProducedSegment write(ProductionTimer timer) {
       return ProducedSegment.of(segment);
+    }
+  }
+
+  /**
+   * A rendition's initialization segment, which the producer split from the output's. The reader
+   * holds none of its bytes: the variant's initialization segment holds those that it read.
+   */
+  record RenditionInitialization(
+      @NonNull String renditionLabel, @NonNull InitializationSegment segment)
+      implements ClosedSegment {
+
+    @Override
+    public long heldBytes() {
+      return 0;
+    }
+
+    @Override
+    public long additionalBytes() {
+      return segment.bytes().length;
+    }
+
+    @Override
+    public ProducedSegment write(ProductionTimer timer) {
+      return ProducedSegment.ofRendition(renditionLabel, segment);
     }
   }
 }

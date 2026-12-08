@@ -39,6 +39,7 @@ import static com.streamarr.transcode.engine.Mp4Stream.readerOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import com.streamarr.transcode.engine.IsoBoxes.Track;
@@ -64,6 +65,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class FragmentedMp4ReaderTest {
 
   private static final long VIDEO_TIMESCALE = 24_000;
+  private static final int SECOND_SOUND_TRACK_ID = 3;
 
   @Test
   @DisplayName("Should read the initialization segment when the stream starts with ftyp and moov")
@@ -829,6 +831,45 @@ class FragmentedMp4ReaderTest {
   }
 
   @Test
+  @DisplayName(
+      "Should give each sound track its own samples in the movie's order when the movie declares"
+          + " several sound tracks")
+  void shouldGiveEachSoundTrackItsOwnSamplesWhenTheMovieDeclaresSeveralSoundTracks()
+      throws IOException {
+    var moof =
+        moof(
+            syncVideoTraf().baseMediaDecodeTime(0L).build(),
+            audioTraf().baseMediaDecodeTime(0L).sampleDurations(List.of(1024, 1024)).build(),
+            secondSoundTrackTraf().baseMediaDecodeTime(0L).sampleDurations(List.of(4096)).build());
+
+    var fragment = fragmentOf(movieOfTwoSoundTracks(), moof);
+
+    assertThat(fragment.tracks().soundTracks())
+        .containsExactly(new AudioTrack(2, 48_000), new AudioTrack(3, 44_100));
+    assertThat(fragment.soundTrackSamples())
+        .extracting(
+            TrackSamples::trackId, track -> track.samples().stream().map(Sample::duration).toList())
+        .containsExactly(tuple(2L, List.of(1024L, 1024L)), tuple(3L, List.of(4096L)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should give a sound track no samples when the fragment carries none of that track's samples")
+  void shouldGiveASoundTrackNoSamplesWhenTheFragmentCarriesNoneOfThatTracksSamples()
+      throws IOException {
+    var moof =
+        moof(
+            syncVideoTraf().baseMediaDecodeTime(0L).build(),
+            secondSoundTrackTraf().baseMediaDecodeTime(0L).sampleDurations(List.of(4096)).build());
+
+    var fragment = fragmentOf(movieOfTwoSoundTracks(), moof);
+
+    assertThat(fragment.soundTrackSamples())
+        .extracting(TrackSamples::trackId, track -> track.samples().size())
+        .containsExactly(tuple(2L, 0), tuple(3L, 1));
+  }
+
+  @Test
   @DisplayName("Should fail when an audio run's samples end past its mdat")
   void shouldFailWhenAnAudioRunsSamplesEndPastItsMdat() {
     var moof =
@@ -1045,6 +1086,20 @@ class FragmentedMp4ReaderTest {
 
   private static TrackFragment.TrackFragmentBuilder syncVideoTraf() {
     return videoTraf().firstSampleFlags(SYNC_SAMPLE_FLAGS);
+  }
+
+  // A rendition job's movie: the video, then a 48 kHz and a 44.1 kHz sound track.
+  private static byte[] movieOfTwoSoundTracks() {
+    return moov(
+        Track.video().build(),
+        Track.audio().build(),
+        Track.audio().trackId(SECOND_SOUND_TRACK_ID).timescale(44_100).build());
+  }
+
+  private static TrackFragment.TrackFragmentBuilder secondSoundTrackTraf() {
+    return TrackFragment.builder()
+        .trackId(SECOND_SOUND_TRACK_ID)
+        .defaultSampleFlags(SYNC_SAMPLE_FLAGS);
   }
 
   private static byte[] syncRun() {

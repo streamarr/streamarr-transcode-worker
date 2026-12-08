@@ -38,6 +38,16 @@ record Fragment(
     return soundTrackSamples.stream().flatMap(track -> track.samples().stream()).toList();
   }
 
+  /** The fragment as a rendition job's variant reads it: the output's video alone. */
+  Fragment videoOnly() {
+    return Fragment.builder()
+        .boxes(boxes)
+        .tracks(new MovieTracks(tracks.video(), List.of()))
+        .videoSamples(videoSamples)
+        .soundTrackSamples(List.of())
+        .build();
+  }
+
   /** The {@code mdat} box's bytes, where each sample's position counts from. */
   byte[] mediaDataBox() {
     return boxes.getLast();
