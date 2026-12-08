@@ -8,6 +8,7 @@ import static com.streamarr.transcode.engine.IsoBoxes.mdat;
 import static com.streamarr.transcode.engine.IsoBoxes.moof;
 import static com.streamarr.transcode.engine.IsoBoxes.moov;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
@@ -162,7 +163,6 @@ class ProducerRenditionTest {
     var producer =
         producerLaunching(process)
             .videoDecision(av1Encode())
-            .requiresSoundTrack(true)
             .renditionLabel("opus-stereo")
             .renditionLabel("alac-lossless")
             .start();
@@ -208,12 +208,39 @@ class ProducerRenditionTest {
             .description("no video")
             .tracks(List.of(sound(1), sound(2), sound(3)))
             .build(),
+        Layout.builder().description("only the video").tracks(List.of(video(1))).build(),
         Layout.builder()
             .description("a text track among the sound tracks")
             .tracks(
                 List.of(
                     video(1), sound(2), Track.audio().trackId(3).handler("text").build(), sound(4)))
             .build());
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as not an audio stream and deliver nothing when a rendition job's"
+          + " output holds a second video track")
+  void shouldFailAsNotAnAudioStreamWhenARenditionJobsOutputHoldsASecondVideoTrack() {
+    var output = concat(ftyp(), moov(video(1), sound(2), video(3), sound(4)));
+    var process = ScriptedProcess.builder().output(output).build();
+
+    var producer = renditionProducer(process).start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.NOT_AN_AUDIO_STREAM);
+    assertThat(sink.startedNames()).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse a rendition job that also requires a sound track before it launches FFmpeg")
+  void shouldRefuseARenditionJobThatAlsoRequiresASoundTrackBeforeItLaunchesFfmpeg() {
+    var process = ScriptedProcess.builder().output(renditionOutput()).build();
+    var launcher = new ScriptedProcessLauncher(_ -> process);
+    var producer = renditionProducer(process).launcher(launcher).requiresSoundTrack(true);
+
+    assertThatThrownBy(producer::start).isInstanceOf(IllegalArgumentException.class);
+    assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
   @Test
@@ -300,7 +327,7 @@ class ProducerRenditionTest {
 
   // The rendition job of the recorded output, with its three renditions in the output's order.
   private Producer.ProducerBuilder renditionProducer(ScriptedProcess process) {
-    return producerLaunching(process).requiresSoundTrack(true).renditionLabels(LABELS);
+    return producerLaunching(process).renditionLabels(LABELS);
   }
 
   // A producer of this process's output in 1 s segments, which copies the recorded libx264 video.

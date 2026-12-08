@@ -63,7 +63,7 @@ final class SegmentAssembler {
    * @param videoDecision the video that the initialization segment must declare
    * @param requiresSoundTrack whether the initialization segment must declare a sound track
    * @param renditionLabels the label of each rendition, in the order of the output's sound tracks;
-   *     empty for a job whose variant carries its own audio
+   *     empty for a job whose variant carries its own audio and for one that requires a sound track
    * @param paddedAudioEnd the advertised end of an attempt that pads its audio with silence, at or
    *     after which the assembler drops every audio sample; empty for any other attempt
    * @param readsFromAKeyframeSeek whether the attempt reads the source from a positive seek
@@ -81,6 +81,11 @@ final class SegmentAssembler {
       @Singular List<String> renditionLabels,
       @NonNull Optional<Duration> paddedAudioEnd,
       boolean readsFromAKeyframeSeek) {
+    if (requiresSoundTrack && !renditionLabels.isEmpty()) {
+      throw new IllegalArgumentException(
+          "a rendition job requires no sound track: its split requires one for each rendition");
+    }
+
     this.grouper = new SegmentGrouper(intervals, startSequenceNumber, maximumSegmentBytes);
     if (readsFromAKeyframeSeek && startSequenceNumber > 0) {
       var start = intervals.startTimeOf(startSequenceNumber);
