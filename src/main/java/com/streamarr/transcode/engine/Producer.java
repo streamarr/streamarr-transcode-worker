@@ -322,7 +322,11 @@ public final class Producer {
 
     var tracks = fragment.tracks();
     tracks.video().ifPresent(video -> advanceOutputEnd(fragment.videoSamples(), video.timescale()));
-    tracks.audio().ifPresent(audio -> advanceOutputEnd(fragment.audioSamples(), audio.timescale()));
+    for (var index = 0; index < tracks.soundTracks().size(); index++) {
+      advanceOutputEnd(
+          fragment.soundTrackSamples().get(index).samples(),
+          tracks.soundTracks().get(index).timescale());
+    }
   }
 
   private void advanceOutputEnd(List<Sample> samples, long timescale) {

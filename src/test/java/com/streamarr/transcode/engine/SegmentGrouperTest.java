@@ -696,7 +696,7 @@ class SegmentGrouperTest {
         .tracks(
             new MovieTracks(
                 Optional.of(new VideoTrack(VIDEO_TRACK_ID, starts.getFirst().timescale())),
-                Optional.empty()))
+                List.of()))
         .videoSamples(samples)
         .build();
   }

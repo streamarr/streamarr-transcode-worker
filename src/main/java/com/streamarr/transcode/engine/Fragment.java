@@ -9,13 +9,17 @@ import lombok.NonNull;
 /**
  * One {@code moof} with the {@code mdat} that follows it, each box's bytes exactly as read, the
  * tracks its movie declares, and the samples of its video and sound tracks in decode order.
+ *
+ * @param soundTrackSamples the samples of each sound track that the movie declares, in the order of
+ *     {@link MovieTracks#soundTracks()}; a track's list is empty when the fragment carries none of
+ *     its samples
  */
 @Builder
 record Fragment(
     @NonNull List<byte[]> boxes,
     @NonNull MovieTracks tracks,
     @NonNull List<Sample> videoSamples,
-    @NonNull List<Sample> audioSamples)
+    @NonNull List<TrackSamples> soundTrackSamples)
     implements Mp4Unit {
 
   // What reading, holding and rebuilding one sample takes from the heap, besides its bytes in the
@@ -26,7 +30,12 @@ record Fragment(
   Fragment {
     boxes = List.copyOf(boxes);
     videoSamples = List.copyOf(videoSamples);
-    audioSamples = List.copyOf(audioSamples);
+    soundTrackSamples = List.copyOf(soundTrackSamples);
+  }
+
+  /** The samples of every sound track, track by track in the movie's order. */
+  List<Sample> audioSamples() {
+    return soundTrackSamples.stream().flatMap(track -> track.samples().stream()).toList();
   }
 
   /** The {@code mdat} box's bytes, where each sample's position counts from. */
@@ -40,7 +49,7 @@ record Fragment(
 
   /** The memory the fragment holds: its boxes' bytes and the heap its samples take. */
   long heldBytes() {
-    return byteLength() + heapBytesOf(videoSamples.size() + (long) audioSamples.size());
+    return byteLength() + heapBytesOf(videoSamples.size() + (long) audioSamples().size());
   }
 
   /** The heap that this many samples take once the reader builds them. */
