@@ -56,7 +56,8 @@ record Fragment(
 
   /** The memory the fragment holds: its boxes' bytes and the heap its samples take. */
   long heldBytes() {
-    return byteLength() + heapBytesOf(videoSamples.size() + (long) audioSamples().size());
+    var soundSamples = soundTrackSamples.stream().mapToLong(track -> track.samples().size()).sum();
+    return byteLength() + heapBytesOf(videoSamples.size() + soundSamples);
   }
 
   /** The heap that this many samples take once the reader builds them. */

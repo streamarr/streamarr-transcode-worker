@@ -134,7 +134,6 @@ final class SegmentAssembler {
         delivered(
             initialization.readBytes(),
             InitializationSegmentRewrite.rewrite(videoDecision, split.variant()));
-    split.renditions().forEach(rendition -> requireWithinTheCap(rendition.segment()));
     if (InitializationSegmentRewrite.awaitsFirstVideoSample(videoDecision, split.variant())) {
       // The checks have refused at once what the first video sample cannot change.
       heldInitialization = Optional.of(initialization);
