@@ -14,6 +14,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.Builder;
 import lombok.NonNull;
@@ -44,6 +45,9 @@ final class SegmentAssembler {
   private final VideoDecision videoDecision;
   private final boolean requiresSoundTrack;
   private final List<String> renditionLabels;
+  private final List<RenditionAssembler> renditions;
+  // Renditions' media segments that closed while an AV1 encode holds the initialization segments.
+  private final List<ClosedSegment> renditionSegmentsAwaitingInitialization = new ArrayList<>();
   // Set by the initialization segment, which the reader returns before any fragment.
   private Optional<VideoSampleRewrite> sampleRewrite = Optional.empty();
   // An AV1 encode's initialization segments, held until the first fragment that carries video.
@@ -100,6 +104,18 @@ final class SegmentAssembler {
     this.videoDecision = videoDecision;
     this.requiresSoundTrack = requiresSoundTrack;
     this.renditionLabels = List.copyOf(renditionLabels);
+    this.renditions =
+        IntStream.range(0, renditionLabels.size())
+            .mapToObj(
+                index ->
+                    RenditionAssembler.builder()
+                        .label(renditionLabels.get(index))
+                        .soundTrack(index)
+                        .intervals(intervals)
+                        .startSequenceNumber(startSequenceNumber)
+                        .maximumSegmentBytes(maximumSegmentBytes)
+                        .build())
+            .toList();
   }
 
   /**
@@ -150,23 +166,44 @@ final class SegmentAssembler {
     return new ClosedSegment.Initialization(delivered, readBytes);
   }
 
-  // The held initialization segments go out ahead of whatever the first fragment with video
-  // closes.
+  /**
+   * The memory that the renditions' copies of the unit's samples take, which accepting it adds to
+   * what the reader read; zero for a job without renditions.
+   */
+  long copiedBytesOf(Mp4Unit unit) {
+    if (renditions.isEmpty() || !(unit instanceof Fragment fragment)) {
+      return 0;
+    }
+
+    var samples = fragment.soundTrackSamples().stream().flatMap(track -> track.samples().stream());
+    var sampleBytes = samples.mapToLong(Sample::size).summaryStatistics();
+    return sampleBytes.getSum() + Fragment.heapBytesOf(sampleBytes.getCount());
+  }
+
+  // The renditions copy their samples before the variant's rewrite, and the held initialization
+  // segments go out ahead of whatever the first fragment with video closes.
   private Closing closingOf(Fragment fragment) {
+    var renditionSegments = new ArrayList<ClosedSegment>();
+    renditions.forEach(rendition -> renditionSegments.addAll(rendition.accept(fragment)));
     var view = assemblyViewOf(fragment);
     if (!renditionLabels.isEmpty() && view.videoSamples().isEmpty()) {
-      return Closing.of(List.of());
+      return Closing.of(releasedOnceInitialized(renditionSegments));
     }
 
-    var released = initializationReleasedBy(view);
+    var closed = new ArrayList<ClosedSegment>(initializationReleasedBy(view));
+    closed.addAll(renditionSegments);
     var closing = closingOfRewritten(checkedForShortSamples(rewritten(view)));
-    if (released.isEmpty()) {
-      return closing;
-    }
-
-    var closed = new ArrayList<ClosedSegment>(released);
     closed.addAll(closing.closedSegments());
     return new Closing(closed, closing.failure());
+  }
+
+  private List<ClosedSegment> releasedOnceInitialized(List<ClosedSegment> renditionSegments) {
+    if (heldInitialization.isEmpty()) {
+      return renditionSegments;
+    }
+
+    renditionSegmentsAwaitingInitialization.addAll(renditionSegments);
+    return List.of();
   }
 
   // A rendition job's variant takes the fragment's video alone, so a fragment without video closes
@@ -189,10 +226,16 @@ final class SegmentAssembler {
                 firstVideoSample.mediaDataPosition(),
                 Math.toIntExact(firstVideoSample.size()))
             .slice();
-    return held.closedWith(
-        delivered(
-            held.readBytes(),
-            InitializationSegmentRewrite.rewrite(videoDecision, held.split().variant(), sample)));
+    var released =
+        new ArrayList<>(
+            held.closedWith(
+                delivered(
+                    held.readBytes(),
+                    InitializationSegmentRewrite.rewrite(
+                        videoDecision, held.split().variant(), sample))));
+    released.addAll(renditionSegmentsAwaitingInitialization);
+    renditionSegmentsAwaitingInitialization.clear();
+    return released;
   }
 
   private void requireSoundTrack(InitializationSegment segment) {
@@ -209,6 +252,10 @@ final class SegmentAssembler {
    * then holds only what the segments that {@link #finish()} closes need.
    */
   void dropAudioAfterTheLastSegment() {
+    if (heldInitialization.isPresent()) {
+      dropTheRenditionsSegments();
+    }
+
     heldInitialization = Optional.empty();
     grouper.finish().map(AwaitingSegment::of).ifPresent(awaitingAudio::addLast);
     if (!awaitingAudio.isEmpty()) {
@@ -227,7 +274,14 @@ final class SegmentAssembler {
     dropAudioAfterTheLastSegment();
     var closed = closeEveryAwaiting();
     audio.discard();
+    renditions.forEach(rendition -> rendition.finish().ifPresent(closed::add));
     return closed;
+  }
+
+  // Without the initialization segments, no rendition's media segment is delivered.
+  private void dropTheRenditionsSegments() {
+    renditionSegmentsAwaitingInitialization.clear();
+    renditions.forEach(RenditionAssembler::discard);
   }
 
   /**
@@ -237,7 +291,11 @@ final class SegmentAssembler {
    */
   long heldBytes() {
     return heldInitialization.map(ReadInitialization::readBytes).orElse(0L)
-        + heldFragments().stream().mapToLong(Fragment::heldBytes).sum();
+        + heldFragments().stream().mapToLong(Fragment::heldBytes).sum()
+        + renditions.stream().mapToLong(RenditionAssembler::heldBytes).sum()
+        + renditionSegmentsAwaitingInitialization.stream()
+            .mapToLong(ClosedSegment::heldBytes)
+            .sum();
   }
 
   /**
@@ -247,6 +305,7 @@ final class SegmentAssembler {
    */
   void discardHeldFragments() {
     heldInitialization = Optional.empty();
+    dropTheRenditionsSegments();
     grouper.discardOpenFragments();
     awaitingAudio.clear();
     audio.discard();
@@ -310,8 +369,10 @@ final class SegmentAssembler {
     return closed;
   }
 
-  boolean videoHasPassed(long sequenceNumber) {
-    return video.hasPassed(sequenceNumber);
+  /** Whether the video and every rendition have passed this segment. */
+  boolean everyTrackHasPassed(long sequenceNumber) {
+    return video.hasPassed(sequenceNumber)
+        && renditions.stream().allMatch(rendition -> rendition.hasPassed(sequenceNumber));
   }
 
   private boolean hasPassed(long sequenceNumber) {

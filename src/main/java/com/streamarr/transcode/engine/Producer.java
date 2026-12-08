@@ -869,8 +869,14 @@ public final class Producer {
     }
 
     advanceOutputEnd(unit.orElseThrow());
+    // The renditions' copies of the unit's samples are admitted before the assembler makes them.
+    var copiedBytes = assembler.copiedBytesOf(unit.orElseThrow());
+    if (copiedBytes > 0 && !tryAdmit(copiedBytes)) {
+      return Optional.of(new Decided());
+    }
+
     var ending = closeSegmentsOf(unit.orElseThrow(), closedSegments);
-    if (ending.isPresent() || !videoHasPassedAdvertisedEnd()) {
+    if (ending.isPresent() || !everyTrackHasPassedAdvertisedEnd()) {
       return ending;
     }
 
@@ -878,11 +884,11 @@ public final class Producer {
     return Optional.of(finalSegments instanceof Decided ? finalSegments : new AdvertisedEnd());
   }
 
-  private boolean videoHasPassedAdvertisedEnd() {
+  private boolean everyTrackHasPassedAdvertisedEnd() {
     synchronized (lock) {
       return sourceEndRule.intervals().advertisedEnd().isPresent()
           && sourceEndRule.mediaSegmentCount() > 0
-          && assembler.videoHasPassed(sourceEndRule.mediaSegmentCount() - 1L);
+          && assembler.everyTrackHasPassed(sourceEndRule.mediaSegmentCount() - 1L);
     }
   }
 

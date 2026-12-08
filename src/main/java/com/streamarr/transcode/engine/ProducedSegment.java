@@ -101,6 +101,27 @@ public abstract sealed class ProducedSegment {
     }
   }
 
+  /** A rendition's media segment, which carries no production time. */
+  public static final class RenditionMedia extends ProducedSegment {
+
+    private final int sequenceNumber;
+
+    private RenditionMedia(String renditionLabel, int sequenceNumber, List<ByteBuffer> parts) {
+      super(parts, Optional.of(renditionLabel));
+      this.sequenceNumber = sequenceNumber;
+    }
+
+    static RenditionMedia of(
+        @NonNull String renditionLabel, int sequenceNumber, @NonNull List<ByteBuffer> parts) {
+      return new RenditionMedia(renditionLabel, sequenceNumber, parts);
+    }
+
+    @Override
+    public String name() {
+      return mediaSegmentName(sequenceNumber);
+    }
+  }
+
   private static String mediaSegmentName(int sequenceNumber) {
     return "segment" + sequenceNumber + ".m4s";
   }
