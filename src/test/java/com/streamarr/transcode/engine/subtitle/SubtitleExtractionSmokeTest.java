@@ -157,7 +157,14 @@ class SubtitleExtractionSmokeTest {
   @DisplayName("Should read a UTF-16 subtitle file when it starts with a byte order mark")
   void shouldReadAUtf16SubtitleFileWhenItStartsWithAByteOrderMark() throws Exception {
     var text = "Über 日本";
-    var cue = "1\n00:00:01,000 --> 00:00:02,000\n" + text + "\n\n";
+    var cue =
+        """
+        1
+        00:00:01,000 --> 00:00:02,000
+        %s
+
+        """
+            .formatted(text);
     var littleEndian =
         write(
             "utf-16le.srt",
