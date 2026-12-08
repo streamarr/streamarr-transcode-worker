@@ -44,8 +44,8 @@ final class RenditionAssembler {
   }
 
   /**
-   * The segments that the fragment's samples close, in order. A sample before zero, the first
-   * segment or the advertised end is dropped, but shows how far the track has arrived.
+   * The segments the fragment's samples close, in order. A sample before zero or the first segment,
+   * or from the advertised end on, is dropped, yet shows how far the track has arrived.
    *
    * @throws FragmentedMp4Exception when a sample regresses or a segment exceeds the cap
    */

@@ -246,10 +246,10 @@ final class SegmentAssembler {
   }
 
   /**
-   * Ends the grouping at the end of the output and drops the audio samples after the last segment's
-   * interval, which belong to segments that no keyframe opened because the video ended first, and
-   * an AV1 encode's initialization segment held for a video sample that never came. The assembler
-   * then holds only what the segments that {@link #finish()} closes need.
+   * Ends the grouping at the end of the output and drops the audio after the last segment's
+   * interval, of segments no keyframe opened because the video ended first, and an AV1 encode's
+   * initialization segment held for a video sample that never came, with the renditions' segments
+   * behind it. The assembler then holds only what the segments that {@link #finish()} closes need.
    */
   void dropAudioAfterTheLastSegment() {
     if (heldInitialization.isPresent()) {
@@ -265,8 +265,8 @@ final class SegmentAssembler {
 
   /**
    * The segments the end of the output closes: every one awaiting audio, and the last, each with
-   * only the audio of its own interval; the audio after the last segment's interval is dropped
-   * first.
+   * only the audio of its own interval, then each rendition's open segment; the audio after the
+   * last segment's interval is dropped first.
    *
    * @throws FragmentedMp4Exception when one is larger than the segment cap once rebuilt
    */
@@ -285,9 +285,9 @@ final class SegmentAssembler {
   }
 
   /**
-   * The memory of the units the assembler holds: the bytes of an initialization segment it holds
-   * back, and the fragments' bytes and their samples' heap: for the open segment, or for the first
-   * one, for the segments awaiting audio, and for the audio samples it holds for later segments.
+   * The memory of the units the assembler holds: an initialization segment held back, the fragments
+   * and their samples' heap of the open or first segment, the segments awaiting audio and the audio
+   * held for later ones, and the renditions' open copies and segments awaiting initialization.
    */
   long heldBytes() {
     return heldInitialization.map(ReadInitialization::readBytes).orElse(0L)
@@ -300,8 +300,8 @@ final class SegmentAssembler {
 
   /**
    * Drops every unit the assembler holds, which the producer then never delivers: an initialization
-   * segment it holds back, the fragments of the open segment, those of the segments awaiting audio,
-   * and the audio samples held for later ones.
+   * segment held back, the fragments of the open segment and of those awaiting audio, the audio
+   * held for later ones, and the renditions' open and held segments.
    */
   void discardHeldFragments() {
     heldInitialization = Optional.empty();
