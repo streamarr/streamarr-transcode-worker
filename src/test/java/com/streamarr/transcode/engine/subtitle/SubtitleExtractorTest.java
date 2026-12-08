@@ -21,7 +21,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.OriginalSubtitleFormat;
 import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.Run;
-import com.streamarr.transcode.fakes.EndlessOutputProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
@@ -938,15 +937,14 @@ class SubtitleExtractorTest {
       "Should stop the pass and fail its tracks as too large after 512 MiB when no limit is stated")
   void shouldStopThePassAndFailItsTracksAsTooLargeAfter512MibWhenNoLimitIsStated()
       throws InterruptedException {
-    var pass = writingWithoutEnd();
-    var launcher =
-        new ScriptedSubtitleTools().probing(STREAMS).launcherWritingWithoutEnd(Run.PASS, pass);
+    var tools = new ScriptedSubtitleTools().probing(STREAMS);
+    var launcher = tools.launcherWritingWithoutEnd(Run.PASS);
 
     var extraction = extractor(launcher).extract(request(track(SUBRIP), track(WEBVTT)).build());
 
     assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE", "DOCUMENT_TOO_LARGE");
     assertThat(diagnostics(extraction)).allMatch(diagnostic -> diagnostic.contains("536870912"));
-    assertThat(pass.isAlive()).isFalse();
+    assertThat(tools.endlessProcesses()).singleElement().matches(pass -> !pass.isAlive());
   }
 
   @ParameterizedTest(name = "{0}")
@@ -955,14 +953,13 @@ class SubtitleExtractorTest {
       "Should stop FFmpeg and fail the track as too large after 512 MiB when no limit is stated")
   void shouldStopFfmpegAndFailTheTrackAsTooLargeAfter512MibWhenNoLimitIsStated(
       Run kind, ScriptedSubtitleTools tools) throws InterruptedException {
-    var process = writingWithoutEnd();
-    var launcher = tools.probing(STREAMS).launcherWritingWithoutEnd(kind, process);
+    var launcher = tools.probing(STREAMS).launcherWritingWithoutEnd(kind);
 
     var extraction = extractor(launcher).extract(request(track(SUBRIP)).build());
 
     assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
     assertThat(diagnostics(extraction)).allMatch(diagnostic -> diagnostic.contains("536870912"));
-    assertThat(process.isAlive()).isFalse();
+    assertThat(tools.endlessProcesses()).singleElement().matches(process -> !process.isAlive());
   }
 
   static Stream<Arguments> documentRunsWithoutEnd() {
@@ -1064,10 +1061,6 @@ class SubtitleExtractorTest {
         lacking("originalDocument", () -> new ExtractedSubtitleTrack("WEBVTT\n", null, 0, 0, 0, 0)),
         lacking("tracks", () -> new SubtitleExtraction(null, List.of())),
         lacking("fonts", () -> new SubtitleExtraction(List.of(), null)));
-  }
-
-  private static EndlessOutputProcess writingWithoutEnd() {
-    return new EndlessOutputProcess(_ -> "x".repeat(1023));
   }
 
   private static SubtitleExtractionLimits documentLengthLimit(long limit) {

@@ -49,6 +49,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   private final Map<SubtitleSource, ScriptedProcess> documentProcesses = new HashMap<>();
   private final Map<SubtitleSource, ScriptedProcess> conversionProcesses = new HashMap<>();
   private final Map<Integer, ScriptedProcess> fontProcesses = new HashMap<>();
+  private final List<EndlessOutputProcess> endlessProcesses = new ArrayList<>();
   private List<Integer> carrierStreams = List.of();
   private Optional<SubtitleSource> lastDocumentSource = Optional.empty();
 
@@ -161,15 +162,24 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   }
 
   /** A launcher whose runs of the kind write without end until destroyed; the rest are scripted. */
-  ProcessLauncher launcherWritingWithoutEnd(Run kind, EndlessOutputProcess process) {
-    return launcherStarting(kind, process);
+  ProcessLauncher launcherWritingWithoutEnd(Run kind) {
+    return launching(kind, this::writingWithoutEnd);
   }
 
   /** A launcher that starts the process for the runs of the kind; the rest are scripted. */
   ProcessLauncher launcherStarting(Run kind, Process process) {
+    return launching(kind, () -> process);
+  }
+
+  private ProcessLauncher launching(Run kind, Supplier<Process> processes) {
     var scripted = launcher();
     return (command, attemptId) ->
-        Run.of(command) == kind ? process : scripted.launch(command, attemptId);
+        Run.of(command) == kind ? processes.get() : scripted.launch(command, attemptId);
+  }
+
+  /** The runs that wrote without end, in the order they were launched. */
+  List<EndlessOutputProcess> endlessProcesses() {
+    return List.copyOf(endlessProcesses);
   }
 
   /** A process that reads its whole standard input and exits 0 once it has written its output. */
@@ -217,6 +227,12 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
       case FILE_DOCUMENT ->
           launchDocument(fileSource(Path.of(command.get(command.indexOf("-i") + 1))));
     };
+  }
+
+  private EndlessOutputProcess writingWithoutEnd() {
+    var process = new EndlessOutputProcess(_ -> "x".repeat(1023));
+    endlessProcesses.add(process);
+    return process;
   }
 
   private ScriptedProcess launchPass(List<String> command) {

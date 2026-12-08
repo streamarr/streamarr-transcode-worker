@@ -17,6 +17,7 @@ import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.OriginalSubtitleFormat;
+import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.Run;
 import com.streamarr.transcode.engine.subtitle.SubtitleSource.SubtitleFile;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
@@ -380,6 +381,23 @@ class SubtitleExtractorSubtitleFileTest {
 
     assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
     assertThat(tools.fileDocumentProcess(SUBRIP_FILE).wasDestroyedForcibly()).isTrue();
+  }
+
+  @Test
+  @DisplayName("Should fail the file's track as too large after 512 MiB when no limit is stated")
+  void shouldFailTheFilesTrackAsTooLargeAfter512MibWhenNoLimitIsStated()
+      throws InterruptedException {
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(MEDIA_STREAMS)
+            .probing(SUBRIP_FILE, SUBRIP_FILE_STREAMS);
+    var launcher = tools.launcherWritingWithoutEnd(Run.FILE_DOCUMENT);
+
+    var extraction = extractor(launcher).extract(request(fileTrack(SUBRIP_FILE)).build());
+
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
+    assertThat(diagnostics(extraction).getFirst()).contains("536870912");
+    assertThat(tools.endlessProcesses()).singleElement().matches(document -> !document.isAlive());
   }
 
   @Test
