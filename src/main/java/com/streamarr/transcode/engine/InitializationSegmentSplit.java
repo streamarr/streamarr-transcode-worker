@@ -10,6 +10,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.SequencedMap;
 import java.util.Set;
 
@@ -38,8 +39,10 @@ final class InitializationSegmentSplit {
   private static final int TRACK_ENABLED = 0x01;
   // A trex's track_ID, after its version and flags (ISO/IEC 14496-12 8.8.3).
   private static final int TREX_TRACK_ID = 4;
-  // An esds's version and flags, before its ES_Descriptor.
-  private static final int ESDS_FIELDS = 4;
+  // A full box's version and flags, such as an esds's before its ES_Descriptor.
+  private static final int FULL_BOX_FIELDS = 4;
+  // An stsd's version, flags and entry_count, before its sample entries.
+  private static final int SAMPLE_DESCRIPTION_FIELDS = 8;
   private static final int LONE_TRACK_ID = 1;
 
   private InitializationSegmentSplit() {}
@@ -49,9 +52,10 @@ final class InitializationSegmentSplit {
    * track's ID in the output, in the order of its {@code trak} boxes.
    *
    * @throws FragmentedMp4Exception with {@link FragmentedMp4Exception.Reason#MALFORMED_BOX} when a
-   *     box on the way to a track's fields is missing or too short, or the {@code mvex} holds no
-   *     {@code trex} of a track; with {@link FragmentedMp4Exception.Reason#OUTPUT_MISMATCH} when a
-   *     track is neither video nor sound
+   *     box on the way to a track's fields is missing or too short, a track's {@code stsd} counts
+   *     other sample entries than it holds, or the {@code mvex} holds no {@code trex} of a track;
+   *     with {@link FragmentedMp4Exception.Reason#OUTPUT_MISMATCH} when a track is neither video
+   *     nor sound
    */
   static SequencedMap<Long, InitializationSegment> byTrack(InitializationSegment output) {
     var segment = new BoxView("initialization segment", ByteBuffer.wrap(output.bytes()));
@@ -89,23 +93,31 @@ final class InitializationSegmentSplit {
     return box("ftyp", kept.toByteArray());
   }
 
+  // FFmpeg decides both brands from the track's stream, which every sample entry describes.
   private static boolean earns(BoxView trak, String brand) {
     return switch (brand) {
-      case AV1_BRAND -> sampleEntryOf(trak).type().equals(AV1_BRAND);
+      case AV1_BRAND ->
+          sampleEntriesOf(trak).stream().anyMatch(entry -> entry.type().equals(AV1_BRAND));
       case DOLBY_BRAND -> earnsDolbyBrand(trak);
       default -> true;
     };
   }
 
   private static boolean earnsDolbyBrand(BoxView trak) {
-    var sampleEntry = sampleEntryOf(trak);
-    if (DOLBY_AUDIO_SAMPLE_ENTRIES.contains(sampleEntry.type())) {
-      return true;
-    }
+    var video = new TrackBox(trak).handler().equals(VIDEO_HANDLER);
+    return sampleEntriesOf(trak).stream()
+        .anyMatch(
+            entry ->
+                DOLBY_AUDIO_SAMPLE_ENTRIES.contains(entry.type())
+                    || (video && holdsDolbyVisionRecord(entry)));
+  }
 
-    return new TrackBox(trak).handler().equals(VIDEO_HANDLER)
-        && sampleEntry.after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES).children().stream()
-            .anyMatch(child -> DolbyVisionRecord.BOX_TYPES.contains(child.type()));
+  private static boolean holdsDolbyVisionRecord(BoxView videoSampleEntry) {
+    return videoSampleEntry
+        .after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES)
+        .children()
+        .stream()
+        .anyMatch(child -> DolbyVisionRecord.BOX_TYPES.contains(child.type()));
   }
 
   private static byte[] moovOf(BoxView moov, long trackId) {
@@ -138,8 +150,9 @@ final class InitializationSegmentSplit {
     var handler = new TrackBox(copy).handler();
     makeLone(copy.requiredChild("tkhd"), alternateGroupOf(handler));
     if (handler.equals(SOUND_HANDLER)) {
-      CodecConfigurationReader.audioChildrenOf(sampleEntryOf(copy))
-          .children("esds")
+      sampleEntriesOf(copy).stream()
+          .flatMap(
+              entry -> CodecConfigurationReader.audioChildrenOf(entry).children("esds").stream())
           .forEach(InitializationSegmentSplit::renumberElementaryStream);
     }
 
@@ -172,7 +185,7 @@ final class InitializationSegmentSplit {
 
   // The ES_Descriptor's ES_ID, which FFmpeg sets to the track's ID (ISO/IEC 14496-1 7.2.6.5).
   private static void renumberElementaryStream(BoxView esds) {
-    var fields = esds.fields().skip(ESDS_FIELDS);
+    var fields = esds.fields().skip(FULL_BOX_FIELDS);
     CodecConfigurationReader.requireDescriptor(fields, CodecConfigurationReader.ES_DESCRIPTOR);
     if (fields.remaining() < Short.BYTES) {
       throw FragmentedMp4Exception.malformed("esds ends before its ES_ID");
@@ -205,8 +218,22 @@ final class InitializationSegmentSplit {
     return trex.fields().skip(TREX_TRACK_ID).u32();
   }
 
-  private static BoxView sampleEntryOf(BoxView trak) {
-    return CodecConfigurationReader.sampleEntryOf(trak.requiredChild("mdia"));
+  // Every sample entry of the track's stsd, which FFmpeg lists one more of when a copied packet
+  // carries new codec configuration (libavformat/movenc.c, mov_write_stsd_tag).
+  private static List<BoxView> sampleEntriesOf(BoxView trak) {
+    var stsd =
+        trak.requiredChild("mdia")
+            .requiredChild("minf")
+            .requiredChild("stbl")
+            .requiredChild("stsd");
+    var entryCount = stsd.fields().skip(FULL_BOX_FIELDS).u32();
+    var entries = stsd.after(SAMPLE_DESCRIPTION_FIELDS).children();
+    if (entries.isEmpty() || entries.size() != entryCount) {
+      throw FragmentedMp4Exception.malformed(
+          "stsd counts " + entryCount + " sample entries and holds " + entries.size());
+    }
+
+    return entries;
   }
 
   // The offsets of a tkhd body's track_ID and alternate_group. Version 0 has 32-bit times and
