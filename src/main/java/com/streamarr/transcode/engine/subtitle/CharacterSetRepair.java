@@ -25,26 +25,23 @@ final class CharacterSetRepair {
    * Converts each SubRip cue that is not valid UTF-8 from the code page, and keeps every other
    * cue's bytes. A byte that the code page leaves undefined becomes U+FFFD, so the repair drops no
    * cue. Bytes before the first cue belong to the first cue; a document without a cue is read as
-   * one piece and counts none. A leading UTF-8 byte order mark is dropped first.
+   * one piece. A leading UTF-8 byte order mark is dropped first.
    */
-  static RepairedSubRip subRip(byte @NonNull [] document, @NonNull Charset codePage) {
+  static String subRip(byte @NonNull [] document, @NonNull Charset codePage) {
     var body = withoutByteOrderMark(document);
     var cueStarts = cueStarts(body);
     if (cueStarts.isEmpty()) {
-      return new RepairedSubRip(decoded(ByteBuffer.wrap(body), codePage).text(), 0, 0);
+      return decoded(ByteBuffer.wrap(body), codePage);
     }
 
     var repaired = new StringBuilder();
-    var convertedCueCount = 0;
     for (var cue = 0; cue < cueStarts.size(); cue++) {
       var from = cue == 0 ? 0 : cueStarts.get(cue);
       var to = cue + 1 < cueStarts.size() ? cueStarts.get(cue + 1) : body.length;
-      var decoded = decoded(ByteBuffer.wrap(body, from, to - from), codePage);
-      repaired.append(decoded.text());
-      convertedCueCount += decoded.converted() ? 1 : 0;
+      repaired.append(decoded(ByteBuffer.wrap(body, from, to - from), codePage));
     }
 
-    return new RepairedSubRip(repaired.toString(), cueStarts.size(), convertedCueCount);
+    return repaired.toString();
   }
 
   /**
@@ -57,7 +54,7 @@ final class CharacterSetRepair {
     while (lineStart < document.length) {
       var nextLine = Math.min(lineEnd(document, lineStart) + 1, document.length);
       var line = ByteBuffer.wrap(document, lineStart, nextLine - lineStart);
-      repaired.append(decoded(line, codePage).text());
+      repaired.append(decoded(line, codePage));
       lineStart = nextLine;
     }
 
@@ -72,8 +69,6 @@ final class CharacterSetRepair {
 
     return Arrays.copyOfRange(document, mark, document.length);
   }
-
-  private record Decoded(String text, boolean converted) {}
 
   // A cue starts at a line of digits that starts the document or follows an empty line, and that a
   // timing line follows; a line of digits inside a cue's text starts no cue.
@@ -136,16 +131,16 @@ final class CharacterSetRepair {
     return false;
   }
 
-  private static Decoded decoded(ByteBuffer bytes, Charset codePage) {
+  private static String decoded(ByteBuffer bytes, Charset codePage) {
     var strictUtf8 =
         UTF_8
             .newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT);
     try {
-      return new Decoded(strictUtf8.decode(bytes.duplicate()).toString(), false);
+      return strictUtf8.decode(bytes.duplicate()).toString();
     } catch (CharacterCodingException _) {
-      return new Decoded(codePage.decode(bytes).toString(), true);
+      return codePage.decode(bytes).toString();
     }
   }
 }
