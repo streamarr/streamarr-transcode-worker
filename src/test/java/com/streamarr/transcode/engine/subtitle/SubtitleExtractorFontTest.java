@@ -483,6 +483,30 @@ class SubtitleExtractorFontTest {
         .containsOnly(Optional.empty());
   }
 
+  @Test
+  @DisplayName("Should report a font's name as ffprobe writes it when its tag is not UTF-8")
+  void shouldReportAFontsNameAsFfprobeWritesItWhenItsTagIsNotUtf8() throws InterruptedException {
+    // ffprobe 8.1.3 writes each byte of a tag that is not UTF-8 as U+FFFD.
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(
+                """
+                {"streams": [
+                  {"index": 1, "codec_name": "ass", "codec_type": "subtitle"},
+                  {"index": 4, "codec_type": "attachment", "tags": {"filename": "a\uFFFDb.ttf"}}
+                ]}
+                """)
+            .document(ASS, utf8(ASS_DOCUMENT))
+            .conversion(ASS, ONE_CUE)
+            .font(OPENTYPE, OPENTYPE_BYTES);
+
+    var extraction = extractor(tools.launcher()).extract(request(track(ASS)).build());
+
+    assertThat(extraction.fonts())
+        .extracting(SubtitleFont::fileName)
+        .containsExactly(Optional.of("a\uFFFDb.ttf"));
+  }
+
   @ParameterizedTest(name = "a limit of {0} bytes")
   @MethodSource("mediaTypesAtAndPastTheirLimit")
   @DisplayName(
