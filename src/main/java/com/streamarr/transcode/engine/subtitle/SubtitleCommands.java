@@ -11,6 +11,8 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
 
   private static final List<String> LOWEST_PRIORITY = List.of("nice", "-n", "19");
   private static final List<String> FFMPEG_OPTIONS = List.of("-nostdin", "-v", "error", "-copyts");
+  private static final String CARRIER_FORMAT = "matroska";
+  private static final String WEBVTT = "webvtt";
   // A cue that ends by media time zero is dropped, since the carrier would give a zero-duration cue
   // at zero its neighbor's duration; a cue that spans zero starts there.
   private static final String DROP_BEFORE_ZERO_THEN_CLAMP =
@@ -37,7 +39,7 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
     arguments.addAll(List.of("-map", "1:a", "-c", "copy"));
     for (var position = 0; position < tracks.size(); position++) {
       if (tracks.get(position).codec() == TextSubtitleCodec.MOV_TEXT) {
-        arguments.addAll(List.of("-c:s:" + position, "webvtt"));
+        arguments.addAll(List.of("-c:s:" + position, WEBVTT));
       }
     }
 
@@ -45,31 +47,32 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
         List.of(
             "-bsf:s", DROP_BEFORE_ZERO_THEN_CLAMP, "-map_metadata", "-1", "-map_chapters", "-1"));
     arguments.addAll(List.of("-avoid_negative_ts", "disabled", "-max_error_rate", "1"));
-    arguments.addAll(List.of("-f", "matroska", "pipe:1"));
+    arguments.addAll(toStandardOutput(CARRIER_FORMAT));
     return ffmpeg(arguments);
   }
 
   /** Writes the document of the carrier's track at the position, from standard input. */
   List<String> document(int position, @NonNull TextSubtitleCodec codec) {
-    return ffmpeg(
-        List.of(
-            "-f",
-            "matroska",
-            "-i",
-            "pipe:0",
-            "-map",
-            "0:" + position,
-            "-c",
-            "copy",
-            "-f",
-            codec.format(),
-            "pipe:1"));
+    var arguments = new ArrayList<>(fromStandardInput(CARRIER_FORMAT));
+    arguments.addAll(List.of("-map", "0:" + position, "-c", "copy"));
+    arguments.addAll(toStandardOutput(codec.format()));
+    return ffmpeg(arguments);
   }
 
   /** Converts a SubRip or ASS document on standard input to WebVTT. */
   List<String> conversion(@NonNull TextSubtitleCodec codec) {
-    return ffmpeg(
-        List.of("-f", codec.format(), "-i", "pipe:0", "-c:s", "webvtt", "-f", "webvtt", "pipe:1"));
+    var arguments = new ArrayList<>(fromStandardInput(codec.format()));
+    arguments.addAll(List.of("-c:s", WEBVTT));
+    arguments.addAll(toStandardOutput(WEBVTT));
+    return ffmpeg(arguments);
+  }
+
+  private static List<String> fromStandardInput(String format) {
+    return List.of("-f", format, "-i", "pipe:0");
+  }
+
+  private static List<String> toStandardOutput(String format) {
+    return List.of("-f", format, "pipe:1");
   }
 
   private List<String> ffmpeg(List<String> arguments) {

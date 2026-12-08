@@ -788,7 +788,7 @@ class SubtitleExtractorTest {
 
     var extraction = extractor(tools.launcher()).extract(request);
 
-    assertThat(utf8(source).length).isGreaterThan(utf8(delivered).length);
+    assertThat(utf8(source)).hasSizeGreaterThan(utf8(delivered).length);
     assertThat(outcomes(extraction)).containsExactly("track 102 DOCUMENT_TOO_LARGE");
   }
 

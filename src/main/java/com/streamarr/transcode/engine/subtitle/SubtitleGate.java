@@ -48,7 +48,7 @@ final class SubtitleGate {
     if (!codecType.equals("subtitle")) {
       return new Failed(
           SubtitleTrackFailureReason.NOT_A_SUBTITLE_STREAM,
-          "stream " + streamIndex + " is a " + codecType + " stream");
+          streamName(streamIndex) + " is a " + codecType + " stream");
     }
 
     var codecName = stream.get().codecName();
@@ -60,12 +60,16 @@ final class SubtitleGate {
       case "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub" ->
           new Failed(
               SubtitleTrackFailureReason.IMAGE_SUBTITLE_CODEC,
-              "stream " + streamIndex + " has the image subtitle codec " + codecName);
+              streamName(streamIndex) + " has the image subtitle codec " + codecName);
       default ->
           new Failed(
               SubtitleTrackFailureReason.UNSUPPORTED_CODEC,
-              "stream " + streamIndex + " has the subtitle codec '" + codecName + "'");
+              streamName(streamIndex) + " has the subtitle codec '" + codecName + "'");
     };
+  }
+
+  private static String streamName(int streamIndex) {
+    return "stream " + streamIndex;
   }
 
   private sealed interface Decision {}
