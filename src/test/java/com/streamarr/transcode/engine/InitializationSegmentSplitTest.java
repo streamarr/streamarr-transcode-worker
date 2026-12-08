@@ -177,6 +177,23 @@ class InitializationSegmentSplitTest {
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
   }
 
+  @Test
+  @DisplayName("Should refuse the output when a track's sample description holds no sample entry")
+  void shouldRefuseTheOutputWhenATracksSampleDescriptionHoldsNoSampleEntry() {
+    var output =
+        SampleDescription.builder()
+            .trackId(2)
+            .entryCount(0)
+            .entries(0)
+            .build()
+            .appliedTo(bytesOfInitializationSegment("renditions-libx264-aac-ac3-flac.mp4"));
+
+    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(new InitializationSegment(output)))
+        .isInstanceOfSatisfying(
+            FragmentedMp4Exception.class,
+            exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
+  }
+
   static Stream<SampleDescription> sampleDescriptionsCountingOtherEntries() {
     return Stream.of(
         SampleDescription.builder().trackId(2).entryCount(2).entries(1).build(),
@@ -213,6 +230,36 @@ class InitializationSegmentSplitTest {
 
     var trackAlone =
         concat(ftyp(), moov(Track.audio().trackId(1).headerVersion(1).alternateGroup(1).build()));
+    assertThat(split)
+        .hasEntrySatisfying(
+            2L, segment -> assertThat(segment.bytes()).inHexadecimal().isEqualTo(trackAlone));
+  }
+
+  @Test
+  @DisplayName(
+      "Should keep every box of the movie extends box but the other tracks' trex boxes when the"
+          + " output's movie extends box holds a movie extends header")
+  void shouldKeepEveryBoxOfTheMovieExtendsBoxButTheOtherTracksTrexBoxesWhenItHoldsAHeader() {
+    var mvhd = fullBox("mvhd", 0, new byte[96]);
+    var mehd = fullBox("mehd", 0, u32(48_000));
+    var video = Track.video().build();
+    var audio = Track.audio().build();
+    var output =
+        new InitializationSegment(
+            concat(
+                ftyp(),
+                box(
+                    "moov",
+                    mvhd,
+                    video.trak(),
+                    audio.trak(),
+                    box("mvex", mehd, video.trex(), audio.trex()))));
+
+    var split = InitializationSegmentSplit.byTrack(output);
+
+    var audioAlone = Track.audio().trackId(1).alternateGroup(1).build();
+    var trackAlone =
+        concat(ftyp(), box("moov", mvhd, audioAlone.trak(), box("mvex", mehd, audioAlone.trex())));
     assertThat(split)
         .hasEntrySatisfying(
             2L, segment -> assertThat(segment.bytes()).inHexadecimal().isEqualTo(trackAlone));
