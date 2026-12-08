@@ -560,6 +560,8 @@ class SubtitleExtractorTest {
 
     assertThat(outcomes(extraction))
         .containsExactly("track 101 NOT_A_SUBTITLE_STREAM", "track 142 NOT_A_SUBTITLE_STREAM");
+    assertThat(diagnostics(extraction))
+        .containsExactly("stream 1 has the codec type 'audio'", "the media file has no stream 42");
   }
 
   @Test

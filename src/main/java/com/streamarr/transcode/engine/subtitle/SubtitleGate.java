@@ -48,7 +48,7 @@ final class SubtitleGate {
     if (!codecType.equals("subtitle")) {
       return new Failed(
           SubtitleTrackFailureReason.NOT_A_SUBTITLE_STREAM,
-          streamName(streamIndex) + " is a " + codecType + " stream");
+          streamName(streamIndex) + " has the codec type '" + codecType + "'");
     }
 
     var codecName = stream.get().codecName();
