@@ -66,9 +66,11 @@ class ProcessBuilderLauncherTest {
     assertThat(process.waitFor(OUTCOME_LIMIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
   }
 
-  // dd reads its standard input with read calls, one byte in each. Once it has passed one byte on,
-  // it has read everything it reads to start and waits in a read of its standard input, so only
-  // the bytes written next are read after the first count.
+  // Bash runs this loop on one thread, and its builtins read nothing but standard input. Once it
+  // has passed one byte on, it has read everything it reads to start and waits in a read of its
+  // standard input, so only the bytes written next are read after the first count. dd cannot
+  // serve: the uutils dd of Ubuntu 26.04 starts a thread that reads a message catalog while dd
+  // copies. The bytes are not NUL, which read drops.
   @Test
   @EnabledOnOs(OS.LINUX)
   @DisplayName(
@@ -76,15 +78,18 @@ class ProcessBuilderLauncherTest {
           + " nothing more")
   void shouldCountTheBytesThatALaunchedProcessHasReadAndTheSameWhileItReadsNothingMore()
       throws IOException {
-    var process = launcher.launch(List.of("dd", "bs=1", "status=none"), UUID.randomUUID());
+    var process =
+        launcher.launch(
+            List.of("bash", "-c", "while IFS= read -r -N 1 byte; do printf %s \"$byte\"; done"),
+            UUID.randomUUID());
     try (var input = process.getOutputStream()) {
-      input.write(0);
+      input.write('x');
       input.flush();
       assertThat(process.getInputStream().readNBytes(1)).hasSize(1);
       var readToStart = launcher.bytesRead(process);
-      assertThat(readToStart).as("the bytes that dd had read once it had started").isPresent();
+      assertThat(readToStart).as("the bytes that bash had read once it had started").isPresent();
 
-      input.write(new byte[10_000]);
+      input.write("x".repeat(10_000).getBytes(StandardCharsets.US_ASCII));
       input.flush();
       assertThat(process.getInputStream().readNBytes(10_000)).hasSize(10_000);
 
