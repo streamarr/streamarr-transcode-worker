@@ -397,7 +397,7 @@ class ProducerRenditionTest {
   @DisplayName(
       "Should deliver each rendition, segment by segment, the samples of its track that start in"
           + " the segment's interval when the job names renditions")
-  void shouldDeliverEachRenditionTheSamplesOfItsTrackThatStartInEachSegmentsInterval(
+  void shouldDeliverEachRenditionItsSamplesOfEachSegmentsIntervalWhenTheJobNamesRenditions(
       Rendition rendition) {
     var output = renditionOutput();
 
@@ -433,7 +433,8 @@ class ProducerRenditionTest {
   @DisplayName(
       "Should deliver every rendition sample in the segment whose interval holds its start when the"
           + " renditions' audio arrives ahead of the video or behind it")
-  void shouldDeliverEveryRenditionSampleInTheSegmentWhoseIntervalHoldsItsStart(Arrival arrival) {
+  void shouldDeliverEveryRenditionSampleInItsIntervalsSegmentWhenTheAudioArrivesAheadOrBehind(
+      Arrival arrival) {
     var process = ScriptedProcess.builder().output(arrival.output()).build();
 
     var producer =
@@ -475,7 +476,8 @@ class ProducerRenditionTest {
   @DisplayName(
       "Should drop each rendition sample that starts before media time zero when the rendition's"
           + " encoder primes it")
-  void shouldDropEachRenditionSampleThatStartsBeforeMediaTimeZero(Priming priming) {
+  void shouldDropEachRenditionSampleBeforeMediaTimeZeroWhenTheRenditionsEncoderPrimesIt(
+      Priming priming) {
     var output = stereoOutput(fragmentOf(keyframeAt(0), priming.firstSecond()));
     var process = ScriptedProcess.builder().output(output).build();
 
@@ -499,8 +501,9 @@ class ProducerRenditionTest {
 
   @Test
   @DisplayName(
-      "Should deliver a rendition no media segment for an interval that holds none of its samples")
-  void shouldDeliverARenditionNoMediaSegmentForAnIntervalThatHoldsNoneOfItsSamples() {
+      "Should deliver a rendition no media segment for an interval when the interval holds none of"
+          + " its samples")
+  void shouldDeliverARenditionNoMediaSegmentForAnIntervalWhenItHoldsNoneOfItsSamples() {
     var output =
         stereoOutput(
             fragmentOf(keyframeAt(0), stereoTraf(HalfSeconds.ofSecond(0))),
@@ -521,8 +524,8 @@ class ProducerRenditionTest {
   @Test
   @DisplayName(
       "Should number a rendition's media segments on the job's exact segment starts and drop its"
-          + " samples before the attempt's first segment")
-  void shouldNumberARenditionsMediaSegmentsOnTheJobsExactSegmentStarts() {
+          + " samples before the attempt's first segment when the attempt starts at a later one")
+  void shouldNumberARenditionsMediaSegmentsOnTheExactStartsWhenTheAttemptStartsAtALaterOne() {
     // Segments start at 0 s, 1.5 s, 2.5 s and 4 s. The attempt starts at segment 1, and its sound
     // track at 1 s.
     var output =
@@ -557,8 +560,9 @@ class ProducerRenditionTest {
   @Test
   @DisplayName(
       "Should stop at the advertised end only once every rendition has passed the final segment,"
-          + " and drop each rendition sample that starts at or after that end")
-  void shouldStopAtTheAdvertisedEndOnlyOnceEveryRenditionHasPassedTheFinalSegment() {
+          + " and drop each rendition sample that starts at or after that end, when the video passes"
+          + " it first")
+  void shouldStopAtTheAdvertisedEndOnlyOnceEveryRenditionHasPassedItWhenTheVideoPassesItFirst() {
     // The video passes the final segment at 2 s, before the rendition's audio of segment 1. The
     // output then ends inside a fragment, which an attempt that reads on fails at.
     var output =
@@ -589,9 +593,9 @@ class ProducerRenditionTest {
 
   @Test
   @DisplayName(
-      "Should deliver a rendition's last segment once its own track passes the advertised end,"
+      "Should deliver a rendition's last segment when its own track passes the advertised end"
           + " while the video still trails it")
-  void shouldDeliverARenditionsLastSegmentOnceItsOwnTrackPassesTheAdvertisedEnd() {
+  void shouldDeliverARenditionsLastSegmentWhenItsOwnTrackPassesTheAdvertisedEndBeforeTheVideo() {
     // The rendition's sample at 2 s passes the end of 2 s; FFmpeg then pauses before the video's
     // keyframe at 1 s, which would close the video's first segment.
     var videoAfterThePause = concat(fragmentOf(keyframeAt(1)), fragmentOf(keyframeAt(2)));
