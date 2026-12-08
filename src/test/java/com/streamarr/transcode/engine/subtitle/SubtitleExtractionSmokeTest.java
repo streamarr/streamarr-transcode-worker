@@ -12,6 +12,7 @@ import com.streamarr.transcode.engine.ProcessBuilderLauncher;
 import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.OriginalSubtitleFormat;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -150,6 +151,40 @@ class SubtitleExtractionSmokeTest {
             Привет, мир
             """);
     assertThat(track.originalDocument().orElseThrow().text()).contains("Привет, мир");
+  }
+
+  @Test
+  @DisplayName("Should read a UTF-16 subtitle file when it starts with a byte order mark")
+  void shouldReadAUtf16SubtitleFileWhenItStartsWithAByteOrderMark() throws Exception {
+    var text = "Über 日本";
+    var cue =
+        """
+        1
+        00:00:01,000 --> 00:00:02,000
+        %s
+
+        """
+            .formatted(text);
+    var littleEndian =
+        write(
+            "utf-16le.srt",
+            join(new byte[] {(byte) 0xFF, (byte) 0xFE}, cue.getBytes(StandardCharsets.UTF_16LE)));
+    var bigEndian =
+        write(
+            "utf-16be.srt",
+            join(new byte[] {(byte) 0xFE, (byte) 0xFF}, cue.getBytes(StandardCharsets.UTF_16BE)));
+
+    var extraction = extract(library, fileTrack(littleEndian), fileTrack(bigEndian));
+
+    assertThat(extraction.tracks())
+        .allSatisfy(
+            result ->
+                assertThat(result)
+                    .isInstanceOfSatisfying(
+                        ExtractedSubtitleTrack.class,
+                        extracted ->
+                            assertThat(extracted.webVttDocument()).isEqualTo(oneCue(text))))
+        .hasSize(2);
   }
 
   @Test
