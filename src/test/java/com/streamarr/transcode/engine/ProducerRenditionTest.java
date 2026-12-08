@@ -25,8 +25,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -36,6 +39,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -907,7 +911,177 @@ class ProducerRenditionTest {
     var producer = stereoProducer(process).copiedRenditionOrigin(STEREO, atFlacTick(0)).start();
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
-    assertThat(presentationTimesOf(STEREO, 0)).isEqualTo(numbers);
+    assertThat(timingsOf(STEREO, 0))
+        .as("the frame before the gap carries it in its written duration")
+        .containsExactly(
+            new Timing(4_096, 4_096),
+            new Timing(8_192, 4_096 + 1_000),
+            new Timing(13_288, 4_096),
+            new Timing(17_384, 4_096));
+  }
+
+  @Test
+  @DisplayName(
+      "Should write each copied sample's sample count as its duration, the sample before a gap"
+          + " inside a segment carrying the gap, and start the next segment at its own decode time"
+          + " when a gap spans the segments' boundary")
+  void shouldWriteEachCopiedSamplesCountAsItsDurationAndCarryAGapInsideASegment() {
+    // AAC frames 10 to 12 are missing inside the first segment, and 47 and 48 at its end.
+    var first =
+        IntStream.concat(IntStream.range(0, 10), IntStream.range(13, AAC_FRAMES_PER_SEGMENT))
+            .boxed()
+            .toList();
+    var second = IntStream.range(49, 2 * AAC_FRAMES_PER_SEGMENT).boxed().toList();
+    var process =
+        ScriptedProcess.builder()
+            .output(
+                stereoOutput(
+                    aacFragment(0, first, second.getFirst()),
+                    aacFragment(1, second, 2 * AAC_FRAMES_PER_SEGMENT)))
+            .build();
+
+    var producer = copiedStereoProducer(process).start();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertThat(timingsOf(STEREO, 0))
+        .isEqualTo(
+            first.stream()
+                .map(frame -> new Timing(frame * AAC_FRAME, (frame == 9 ? 4 : 1) * AAC_FRAME))
+                .toList());
+    assertThat(timingsOf(STEREO, 1))
+        .isEqualTo(second.stream().map(frame -> new Timing(frame * AAC_FRAME, AAC_FRAME)).toList());
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("copiesThatLeaveTheirGrid")
+  @DisplayName(
+      "Should give each copied sample the decode time that an attempt from any earlier sample gives"
+          + " it when the source leaves the copy's grid")
+  void shouldGiveEachCopiedSampleTheDecodeTimeOfAnyEarlierStartWhenTheSourceLeavesTheGrid(
+      Copy copy, Map<Integer, Long> decodeTimes) {
+    assertThat(decodeTimesFrom(copy, 0))
+        .as("an attempt from the first sample")
+        .isEqualTo(decodeTimes);
+    for (var start = 1; start < copy.frames().size(); start++) {
+      var first = start;
+      var later = decodeTimesFrom(copy, start);
+
+      assertThat(later)
+          .as("an attempt from sample %d", start)
+          .containsAllEntriesOf(
+              decodeTimes.entrySet().stream()
+                  .filter(entry -> entry.getKey() >= first)
+                  .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
+      assertThat(later.keySet())
+          .as("an attempt from sample %d keeps only its first sample besides", start)
+          .isSubsetOf(
+              Stream.concat(Stream.of(first), decodeTimes.keySet().stream())
+                  .collect(Collectors.toSet()));
+    }
+  }
+
+  static Stream<Arguments> copiesThatLeaveTheirGrid() {
+    return Stream.of(
+        Arguments.of(
+            aacCopy("AAC with a gap", 0, 1_024, 3_372, 4_396, 5_420, 6_444),
+            Map.of(0, 0L, 1, 1_024L, 2, 3_072L, 3, 4_096L, 4, 5_120L)),
+        Arguments.of(
+            aacCopy("AAC with an overlap", 0, 1_024, 2_048, 2_058, 3_082, 4_106, 5_130),
+            Map.of(0, 0L, 1, 1_024L, 2, 2_048L, 4, 3_072L, 5, 4_096L)),
+        Arguments.of(
+            aacCopy("AAC with a gap of half a grid step", 0, 1_024, 2_560, 3_584, 4_608, 5_632),
+            Map.of(0, 0L, 1, 1_024L, 2, 2_048L, 3, 3_072L, 4, 4_096L)),
+        Arguments.of(
+            aacCopy(
+                "AAC with an overlap of half a grid step", 0, 1_024, 1_536, 2_560, 3_584, 4_608),
+            Map.of(0, 0L, 1, 1_024L, 3, 2_048L, 4, 3_072L)),
+        Arguments.of(
+            opusCopy("Opus with a gap of one grid step", 0, 960, 2_040, 3_000, 3_960, 4_920),
+            Map.of(0, 0L, 1, 960L, 2, 2_040L, 3, 3_000L, 4, 3_960L)),
+        Arguments.of(
+            opusCopy("Opus with an overlap of one grid step", 0, 960, 1_800, 2_760, 3_720, 4_680),
+            Map.of(0, 0L, 1, 960L, 3, 2_760L, 4, 3_720L)),
+        Arguments.of(
+            opusCopy("Opus with a gap of half a grid step", 0, 960, 1_980, 2_940, 3_900, 4_860),
+            Map.of(0, 0L, 1, 960L, 2, 1_920L, 3, 2_880L, 4, 3_840L)),
+        Arguments.of(
+            opusCopy(
+                "Opus with an overlap of half a grid step", 0, 960, 1_860, 2_820, 3_780, 4_740),
+            Map.of(0, 0L, 1, 960L, 3, 2_760L, 4, 3_720L)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("copiesWhoseFramesVaryInLength")
+  @DisplayName(
+      "Should anchor a copied Opus or E-AC-3 rendition on 120- or 256-sample points counted from its"
+          + " first sample when an attempt starts after a shorter frame")
+  void shouldAnchorACopyOnItsShortestFramesPointsWhenAnAttemptStartsAfterAShorterFrame(
+      Copy copy, List<Long> decodeTimes) {
+    for (var start = 0; start < copy.frames().size(); start++) {
+      assertThat(decodeTimesFrom(copy, start))
+          .as("an attempt from frame %d", start)
+          .isEqualTo(
+              IntStream.range(start, decodeTimes.size())
+                  .boxed()
+                  .collect(Collectors.toMap(Function.identity(), decodeTimes::get)));
+    }
+  }
+
+  static Stream<Arguments> copiesWhoseFramesVaryInLength() {
+    // Frames from 312 on, at times that a Matroska source rounds half a millisecond late.
+    return Stream.of(
+        Arguments.of(
+            new Copy(
+                "Opus frames of 960 samples and one of 480",
+                opusTrack(),
+                List.of(opusFrame(0, 960), opusFrame(1, 480), opusFrame(2, 960), opusFrame(3, 960)),
+                List.of(336L, 1_296L, 1_776L, 2_736L, 3_696L),
+                312),
+            List.of(312L, 1_272L, 1_752L, 2_712L)),
+        Arguments.of(
+            new Copy(
+                "E-AC-3 frames of 6 blocks and one of 3",
+                eac3Track(),
+                List.of(eac3Frame(0, 3), eac3Frame(1, 2), eac3Frame(2, 3), eac3Frame(3, 3)),
+                List.of(336L, 1_872L, 2_640L, 4_176L, 5_712L),
+                312),
+            List.of(312L, 1_848L, 2_616L, 4_152L)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should place a fixed-block FLAC copy's shorter last block where the attempt from the copy's"
+          + " start places it when a replacement attempt starts on that block")
+  void
+      shouldPlaceAFixedBlockFlacCopysShorterLastBlockAsTheFirstAttemptWhenAReplacementStartsOnIt() {
+    // 1,000 samples follow ten blocks of 4,608, at the times a Matroska source rounds to 1 ms.
+    var lastBlock =
+        copiedFragment(
+            1,
+            List.of(roundedFlacTime(10), 47_099L),
+            List.of(HexFormat.of().parseHex("FFF870180A03E742")));
+    var firstSink = new RecordingSegmentSink();
+    var first =
+        stereoProducer(
+                ScriptedProcess.builder()
+                    .output(outputOf(List.of(flacTrack()), flacFragment(0), lastBlock))
+                    .build())
+            .copiedRenditionOrigin(STEREO, atFlacTick(0))
+            .sink(firstSink)
+            .start();
+    var replacement =
+        stereoProducer(
+                ScriptedProcess.builder().output(outputOf(List.of(flacTrack()), lastBlock)).build())
+            .copiedRenditionOrigin(STEREO, atFlacTick(0))
+            .startSequenceNumber(1)
+            .start();
+
+    assertThat(first.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertThat(replacement.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertThat(roundedFlacTime(10)).as("the last block's source time").isNotEqualTo(46_080);
+    assertThat(timingsOf(STEREO, 1)).containsExactly(new Timing(10 * FLAC_FRAME, 1_000));
+    assertThat(sink.contentOf("stereo/segment1.m4s"))
+        .isEqualTo(firstSink.contentOf("stereo/segment1.m4s"));
   }
 
   @Test
@@ -1288,6 +1462,101 @@ class ProducerRenditionTest {
         new byte[] {0x42});
   }
 
+  // The decode time that an attempt from this frame of the copy on gives each frame it delivers in
+  // its first segment, by the frame's index, which each frame's last byte holds.
+  private Map<Integer, Long> decodeTimesFrom(Copy copy, int start) {
+    var attemptSink = new RecordingSegmentSink();
+    var process = ScriptedProcess.builder().output(copy.outputFrom(start)).build();
+
+    var producer =
+        stereoProducer(process)
+            .copiedRenditionOrigin(STEREO, atSoundTick(copy.origin()))
+            .sink(attemptSink)
+            .start();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    var segment =
+        Mp4Samples.read(
+            concat(
+                attemptSink.contentOf("stereo/init.mp4"),
+                attemptSink.contentOf("stereo/segment0.m4s")));
+    return segment.samplesOf(segment.audioTrack()).stream()
+        .collect(
+            Collectors.toMap(
+                sample -> (int) sample.data().get(sample.data().limit() - 1),
+                Mp4Samples.Sample::decodeTime));
+  }
+
+  // The second's keyframe and these AAC frames of the copy's grid at their own times, each lasting
+  // until the next, the last until the frame given.
+  private static byte[] aacFragment(int second, List<Integer> frames, int next) {
+    var sourceTimes =
+        Stream.concat(frames.stream(), Stream.of(next)).map(frame -> frame * AAC_FRAME).toList();
+    return copiedFragment(
+        second, sourceTimes, frames.stream().map(ProducerRenditionTest::aacFrame).toList());
+  }
+
+  // AAC frames of 1,024 samples at these source times, then the time after the last.
+  private static Copy aacCopy(String description, long... sourceTimes) {
+    var frames =
+        IntStream.range(0, sourceTimes.length - 1).mapToObj(ProducerRenditionTest::aacFrame);
+    return new Copy(
+        description,
+        Track.audio().trackId(STEREO_TRACK).build(),
+        frames.toList(),
+        boxed(sourceTimes),
+        0);
+  }
+
+  // Opus frames of 960 samples at these source times, then the time after the last.
+  private static Copy opusCopy(String description, long... sourceTimes) {
+    var frames =
+        IntStream.range(0, sourceTimes.length - 1).mapToObj(frame -> opusFrame(frame, 960));
+    return new Copy(description, opusTrack(), frames.toList(), boxed(sourceTimes), 0);
+  }
+
+  private static List<Long> boxed(long... values) {
+    return LongStream.of(values).boxed().toList();
+  }
+
+  private static byte[] aacFrame(int index) {
+    return new byte[] {0x21, (byte) index};
+  }
+
+  private static Track opusTrack() {
+    return Track.audio()
+        .trackId(STEREO_TRACK)
+        .sampleEntry(IsoBoxes.box("Opus", new byte[28], IsoBoxes.box("dOps", new byte[11])))
+        .build();
+  }
+
+  // An Opus packet of one CELT fullband frame of 480 or 960 samples, its TOC configuration 30 or
+  // 31, then its index.
+  private static byte[] opusFrame(int index, int samples) {
+    return new byte[] {(byte) (samples == 480 ? 0xF0 : 0xF8), (byte) index};
+  }
+
+  private static Track eac3Track() {
+    return Track.audio()
+        .trackId(STEREO_TRACK)
+        .sampleEntry(IsoBoxes.box("ec-3", new byte[28], IsoBoxes.box("dec3", new byte[5])))
+        .build();
+  }
+
+  // A 64-byte 48 kHz E-AC-3 syncframe of independent substream 0, of numblkscod 2 (3 blocks) or 3
+  // (6 blocks), whose last byte holds its index.
+  private static byte[] eac3Frame(int index, int blocksCode) {
+    var frame = new byte[64];
+    System.arraycopy(
+        new byte[] {0x0B, 0x77, 0x00, 0x1F, (byte) (blocksCode << 4 | 0x04), (byte) 0x80},
+        0,
+        frame,
+        0,
+        6);
+    frame[63] = (byte) index;
+    return frame;
+  }
+
   private static MediaTime atFlacTick(long tick) {
     return new MediaTime(tick, new TimeBase(1, FLAC_RATE));
   }
@@ -1311,6 +1580,29 @@ class ProducerRenditionTest {
   }
 
   private record Timing(long presentationTime, long duration) {}
+
+  /**
+   * A copy in the stereo track whose first sample lies at origin: its frames, each frame's source
+   * time and the time after the last.
+   */
+  record Copy(
+      String description, Track track, List<byte[]> frames, List<Long> sourceTimes, long origin) {
+
+    // The output of an attempt from this frame on, in its first second.
+    byte[] outputFrom(int start) {
+      return outputOf(
+          List.of(track),
+          copiedFragment(
+              0,
+              sourceTimes.subList(start, sourceTimes.size()),
+              frames.subList(start, frames.size())));
+    }
+
+    @Override
+    public String toString() {
+      return description;
+    }
+  }
 
   private record Rendition(String label, int timescale, String alone) {
 
