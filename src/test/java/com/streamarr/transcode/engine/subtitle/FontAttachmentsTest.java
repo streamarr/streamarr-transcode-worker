@@ -1,6 +1,7 @@
 package com.streamarr.transcode.engine.subtitle;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -88,6 +89,12 @@ class FontAttachmentsTest {
   @DisplayName("Should leave every name out when the stated length is 0")
   void shouldLeaveEveryNameOutWhenTheStatedLengthIs0() {
     assertThat(FontAttachments.reported(Optional.of("a"), 0)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Should refuse a name or type when it is missing")
+  void shouldRefuseANameOrTypeWhenItIsMissing() {
+    assertThatNullPointerException().isThrownBy(() -> FontAttachments.reported(null, 512));
   }
 
   @Test
