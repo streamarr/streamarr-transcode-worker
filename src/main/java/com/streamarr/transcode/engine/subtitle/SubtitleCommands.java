@@ -78,6 +78,21 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
     return ffmpeg(arguments);
   }
 
+  /** Dumps the media file's attachment stream to standard output without reading the media. */
+  List<String> fontDump(@NonNull Path media, int streamIndex) {
+    return ffmpeg(
+        List.of(
+            "-dump_attachment:" + streamIndex,
+            "pipe:1",
+            "-i",
+            media.toString(),
+            "-t",
+            "0",
+            "-f",
+            "null",
+            "-"));
+  }
+
   /** Converts a SubRip or ASS document on standard input to WebVTT. */
   List<String> conversion(@NonNull TextSubtitleCodec codec) {
     var arguments = new ArrayList<>(fromStandardInput(codec.format()));

@@ -96,6 +96,7 @@ class SubtitleExtractorSubtitleFileTest {
                 .lostAssDrawingLineCount(0)
                 .lostOtherLineCount(0)
                 .build());
+    assertThat(extraction.fonts()).isEmpty();
   }
 
   @Test

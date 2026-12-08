@@ -24,9 +24,9 @@ import java.util.function.Supplier;
 
 /**
  * Stands in for ffprobe and FFmpeg in a subtitle extraction by the kind of command each launch has:
- * a probe, a pass, a track's document from the carrier or from a subtitle file, or its conversion
- * to WebVTT. A track's document and conversion are scripted by the track's source: a media stream
- * or a subtitle file.
+ * a probe, a pass, a track's document from the carrier or from a subtitle file, its conversion to
+ * WebVTT, or a font's dump. A track's document and conversion are scripted by the track's source: a
+ * media stream or a subtitle file.
  */
 final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScript {
 
@@ -35,6 +35,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
   private static final List<String> CARRIER_INPUT = List.of("-f", "matroska", "-i", "pipe:0");
   private static final List<String> STANDARD_INPUT = List.of("-i", "pipe:0");
+  private static final String DUMP_ATTACHMENT = "-dump_attachment:";
 
   private Supplier<ScriptedProcess> probe = () -> failing(1, "ffprobe was not scripted");
   private final Map<Path, Supplier<ScriptedProcess>> fileProbes = new HashMap<>();
@@ -43,9 +44,11 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
       new HashMap<>();
   private final Map<SubtitleSource, ScriptedProcess.ScriptedProcessBuilder> conversions =
       new HashMap<>();
+  private final Map<Integer, ScriptedProcess.ScriptedProcessBuilder> fonts = new HashMap<>();
   private final List<ScriptedProcess> passProcesses = new ArrayList<>();
   private final Map<SubtitleSource, ScriptedProcess> documentProcesses = new HashMap<>();
   private final Map<SubtitleSource, ScriptedProcess> conversionProcesses = new HashMap<>();
+  private final Map<Integer, ScriptedProcess> fontProcesses = new HashMap<>();
   private List<Integer> carrierStreams = List.of();
   private Optional<SubtitleSource> lastDocumentSource = Optional.empty();
 
@@ -143,6 +146,16 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
     return this;
   }
 
+  /** The bytes that FFmpeg dumps for the media file's attachment stream. */
+  ScriptedSubtitleTools font(int attachmentIndex, byte[] content) {
+    return font(attachmentIndex, ScriptedProcess.builder().output(content));
+  }
+
+  ScriptedSubtitleTools font(int attachmentIndex, ScriptedProcess.ScriptedProcessBuilder process) {
+    fonts.put(attachmentIndex, process);
+    return this;
+  }
+
   ScriptedProcessLauncher launcher() {
     return ScriptedProcessLauncher.forCommands(this);
   }
@@ -188,11 +201,17 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
     return launched(conversionProcesses, new MediaStream(streamIndex), "conversion");
   }
 
+  ScriptedProcess fontProcess(int attachmentIndex) {
+    assertThat(fontProcesses).as("font dumps by attachment stream").containsKey(attachmentIndex);
+    return fontProcesses.get(attachmentIndex);
+  }
+
   @Override
   public ScriptedProcess launch(List<String> command, UUID attemptId) {
     return switch (Run.of(command)) {
       case PROBE -> fileProbes.getOrDefault(Path.of(command.getLast()), probe).get();
       case PASS -> launchPass(command);
+      case FONT_DUMP -> launchFont(command);
       case DOCUMENT -> launchCarrierDocument(command);
       case CONVERSION -> launchConversion();
       case FILE_DOCUMENT ->
@@ -205,6 +224,16 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
     var process =
         passes.isEmpty() ? carrierBuilder(passProcesses.size() + 1).build() : passes.poll();
     passProcesses.add(process);
+    return process;
+  }
+
+  private ScriptedProcess launchFont(List<String> command) {
+    var dump =
+        command.stream().filter(argument -> argument.startsWith(DUMP_ATTACHMENT)).findFirst();
+    var attachmentIndex = Integer.parseInt(dump.orElseThrow().substring(DUMP_ATTACHMENT.length()));
+    assertThat(fonts).as("font dumps by attachment stream").containsKey(attachmentIndex);
+    var process = fonts.get(attachmentIndex).build();
+    fontProcesses.put(attachmentIndex, process);
     return process;
   }
 
@@ -271,6 +300,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   enum Run {
     PROBE,
     PASS,
+    FONT_DUMP,
     DOCUMENT,
     CONVERSION,
     FILE_DOCUMENT;
@@ -282,6 +312,10 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
       if (command.contains("-start_at_zero")) {
         return PASS;
+      }
+
+      if (command.stream().anyMatch(argument -> argument.startsWith(DUMP_ATTACHMENT))) {
+        return FONT_DUMP;
       }
 
       if (Collections.indexOfSubList(command, CARRIER_INPUT) >= 0) {

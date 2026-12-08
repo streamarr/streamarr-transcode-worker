@@ -1062,7 +1062,8 @@ class SubtitleExtractorTest {
         lacking("fontLengthLimit", () -> limits().fontLengthLimit(null).build()),
         lacking("webVttDocument", () -> new ExtractedSubtitleTrack(null, noOriginal, 0, 0, 0, 0)),
         lacking("originalDocument", () -> new ExtractedSubtitleTrack("WEBVTT\n", null, 0, 0, 0, 0)),
-        lacking("tracks", () -> new SubtitleExtraction(null)));
+        lacking("tracks", () -> new SubtitleExtraction(null, List.of())),
+        lacking("fonts", () -> new SubtitleExtraction(List.of(), null)));
   }
 
   private static EndlessOutputProcess writingWithoutEnd() {

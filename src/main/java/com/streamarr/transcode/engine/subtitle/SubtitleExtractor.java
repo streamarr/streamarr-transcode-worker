@@ -10,9 +10,9 @@ import lombok.NonNull;
 
 /**
  * Extracts the text subtitle tracks of a media file and of each subtitle file beside it as WebVTT
- * documents, each SubRip, ASS and SSA track also as its original document
- * (streamarr/streamarr-server#60). FFmpeg and ffprobe run at the lowest scheduling priority, one
- * process at a time.
+ * documents, each SubRip, ASS and SSA track also as its original document, and the media file's
+ * font attachments (streamarr/streamarr-server#60). FFmpeg and ffprobe run at the lowest scheduling
+ * priority, one process at a time.
  */
 public final class SubtitleExtractor {
 
@@ -46,7 +46,7 @@ public final class SubtitleExtractor {
     var streams = mediaStreams(request, probe, results);
     if (streams.isEmpty()) {
       files.run(tracks, results);
-      return results.extraction();
+      return results.extraction(List.of());
     }
 
     var media = request.mediaFile().orElseThrow();
@@ -59,7 +59,12 @@ public final class SubtitleExtractor {
     }
 
     files.run(tracks, results);
-    return results.extraction();
+
+    var fonts =
+        results.deliversAnAssDocument()
+            ? new FontReads(processes, commands).read(media, streams.get(), limits)
+            : List.<SubtitleFont>of();
+    return results.extraction(fonts);
   }
 
   /** The media file's probed streams, or empty when it is absent or its probe failed. */
