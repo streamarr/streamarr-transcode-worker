@@ -14,7 +14,7 @@ import lombok.NonNull;
 public final class SubtitleExtractor {
 
   // ffprobe's JSON takes about 100 bytes for each stream, so 1 MiB holds over 10,000 streams.
-  private static final long PROBE_OUTPUT_LIMIT = 1024 * 1024;
+  private static final long PROBE_OUTPUT_LIMIT = 1024L * 1024;
 
   private final ProcessLauncher launcher;
   private final SubtitleCommands commands;
