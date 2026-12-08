@@ -445,6 +445,17 @@ class ProducerRenditionTest {
         RENDITIONS.stream().map(ProducerRenditionTest::halfSecondStartsOfTheLaterSegments).toList();
     assertThat(RENDITIONS.stream().map(this::sampleStartsOfTheLaterSegments).toList())
         .isEqualTo(halfSecondStarts);
+    var source = Mp4Samples.read(arrival.output());
+    assertThat(RENDITIONS)
+        .allSatisfy(
+            rendition ->
+                assertThat(LATER_SEGMENTS)
+                    .allSatisfy(
+                        number ->
+                            assertThat(deliveredSamplesOf(rendition.label(), number))
+                                .as("the samples, bytes included, of a segment of several copies")
+                                .containsExactlyElementsOf(
+                                    sourceSamplesOf(source, rendition, number))));
   }
 
   static Stream<Arrival> arrivalsOfTheRenditionsAudio() {
@@ -908,10 +919,14 @@ class ProducerRenditionTest {
   }
 
   private List<Long> presentationTimesOf(String label, int number) {
-    var segment = renditionSegment(label, number);
-    return segment.samplesOf(segment.audioTrack()).stream()
+    return deliveredSamplesOf(label, number).stream()
         .map(Mp4Samples.Sample::presentationTime)
         .toList();
+  }
+
+  private List<Mp4Samples.Sample> deliveredSamplesOf(String label, int number) {
+    var segment = renditionSegment(label, number);
+    return segment.samplesOf(segment.audioTrack());
   }
 
   private List<String> renditionPaths(String label) {
