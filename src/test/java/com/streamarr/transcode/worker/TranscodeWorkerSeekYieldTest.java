@@ -204,9 +204,8 @@ class TranscodeWorkerSeekYieldTest {
 
   @Test
   @DisplayName(
-      "Should ignore and count a pause without a positive hold limit and keep the paused job"
-          + " attempts")
-  void shouldIgnoreAndCountAPauseWithoutAPositiveHoldLimitAndKeepThePausedJobAttempts()
+      "Should keep the paused job attempts and count the pause when its hold limit is not positive")
+  void shouldKeepThePausedJobAttemptsAndCountThePauseWhenItsHoldLimitIsNotPositive()
       throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
@@ -224,9 +223,9 @@ class TranscodeWorkerSeekYieldTest {
   @ParameterizedTest
   @MethodSource("holdLimitsTooLongToSchedule")
   @DisplayName(
-      "Should ignore and count a pause whose hold limit is too long to schedule and keep the paused"
-          + " job attempts")
-  void shouldIgnoreAndCountAPauseWhoseHoldLimitIsTooLongToScheduleAndKeepThePausedJobAttempts(
+      "Should keep the paused job attempts and count the pause when its hold limit is too long to"
+          + " schedule")
+  void shouldKeepThePausedJobAttemptsAndCountThePauseWhenItsHoldLimitIsTooLongToSchedule(
       Duration holdLimit) throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
@@ -268,9 +267,8 @@ class TranscodeWorkerSeekYieldTest {
 
   @Test
   @DisplayName(
-      "Should ignore and count a pause that lists no job attempt and keep the paused job attempts")
-  void shouldIgnoreAndCountAPauseThatListsNoJobAttemptAndKeepThePausedJobAttempts()
-      throws Exception {
+      "Should keep the paused job attempts and count the pause when it lists no job attempt")
+  void shouldKeepThePausedJobAttemptsAndCountThePauseWhenItListsNoJobAttempt() throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       yieldToSeek(connection, LONG_HOLD, otherSteady);
@@ -286,11 +284,10 @@ class TranscodeWorkerSeekYieldTest {
 
   @Test
   @DisplayName(
-      "Should ignore and count a yield without an action and keep the paused job attempts when the"
-          + " yield carries only the list that resumed every one")
-  void
-      shouldIgnoreAndCountAYieldWithoutAnActionAndKeepThePausedJobAttemptsWhenItCarriesOnlyTheList()
-          throws Exception {
+      "Should keep the paused job attempts and count the yield when it sets no action, like the old"
+          + " yield that resumed every one")
+  void shouldKeepThePausedJobAttemptsAndCountTheYieldWhenItSetsNoActionLikeTheOldResumeOfEveryOne()
+      throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       yieldToSeek(connection, LONG_HOLD, otherSteady);

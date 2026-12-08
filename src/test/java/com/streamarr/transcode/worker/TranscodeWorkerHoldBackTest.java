@@ -212,10 +212,11 @@ class TranscodeWorkerHoldBackTest {
 
   @Test
   @DisplayName(
-      "Should hold nothing back for a job attempt that the worker does not run or a hold-back for"
-          + " another worker")
-  void shouldHoldNothingBackForAJobAttemptThatTheWorkerDoesNotRunOrAHoldBackForAnotherWorker()
-      throws Exception {
+      "Should hold nothing back and count nothing when the job attempt is unknown or the hold-back"
+          + " targets another worker")
+  void
+      shouldHoldNothingBackAndCountNothingWhenTheJobAttemptIsUnknownOrTheHoldBackTargetsAnotherWorker()
+          throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       var unknown = variantJobBuilder().build();
@@ -233,9 +234,9 @@ class TranscodeWorkerHoldBackTest {
 
   @Test
   @DisplayName(
-      "Should ignore and count a hold that lists a job attempt without a positive release time and"
-          + " keep the held job attempts")
-  void shouldIgnoreAndCountAHoldThatListsAJobAttemptWithoutAPositiveReleaseTimeAndKeepTheHeld()
+      "Should keep the held job attempts and count the hold when it lists a release time that is"
+          + " not positive")
+  void shouldKeepTheHeldJobAttemptsAndCountTheHoldWhenItListsAReleaseTimeThatIsNotPositive()
       throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
@@ -253,9 +254,9 @@ class TranscodeWorkerHoldBackTest {
   @ParameterizedTest
   @MethodSource("releaseTimesTooLongToSchedule")
   @DisplayName(
-      "Should ignore and count a hold that lists a job attempt whose release time is too long to"
-          + " schedule and keep the held job attempts")
-  void shouldIgnoreAndCountAHoldWhoseReleaseTimeIsTooLongToScheduleAndKeepTheHeldJobAttempts(
+      "Should keep the held job attempts and count the hold when it lists a release time too long"
+          + " to schedule")
+  void shouldKeepTheHeldJobAttemptsAndCountTheHoldWhenItListsAReleaseTimeTooLongToSchedule(
       Duration releaseAfter) throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
@@ -272,9 +273,9 @@ class TranscodeWorkerHoldBackTest {
 
   @Test
   @DisplayName(
-      "Should ignore and count a hold that lists a held job attempt with a release time too long to"
-          + " schedule and release it at its earlier time")
-  void shouldIgnoreAndCountAHoldThatListsAHeldJobAttemptWithATooLongReleaseTimeAndKeepItsRelease()
+      "Should release a held job attempt at its time and count the hold when the hold lists it with"
+          + " a release time too long to schedule")
+  void shouldReleaseAHeldJobAttemptAtItsTimeAndCountTheHoldWhenItListsItWithATooLongReleaseTime()
       throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
@@ -316,9 +317,8 @@ class TranscodeWorkerHoldBackTest {
   }
 
   @Test
-  @DisplayName(
-      "Should ignore and count a hold that lists no job attempt and keep the held job attempts")
-  void shouldIgnoreAndCountAHoldThatListsNoJobAttemptAndKeepTheHeldJobAttempts() throws Exception {
+  @DisplayName("Should keep the held job attempts and count the hold when it lists no job attempt")
+  void shouldKeepTheHeldJobAttemptsAndCountTheHoldWhenItListsNoJobAttempt() throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       holdBack(connection, Map.of(ahead, LONG_HOLD));
@@ -334,10 +334,11 @@ class TranscodeWorkerHoldBackTest {
 
   @Test
   @DisplayName(
-      "Should ignore and count a hold-back without an action and keep the held job attempts when"
-          + " the hold-back carries only the list that released every one")
-  void shouldIgnoreAndCountAHoldBackWithoutAnActionAndKeepTheHeldWhenItCarriesOnlyTheList()
-      throws Exception {
+      "Should keep the held job attempts and count the hold-back when it sets no action, like the"
+          + " old hold-back that released every one")
+  void
+      shouldKeepTheHeldJobAttemptsAndCountTheHoldBackWhenItSetsNoActionLikeTheOldReleaseOfEveryOne()
+          throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       holdBack(connection, Map.of(ahead, LONG_HOLD));
