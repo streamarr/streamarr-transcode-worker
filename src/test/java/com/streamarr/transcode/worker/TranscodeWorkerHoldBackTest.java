@@ -27,6 +27,7 @@ import com.streamarr.transcode.engine.FfmpegTranscodeEngine;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
+import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.file.Files;
@@ -172,6 +173,26 @@ class TranscodeWorkerHoldBackTest {
 
   @Test
   @DisplayName(
+      "Should hold a job attempt whose hold ended at its release time again when a release came"
+          + " between")
+  void shouldHoldAJobAttemptWhoseHoldEndedAtItsReleaseTimeAgainWhenAReleaseCameBetween()
+      throws Exception {
+    try (var worker = worker()) {
+      var connection = startThreeAttempts(worker);
+      holdBack(connection, Map.of(ahead, Duration.ofMillis(300)));
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+      promptly().until(() -> heldAttempts().isEmpty());
+
+      release(connection);
+      holdBack(connection, Map.of(ahead, LONG_HOLD));
+
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+      exitAll();
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should keep a held job attempt paused for a seek's yield that lists it after the hold-back"
           + " leaves it out")
   void shouldKeepAHeldJobAttemptPausedForASeeksYieldThatListsItAfterTheHoldBackLeavesItOut()
@@ -232,23 +253,29 @@ class TranscodeWorkerHoldBackTest {
     }
   }
 
-  @Test
+  @ParameterizedTest
+  @MethodSource("releaseTimesThatAreNotPositive")
   @DisplayName(
       "Should keep the held job attempts and count the hold when it lists a release time that is"
           + " not positive")
-  void shouldKeepTheHeldJobAttemptsAndCountTheHoldWhenItListsAReleaseTimeThatIsNotPositive()
-      throws Exception {
+  void shouldKeepTheHeldJobAttemptsAndCountTheHoldWhenItListsAReleaseTimeThatIsNotPositive(
+      Duration releaseAfter) throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       holdBack(connection, Map.of(ahead, LONG_HOLD));
       promptly().until(() -> heldAttempts().equals(List.of(ahead)));
 
-      holdBack(connection, Map.of(ahead, Duration.ZERO, fartherAhead, LONG_HOLD));
+      holdBack(connection, Map.of(ahead, releaseAfter, fartherAhead, LONG_HOLD));
 
       promptly().until(() -> ignored("release_time_not_positive") == 1);
+      assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(heldAttempts()).containsExactly(ahead);
       exitAll();
     }
+  }
+
+  static Stream<Duration> releaseTimesThatAreNotPositive() {
+    return Stream.of(Duration.ZERO, Duration.ofSeconds(-1), Duration.ofNanos(-1));
   }
 
   @ParameterizedTest
@@ -266,6 +293,7 @@ class TranscodeWorkerHoldBackTest {
       holdBack(connection, Map.of(fartherAhead, releaseAfter));
 
       promptly().until(() -> ignored("release_time_too_long") == 1);
+      assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(heldAttempts()).containsExactly(ahead);
       exitAll();
     }
@@ -285,6 +313,7 @@ class TranscodeWorkerHoldBackTest {
       holdBack(connection, Map.of(ahead, Duration.ofSeconds(10_000_000_000L)));
 
       promptly().until(() -> ignored("release_time_too_long") == 1);
+      assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(heldAttempts()).containsExactly(ahead);
       promptly().until(() -> heldAttempts().isEmpty());
       exitAll();
@@ -311,7 +340,7 @@ class TranscodeWorkerHoldBackTest {
       holdBack(connection, Map.of(ahead, Duration.ofNanos(Long.MAX_VALUE)));
 
       promptly().until(() -> heldAttempts().equals(List.of(ahead)));
-      assertThat(ignored("release_time_too_long")).isZero();
+      assertThat(ignoredForAnyReason()).isZero();
       exitAll();
     }
   }
@@ -327,6 +356,7 @@ class TranscodeWorkerHoldBackTest {
       holdBack(connection, Map.of());
 
       promptly().until(() -> ignored("no_job_attempts") == 1);
+      assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(heldAttempts()).containsExactly(ahead);
       exitAll();
     }
@@ -351,6 +381,7 @@ class TranscodeWorkerHoldBackTest {
               .build());
 
       promptly().until(() -> ignored("no_action") == 1);
+      assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(heldAttempts()).containsExactly(ahead);
       exitAll();
     }
@@ -534,6 +565,13 @@ class TranscodeWorkerHoldBackTest {
                     .setTarget(connection.registration().getWorker())
                     .setResume(ResumePausedJobAttempts.getDefaultInstance()))
             .build());
+  }
+
+  private long ignoredForAnyReason() {
+    return (long)
+        meters.get("streamarr.worker.ignored_commands").functionCounters().stream()
+            .mapToDouble(FunctionCounter::count)
+            .sum();
   }
 
   private long ignored(String reason) {

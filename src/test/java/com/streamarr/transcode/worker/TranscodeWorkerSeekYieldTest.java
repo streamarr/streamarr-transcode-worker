@@ -20,9 +20,12 @@ import build.buf.gen.streamarr.transcode.v1.ResumePausedJobAttempts;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
 import build.buf.gen.streamarr.transcode.v1.YieldToSeekCommand;
+import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.UnknownFieldSet;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
+import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
@@ -202,22 +205,28 @@ class TranscodeWorkerSeekYieldTest {
     }
   }
 
-  @Test
+  @ParameterizedTest
+  @MethodSource("holdLimitsThatAreNotPositive")
   @DisplayName(
       "Should keep the paused job attempts and count the pause when its hold limit is not positive")
-  void shouldKeepThePausedJobAttemptsAndCountThePauseWhenItsHoldLimitIsNotPositive()
-      throws Exception {
+  void shouldKeepThePausedJobAttemptsAndCountThePauseWhenItsHoldLimitIsNotPositive(
+      Duration holdLimit) throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       yieldToSeek(connection, LONG_HOLD, otherSteady);
       promptly().until(() -> pausedAttempts().equals(List.of(otherSteady)));
 
-      yieldToSeek(connection, Duration.ZERO, steady, otherSteady);
+      yieldToSeek(connection, holdLimit, steady, otherSteady);
 
       promptly().until(() -> ignored("hold_limit_not_positive") == 1);
+      assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(pausedAttempts()).containsExactly(otherSteady);
       exitAll();
     }
+  }
+
+  static Stream<Duration> holdLimitsThatAreNotPositive() {
+    return Stream.of(Duration.ZERO, Duration.ofSeconds(-1), Duration.ofNanos(-1));
   }
 
   @ParameterizedTest
@@ -235,6 +244,7 @@ class TranscodeWorkerSeekYieldTest {
       yieldToSeek(connection, holdLimit, steady);
 
       promptly().until(() -> ignored("hold_limit_too_long") == 1);
+      assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(pausedAttempts()).containsExactly(otherSteady);
       exitAll();
     }
@@ -260,7 +270,7 @@ class TranscodeWorkerSeekYieldTest {
       yieldToSeek(connection, Duration.ofNanos(Long.MAX_VALUE), steady);
 
       promptly().until(() -> pausedAttempts().equals(List.of(steady)));
-      assertThat(ignored("hold_limit_too_long")).isZero();
+      assertThat(ignoredForAnyReason()).isZero();
       exitAll();
     }
   }
@@ -277,6 +287,7 @@ class TranscodeWorkerSeekYieldTest {
       yieldToSeek(connection, LONG_HOLD);
 
       promptly().until(() -> ignored("no_job_attempts") == 1);
+      assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(pausedAttempts()).containsExactly(otherSteady);
       exitAll();
     }
@@ -292,14 +303,14 @@ class TranscodeWorkerSeekYieldTest {
       var connection = startThreeAttempts(worker);
       yieldToSeek(connection, LONG_HOLD, otherSteady);
       promptly().until(() -> pausedAttempts().equals(List.of(otherSteady)));
-      var onlyTheList =
-          YieldToSeekCommand.newBuilder().setTarget(connection.registration().getWorker());
-      onlyTheList.getHoldLimitBuilder().setSeconds(LONG_HOLD.getSeconds());
 
       connection.deliver(
-          EstablishWorkerSessionResponse.newBuilder().setYieldToSeek(onlyTheList).build());
+          EstablishWorkerSessionResponse.newBuilder()
+              .setYieldToSeek(oldResumeOfEveryOne(connection.registration().getWorker()))
+              .build());
 
       promptly().until(() -> ignored("no_action") == 1);
+      assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(pausedAttempts()).containsExactly(otherSteady);
       exitAll();
     }
@@ -452,6 +463,37 @@ class TranscodeWorkerSeekYieldTest {
     return EstablishWorkerSessionResponse.newBuilder()
         .setYieldToSeek(YieldToSeekCommand.newBuilder().setTarget(target).setPause(pause))
         .build();
+  }
+
+  // A yield as the server encoded it before the action, resuming every paused job attempt: an
+  // empty list puts nothing on the wire, and the hold limit is field 3. The field is written as
+  // unknown bytes so that this test outlives it.
+  @SuppressWarnings("checkstyle:fullyQualifiedName")
+  private static YieldToSeekCommand oldResumeOfEveryOne(WorkerIdentity target)
+      throws InvalidProtocolBufferException {
+    var holdLimit =
+        com.google.protobuf.Duration.newBuilder().setSeconds(LONG_HOLD.getSeconds()).build();
+    var oldFields =
+        UnknownFieldSet.newBuilder()
+            .addField(
+                3,
+                UnknownFieldSet.Field.newBuilder()
+                    .addLengthDelimited(holdLimit.toByteString())
+                    .build())
+            .build();
+    return YieldToSeekCommand.parseFrom(
+        YieldToSeekCommand.newBuilder()
+            .setTarget(target)
+            .build()
+            .toByteString()
+            .concat(oldFields.toByteString()));
+  }
+
+  private long ignoredForAnyReason() {
+    return (long)
+        meters.get("streamarr.worker.ignored_commands").functionCounters().stream()
+            .mapToDouble(FunctionCounter::count)
+            .sum();
   }
 
   private long ignored(String reason) {
