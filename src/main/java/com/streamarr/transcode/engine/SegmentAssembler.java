@@ -30,8 +30,7 @@ import lombok.Singular;
  * sound track, or when the output ends. No segment takes audio past its interval, not even the last
  * when the audio outlasts the video. An AV1 encode's {@code av1C} takes the sequence header of the
  * first video sample, so the assembler holds that initialization segment back until the first
- * fragment that carries video. A rendition job's variant takes the output's video alone, and each
- * rendition's initialization segment follows the variant's.
+ * fragment that carries video.
  */
 final class SegmentAssembler {
 
