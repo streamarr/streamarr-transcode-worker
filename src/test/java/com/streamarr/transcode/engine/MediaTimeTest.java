@@ -131,9 +131,9 @@ class MediaTimeTest {
           + " base does not fit a signed 64-bit count")
   void shouldFailWhenATimeRoundedToWholeTicksDoesNotFitASigned64BitCount(long seconds) {
     var time = new MediaTime(seconds, SECONDS);
+    var halves = new TimeBase(1, 2);
 
-    assertThatThrownBy(() -> time.roundedIn(new TimeBase(1, 2)))
-        .isInstanceOf(ArithmeticException.class);
+    assertThatThrownBy(() -> time.roundedIn(halves)).isInstanceOf(ArithmeticException.class);
   }
 
   @Test
