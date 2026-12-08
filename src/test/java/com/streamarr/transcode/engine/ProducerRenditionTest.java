@@ -29,11 +29,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import lombok.Builder;
+import lombok.With;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -955,28 +957,23 @@ class ProducerRenditionTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("copiesThatLeaveTheirGrid")
   @DisplayName(
-      "Should give each copied sample the decode time that an attempt from any earlier sample gives"
-          + " it when the source leaves the copy's grid")
-  void shouldGiveEachCopiedSampleTheDecodeTimeOfAnyEarlierStartWhenTheSourceLeavesTheGrid(
+      "Should give each copied sample that two attempts both keep the same decode time, and keep"
+          + " the same samples in both after an overlap, when the source leaves the copy's grid")
+  void shouldGiveEachCopiedSampleThatTwoAttemptsKeepTheSameDecodeTimeWhenTheSourceLeavesTheGrid(
       Copy copy, Map<Integer, Long> decodeTimes) {
     assertThat(decodeTimesFrom(copy, 0))
         .as("an attempt from the first sample")
         .isEqualTo(decodeTimes);
     for (var start = 1; start < copy.frames().size(); start++) {
-      var first = start;
       var later = decodeTimesFrom(copy, start);
+      var after = Math.max(start, copy.afterTheOverlap());
 
-      assertThat(later)
-          .as("an attempt from sample %d", start)
-          .containsAllEntriesOf(
-              decodeTimes.entrySet().stream()
-                  .filter(entry -> entry.getKey() >= first)
-                  .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
-      assertThat(later.keySet())
-          .as("an attempt from sample %d keeps only its first sample besides", start)
-          .isSubsetOf(
-              Stream.concat(Stream.of(first), decodeTimes.keySet().stream())
-                  .collect(Collectors.toSet()));
+      assertThat(keptWhere(later, decodeTimes::containsKey))
+          .as("the samples that attempts from sample 0 and from sample %d both keep", start)
+          .isEqualTo(keptWhere(decodeTimes, later::containsKey));
+      assertThat(keptWhere(later, sample -> sample >= after).keySet())
+          .as("the samples that an attempt from sample %d keeps after the overlap", start)
+          .isEqualTo(keptWhere(decodeTimes, sample -> sample >= after).keySet());
     }
   }
 
@@ -986,28 +983,34 @@ class ProducerRenditionTest {
             aacCopy("AAC with a gap", 0, 1_024, 3_372, 4_396, 5_420, 6_444),
             Map.of(0, 0L, 1, 1_024L, 2, 3_072L, 3, 4_096L, 4, 5_120L)),
         Arguments.of(
-            aacCopy("AAC with an overlap", 0, 1_024, 2_048, 2_058, 3_082, 4_106, 5_130),
+            aacCopy("AAC with an overlap", 0, 1_024, 2_048, 2_058, 3_082, 4_106, 5_130)
+                .withAfterTheOverlap(4),
             Map.of(0, 0L, 1, 1_024L, 2, 2_048L, 4, 3_072L, 5, 4_096L)),
         Arguments.of(
             aacCopy("AAC with a gap of half a grid step", 0, 1_024, 2_560, 3_584, 4_608, 5_632),
             Map.of(0, 0L, 1, 1_024L, 2, 2_048L, 3, 3_072L, 4, 4_096L)),
         Arguments.of(
-            aacCopy(
-                "AAC with an overlap of half a grid step", 0, 1_024, 1_536, 2_560, 3_584, 4_608),
+            aacCopy("AAC with an overlap of half a grid step", 0, 1_024, 1_536, 2_560, 3_584, 4_608)
+                .withAfterTheOverlap(3),
             Map.of(0, 0L, 1, 1_024L, 3, 2_048L, 4, 3_072L)),
         Arguments.of(
             opusCopy("Opus with a gap of one grid step", 0, 960, 2_040, 3_000, 3_960, 4_920),
             Map.of(0, 0L, 1, 960L, 2, 2_040L, 3, 3_000L, 4, 3_960L)),
         Arguments.of(
-            opusCopy("Opus with an overlap of one grid step", 0, 960, 1_800, 2_760, 3_720, 4_680),
+            opusCopy("Opus with an overlap of one grid step", 0, 960, 1_800, 2_760, 3_720, 4_680)
+                .withAfterTheOverlap(3),
             Map.of(0, 0L, 1, 960L, 3, 2_760L, 4, 3_720L)),
         Arguments.of(
             opusCopy("Opus with a gap of half a grid step", 0, 960, 1_980, 2_940, 3_900, 4_860),
             Map.of(0, 0L, 1, 960L, 2, 1_920L, 3, 2_880L, 4, 3_840L)),
         Arguments.of(
-            opusCopy(
-                "Opus with an overlap of half a grid step", 0, 960, 1_860, 2_820, 3_780, 4_740),
-            Map.of(0, 0L, 1, 960L, 3, 2_760L, 4, 3_720L)));
+            opusCopy("Opus with an overlap of half a grid step", 0, 960, 1_860, 2_820, 3_780, 4_740)
+                .withAfterTheOverlap(3),
+            Map.of(0, 0L, 1, 960L, 3, 2_760L, 4, 3_720L)),
+        Arguments.of(
+            opusCopy("Opus with an overlap of two samples", 0, 864, 960, 1_920, 2_880, 3_840)
+                .withAfterTheOverlap(3),
+            Map.of(0, 0L, 2, 960L, 3, 1_920L, 4, 2_880L)));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -1036,7 +1039,8 @@ class ProducerRenditionTest {
                 opusTrack(),
                 List.of(opusFrame(0, 960), opusFrame(1, 480), opusFrame(2, 960), opusFrame(3, 960)),
                 List.of(336L, 1_296L, 1_776L, 2_736L, 3_696L),
-                312),
+                312,
+                0),
             List.of(312L, 1_272L, 1_752L, 2_712L)),
         Arguments.of(
             new Copy(
@@ -1044,7 +1048,8 @@ class ProducerRenditionTest {
                 eac3Track(),
                 List.of(eac3Frame(0, 3), eac3Frame(1, 2), eac3Frame(2, 3), eac3Frame(3, 3)),
                 List.of(336L, 1_872L, 2_640L, 4_176L, 5_712L),
-                312),
+                312,
+                0),
             List.of(312L, 1_848L, 2_616L, 4_152L)));
   }
 
@@ -1505,6 +1510,7 @@ class ProducerRenditionTest {
         Track.audio().trackId(STEREO_TRACK).build(),
         frames.toList(),
         boxed(sourceTimes),
+        0,
         0);
   }
 
@@ -1512,7 +1518,13 @@ class ProducerRenditionTest {
   private static Copy opusCopy(String description, long... sourceTimes) {
     var frames =
         IntStream.range(0, sourceTimes.length - 1).mapToObj(frame -> opusFrame(frame, 960));
-    return new Copy(description, opusTrack(), frames.toList(), boxed(sourceTimes), 0);
+    return new Copy(description, opusTrack(), frames.toList(), boxed(sourceTimes), 0, 0);
+  }
+
+  private static Map<Integer, Long> keptWhere(Map<Integer, Long> kept, Predicate<Integer> sample) {
+    return kept.entrySet().stream()
+        .filter(entry -> sample.test(entry.getKey()))
+        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
   }
 
   private static List<Long> boxed(long... values) {
@@ -1583,10 +1595,16 @@ class ProducerRenditionTest {
 
   /**
    * A copy in the stereo track whose first sample lies at origin: its frames, each frame's source
-   * time and the time after the last.
+   * time and the time after the last, and the first frame after the source's overlap, if any.
    */
+  @With
   record Copy(
-      String description, Track track, List<byte[]> frames, List<Long> sourceTimes, long origin) {
+      String description,
+      Track track,
+      List<byte[]> frames,
+      List<Long> sourceTimes,
+      long origin,
+      int afterTheOverlap) {
 
     // The output of an attempt from this frame on, in its first second.
     byte[] outputFrom(int start) {
