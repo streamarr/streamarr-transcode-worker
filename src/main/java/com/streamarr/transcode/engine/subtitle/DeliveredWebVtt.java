@@ -27,12 +27,13 @@ record DeliveredWebVtt(
   private static final String POP_DIRECTIONAL_FORMATTING = "\u202C";
   private static final Pattern BLANK_LINES = Pattern.compile("\n\n+");
   private static final Pattern TIMING = Pattern.compile("(\\S+)[ \\t]+-->[ \\t]+(\\S+)");
+  private static final Pattern REGION_OR_STYLE = Pattern.compile("(?:REGION|STYLE)[ \\t]*");
 
   /**
-   * Delivers a WebVTT document as FFmpeg writes it: a bare {@code WEBVTT} header, each cue with
-   * every {@code &} that begins no character reference and every {@code <} that begins no WebVTT
-   * tag escaped, and with each cue line wrapped in U+202B and U+202C when the track runs from right
-   * to left. A byte sequence that is not valid UTF-8 becomes U+FFFD.
+   * Delivers a WebVTT document as FFmpeg writes it: a bare {@code WEBVTT} header, the region and
+   * style blocks before the first cue unchanged, and each cue with its text escaped and with each
+   * cue line wrapped in U+202B and U+202C when the track runs from right to left. A byte sequence
+   * that is not valid UTF-8 becomes U+FFFD.
    */
   static DeliveredWebVtt from(byte @NonNull [] webVtt, boolean rightToLeft) {
     var text = new String(webVtt, UTF_8).replace("\r\n", "\n").replace('\r', '\n');
@@ -53,10 +54,12 @@ record DeliveredWebVtt(
     private int cueCount;
     private int zeroDurationCueCount;
     private int unreadableCueCount;
+    private boolean cueSeen;
 
     void add(List<String> lines) {
       var timingIndex = Cue.timingIndex(lines);
       if (timingIndex.isEmpty()) {
+        addHeaderBlock(lines);
         return;
       }
 
@@ -69,7 +72,20 @@ record DeliveredWebVtt(
           document.toString(), cueCount, zeroDurationCueCount, unreadableCueCount);
     }
 
+    // A WebVTT parser reads a region or style block only in the header, before the first cue.
+    private void addHeaderBlock(List<String> lines) {
+      if (cueSeen || !REGION_OR_STYLE.matcher(lines.getFirst()).matches()) {
+        return;
+      }
+
+      document.append('\n');
+      for (var line : lines) {
+        document.append(line).append('\n');
+      }
+    }
+
     private void addCue(Cue cue) {
+      cueSeen = true;
       if (cue.endMillis() <= cue.startMillis()) {
         zeroDurationCueCount++;
         return;

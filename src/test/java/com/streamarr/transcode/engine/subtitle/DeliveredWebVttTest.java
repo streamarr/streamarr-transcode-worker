@@ -303,8 +303,7 @@ class DeliveredWebVttTest {
 
             NOTE written by hand
 
-            STYLE
-            ::cue { color: yellow }
+            an identifier without a timing
 
             00:01.000 --> 00:02.000
             Hello
@@ -313,6 +312,51 @@ class DeliveredWebVttTest {
     assertThat(delivered.document()).isEqualTo(oneCue("Hello"));
     assertThat(delivered.cueCount()).isEqualTo(1);
     assertThat(delivered.unreadableCueCount()).isZero();
+  }
+
+  @Test
+  @DisplayName(
+      "Should keep each region and style block unchanged when it comes before the first cue")
+  void shouldKeepEachRegionAndStyleBlockUnchangedWhenItComesBeforeTheFirstCue() {
+    // A WebVTT parser reads a region or style block only in the header, before the first cue.
+    var delivered =
+        delivered(
+            """
+            WEBVTT
+
+            REGION
+            id:bottom
+            width:40%
+
+            NOTE written by hand
+
+            STYLE\t
+            ::cue(v[voice="Tom & Jerry"]) { color: yellow }
+
+            00:01.000 --> 00:02.000 region:bottom
+            Hello
+
+            STYLE
+            ::cue { color: red }
+
+            """);
+
+    assertThat(delivered.document())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            REGION
+            id:bottom
+            width:40%
+
+            STYLE\t
+            ::cue(v[voice="Tom & Jerry"]) { color: yellow }
+
+            00:01.000 --> 00:02.000 region:bottom
+            Hello
+            """);
+    assertThat(delivered.cueCount()).isEqualTo(1);
   }
 
   @Test
