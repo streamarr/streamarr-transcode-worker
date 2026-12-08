@@ -131,8 +131,8 @@ class ProcessBuilderLauncherTest {
     var readBefore = launcher.bytesRead(process);
     assertThat(readBefore).as("the bytes that this JVM had read before").isPresent();
 
-    try (var thread = Executors.newSingleThreadExecutor()) {
-      var bytes = thread.submit(() -> Files.readAllBytes(file));
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      var bytes = executor.submit(() -> Files.readAllBytes(file));
       assertThat(bytes.get(OUTCOME_LIMIT.toSeconds(), TimeUnit.SECONDS)).hasSize(10_000);
     }
 
