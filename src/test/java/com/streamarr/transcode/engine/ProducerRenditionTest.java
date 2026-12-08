@@ -70,11 +70,13 @@ class ProducerRenditionTest {
 
   private final RecordingSegmentSink sink = new RecordingSegmentSink();
 
-  @Test
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("renditions")
   @DisplayName(
       "Should deliver each rendition the initialization segment that FFmpeg writes for its track"
           + " alone when the job names renditions")
-  void shouldDeliverEachRenditionTheInitializationSegmentThatFfmpegWritesForItsTrackAlone() {
+  void shouldDeliverEachRenditionTheInitializationSegmentThatFfmpegWritesForItsTrackAlone(
+      Rendition rendition) {
     var process = ScriptedProcess.builder().output(renditionOutput()).build();
 
     var producer = renditionProducer(process).start();
@@ -82,12 +84,13 @@ class ProducerRenditionTest {
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
-    assertThat(RENDITIONS)
-        .allSatisfy(
-            rendition ->
-                assertThat(sink.contentOf(rendition.label() + "/init.mp4"))
-                    .inHexadecimal()
-                    .isEqualTo(bytesOfInitializationSegment(rendition.alone())));
+    assertThat(sink.contentOf(rendition.label() + "/init.mp4"))
+        .inHexadecimal()
+        .isEqualTo(bytesOfInitializationSegment(rendition.alone()));
+  }
+
+  static Stream<Rendition> renditions() {
+    return RENDITIONS.stream();
   }
 
   @Test
@@ -111,8 +114,8 @@ class ProducerRenditionTest {
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
     var variantPaths = sink.acceptedPaths().stream().filter(path -> !path.contains("/")).toList();
-    assertThat(variantPaths).containsExactlyElementsOf(videoAloneSink.acceptedPaths());
     assertThat(variantPaths)
+        .containsExactlyElementsOf(videoAloneSink.acceptedPaths())
         .allSatisfy(
             path ->
                 assertThat(sink.contentOf(path))
@@ -405,7 +408,13 @@ class ProducerRenditionTest {
     return Track.audio().trackId(trackId).build();
   }
 
-  private record Rendition(String label, int timescale, String alone) {}
+  private record Rendition(String label, int timescale, String alone) {
+
+    @Override
+    public String toString() {
+      return label;
+    }
+  }
 
   /** An output whose tracks do not match the job's three renditions. */
   @Builder
