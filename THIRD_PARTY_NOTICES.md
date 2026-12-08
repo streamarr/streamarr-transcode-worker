@@ -12,6 +12,12 @@ The FFmpeg image layer carries the generated `THIRD-PARTY-NOTICES.txt`, `LICENSE
 
 The executable worker JAR contains dependency JARs under `BOOT-INF/lib/`. Their bundled license and notice files remain inside those JARs. This index is packaged at `META-INF/THIRD_PARTY_NOTICES.md`.
 
+## HTML named character references
+
+`src/main/resources/com/streamarr/transcode/engine/subtitle/html-character-reference-names.txt` lists the names of HTML's named character references that end in a semicolon. The worker reads it to tell a character reference in WebVTT cue text from an `&` that needs escaping. The names come from the [HTML Living Standard](https://html.spec.whatwg.org/)'s [`entities.json`](https://html.spec.whatwg.org/entities.json).
+
+Copyright © WHATWG (Apple, Google, Mozilla, Microsoft). The list is licensed under the BSD 3-Clause License, whose full text the file carries.
+
 ## Big Buck Bunny test fixture
 
 `src/test/resources/BigBuckBunny_320x180_10s.mp4` is a shortened, 320×180 version of *Big Buck Bunny* used by the worker's media tests.
