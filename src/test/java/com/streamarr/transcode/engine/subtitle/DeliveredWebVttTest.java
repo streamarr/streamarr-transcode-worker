@@ -1,9 +1,9 @@
 package com.streamarr.transcode.engine.subtitle;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
+import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.join;
+import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -441,18 +441,5 @@ class DeliveredWebVttTest {
 
   private static String oneCue(String text) {
     return "WEBVTT\n\n00:01.000 --> 00:02.000\n" + text + "\n";
-  }
-
-  private static byte[] utf8(String text) {
-    return text.getBytes(UTF_8);
-  }
-
-  private static byte[] join(byte[]... parts) {
-    var joined = new ByteArrayOutputStream();
-    for (var part : parts) {
-      joined.writeBytes(part);
-    }
-
-    return joined.toByteArray();
   }
 }

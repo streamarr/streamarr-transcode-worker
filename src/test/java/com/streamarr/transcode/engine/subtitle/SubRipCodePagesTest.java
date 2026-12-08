@@ -66,8 +66,7 @@ class SubRipCodePagesTest {
   @DisplayName("Should read the language's Windows code page when the track names its language")
   void shouldReadTheLanguagesWindowsCodePageWhenTheTrackNamesItsLanguage(
       String languageTag, String codePage) {
-    assertThat(SubRipCodePages.forLanguage(Optional.of(languageTag)))
-        .isEqualTo(Charset.forName(codePage));
+    assertThatTagReads(languageTag, codePage);
   }
 
   @ParameterizedTest(name = "{0} reads {1}")
@@ -88,8 +87,7 @@ class SubRipCodePagesTest {
   @DisplayName("Should read the script's code page when the language is written in two scripts")
   void shouldReadTheScriptsCodePageWhenTheLanguageIsWrittenInTwoScripts(
       String languageTag, String codePage) {
-    assertThat(SubRipCodePages.forLanguage(Optional.of(languageTag)))
-        .isEqualTo(Charset.forName(codePage));
+    assertThatTagReads(languageTag, codePage);
   }
 
   @ParameterizedTest(name = "{0} reads {1}")
@@ -108,16 +106,14 @@ class SubRipCodePagesTest {
   @DisplayName("Should read the Chinese script's code page when the track's language is Chinese")
   void shouldReadTheChineseScriptsCodePageWhenTheTracksLanguageIsChinese(
       String languageTag, String codePage) {
-    assertThat(SubRipCodePages.forLanguage(Optional.of(languageTag)))
-        .isEqualTo(Charset.forName(codePage));
+    assertThatTagReads(languageTag, codePage);
   }
 
   @ParameterizedTest(name = "{0} reads {1}")
   @CsvSource({"PL, windows-1250", "SR-cyrl, windows-1251", "ZH-hant, x-windows-950"})
   @DisplayName("Should read the same code page when the tag's case differs")
   void shouldReadTheSameCodePageWhenTheTagsCaseDiffers(String languageTag, String codePage) {
-    assertThat(SubRipCodePages.forLanguage(Optional.of(languageTag)))
-        .isEqualTo(Charset.forName(codePage));
+    assertThatTagReads(languageTag, codePage);
   }
 
   @Test
@@ -131,5 +127,10 @@ class SubRipCodePagesTest {
   @DisplayName("Should read windows-1252 when the tag names no language with a code page")
   void shouldReadWindows1252WhenTheTagNamesNoLanguageWithACodePage(String languageTag) {
     assertThat(SubRipCodePages.forLanguage(Optional.of(languageTag))).isEqualTo(WINDOWS_1252);
+  }
+
+  private static void assertThatTagReads(String languageTag, String codePage) {
+    assertThat(SubRipCodePages.forLanguage(Optional.of(languageTag)))
+        .isEqualTo(Charset.forName(codePage));
   }
 }

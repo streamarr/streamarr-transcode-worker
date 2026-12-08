@@ -1,9 +1,9 @@
 package com.streamarr.transcode.engine.subtitle;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
+import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.join;
+import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -35,7 +35,7 @@ class CharacterSetRepairTest {
 
         """;
 
-    var repaired = CharacterSetRepair.subRip(document.getBytes(UTF_8), WINDOWS_1252);
+    var repaired = CharacterSetRepair.subRip(utf8(document), WINDOWS_1252);
 
     assertThat(repaired.document()).isEqualTo(document);
     assertThat(repaired.cueCount()).isEqualTo(2);
@@ -359,18 +359,5 @@ class CharacterSetRepairTest {
             [Events]
             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,über Caf�
             """);
-  }
-
-  private static byte[] utf8(String text) {
-    return text.getBytes(UTF_8);
-  }
-
-  private static byte[] join(byte[]... parts) {
-    var joined = new ByteArrayOutputStream();
-    for (var part : parts) {
-      joined.writeBytes(part);
-    }
-
-    return joined.toByteArray();
   }
 }
