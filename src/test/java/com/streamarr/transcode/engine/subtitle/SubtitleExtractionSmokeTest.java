@@ -42,6 +42,8 @@ class SubtitleExtractionSmokeTest {
   private static final int ASS = 3;
   private static final int WEBVTT = 4;
   private static final int CUELESS_SUBRIP = 5;
+  private static final int BLANK_LINE_ASS = 6;
+  private static final int BLANK_LINE_SUBRIP = 7;
   private static final int SUBTITLE_AHEAD_OF_VIDEO = 1;
   private static final int MOV_TEXT = 1;
 
@@ -59,6 +61,35 @@ class SubtitleExtractionSmokeTest {
       Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hard\\hspace
       Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\p1}m 0 0 l 10 0 10 10{\\p0}
       Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\\p1}m 0 0 l 10 0 10 10{\\p0}Sign
+      """;
+
+  // Each dialogue breaks a line twice, and the first breaks before a line shaped like a timing
+  // line.
+  private static final String BLANK_LINE_ASS_DOCUMENT =
+      """
+      [Script Info]
+      ScriptType: v4.00+
+
+      [V4+ Styles]
+      Format: Name, Fontname, Fontsize, PrimaryColour, Bold, Alignment, MarginL, MarginR, MarginV
+      Style: Default,Arial,20,&H00FFFFFF,0,2,10,10,10
+
+      [Events]
+      Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+      Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,First\\N\\N00:05.000 --> 00:06.000\\NSecond
+      Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Line one\\N\\NLine two
+      """;
+
+  private static final String BLANK_LINE_SUBRIP_DOCUMENT =
+      """
+      1
+      00:00:01,000 --> 00:00:02,000
+      First<br><br>00:05.000 --> 00:06.000<br>Second
+
+      2
+      00:00:03,000 --> 00:00:04,000
+      Line one\\N\\N00:07.000 --> 00:08.000
+
       """;
 
   private static final String WEBVTT_DOCUMENT =
@@ -150,6 +181,62 @@ class SubtitleExtractionSmokeTest {
     assertThat(track.originalDocument().orElseThrow().text().lines())
         .anyMatch(line -> line.endsWith(",,Hard\\hspace"))
         .anyMatch(line -> line.endsWith(",,{\\p1}m 0 0 l 10 0 10 10{\\p0}"));
+  }
+
+  @Test
+  @DisplayName(
+      "Should deliver each ASS dialogue as one cue when it breaks a line twice before a timing line")
+  void shouldDeliverEachAssDialogueAsOneCueWhenItBreaksALineTwiceBeforeATimingLine()
+      throws Exception {
+    var track = extractedTrack(library, track(BLANK_LINE_ASS));
+
+    assertThat(track.webVttDocument())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            00:01.000 --> 00:02.000
+            First
+            00:05.000 --&gt; 00:06.000
+            Second
+
+            00:03.000 --> 00:04.000
+            Line one
+            Line two
+            """);
+    assertThat(track.cueCount()).isEqualTo(2);
+    assertThat(lostLines(track)).containsExactly(0, 0, 0);
+    assertThat(track.originalDocument().orElseThrow().text().lines())
+        .anyMatch(line -> line.endsWith(",,First\\N\\N00:05.000 --> 00:06.000\\NSecond"));
+  }
+
+  @Test
+  @DisplayName(
+      "Should deliver each SubRip cue as one cue when it breaks a line twice before a timing line")
+  void shouldDeliverEachSubRipCueAsOneCueWhenItBreaksALineTwiceBeforeATimingLine()
+      throws Exception {
+    var track = extractedTrack(library, track(BLANK_LINE_SUBRIP));
+
+    assertThat(track.webVttDocument())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            00:01.000 --> 00:02.000
+            First
+            00:05.000 --&gt; 00:06.000
+            Second
+
+            00:03.000 --> 00:04.000
+            Line one
+            00:07.000 --&gt; 00:08.000
+            """);
+    assertThat(track.cueCount()).isEqualTo(2);
+    assertThat(lostLines(track)).containsExactly(0, 0, 0);
+    assertThat(track.originalDocument())
+        .contains(
+            new OriginalSubtitleDocument(
+                OriginalSubtitleFormat.SUBRIP, BLANK_LINE_SUBRIP_DOCUMENT));
   }
 
   @Test
@@ -249,13 +336,16 @@ class SubtitleExtractionSmokeTest {
     var ass = write("styled.ass", utf8(ASS_DOCUMENT));
     var webVtt = write("cues.vtt", utf8(WEBVTT_DOCUMENT));
     var cueless = write("cueless.srt", new byte[0]);
+    var blankLineAss = write("blank-line.ass", utf8(BLANK_LINE_ASS_DOCUMENT));
+    var blankLineSubRip = write("blank-line.srt", utf8(BLANK_LINE_SUBRIP_DOCUMENT));
     var media = root.resolve("library.mkv");
     var arguments = new ArrayList<>(VIDEO);
     arguments.addAll(List.of("-i", windows1252.toString(), "-i", windows1251.toString()));
     arguments.addAll(List.of("-i", ass.toString(), "-i", webVtt.toString()));
     arguments.addAll(List.of("-f", "srt", "-i", cueless.toString()));
+    arguments.addAll(List.of("-i", blankLineAss.toString(), "-i", blankLineSubRip.toString()));
     arguments.addAll(List.of("-map", "0:v", "-map", "1", "-map", "2", "-map", "3", "-map", "4"));
-    arguments.addAll(List.of("-map", "5", "-c:s", "copy"));
+    arguments.addAll(List.of("-map", "5", "-map", "6", "-map", "7", "-c:s", "copy"));
     arguments.addAll(H264);
     arguments.addAll(List.of("-output_ts_offset", "601.4", media.toString()));
     ffmpeg(arguments);
