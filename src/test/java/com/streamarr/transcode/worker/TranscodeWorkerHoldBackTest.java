@@ -301,13 +301,13 @@ class TranscodeWorkerHoldBackTest {
 
   @Test
   @DisplayName(
-      "Should release a held job attempt at its time and count the hold when the hold lists it with"
-          + " a release time too long to schedule")
-  void shouldReleaseAHeldJobAttemptAtItsTimeAndCountTheHoldWhenItListsItWithATooLongReleaseTime()
+      "Should keep a held job attempt's hold and release and count the hold when the hold lists it"
+          + " with a release time too long to schedule")
+  void shouldKeepAHeldJobAttemptsHoldAndReleaseAndCountTheHoldWhenItListsItWithATooLongReleaseTime()
       throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
-      holdBack(connection, Map.of(ahead, Duration.ofSeconds(3)));
+      holdBack(connection, Map.of(ahead, LONG_HOLD));
       promptly().until(() -> heldAttempts().equals(List.of(ahead)));
 
       holdBack(connection, Map.of(ahead, Duration.ofSeconds(10_000_000_000L)));
@@ -315,6 +315,8 @@ class TranscodeWorkerHoldBackTest {
       promptly().until(() -> ignored("release_time_too_long") == 1);
       assertThat(ignoredForAnyReason()).isEqualTo(1);
       assertThat(heldAttempts()).containsExactly(ahead);
+      // Moving the release earlier shows that the hold kept the release it had.
+      holdBack(connection, Map.of(ahead, Duration.ofMillis(300)));
       promptly().until(() -> heldAttempts().isEmpty());
       exitAll();
     }
