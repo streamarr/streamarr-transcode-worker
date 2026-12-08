@@ -2,7 +2,6 @@ package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.TrackCodec.Audio;
 import com.streamarr.transcode.engine.TrackCodec.Video;
-import java.nio.ByteBuffer;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -56,7 +55,7 @@ final class CodecConfigurationReader {
    * @throws FragmentedMp4Exception when a box that the codec string needs is missing or too short
    */
   static List<TrackCodec> tracksOf(InitializationSegment segment) {
-    return moovOf(segment).children("trak").stream()
+    return segment.moov().children("trak").stream()
         .map(CodecConfigurationReader::trackCodecOf)
         .flatMap(Optional::stream)
         .toList();
@@ -64,7 +63,7 @@ final class CodecConfigurationReader {
 
   /** Whether the {@code moov} declares a sound track. */
   static boolean declaresSoundTrack(InitializationSegment segment) {
-    return AudioTrack.of(moovOf(segment)).isPresent();
+    return AudioTrack.of(segment.moov()).isPresent();
   }
 
   /**
@@ -76,7 +75,7 @@ final class CodecConfigurationReader {
    *     short
    */
   static Optional<BoxView> firstVideoSampleEntryOf(InitializationSegment segment) {
-    return moovOf(segment).children("trak").stream()
+    return segment.moov().children("trak").stream()
         .map(trak -> trak.requiredChild("mdia"))
         .filter(mdia -> handlerOf(mdia).equals("vide"))
         .findFirst()
@@ -205,11 +204,6 @@ final class CodecConfigurationReader {
     }
 
     return lengthSize;
-  }
-
-  private static BoxView moovOf(InitializationSegment segment) {
-    return new BoxView("initialization segment", ByteBuffer.wrap(segment.bytes()))
-        .requiredChild("moov");
   }
 
   private static String handlerOf(BoxView mdia) {

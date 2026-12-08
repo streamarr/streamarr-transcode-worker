@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import lombok.Builder;
 import lombok.NonNull;
+import lombok.Singular;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -159,6 +160,9 @@ public final class Producer {
    * @param requiresSoundTrack whether the initialization segment must declare a sound track, as it
    *     must when the job names its audio stream; the producer fails the attempt as not an audio
    *     stream, before it delivers anything, when it declares none
+   * @param renditionLabels each rendition's label, in the order of the output's sound tracks after
+   *     its video; their initialization segments follow the variant's, and other sound tracks are
+   *     an output mismatch. The start refuses them beside requiresSoundTrack
    * @param paddedAudioEnd the advertised end of an attempt that pads its audio with silence, at or
    *     after which the producer delivers no audio sample; empty for any other attempt
    * @param mediaSegmentCount the variant's advertised media segments, against whose last one the
@@ -187,6 +191,7 @@ public final class Producer {
       @NonNull Optional<OutputFrameRate> encodedFrameRate,
       @NonNull VideoDecision videoDecision,
       boolean requiresSoundTrack,
+      @Singular List<String> renditionLabels,
       @NonNull Optional<Duration> paddedAudioEnd,
       @NonNull SegmentMemoryBudget memoryBudget,
       @NonNull ProducerPauses pauses,
@@ -205,6 +210,7 @@ public final class Producer {
                     .encodedFrameRate(encodedFrameRate)
                     .videoDecision(videoDecision)
                     .requiresSoundTrack(requiresSoundTrack)
+                    .renditionLabels(renditionLabels)
                     .paddedAudioEnd(paddedAudioEnd)
                     .readsFromAKeyframeSeek(readsFromAKeyframeSeek)
                     .build())
@@ -322,7 +328,11 @@ public final class Producer {
 
     var tracks = fragment.tracks();
     tracks.video().ifPresent(video -> advanceOutputEnd(fragment.videoSamples(), video.timescale()));
-    tracks.audio().ifPresent(audio -> advanceOutputEnd(fragment.audioSamples(), audio.timescale()));
+    for (var index = 0; index < tracks.soundTracks().size(); index++) {
+      advanceOutputEnd(
+          fragment.soundTrackSamples().get(index).samples(),
+          tracks.soundTracks().get(index).timescale());
+    }
   }
 
   private void advanceOutputEnd(List<Sample> samples, long timescale) {

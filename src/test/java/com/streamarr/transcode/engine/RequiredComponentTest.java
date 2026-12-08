@@ -18,13 +18,13 @@ import org.junit.jupiter.params.provider.MethodSource;
 @DisplayName("Required Component Tests")
 class RequiredComponentTest {
 
-  private static final MovieTracks NO_TRACKS = new MovieTracks(Optional.empty(), Optional.empty());
+  private static final MovieTracks NO_TRACKS = new MovieTracks(Optional.empty(), List.of());
   private static final Fragment EMPTY_FRAGMENT =
       Fragment.builder()
           .boxes(List.of())
           .tracks(NO_TRACKS)
           .videoSamples(List.of())
-          .audioSamples(List.of())
+          .soundTrackSamples(List.of())
           .build();
   private static final Sample SAMPLE = Sample.builder().duration(1).size(1).build();
 
@@ -43,9 +43,11 @@ class RequiredComponentTest {
         Arguments.of(
             "videoSamples", (ThrowingCallable) () -> fragment().videoSamples(null).build()),
         Arguments.of(
-            "audioSamples", (ThrowingCallable) () -> fragment().audioSamples(null).build()),
-        Arguments.of("video", (ThrowingCallable) () -> new MovieTracks(null, Optional.empty())),
-        Arguments.of("audio", (ThrowingCallable) () -> new MovieTracks(Optional.empty(), null)),
+            "soundTrackSamples",
+            (ThrowingCallable) () -> fragment().soundTrackSamples(null).build()),
+        Arguments.of("video", (ThrowingCallable) () -> new MovieTracks(null, List.of())),
+        Arguments.of(
+            "soundTracks", (ThrowingCallable) () -> new MovieTracks(Optional.empty(), null)),
         Arguments.of("fragment", (ThrowingCallable) () -> new CarriedSample(null, SAMPLE)),
         Arguments.of("sample", (ThrowingCallable) () -> new CarriedSample(EMPTY_FRAGMENT, null)),
         Arguments.of("segment", (ThrowingCallable) () -> new ClosedSegment.Initialization(null, 0)),
@@ -95,7 +97,7 @@ class RequiredComponentTest {
         .boxes(List.of())
         .tracks(NO_TRACKS)
         .videoSamples(List.of())
-        .audioSamples(List.of());
+        .soundTrackSamples(List.of());
   }
 
   private static RebuiltSegment.RebuiltSegmentBuilder rebuiltSegment() {

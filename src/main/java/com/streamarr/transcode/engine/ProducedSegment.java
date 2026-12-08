@@ -2,27 +2,45 @@ package com.streamarr.transcode.engine;
 
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Optional;
 import lombok.NonNull;
 
 /**
- * A segment the producer delivers: the name the worker uploads it under and its bytes, which view
- * the bytes FFmpeg wrote instead of copying them.
+ * A segment the producer delivers: the name the worker uploads it under, the rendition it belongs
+ * to, and its bytes, which view the bytes FFmpeg wrote instead of copying them.
  */
 public abstract sealed class ProducedSegment {
 
   // Read-only views that nothing moves, so each call hands out duplicates.
   private final List<ByteBuffer> parts;
+  private final Optional<String> renditionLabel;
 
-  private ProducedSegment(List<ByteBuffer> parts) {
+  private ProducedSegment(List<ByteBuffer> parts, Optional<String> renditionLabel) {
     this.parts = parts.stream().map(ByteBuffer::asReadOnlyBuffer).toList();
+    this.renditionLabel = renditionLabel;
   }
 
   static Initialization of(@NonNull InitializationSegment segment) {
-    return new Initialization(List.of(ByteBuffer.wrap(segment.bytes())));
+    return new Initialization(List.of(ByteBuffer.wrap(segment.bytes())), Optional.empty());
   }
 
-  /** The name the worker uploads the segment under. */
+  /** The initialization segment of the rendition with this label. */
+  static Initialization ofRendition(
+      @NonNull String renditionLabel, @NonNull InitializationSegment segment) {
+    return new Initialization(
+        List.of(ByteBuffer.wrap(segment.bytes())), Optional.of(renditionLabel));
+  }
+
+  /**
+   * The name the worker uploads the segment under, which a rendition's segment shares with the
+   * variant's segment of the same kind and number.
+   */
   public abstract String name();
+
+  /** The label of the rendition the segment belongs to; empty for the variant's own segment. */
+  public Optional<String> renditionLabel() {
+    return renditionLabel;
+  }
 
   public long byteLength() {
     return parts.stream().mapToLong(ByteBuffer::remaining).sum();
@@ -41,8 +59,8 @@ public abstract sealed class ProducedSegment {
   /** The initialization segment. */
   public static final class Initialization extends ProducedSegment {
 
-    private Initialization(List<ByteBuffer> parts) {
-      super(parts);
+    private Initialization(List<ByteBuffer> parts, Optional<String> renditionLabel) {
+      super(parts, renditionLabel);
     }
 
     @Override
@@ -58,7 +76,7 @@ public abstract sealed class ProducedSegment {
     private final ProductionTiming timing;
 
     private Media(int sequenceNumber, List<ByteBuffer> parts, ProductionTiming timing) {
-      super(parts);
+      super(parts, Optional.empty());
       this.sequenceNumber = sequenceNumber;
       this.timing = timing;
     }

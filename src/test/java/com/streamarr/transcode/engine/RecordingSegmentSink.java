@@ -13,9 +13,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Accepts each segment the producer delivers and keeps its name and bytes. A test can hold one
- * delivery until it releases it or the producer cancels it, or until it releases it whether or not
- * the producer cancelled it, refuse one, or throw an error from one.
+ * Accepts each segment the producer delivers and keeps its bytes under its path: its name, after a
+ * rendition's label and a slash. A test can hold one delivery until it releases it or the producer
+ * cancels it, or until it releases it regardless, refuse one, or throw an error from one.
  */
 final class RecordingSegmentSink implements SegmentSink {
 
@@ -138,8 +138,9 @@ final class RecordingSegmentSink implements SegmentSink {
       acceptedBytes.writeBytes(bytes);
     }
 
-    acceptedContent.put(segment.name(), bytes);
-    accepted.add(new Accepted(segment.name(), segment.byteLength(), bytes.length));
+    var path = pathOf(segment);
+    acceptedContent.put(path, bytes);
+    accepted.add(new Accepted(segment.name(), path, segment.byteLength(), bytes.length));
     if (segment instanceof ProducedSegment.Media media) {
       mediaTimings.add(media.timing());
     }
@@ -178,10 +179,19 @@ final class RecordingSegmentSink implements SegmentSink {
     return accepted.stream().map(Accepted::name).toList();
   }
 
-  /** The bytes of the accepted segment with this name. */
-  byte[] contentOf(String name) {
-    return Optional.ofNullable(acceptedContent.get(name))
-        .orElseThrow(() -> new AssertionError("the sink accepted no " + name));
+  /** The path of every accepted segment, in delivery order. */
+  List<String> acceptedPaths() {
+    return accepted.stream().map(Accepted::path).toList();
+  }
+
+  /** The bytes of the accepted segment at this path, as {@link #acceptedPaths()} lists it. */
+  byte[] contentOf(String path) {
+    return Optional.ofNullable(acceptedContent.get(path))
+        .orElseThrow(() -> new AssertionError("the sink accepted no " + path));
+  }
+
+  private static String pathOf(ProducedSegment segment) {
+    return segment.renditionLabel().map(label -> label + "/").orElse("") + segment.name();
   }
 
   /** Every accepted segment's bytes, concatenated in delivery order. */
@@ -204,6 +214,9 @@ final class RecordingSegmentSink implements SegmentSink {
     return bytes.toByteArray();
   }
 
-  /** A segment the sink accepted, with the length the producer declared and the length it held. */
-  record Accepted(String name, long declaredLength, long contentLength) {}
+  /**
+   * A segment the sink accepted, with its path, the length the producer declared and the length it
+   * held.
+   */
+  record Accepted(String name, String path, long declaredLength, long contentLength) {}
 }

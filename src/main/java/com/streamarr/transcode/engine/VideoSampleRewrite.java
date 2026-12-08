@@ -140,8 +140,21 @@ final class VideoSampleRewrite {
         .boxes(withMediaDataBox(fragment.boxes(), trimmed(target, mdat, write)))
         .tracks(fragment.tracks())
         .videoSamples(video)
-        .audioSamples(audio)
+        .soundTrackSamples(regrouped(fragment.soundTrackSamples(), audio))
         .build();
+  }
+
+  // The sound samples, listed as Fragment.audioSamples() lists them, back in their own tracks.
+  private static List<TrackSamples> regrouped(List<TrackSamples> tracks, List<Sample> audio) {
+    var regrouped = new ArrayList<TrackSamples>();
+    var start = 0;
+    for (var track : tracks) {
+      var end = start + track.samples().size();
+      regrouped.add(new TrackSamples(track.trackId(), List.copyOf(audio.subList(start, end))));
+      start = end;
+    }
+
+    return regrouped;
   }
 
   // Every sample in the order of its bytes in the mdat; FFmpeg writes no two over the same bytes.
@@ -151,8 +164,9 @@ final class VideoSampleRewrite {
       placed.add(new Placed(true, index, fragment.videoSamples().get(index)));
     }
 
-    for (var index = 0; index < fragment.audioSamples().size(); index++) {
-      placed.add(new Placed(false, index, fragment.audioSamples().get(index)));
+    var audio = fragment.audioSamples();
+    for (var index = 0; index < audio.size(); index++) {
+      placed.add(new Placed(false, index, audio.get(index)));
     }
 
     placed.sort(Comparator.comparingInt(each -> each.sample().mediaDataPosition()));

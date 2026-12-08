@@ -12,8 +12,8 @@ final class Fragments {
   static Fragment.FragmentBuilder fragmentBuilder() {
     return Fragment.builder()
         .boxes(List.of(new byte[] {1}, new byte[] {2}))
-        .tracks(new MovieTracks(Optional.empty(), Optional.empty()))
+        .tracks(new MovieTracks(Optional.empty(), List.of()))
         .videoSamples(List.of())
-        .audioSamples(List.of());
+        .soundTrackSamples(List.of());
   }
 }

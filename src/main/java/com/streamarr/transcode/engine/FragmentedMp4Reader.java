@@ -100,7 +100,7 @@ final class FragmentedMp4Reader {
     movie =
         Optional.of(
             new Movie(
-                new MovieTracks(VideoTrack.of(moovView, trackExtends), AudioTrack.of(moovView)),
+                new MovieTracks(VideoTrack.of(moovView, trackExtends), AudioTrack.allOf(moovView)),
                 new SampleRanges(trackExtends, maximumSegmentBytes)));
     var bytes = ByteBuffer.allocate(ftyp.length + moov.length).put(ftyp).put(moov).array();
     return Optional.of(new InitializationSegment(bytes));
@@ -147,7 +147,7 @@ final class FragmentedMp4Reader {
             .boxes(List.of(moof, mdat))
             .tracks(tracks)
             .videoSamples(samplesOf(tracks.video().map(VideoTrack::trackId), trackSamples))
-            .audioSamples(samplesOf(tracks.audio().map(AudioTrack::trackId), trackSamples))
+            .soundTrackSamples(soundTrackSamplesOf(tracks, trackSamples))
             .build());
   }
 
@@ -257,6 +257,16 @@ final class FragmentedMp4Reader {
         header.type(), ByteBuffer.wrap(box, headerLength, box.length - headerLength));
   }
 
+  private static List<TrackSamples> soundTrackSamplesOf(
+      MovieTracks tracks, List<TrackSamples> trackSamples) {
+    return tracks.soundTracks().stream()
+        .map(
+            track ->
+                new TrackSamples(
+                    track.trackId(), samplesOf(Optional.of(track.trackId()), trackSamples)))
+        .toList();
+  }
+
   private static List<Sample> samplesOf(Optional<Long> trackId, List<TrackSamples> trackSamples) {
     return trackSamples.stream()
         .filter(track -> trackId.equals(Optional.of(track.trackId())))
@@ -266,13 +276,13 @@ final class FragmentedMp4Reader {
 
   /**
    * @throws FragmentedMp4Exception when a {@code traf} carries samples of a track that is neither
-   *     the movie's video track nor its sound track
+   *     the movie's video track nor one of its sound tracks
    */
   private static void requireDeclaredTracks(MovieTracks tracks, List<TrackSamples> trackSamples) {
     var declared =
         Stream.concat(
                 tracks.video().map(VideoTrack::trackId).stream(),
-                tracks.audio().map(AudioTrack::trackId).stream())
+                tracks.soundTracks().stream().map(AudioTrack::trackId))
             .toList();
     trackSamples.stream()
         .map(TrackSamples::trackId)
@@ -283,7 +293,7 @@ final class FragmentedMp4Reader {
               throw FragmentedMp4Exception.malformed(
                   "a traf carries samples of track "
                       + trackId
-                      + ", which is neither the movie's video track nor its sound track");
+                      + ", which is neither the movie's video track nor one of its sound tracks");
             });
   }
 
