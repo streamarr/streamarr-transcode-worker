@@ -2,6 +2,8 @@ package com.streamarr.transcode.engine;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.stream.Stream;
 import lombok.NonNull;
@@ -11,6 +13,13 @@ record CarriedSample(@NonNull Fragment fragment, @NonNull Sample sample) {
 
   static Stream<CarriedSample> videoOf(Fragment fragment) {
     return fragment.videoSamples().stream().map(sample -> new CarriedSample(fragment, sample));
+  }
+
+  // The memory of the fragments that hold the samples, each counted once.
+  static long heldBytesOf(List<CarriedSample> samples) {
+    var fragments = Collections.newSetFromMap(new IdentityHashMap<Fragment, Boolean>());
+    samples.forEach(sample -> fragments.add(sample.fragment()));
+    return fragments.stream().mapToLong(Fragment::heldBytes).sum();
   }
 
   // One view per run of samples that lie back to back in one fragment's mdat.

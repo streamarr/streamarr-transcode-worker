@@ -2,8 +2,6 @@ package com.streamarr.transcode.engine;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
 import lombok.Builder;
 import lombok.NonNull;
@@ -41,9 +39,7 @@ final class RenditionSegment implements ClosedSegment {
 
   @Override
   public long heldBytes() {
-    var copies = Collections.newSetFromMap(new IdentityHashMap<Fragment, Boolean>());
-    samples.forEach(sample -> copies.add(sample.fragment()));
-    return copies.stream().mapToLong(Fragment::heldBytes).sum();
+    return CarriedSample.heldBytesOf(samples);
   }
 
   @Override

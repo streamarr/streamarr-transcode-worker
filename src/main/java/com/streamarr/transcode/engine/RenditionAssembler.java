@@ -2,8 +2,6 @@ package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -95,9 +93,7 @@ final class RenditionAssembler {
 
   /** The memory of the open segment's copies. */
   long heldBytes() {
-    var copies = Collections.newSetFromMap(new IdentityHashMap<Fragment, Boolean>());
-    openSamples.forEach(sample -> copies.add(sample.fragment()));
-    return copies.stream().mapToLong(Fragment::heldBytes).sum();
+    return CarriedSample.heldBytesOf(openSamples);
   }
 
   void discard() {
