@@ -7,6 +7,7 @@ import static com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.read
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.join;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.streamarr.transcode.engine.subtitle.OriginalSubtitleDocument.OriginalSubtitleFormat;
@@ -24,11 +25,15 @@ import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("UnitTest")
@@ -857,6 +862,36 @@ class SubtitleExtractorTest {
     assertThat(pass.wasDestroyedForcibly()).isTrue();
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("extractionValuesLackingARequiredComponent")
+  @DisplayName("Should refuse an extraction value when it lacks a required component")
+  void shouldRefuseAnExtractionValueWhenItLacksARequiredComponent(
+      String component, ThrowingCallable building) {
+    assertThatNullPointerException().isThrownBy(building).withMessageContaining(component);
+  }
+
+  static Stream<Arguments> extractionValuesLackingARequiredComponent() {
+    var launcher = new ScriptedSubtitleTools().launcher();
+    return Stream.of(
+        lacking("launcher", () -> extractor(null)),
+        lacking(
+            "ffmpegPath",
+            () -> SubtitleExtractor.builder().launcher(launcher).ffprobePath(FFPROBE).build()),
+        lacking(
+            "ffprobePath",
+            () -> SubtitleExtractor.builder().launcher(launcher).ffmpegPath(FFMPEG).build()),
+        lacking("request", () -> extractor(launcher).extract(null)),
+        lacking("attemptId", () -> request(track(SUBRIP)).attemptId(null).build()),
+        lacking("mediaFile", () -> request(track(SUBRIP)).mediaFile(null).build()),
+        lacking("tracks", () -> request(track(SUBRIP)).tracks(null).build()),
+        lacking(
+            "documentLengthLimit", () -> request(track(SUBRIP)).documentLengthLimit(null).build()),
+        lacking("webVttDocument", () -> extractedTrack().webVttDocument(null).build()),
+        lacking("originalDocument", () -> extractedTrack().originalDocument(null).build()),
+        lacking("lostLines", () -> extractedTrack().lostLines(null).build()),
+        lacking("tracks", () -> new SubtitleExtraction(null)));
+  }
+
   private static SubtitleExtractor extractor(ScriptedProcessLauncher launcher) {
     return SubtitleExtractor.builder()
         .launcher(launcher)
@@ -875,6 +910,19 @@ class SubtitleExtractorTest {
                 .map(SubtitleTrackRequest.SubtitleTrackRequestBuilder::build)
                 .toList())
         .documentLengthLimit(OptionalLong.empty());
+  }
+
+  private static ExtractedSubtitleTrack.ExtractedSubtitleTrackBuilder extractedTrack() {
+    return ExtractedSubtitleTrack.builder()
+        .trackNumber(trackNumber(SUBRIP))
+        .webVttDocument(ONE_CUE)
+        .originalDocument(Optional.empty())
+        .cueCount(1)
+        .lostLines(Map.of());
+  }
+
+  private static Arguments lacking(String component, ThrowingCallable building) {
+    return Arguments.of(component, building);
   }
 
   // A track numbered 100 above the media stream it reads, so a mix-up of the two shows.

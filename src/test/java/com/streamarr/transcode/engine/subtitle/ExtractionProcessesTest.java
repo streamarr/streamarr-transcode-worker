@@ -3,6 +3,7 @@ package com.streamarr.transcode.engine.subtitle;
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.streamarr.transcode.fakes.ScriptedProcess;
@@ -136,6 +137,32 @@ class ExtractionProcessesTest {
 
     assertThat(outcome.outputExceeded()).isTrue();
     assertThat(launcher.process(ATTEMPT_ID).wasDestroyedForcibly()).isTrue();
+  }
+
+  @Test
+  @DisplayName("Should keep the output read so far when reading the output fails")
+  void shouldKeepTheOutputReadSoFarWhenReadingTheOutputFails() throws InterruptedException {
+    var launcher =
+        launching(
+            ScriptedProcess.builder()
+                .output(utf8("WEBVTT\n\nlost"))
+                .failReadAfter(7)
+                .exitCode(1)
+                .exitTiming(ExitTiming.AT_LAUNCH)
+                .build());
+
+    var outcome = processes(launcher).run(run().build());
+
+    assertThat(outcome.exitCode()).isEqualTo(1);
+    assertThat(new String(outcome.outputBytes(), UTF_8)).isEqualTo("WEBVTT\n");
+  }
+
+  @Test
+  @DisplayName("Should refuse the run when it is missing")
+  void shouldRefuseTheRunWhenItIsMissing() {
+    var processes = processes(launching(ScriptedProcess.builder().output(new byte[0]).build()));
+
+    assertThatNullPointerException().isThrownBy(() -> processes.run(null));
   }
 
   @Test

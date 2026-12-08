@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine.subtitle;
 
 import static com.streamarr.transcode.engine.subtitle.SubtitleBytes.utf8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import com.streamarr.transcode.engine.subtitle.ProbedStreams.ProbedStream;
 import java.util.List;
@@ -115,5 +116,11 @@ class ProbedStreamsTest {
     assertThat(ProbedStreams.read(utf8("{\"streams\": [{\"index\": 0,"))).isEmpty();
     assertThat(ProbedStreams.read(new byte[0])).isEmpty();
     assertThat(ProbedStreams.read(utf8("[]"))).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Should refuse the output when it is missing")
+  void shouldRefuseTheOutputWhenItIsMissing() {
+    assertThatNullPointerException().isThrownBy(() -> ProbedStreams.read(null));
   }
 }

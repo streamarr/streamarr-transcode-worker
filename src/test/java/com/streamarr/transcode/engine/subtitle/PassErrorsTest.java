@@ -1,6 +1,7 @@
 package com.streamarr.transcode.engine.subtitle;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -111,5 +112,19 @@ class PassErrorsTest {
     assertThat(errors.decodeErrors(7)).isEqualTo(2);
     assertThat(errors.decodeErrors(5)).isZero();
     assertThat(errors.namedStreams()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Should refuse the streams of the pass when they are missing")
+  void shouldRefuseTheStreamsOfThePassWhenTheyAreMissing() {
+    assertThatNullPointerException().isThrownBy(() -> new PassErrors(null));
+  }
+
+  @Test
+  @DisplayName("Should refuse an error line when it is missing")
+  void shouldRefuseAnErrorLineWhenItIsMissing() {
+    var errors = new PassErrors(PASS_STREAMS);
+
+    assertThatNullPointerException().isThrownBy(() -> errors.read(null));
   }
 }
