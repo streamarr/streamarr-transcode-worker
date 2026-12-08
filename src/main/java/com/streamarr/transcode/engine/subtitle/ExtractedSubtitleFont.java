@@ -11,6 +11,10 @@ import lombok.NonNull;
 public record ExtractedSubtitleFont(@NonNull ByteBuffer content) implements SubtitleFontResult {
 
   public ExtractedSubtitleFont {
+    if (!content.hasRemaining()) {
+      throw new IllegalArgumentException("A delivered font holds at least 1 byte");
+    }
+
     content = readOnlyCopy(content);
   }
 

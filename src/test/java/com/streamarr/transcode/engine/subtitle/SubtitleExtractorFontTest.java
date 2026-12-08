@@ -11,6 +11,7 @@ import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.request;
 import static com.streamarr.transcode.engine.subtitle.SubtitleExtractionFixtures.track;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools.Run;
@@ -330,6 +331,14 @@ class SubtitleExtractorFontTest {
   void shouldRefuseAFontValueWhenItLacksARequiredComponent(
       String component, ThrowingCallable building) {
     assertThatNullPointerException().isThrownBy(building).withMessageContaining(component);
+  }
+
+  @Test
+  @DisplayName("Should refuse a delivered font when it holds no byte")
+  void shouldRefuseADeliveredFontWhenItHoldsNoByte() {
+    var empty = ByteBuffer.allocate(0);
+
+    assertThatIllegalArgumentException().isThrownBy(() -> new ExtractedSubtitleFont(empty));
   }
 
   static Stream<Arguments> fontValuesLackingARequiredComponent() {
