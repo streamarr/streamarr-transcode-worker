@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.OptionalLong;
 import java.util.Set;
 
@@ -240,6 +241,10 @@ sealed interface CopiedCodec
   record DtsCoreFrames(long timescale) implements CopiedCodec {
 
     private static final long CORE_SYNC = 0x7FFE_8001L;
+    private static final int LITTLE_ENDIAN_CORE_SYNC = 0xFE7F_0180;
+    private static final int FOURTEEN_BIT_CORE_SYNC = 0x1FFF_E800;
+    private static final int FOURTEEN_BIT_LITTLE_ENDIAN_CORE_SYNC = 0xFF1F_00E8;
+    private static final int HEADER_BYTES = 18;
     private static final long FEWEST_BLOCKS_CODE = 5;
     private static final long BLOCK_SAMPLES = 32;
     private static final long[] FREQUENCIES = {
@@ -248,7 +253,7 @@ sealed interface CopiedCodec
 
     @Override
     public CopiedLength lengthOf(ByteBuffer sample) {
-      var header = new HeaderBits("a DTS core frame header", sample);
+      var header = new HeaderBits("a DTS core frame header", bigEndianHeaderOf(sample));
       if (header.read(32) != CORE_SYNC) {
         throw FragmentedMp4Exception.malformed("a DTS sample opens with no core frame");
       }
@@ -264,6 +269,47 @@ sealed interface CopiedCodec
 
       var duration = ticksOf((codedBlocks + 1) * BLOCK_SAMPLES, rate, timescale);
       return new CopiedLength(duration, duration, OptionalLong.empty());
+    }
+
+    // As FFmpeg's avpriv_dca_convert_bitstream does, rewrites only the header's bytes of a core in
+    // little-endian words, or in the low 14 bits of each word, as 16-bit big-endian words.
+    private static ByteBuffer bigEndianHeaderOf(ByteBuffer sample) {
+      var marker = (int) new HeaderBits("a DTS sample's sync word", sample).read(32);
+      return switch (marker) {
+        case LITTLE_ENDIAN_CORE_SYNC -> new Words(ByteOrder.LITTLE_ENDIAN, 16).headerOf(sample);
+        case FOURTEEN_BIT_CORE_SYNC -> new Words(ByteOrder.BIG_ENDIAN, 14).headerOf(sample);
+        case FOURTEEN_BIT_LITTLE_ENDIAN_CORE_SYNC ->
+            new Words(ByteOrder.LITTLE_ENDIAN, 14).headerOf(sample);
+        default -> sample;
+      };
+    }
+
+    /** 16-bit words of this byte order whose low bits carry the core's bitstream. */
+    private record Words(ByteOrder order, int bits) {
+
+      ByteBuffer headerOf(ByteBuffer sample) {
+        var source = sample.slice().order(order);
+        var words = Math.min(source.remaining(), HEADER_BYTES) / 2;
+        var header = new byte[(words * bits + 7) / 8];
+        var pending = 0L;
+        var pendingBits = 0;
+        var written = 0;
+        for (var word = 0; word < words; word++) {
+          pending = pending << bits | (source.getShort(2 * word) & ((1L << bits) - 1));
+          pendingBits += bits;
+          while (pendingBits >= 8) {
+            pendingBits -= 8;
+            header[written] = (byte) (pending >>> pendingBits);
+            written++;
+          }
+        }
+
+        if (pendingBits > 0) {
+          header[written] = (byte) (pending << (8 - pendingBits));
+        }
+
+        return ByteBuffer.wrap(header);
+      }
     }
   }
 }

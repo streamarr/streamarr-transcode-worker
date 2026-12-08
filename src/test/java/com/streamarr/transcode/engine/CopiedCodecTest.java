@@ -416,6 +416,28 @@ class CopiedCodecTest {
   }
 
   @ParameterizedTest(name = "{0}")
+  @MethodSource("dtsCoreLayouts")
+  @DisplayName(
+      "Should count the core frame's blocks at the core's rate when a DTS sample holds its core in"
+          + " any layout that FFmpeg's DTS parser reads")
+  void shouldCountTheCoreFramesBlocksWhenTheCoreIsInAnyLayoutThatFfmpegReads(
+      String layout, byte[] sample) {
+    assertThat(lengthOf(DTS_ENTRY, RATE_44_1_KHZ, sample))
+        .as(layout)
+        .isEqualTo(length(1_024, 1_024));
+  }
+
+  static Stream<Arguments> dtsCoreLayouts() {
+    var frame = dtsCoreFrame(31, 8);
+    return Stream.of(
+        Arguments.of("16-bit big-endian words", frame),
+        Arguments.of("16-bit little-endian words", littleEndianWords(frame)),
+        Arguments.of("14 bits of 16-bit big-endian words", fourteenBitWords(frame)),
+        Arguments.of(
+            "14 bits of 16-bit little-endian words", littleEndianWords(fourteenBitWords(frame))));
+  }
+
+  @ParameterizedTest(name = "{0}")
   @MethodSource("malformedDtsSamples")
   @DisplayName("Should refuse a DTS sample as malformed when it opens with no readable core frame")
   void shouldRefuseADtsSampleWhenItOpensWithNoReadableCoreFrame(String sample, byte[] bytes) {
@@ -427,7 +449,11 @@ class CopiedCodecTest {
         Arguments.of("an extension substream without a core", hex("64582025 00000000 00000000")),
         Arguments.of("a reserved sampling frequency code", dtsCoreFrame(15, 0)),
         Arguments.of("fewer than six blocks", dtsCoreFrame(4, 13)),
-        Arguments.of("a header cut short", hex("7FFE8001 FC")));
+        Arguments.of("a header cut short", hex("7FFE8001 FC")),
+        Arguments.of("a little-endian header cut short", hex("FE7F0180 01FC")),
+        Arguments.of(
+            "a 14-bit sync word that its third word does not complete",
+            Arrays.copyOf(hex("1FFFE800 0000"), 18)));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -581,6 +607,33 @@ class CopiedCodecTest {
                 + "001001"
                 + binary(frequencyCode, 4));
     return Arrays.copyOf(header, 32);
+  }
+
+  // The bytes with each 16-bit word's two bytes swapped.
+  private static byte[] littleEndianWords(byte[] bytes) {
+    var swapped = bytes.clone();
+    for (var index = 0; index + 1 < swapped.length; index += 2) {
+      swapped[index] = bytes[index + 1];
+      swapped[index + 1] = bytes[index];
+    }
+
+    return swapped;
+  }
+
+  // The bits in the low 14 bits of 16-bit big-endian words, whose top two bits repeat bit 13.
+  private static byte[] fourteenBitWords(byte[] bytes) {
+    var digits = new StringBuilder();
+    for (var octet : bytes) {
+      digits.append(binary(octet & 0xFF, 8));
+    }
+
+    var words = new StringBuilder();
+    for (var start = 0; start < digits.length(); start += 14) {
+      var word = (digits.substring(start, Math.min(start + 14, digits.length())) + "0".repeat(13));
+      words.append(word.charAt(0)).append(word.charAt(0)).append(word, 0, 14);
+    }
+
+    return bits(words.toString());
   }
 
   private static byte[] bits(String binary) {
