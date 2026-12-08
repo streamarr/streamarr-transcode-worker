@@ -618,6 +618,38 @@ class ProducerRenditionTest {
         .containsExactly("stereo/init.mp4", "stereo/segment0.m4s", "stereo/segment1.m4s");
   }
 
+  @Test
+  @DisplayName(
+      "Should keep each segment reserved in the worker's budget until its delivery ends when the"
+          + " unit that passes the advertised end closes it")
+  void shouldKeepEachSegmentReservedUntilItsDeliveryEndsWhenTheUnitThatPassesTheEndClosesIt() {
+    // The last fragment closes the rendition's segment 0 of 20 MiB and its segment 1 of 10 MiB,
+    // which its sample at 2 s ends.
+    var output =
+        stereoOutput(
+            fragmentOf(keyframeAt(0), largeSoundSamples(STEREO_TRACK, new HalfSeconds(0, 1), 20)),
+            fragmentOf(keyframeAt(1)),
+            fragmentOf(keyframeAt(2)),
+            fragmentOf(largeSoundSamples(STEREO_TRACK, new HalfSeconds(2, 3), 5)));
+    var process = ScriptedProcess.builder().output(output).build();
+    var workerBudget = SegmentMemoryBudget.forSlots(1);
+    sink.holding(3);
+
+    var producer =
+        advertisingTheEndAtTwoSeconds(stereoProducer(process)).memoryBudget(workerBudget).start();
+
+    sink.awaitHeldDelivery();
+    assertThat(sink.startedNames())
+        .as("the video's segment 1 closes with the last segments, after the rendition's")
+        .containsExactly("init.mp4", "init.mp4", "segment0.m4s", "segment0.m4s");
+    assertThat(workerBudget.tryReserveAtOnce(ONE_SLOT_CAPACITY - 30L * MEBIBYTE + 1))
+        .as("a byte of segment 0 in delivery or segment 1 queued behind it")
+        .isFalse();
+    sink.release();
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertReleasesEveryReservedByte(workerBudget);
+  }
+
   // Segments [0, 1) and [1, 2) of a source the server advertises to end at 2 s.
   private static Producer.ProducerBuilder advertisingTheEndAtTwoSeconds(
       Producer.ProducerBuilder producer) {
