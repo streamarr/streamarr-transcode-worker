@@ -446,16 +446,17 @@ class ProducerRenditionTest {
     assertThat(RENDITIONS.stream().map(this::sampleStartsOfTheLaterSegments).toList())
         .isEqualTo(halfSecondStarts);
     var source = Mp4Samples.read(arrival.output());
-    assertThat(RENDITIONS)
-        .allSatisfy(
-            rendition ->
-                assertThat(LATER_SEGMENTS)
-                    .allSatisfy(
-                        number ->
-                            assertThat(deliveredSamplesOf(rendition.label(), number))
-                                .as("the samples, bytes included, of a segment of several copies")
-                                .containsExactlyElementsOf(
-                                    sourceSamplesOf(source, rendition, number))));
+    var sourceSamples =
+        RENDITIONS.stream()
+            .map(
+                rendition ->
+                    LATER_SEGMENTS.stream()
+                        .map(number -> sourceSamplesOf(source, rendition, number))
+                        .toList())
+            .toList();
+    assertThat(RENDITIONS.stream().map(this::samplesOfTheLaterSegments).toList())
+        .as("the samples, bytes included, of segments joined from several copies")
+        .isEqualTo(sourceSamples);
   }
 
   static Stream<Arrival> arrivalsOfTheRenditionsAudio() {
@@ -872,6 +873,12 @@ class ProducerRenditionTest {
     var halfSecond = rendition.timescale() / 2L;
     return LATER_SEGMENTS.stream()
         .map(number -> List.of(2 * number * halfSecond, (2 * number + 1) * halfSecond))
+        .toList();
+  }
+
+  private List<List<Mp4Samples.Sample>> samplesOfTheLaterSegments(Rendition rendition) {
+    return LATER_SEGMENTS.stream()
+        .map(number -> deliveredSamplesOf(rendition.label(), number))
         .toList();
   }
 
