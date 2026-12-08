@@ -207,6 +207,12 @@ class ProducerRenditionTest {
         Layout.builder()
             .description("no video")
             .tracks(List.of(sound(1), sound(2), sound(3)))
+            .build(),
+        Layout.builder()
+            .description("a text track among the sound tracks")
+            .tracks(
+                List.of(
+                    video(1), sound(2), Track.audio().trackId(3).handler("text").build(), sound(4)))
             .build());
   }
 
