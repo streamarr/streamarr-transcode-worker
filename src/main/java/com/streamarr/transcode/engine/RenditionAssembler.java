@@ -71,6 +71,11 @@ final class RenditionAssembler {
       openSamples.addAll(copiesOf(fragment, track, run));
     }
 
+    // A sample at or after the advertised end is dropped, yet completes the open segment.
+    if (!openSamples.isEmpty() && reachedNumber > openNumber) {
+      closed.add(closeOpen());
+    }
+
     return closed;
   }
 

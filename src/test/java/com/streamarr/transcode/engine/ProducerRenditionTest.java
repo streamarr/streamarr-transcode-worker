@@ -589,6 +589,47 @@ class ProducerRenditionTest {
 
   @Test
   @DisplayName(
+      "Should deliver a rendition's last segment once its own track passes the advertised end,"
+          + " while the video still trails it")
+  void shouldDeliverARenditionsLastSegmentOnceItsOwnTrackPassesTheAdvertisedEnd() {
+    // The rendition's sample at 2 s passes the end of 2 s; FFmpeg then pauses before the video's
+    // keyframe at 1 s, which would close the video's first segment.
+    var videoAfterThePause = concat(fragmentOf(keyframeAt(1)), fragmentOf(keyframeAt(2)));
+    var output =
+        concat(
+            stereoOutput(fragmentOf(keyframeAt(0), stereoTraf(new HalfSeconds(0, 5)))),
+            videoAfterThePause);
+    var process =
+        ScriptedProcess.builder()
+            .output(output)
+            .pauseAfter(output.length - videoAfterThePause.length)
+            .build();
+    sink.holding(3);
+
+    var producer = advertisingTheEndAtTwoSeconds(stereoProducer(process)).start();
+
+    sink.awaitHeldDelivery();
+    assertThat(sink.startedNames())
+        .containsExactly("init.mp4", "init.mp4", "segment0.m4s", "segment1.m4s");
+    sink.release();
+    process.resume();
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertThat(renditionPaths(STEREO))
+        .containsExactly("stereo/init.mp4", "stereo/segment0.m4s", "stereo/segment1.m4s");
+  }
+
+  // Segments [0, 1) and [1, 2) of a source the server advertises to end at 2 s.
+  private static Producer.ProducerBuilder advertisingTheEndAtTwoSeconds(
+      Producer.ProducerBuilder producer) {
+    return producer
+        .intervals(
+            SegmentIntervals.onExactStarts(1, new ExactSegmentStarts(List.of(0L, 1L), 1, 1))
+                .withAdvertisedEnd(Duration.ofSeconds(2)))
+        .mediaSegmentCount(2);
+  }
+
+  @Test
+  @DisplayName(
       "Should fail the attempt as malformed output when a rendition's sample starts before the"
           + " sample before it")
   void shouldFailAsMalformedOutputWhenARenditionsSampleStartsBeforeTheSampleBeforeIt() {
