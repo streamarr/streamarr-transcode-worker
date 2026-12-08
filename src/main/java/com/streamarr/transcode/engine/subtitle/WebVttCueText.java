@@ -14,9 +14,13 @@ import lombok.NonNull;
 /** The escaping of a WebVTT cue's text lines as the worker delivers them. */
 final class WebVttCueText {
 
-  /** A WebVTT timestamp, with its hours, minutes, seconds and milliseconds in groups 1 to 4. */
+  /**
+   * A WebVTT timestamp, with its hours, minutes, seconds and milliseconds in groups 1 to 4. Minutes
+   * and seconds are at most 59.
+   */
   // At most twelve digits of hours keep the millisecond count within a long.
-  static final Pattern TIMESTAMP = Pattern.compile("(?:(\\d{2,12}):)?(\\d{2}):(\\d{2})\\.(\\d{3})");
+  static final Pattern TIMESTAMP =
+      Pattern.compile("(?:(\\d{2,12}):)?([0-5]\\d):([0-5]\\d)\\.(\\d{3})");
 
   private static final String REFERENCE_NAMES_RESOURCE = "html-character-reference-names.txt";
   private static final Set<String> TAG_NAMES =

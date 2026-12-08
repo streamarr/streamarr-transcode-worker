@@ -95,6 +95,17 @@ class DeliveredWebVttTest {
   }
 
   @Test
+  @DisplayName(
+      "Should escape a less-than sign when its timestamp holds more than 59 minutes or seconds")
+  void shouldEscapeALessThanSignWhenItsTimestampHoldsMoreThan59MinutesOrSeconds() {
+    var delivered =
+        delivered(oneCue("<00:99.000>a <00:00:60.000>b <00:60:00.000>c <99:59:59.999>d"));
+
+    assertThat(delivered.document())
+        .isEqualTo(oneCue("&lt;00:99.000>a &lt;00:00:60.000>b &lt;00:60:00.000>c <99:59:59.999>d"));
+  }
+
+  @Test
   @DisplayName("Should escape an ampersand when a voice annotation holds it")
   void shouldEscapeAnAmpersandWhenAVoiceAnnotationHoldsIt() {
     var delivered = delivered(oneCue("<v Tom & Jerry>Hi</v>"));
@@ -296,6 +307,12 @@ class DeliveredWebVttTest {
             1:00:01.000 --> 1:00:02.000
             one digit of hours
 
+            00:59.000 --> 00:60.000
+            sixty seconds
+
+            00:01:00.000 --> 00:60:00.000
+            sixty minutes
+
             00:01.000 --> 00:02.000
             Hello
             """);
@@ -303,7 +320,7 @@ class DeliveredWebVttTest {
     assertThat(delivered.document()).isEqualTo(oneCue("Hello"));
     assertThat(delivered.cueCount()).isEqualTo(1);
     assertThat(delivered.zeroDurationCueCount()).isZero();
-    assertThat(delivered.unreadableCueCount()).isEqualTo(2);
+    assertThat(delivered.unreadableCueCount()).isEqualTo(4);
   }
 
   @Test
