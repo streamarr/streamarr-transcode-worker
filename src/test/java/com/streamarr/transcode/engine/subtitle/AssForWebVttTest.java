@@ -2,9 +2,13 @@ package com.streamarr.transcode.engine.subtitle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 // The documents are what FFmpeg's ASS muxer writes when it copies a track. In ASS, \h is a hard
 // space and an override block's \p1 or higher starts a drawing that runs to \p0 or to the end of
@@ -88,16 +92,6 @@ class AssForWebVttTest {
   }
 
   @Test
-  @DisplayName("Should read the whole text field when the text holds a comma")
-  void shouldReadTheWholeTextFieldWhenTheTextHoldsAComma() {
-    // Read from a later comma, the text would show only a space beside its drawing.
-    var prepared = prepared(document(dialogue("Hi, {\\p1}m 0 0 l 1 1{\\p0}")));
-
-    assertThat(prepared.document()).isEqualTo(document(dialogue("Hi, {\\p1}{\\p0}")));
-    assertThat(prepared.drawingDialogueCount()).isZero();
-  }
-
-  @Test
   @DisplayName("Should read a carriage return as the line's end when the lines end in one")
   void shouldReadACarriageReturnAsTheLinesEndWhenTheLinesEndInOne() {
     // Read as text, the carriage return after the drawing would count as shown text.
@@ -137,22 +131,24 @@ class AssForWebVttTest {
     assertThat(prepared.drawingDialogueCount()).isEqualTo(1);
   }
 
-  @Test
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("dialoguesShowingTextBesideADrawing")
   @DisplayName("Should keep a dialogue's text and drop its drawing when the dialogue holds both")
-  void shouldKeepADialoguesTextAndDropItsDrawingWhenTheDialogueHoldsBoth() {
-    var prepared = prepared(document(dialogue("Text {\\p1}m 0 0 l 10 0 10 10{\\p0}after")));
+  void shouldKeepADialoguesTextAndDropItsDrawingWhenTheDialogueHoldsBoth(
+      String text, String preparedText) {
+    var prepared = prepared(document(dialogue(text)));
 
-    assertThat(prepared.document()).isEqualTo(document(dialogue("Text {\\p1}{\\p0}after")));
+    assertThat(prepared.document()).isEqualTo(document(dialogue(preparedText)));
     assertThat(prepared.drawingDialogueCount()).isZero();
   }
 
-  @Test
-  @DisplayName("Should keep a dialogue's text when its drawing follows a line of text")
-  void shouldKeepADialoguesTextWhenItsDrawingFollowsALineOfText() {
-    var prepared = prepared(document(dialogue("Sign\\N{\\p1}m 0 0 l 10 0 10 10{\\p0}")));
-
-    assertThat(prepared.document()).isEqualTo(document(dialogue("Sign{\\p1}{\\p0}")));
-    assertThat(prepared.drawingDialogueCount()).isZero();
+  // Read from a later comma, the second text would show only a space beside its drawing. The third
+  // shows its text on a line before the drawing.
+  static Stream<Arguments> dialoguesShowingTextBesideADrawing() {
+    return Stream.of(
+        Arguments.of("Text {\\p1}m 0 0 l 10 0 10 10{\\p0}after", "Text {\\p1}{\\p0}after"),
+        Arguments.of("Hi, {\\p1}m 0 0 l 1 1{\\p0}", "Hi, {\\p1}{\\p0}"),
+        Arguments.of("Sign\\N{\\p1}m 0 0 l 10 0 10 10{\\p0}", "Sign{\\p1}{\\p0}"));
   }
 
   @Test
