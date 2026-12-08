@@ -43,7 +43,7 @@ final class CodecConfigurationReader {
   private static final int MPEG4_AUDIO = 0x40;
   static final int ES_DESCRIPTOR = 0x03;
   private static final int DECODER_CONFIG_DESCRIPTOR = 0x04;
-  private static final int DECODER_SPECIFIC_INFO = 0x05;
+  static final int DECODER_SPECIFIC_INFO = 0x05;
   private static final int ESCAPED_AUDIO_OBJECT_TYPE = 31;
 
   private CodecConfigurationReader() {}
@@ -416,8 +416,7 @@ final class CodecConfigurationReader {
       return new Audio(entry.type());
     }
 
-    return new Audio(
-        mp4aCodecString(audioChildrenOf(entry).requiredChild("esds").fields().skip(4)));
+    return new Audio(mp4aCodecString(decoderConfigOf(entry)));
   }
 
   /** The child boxes of an audio sample entry, after the fields of its sound description. */
@@ -434,7 +433,14 @@ final class CodecConfigurationReader {
     };
   }
 
-  private static String mp4aCodecString(BoxFields esds) {
+  /**
+   * The fields of an {@code mp4a} entry's DecoderConfigDescriptor (ISO/IEC 14496-1 7.2.6.6), from
+   * its object type indication on.
+   *
+   * @throws FragmentedMp4Exception when the esds is missing or holds another descriptor first
+   */
+  static BoxFields decoderConfigOf(BoxView mp4aEntry) {
+    var esds = audioChildrenOf(mp4aEntry).requiredChild("esds").fields().skip(4);
     requireDescriptor(esds, ES_DESCRIPTOR);
     esds.skip(2);
     var flags = esds.u8();
@@ -445,15 +451,19 @@ final class CodecConfigurationReader {
 
     esds.skipIf((flags & 0x20) != 0, 2);
     requireDescriptor(esds, DECODER_CONFIG_DESCRIPTOR);
-    var objectType = esds.u8();
-    esds.skip(12);
+    return esds;
+  }
+
+  private static String mp4aCodecString(BoxFields decoderConfig) {
+    var objectType = decoderConfig.u8();
+    decoderConfig.skip(12);
     var codecString = "mp4a." + HexFormat.of().withUpperCase().toHexDigits((byte) objectType);
-    if (objectType != MPEG4_AUDIO || esds.remaining() == 0) {
+    if (objectType != MPEG4_AUDIO || decoderConfig.remaining() == 0) {
       return codecString;
     }
 
-    requireDescriptor(esds, DECODER_SPECIFIC_INFO);
-    return codecString + "." + audioObjectTypeOf(esds);
+    requireDescriptor(decoderConfig, DECODER_SPECIFIC_INFO);
+    return codecString + "." + audioObjectTypeOf(decoderConfig);
   }
 
   // The audioObjectType that starts the AudioSpecificConfig (ISO/IEC 14496-3 1.6.2.1).
