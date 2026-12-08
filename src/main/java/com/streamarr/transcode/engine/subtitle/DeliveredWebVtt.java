@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 
@@ -18,6 +19,7 @@ import lombok.RequiredArgsConstructor;
  * @param unreadableCueCount the cues left out because their timing line holds no two WebVTT
  *     timestamps
  */
+@Builder
 record DeliveredWebVtt(
     @NonNull String document, int cueCount, int zeroDurationCueCount, int unreadableCueCount) {
 
@@ -68,8 +70,12 @@ record DeliveredWebVtt(
     }
 
     DeliveredWebVtt delivered() {
-      return new DeliveredWebVtt(
-          document.toString(), cueCount, zeroDurationCueCount, unreadableCueCount);
+      return DeliveredWebVtt.builder()
+          .document(document.toString())
+          .cueCount(cueCount)
+          .zeroDurationCueCount(zeroDurationCueCount)
+          .unreadableCueCount(unreadableCueCount)
+          .build();
     }
 
     // A WebVTT parser reads a region or style block only in the header, before the first cue.
