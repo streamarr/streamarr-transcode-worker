@@ -106,6 +106,11 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
 
   /** A launcher whose runs of the kind write without end until destroyed; the rest are scripted. */
   ProcessLauncher launcherWritingWithoutEnd(Run kind, EndlessOutputProcess process) {
+    return launcherStarting(kind, process);
+  }
+
+  /** A launcher that starts the process for the runs of the kind; the rest are scripted. */
+  ProcessLauncher launcherStarting(Run kind, Process process) {
     var scripted = launcher();
     return (command, attemptId) ->
         Run.of(command) == kind ? process : scripted.launch(command, attemptId);

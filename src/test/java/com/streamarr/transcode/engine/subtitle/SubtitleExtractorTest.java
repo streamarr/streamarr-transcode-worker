@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -985,15 +987,22 @@ class SubtitleExtractorTest {
         .hasCauseInstanceOf(IOException.class);
   }
 
-  @Test
-  @DisplayName("Should destroy the running pass and throw when the extraction is interrupted")
-  void shouldDestroyTheRunningPassAndThrowWhenTheExtractionIsInterrupted() {
-    var pass =
+  // An interrupt is how a cancel or a shutdown reaches the extraction.
+  @ParameterizedTest
+  @EnumSource(Run.class)
+  @DisplayName(
+      "Should destroy a silent process that never exits and throw when the extraction is"
+          + " interrupted")
+  void shouldDestroyASilentProcessThatNeverExitsAndThrowWhenTheExtractionIsInterrupted(Run kind)
+      throws InterruptedException, ExecutionException {
+    var stalled =
         ScriptedProcess.builder()
             .output(new byte[0])
             .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
-    var extractor = extractor(new ScriptedSubtitleTools().probing(STREAMS).pass(pass).launcher());
+    var tools =
+        new ScriptedSubtitleTools().probing(STREAMS).document(SUBRIP, utf8(SUBRIP_DOCUMENT));
+    var extractor = extractor(tools.launcherStarting(kind, stalled));
     var request = request(track(SUBRIP)).build();
     var thrown = new CompletableFuture<Throwable>();
     var extracting =
@@ -1008,11 +1017,12 @@ class SubtitleExtractorTest {
                   }
                 });
 
-    CompletableFuture.anyOf(pass.exitAwaited(), thrown).join();
+    CompletableFuture.anyOf(stalled.exitAwaited(), thrown).get();
     extracting.interrupt();
 
-    assertThat(thrown.join()).isInstanceOf(InterruptedException.class);
-    assertThat(pass.wasDestroyedForcibly()).isTrue();
+    assertThat(thrown.get()).isInstanceOf(InterruptedException.class);
+    assertThat(stalled.wasDestroyedForcibly()).isTrue();
+    assertThat(stalled.isAlive()).isFalse();
   }
 
   @ParameterizedTest(name = "{0}")

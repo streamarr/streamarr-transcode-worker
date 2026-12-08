@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.DisplayName;
@@ -183,7 +184,8 @@ class ExtractionProcessesTest {
 
   @Test
   @DisplayName("Should destroy the process and throw when the run is interrupted")
-  void shouldDestroyTheProcessAndThrowWhenTheRunIsInterrupted() {
+  void shouldDestroyTheProcessAndThrowWhenTheRunIsInterrupted()
+      throws InterruptedException, ExecutionException {
     var process =
         ScriptedProcess.builder()
             .output(new byte[0])
@@ -203,10 +205,10 @@ class ExtractionProcessesTest {
                   }
                 });
 
-    CompletableFuture.anyOf(process.exitAwaited(), thrown).join();
+    CompletableFuture.anyOf(process.exitAwaited(), thrown).get();
     runner.interrupt();
 
-    assertThat(thrown.join()).isInstanceOf(InterruptedException.class);
+    assertThat(thrown.get()).isInstanceOf(InterruptedException.class);
     assertThat(process.wasDestroyedForcibly()).isTrue();
   }
 
