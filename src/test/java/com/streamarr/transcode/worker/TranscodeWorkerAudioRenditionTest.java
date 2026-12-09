@@ -1510,7 +1510,7 @@ class TranscodeWorkerAudioRenditionTest {
         .formatted(frames);
   }
 
-  // Each decoded frame holds the next sample count. The frames start at 501 ms, 20 ms apart.
+  // The frames start at 501 ms, 20 ms apart.
   private static String framesHolding(int... samples) {
     return IntStream.range(0, samples.length)
         .mapToObj(
@@ -1569,7 +1569,6 @@ class TranscodeWorkerAudioRenditionTest {
         .toList();
   }
 
-  // One ffprobe run reads the stream's facts and decodes the stream's first eight packets.
   private static void assertReadsTheStreamAndItsFirstFrames(List<String> arguments, String stream) {
     assertThat(arguments)
         .contains("-show_streams")

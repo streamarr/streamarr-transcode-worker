@@ -734,8 +734,6 @@ class FfmpegCommandBuilderRenditionTest {
     return PlacedTrack.builder().name(name).track(track).startSequenceNumber(10);
   }
 
-  // Each case expects the command builder to write the placement filter first among the
-  // rendition's filters. The case's name names the parameterized test.
   @Builder
   private record PlacedTrack(
       String name, SourceAudio track, int startSequenceNumber, String placement) {
@@ -1135,8 +1133,8 @@ class FfmpegCommandBuilderRenditionTest {
   // start at the end of its first frame and follow one another the step apart. A decoded frame
   // moves by the distance from its boundary to the nearest of the track's frame boundaries, when
   // that distance lies within the bound. The filter rounds the distance to a whole sample before
-  // comparing it with the bound. The boundary is the end of the first decoded frame, and the start
-  // of each later one.
+  // comparing the distance with the bound. The boundary is the end of the first decoded frame, and
+  // the start of every later decoded frame.
   private static String placedOnTheTracksFrames(String firstFrameEnd, int step, String bound) {
     var boundary = "PTS*TB*SR+if(eq(N,0),NB_SAMPLES,0)";
     var distance =
@@ -1190,7 +1188,6 @@ class FfmpegCommandBuilderRenditionTest {
         .build();
   }
 
-  // Returns a stereo 48 kHz track whose frames the worker read.
   private static SourceAudio trackWithFrames(String codec, TrackFrames frames) {
     return SourceAudio.builder()
         .codec(codec)
