@@ -229,6 +229,20 @@ public class FfmpegCommandBuilder {
 
   private static final String LIBOPUS = "libopus";
 
+  // Each audio option that a job's audio takes, and the form that names one audio stream of the
+  // output once that stream's position among the output's audio streams follows it.
+  private static final Map<String, String> PER_STREAM_AUDIO_OPTIONS =
+      Map.of(
+          "-c:a", "-c:a:",
+          "-af", "-filter:a:",
+          "-b:a", "-b:a:",
+          "-ac", "-ac:a:",
+          "-ch_layout", "-ch_layout:a:",
+          "-frame_size:a", "-frame_size:a:",
+          "-bsf:a", "-bsf:a:",
+          "-vbr", "-vbr:a:",
+          "-mapping_family", "-mapping_family:a:");
+
   private static final Map<Integer, String> AC3_CHANNEL_LAYOUTS =
       Map.of(1, "mono", 2, STEREO, 3, "3.0(back)", 4, "quad(side)", 5, "5.0(side)", 6, "5.1(side)");
 
@@ -339,7 +353,8 @@ public class FfmpegCommandBuilder {
   // that it maps, copied or encoded, from the source, an input of its own. FFmpeg holds the copy
   // back while that audio trails, as it holds a single command's video input.
   private static boolean mapsAudio(TranscodeRequest request) {
-    return request.transcodeDecision().audioDecision().mode() != AudioMode.NONE;
+    var decision = request.transcodeDecision();
+    return decision.audioDecision().mode() != AudioMode.NONE || !decision.renditions().isEmpty();
   }
 
   // Dolby Vision profiles 5 and 10.0 have no compatible base, and of those only profile 5 is
@@ -623,6 +638,7 @@ public class FfmpegCommandBuilder {
     addSourceInput(cmd, request);
     cmd.addAll(List.of("-map", "0:v:0"));
     addAudioStreamSelection(cmd, decision.audioDecision(), source);
+    addRenditionStreamSelection(cmd, decision, source);
   }
 
   // The options apply to the input that follows them, the one whose video the encode decodes. A
@@ -668,8 +684,14 @@ public class FfmpegCommandBuilder {
   // An input that decodes the audio that the job encodes takes that decoder's options.
   private void addSourceInput(List<String> cmd, TranscodeRequest request) {
     addSeekArgs(cmd, request);
-    encodeInNamedLayout(request.transcodeDecision().audioDecision(), request.sourceAudio())
+    var decision = request.transcodeDecision();
+    encodeInNamedLayout(decision.audioDecision(), request.sourceAudio())
         .ifPresent(options -> cmd.addAll(options.inputOptions()));
+    for (var rendition : decision.renditions()) {
+      encodeInNamedLayout(rendition.decision(), rendition.sourceAudio())
+          .ifPresent(options -> cmd.addAll(options.inputOptions()));
+    }
+
     cmd.addAll(List.of("-i", request.sourcePath().toString()));
   }
 
@@ -729,8 +751,9 @@ public class FfmpegCommandBuilder {
   // and the producer refuses the output without a sound track as the job's error. A copy's
   // optional map does the same from the second input.
   private static boolean readsAudioFromItsOwnInput(TranscodeRequest request, EncoderInput input) {
-    var audio = request.transcodeDecision().audioDecision();
-    if (input != EncoderInput.SOURCE || audio.mode() != AudioMode.TRANSCODE) {
+    var decision = request.transcodeDecision();
+    var audio = decision.audioDecision();
+    if (input != EncoderInput.SOURCE || !encodesAudio(decision)) {
       return false;
     }
 
@@ -740,6 +763,12 @@ public class FfmpegCommandBuilder {
 
     return holdsLastFrame(request)
         && (!namesAudioStream(audio) || request.sourceAudio().isPresent());
+  }
+
+  // A rendition that the job encodes trails as the variant's own encoded audio does.
+  private static boolean encodesAudio(TranscodeDecision decision) {
+    return decision.audioDecision().mode() == AudioMode.TRANSCODE
+        || decision.renditions().stream().anyMatch(AudioRendition::encodes);
   }
 
   // The encode's video filters and filtered audio, as one filter graph of the two inputs, and the
@@ -959,9 +988,29 @@ public class FfmpegCommandBuilder {
     cmd.addAll(List.of("-map", "0:" + decision.videoDecision().streamIndex()));
     var audio = decision.audioDecision();
     addAudioStreamSelection(cmd, audio, audioInput);
-    if (decision.subtitleDecision().mode() == SubtitleMode.EXCLUDE && !namesAudioStream(audio)) {
+    addRenditionStreamSelection(cmd, decision, audioInput);
+    var namesItsAudio = namesAudioStream(audio) || !decision.renditions().isEmpty();
+    if (decision.subtitleDecision().mode() == SubtitleMode.EXCLUDE && !namesItsAudio) {
       cmd.addAll(List.of("-map", "-0:s"));
     }
+  }
+
+  // The renditions' streams in ascending stream index, which is then the order of the output's
+  // sound tracks. Each map is optional and the exclusions undo the map of a stream that is no audio
+  // stream, as for a stream that a job names for its variant: the output then lacks a sound track,
+  // and the producer refuses it as the job's error.
+  private static void addRenditionStreamSelection(
+      List<String> cmd, TranscodeDecision decision, int input) {
+    var renditions = decision.renditions();
+    if (renditions.isEmpty()) {
+      return;
+    }
+
+    for (var rendition : renditions) {
+      cmd.addAll(List.of("-map", audioMap(rendition.decision(), input)));
+    }
+
+    addNamedAudioStreamExclusions(cmd, renditions.getFirst().decision(), input);
   }
 
   private static void addChosenSourceStreams(
@@ -1052,6 +1101,7 @@ public class FfmpegCommandBuilder {
       cmd.addAll(copiedVideoArgs(decision.videoDecision()));
       cmd.addAll(complianceArgs(decision));
       addAudioArgs(cmd, decision.audioDecision(), job.request());
+      addRenditionArgs(cmd, job.request(), input);
       return;
     }
 
@@ -1062,7 +1112,9 @@ public class FfmpegCommandBuilder {
     cmd.addAll(forcedCodecProfileArgs(job));
     cmd.addAll(hdrColourArgs(job));
     addScaleAndBitrateArgs(cmd, job, input);
+    cmd.addAll(complianceArgs(decision));
     addAudioArgs(cmd, encodedAudio(decision.audioDecision(), input), job.request());
+    addRenditionArgs(cmd, job.request(), input);
     if (readsAudioFromItsOwnInput(job.request(), input)) {
       addOneFilterGraphOfBothInputs(cmd, decision);
     }
@@ -1108,13 +1160,24 @@ public class FfmpegCommandBuilder {
   }
 
   // The mp4 muxer drops a Dolby Vision configuration record unless the compliance is unofficial,
-  // which a copy that strips Dolby Vision therefore keeps; no encode writes one.
+  // which a copy that strips Dolby Vision therefore keeps; no encode writes one. The muxer writes
+  // a TrueHD track only at experimental compliance, which is laxer still and keeps the record too.
   private static List<String> complianceArgs(TranscodeDecision decision) {
-    if (decision.videoDecision().lists(BitstreamRewrite.STRIP_DOLBY_VISION)) {
+    if (writesATrueHdRendition(decision)) {
+      return List.of("-strict", "experimental");
+    }
+
+    if (decision.transcodeMode().encodesVideo()
+        || decision.videoDecision().lists(BitstreamRewrite.STRIP_DOLBY_VISION)) {
       return List.of();
     }
 
     return List.of("-strict", "unofficial");
+  }
+
+  private static boolean writesATrueHdRendition(TranscodeDecision decision) {
+    return decision.renditions().stream()
+        .anyMatch(rendition -> "truehd".equals(rendition.decision().codec()));
   }
 
   // A copy that keeps every packet's bytes passes the source's samples and decoder configuration
@@ -1154,6 +1217,36 @@ public class FfmpegCommandBuilder {
 
   private void addAudioArgs(List<String> cmd, AudioDecision audio, TranscodeRequest request) {
     cmd.addAll(audioArgs(audio, request.sourceAudio(), request));
+  }
+
+  // FFmpeg applies an audio option that names no stream to every audio stream of the output, so
+  // each rendition's options name its own stream: the output's audio stream at the rendition's
+  // position. Every rendition's track declares und, the undetermined language, whatever tag the
+  // source stream carries.
+  private static void addRenditionArgs(
+      List<String> cmd, TranscodeRequest request, EncoderInput input) {
+    var renditions = request.transcodeDecision().renditions();
+    for (var position = 0; position < renditions.size(); position++) {
+      var rendition = renditions.get(position);
+      var audio = encodedAudio(rendition.decision(), input);
+      cmd.addAll(namingAudioStream(position, audioArgs(audio, rendition.sourceAudio(), request)));
+      cmd.addAll(List.of("-metadata:s:a:" + position, "language=und"));
+    }
+  }
+
+  private static List<String> namingAudioStream(int position, List<String> args) {
+    var named = new ArrayList<String>();
+    for (var index = 0; index < args.size(); index += 2) {
+      var option = args.get(index);
+      var perStream =
+          Optional.ofNullable(PER_STREAM_AUDIO_OPTIONS.get(option))
+              .orElseThrow(
+                  () -> new IllegalStateException("No per-stream form of the option " + option));
+      named.add(perStream + position);
+      named.add(args.get(index + 1));
+    }
+
+    return List.copyOf(named);
   }
 
   // The options of one audio stream, as pairs of an option and its value, in the form that

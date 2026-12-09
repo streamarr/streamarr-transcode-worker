@@ -52,6 +52,11 @@ public record TranscodeRequest(
       throw new IllegalArgumentException(
           "Holding the last frame or padding with silence requires the advertised end");
     }
+
+    if (holdsLastFrame(transcodeDecision) && encodesARendition(transcodeDecision)) {
+      throw new IllegalArgumentException(
+          "An encode that holds its last frame delivers copied audio renditions only");
+    }
   }
 
   public static TranscodeRequestBuilder builder() {
@@ -78,11 +83,22 @@ public record TranscodeRequest(
   }
 
   private static boolean holdsOrPads(TranscodeDecision decision) {
-    var holds =
-        decision.videoDecision() instanceof VideoDecision.Encode encode
-            && encode.holdsLastFrameToAdvertisedEnd();
     var audio = decision.audioDecision();
-    return holds || (audio != null && audio.padsWithSilenceToAdvertisedEnd());
+    var padsARendition =
+        decision.renditions().stream()
+            .anyMatch(rendition -> rendition.decision().padsWithSilenceToAdvertisedEnd());
+    return holdsLastFrame(decision)
+        || padsARendition
+        || (audio != null && audio.padsWithSilenceToAdvertisedEnd());
+  }
+
+  private static boolean holdsLastFrame(TranscodeDecision decision) {
+    return decision.videoDecision() instanceof VideoDecision.Encode encode
+        && encode.holdsLastFrameToAdvertisedEnd();
+  }
+
+  private static boolean encodesARendition(TranscodeDecision decision) {
+    return decision.renditions().stream().anyMatch(AudioRendition::encodes);
   }
 
   private static boolean encodesVideo(TranscodeDecision decision) {

@@ -16,7 +16,7 @@ import lombok.NonNull;
  *     after the stream's last source sample up to the request's advertised end, and encodes only
  *     silence when the attempt starts after that sample
  */
-@Builder
+@Builder(toBuilder = true)
 public record AudioDecision(
     AudioMode mode,
     String codec,
