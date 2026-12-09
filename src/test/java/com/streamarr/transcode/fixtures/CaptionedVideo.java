@@ -202,8 +202,13 @@ public final class CaptionedVideo {
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             .redirectError(errors.toFile())
             .start();
-    assertThat(process.waitFor(1, TimeUnit.MINUTES)).as("FFmpeg exits").isTrue();
-    assertThat(process.exitValue()).as(Files.readString(errors)).isZero();
+    try {
+      assertThat(process.waitFor(1, TimeUnit.MINUTES)).as("FFmpeg exits").isTrue();
+      assertThat(process.exitValue()).as(Files.readString(errors)).isZero();
+    } finally {
+      process.destroyForcibly();
+    }
+
     Files.delete(errors);
   }
 
