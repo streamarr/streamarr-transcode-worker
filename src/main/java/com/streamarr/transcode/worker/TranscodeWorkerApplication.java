@@ -5,6 +5,7 @@ import com.streamarr.transcode.engine.FfmpegTranscodeEngine;
 import com.streamarr.transcode.engine.MonotonicClock;
 import com.streamarr.transcode.engine.ProcessBuilderLauncher;
 import com.streamarr.transcode.engine.TranscodeCapabilityService;
+import com.streamarr.transcode.engine.subtitle.SubtitleExtractor;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
@@ -89,6 +90,12 @@ public class TranscodeWorkerApplication {
         .ffprobe(
             FfprobeExecutor.forBinaries(
                 Path.of(settings.ffprobePath()), Path.of(settings.ffmpegPath())))
+        .subtitleExtractor(
+            SubtitleExtractor.builder()
+                .launcher(new ProcessBuilderLauncher())
+                .ffmpegPath(settings.ffmpegPath())
+                .ffprobePath(settings.ffprobePath())
+                .build())
         .clock(MonotonicClock.system())
         .build();
   }

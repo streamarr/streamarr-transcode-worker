@@ -7,6 +7,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.encodedRecordingVideo;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.fileContentsProducer;
+import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.subtitleExtractor;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import build.buf.gen.streamarr.transcode.v1.AudioDecision;
@@ -155,6 +156,7 @@ class TranscodeWorkerUploadProtocolIT {
                 .configuration(configuration)
                 .engine(engine(launcher))
                 .ffprobe(fileContentsProducer())
+                .subtitleExtractor(subtitleExtractor(ScriptedProcessLauncher.running()))
                 .clock(MonotonicClock.system())
                 .build()) {
       server.start();
@@ -232,6 +234,7 @@ class TranscodeWorkerUploadProtocolIT {
         .configuration(configurationBuilder(mediaRoot).build())
         .engine(engine)
         .ffprobe(fileContentsProducer())
+        .subtitleExtractor(subtitleExtractor(ScriptedProcessLauncher.running()))
         .clock(MonotonicClock.system())
         .build();
   }

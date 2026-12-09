@@ -28,10 +28,10 @@ import java.util.function.Supplier;
  * WebVTT, or a font's dump. A track's document and conversion are scripted by the track's source: a
  * media stream or a subtitle file.
  */
-final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScript {
+public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScript {
 
-  static final String FFMPEG = "/opt/ffmpeg/bin/ffmpeg";
-  static final String FFPROBE = "/opt/ffmpeg/bin/ffprobe";
+  public static final String FFMPEG = "/opt/ffmpeg/bin/ffmpeg";
+  public static final String FFPROBE = "/opt/ffmpeg/bin/ffprobe";
 
   private static final List<String> CARRIER_INPUT = List.of("-f", "matroska", "-i", "pipe:0");
   private static final List<String> STANDARD_INPUT = List.of("-i", "pipe:0");
@@ -56,13 +56,13 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   private Optional<SubtitleSource> lastDocumentSource = Optional.empty();
 
   /** ffprobe lists the streams of the media file. */
-  ScriptedSubtitleTools probing(String streamsJson) {
+  public ScriptedSubtitleTools probing(String streamsJson) {
     probe = () -> listing(streamsJson);
     return this;
   }
 
   /** ffprobe lists the streams of the subtitle file. */
-  ScriptedSubtitleTools probing(Path subtitleFile, String streamsJson) {
+  public ScriptedSubtitleTools probing(Path subtitleFile, String streamsJson) {
     fileProbes.put(subtitleFile, () -> listing(streamsJson));
     return this;
   }
@@ -106,7 +106,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   }
 
   /** The next pass exits 0 with the error output, as a pass whose decoder rejected cues. */
-  ScriptedSubtitleTools passWritingErrors(String errorOutput) {
+  public ScriptedSubtitleTools passWritingErrors(String errorOutput) {
     passes.add(carrierBuilder(passes.size() + 1).stderr(errorOutput).build());
     return this;
   }
@@ -118,7 +118,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   }
 
   /** The document that FFmpeg's muxer writes for the media stream's track. */
-  ScriptedSubtitleTools document(int streamIndex, byte[] document) {
+  public ScriptedSubtitleTools document(int streamIndex, byte[] document) {
     return document(streamIndex, readingInput().output(document));
   }
 
@@ -128,7 +128,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   }
 
   /** The document that FFmpeg's muxer writes for the subtitle file's first subtitle stream. */
-  ScriptedSubtitleTools fileDocument(Path subtitleFile, byte[] document) {
+  public ScriptedSubtitleTools fileDocument(Path subtitleFile, byte[] document) {
     return fileDocument(subtitleFile, ScriptedProcess.builder().output(document));
   }
 
@@ -139,7 +139,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   }
 
   /** The WebVTT document that FFmpeg's conversion writes for the media stream's track. */
-  ScriptedSubtitleTools conversion(int streamIndex, String webVtt) {
+  public ScriptedSubtitleTools conversion(int streamIndex, String webVtt) {
     return conversion(streamIndex, readingInput().output(utf8(webVtt)));
   }
 
@@ -150,13 +150,13 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
   }
 
   /** The WebVTT document that FFmpeg's conversion writes for the subtitle file's track. */
-  ScriptedSubtitleTools fileConversion(Path subtitleFile, String webVtt) {
+  public ScriptedSubtitleTools fileConversion(Path subtitleFile, String webVtt) {
     conversions.put(fileSource(subtitleFile), readingInput().output(utf8(webVtt)));
     return this;
   }
 
   /** The bytes that FFmpeg dumps for the media file's attachment stream. */
-  ScriptedSubtitleTools font(int attachmentIndex, byte[] content) {
+  public ScriptedSubtitleTools font(int attachmentIndex, byte[] content) {
     return font(attachmentIndex, ScriptedProcess.builder().output(content));
   }
 
@@ -165,7 +165,7 @@ final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScri
     return this;
   }
 
-  ScriptedProcessLauncher launcher() {
+  public ScriptedProcessLauncher launcher() {
     return ScriptedProcessLauncher.forCommands(this);
   }
 

@@ -22,13 +22,17 @@ import build.buf.gen.streamarr.transcode.v1.ProbeCapacityChanged;
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
 import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptRequest;
 import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptResponse;
+import build.buf.gen.streamarr.transcode.v1.ReportSubtitleExtractionAttemptRequest;
+import build.buf.gen.streamarr.transcode.v1.ReportSubtitleExtractionAttemptResponse;
 import build.buf.gen.streamarr.transcode.v1.SegmentContentType;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.SourceEndedEarly;
 import build.buf.gen.streamarr.transcode.v1.SourceStreamEnd;
 import build.buf.gen.streamarr.transcode.v1.StartProbeCommand;
+import build.buf.gen.streamarr.transcode.v1.StartSubtitleExtractionCommand;
 import build.buf.gen.streamarr.transcode.v1.StartVariantCommand;
 import build.buf.gen.streamarr.transcode.v1.StopVariantCommand;
+import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionAttemptReportMetadata;
 import build.buf.gen.streamarr.transcode.v1.TranscodeWorkerServiceGrpc;
 import build.buf.gen.streamarr.transcode.v1.TranscodeWorkerServiceGrpc.TranscodeWorkerServiceBlockingV2Stub;
 import build.buf.gen.streamarr.transcode.v1.UploadSegmentRequest;
@@ -62,6 +66,7 @@ import com.streamarr.transcode.engine.Speaker;
 import com.streamarr.transcode.engine.SpeakerLayout;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import com.streamarr.transcode.engine.UnadvertisedCodecFamilyException;
+import com.streamarr.transcode.engine.subtitle.SubtitleExtractor;
 import com.streamarr.transcode.probe.DownmixLevels;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.protocol.ProtoUuid;
@@ -100,6 +105,9 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
+// The worker's monitor guards the whole session, so each operation that the session carries
+// reaches this class: jobs, probes and subtitle extractions.
+@SuppressWarnings("java:S6539")
 public final class TranscodeWorker implements AutoCloseable {
 
   private static final int CONNECTION_TIMEOUT_SECONDS = 5;
@@ -116,6 +124,8 @@ public final class TranscodeWorker implements AutoCloseable {
   private final WorkerMediaSourceResolver sources;
   private final WorkerVariantJobMapper jobMapper;
   private final FfprobeExecutor ffprobe;
+  private final SubtitleExtractor subtitleExtractor;
+  private final WorkerSubtitleExtractionMapper subtitleMapper;
   private final WorkerRuntime runtime;
   private final SegmentMemoryBudget memoryBudget;
   private final int maximumCopies;
@@ -137,6 +147,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private WorkerSessionAccepted workerSession;
   private final AtomicReference<SegmentUploadLimit> uploadLimit;
   private WorkerProbeSession probeSession;
+  private WorkerSubtitleExtractionSession subtitleSession;
   private ScheduledExecutorService sessionTimers;
   private ScheduledExecutorService encoderRecheckTimer;
   private Optional<GrantedCapacities> sentCapacities = Optional.empty();
@@ -148,6 +159,7 @@ public final class TranscodeWorker implements AutoCloseable {
       @NonNull TranscodeWorkerConfiguration configuration,
       @NonNull FfmpegTranscodeEngine engine,
       @NonNull FfprobeExecutor ffprobe,
+      @NonNull SubtitleExtractor subtitleExtractor,
       @NonNull WorkerRuntime runtime,
       ProbeSummary probeSummary,
       IgnoredCommands ignoredCommands,
@@ -157,6 +169,7 @@ public final class TranscodeWorker implements AutoCloseable {
     this.configuration = configuration;
     this.engine = engine;
     this.ffprobe = ffprobe;
+    this.subtitleExtractor = subtitleExtractor;
     this.runtime = runtime;
     this.clock = clock;
     uploadLimit = new AtomicReference<>(new SegmentUploadLimit(0, clock));
@@ -179,6 +192,7 @@ public final class TranscodeWorker implements AutoCloseable {
         maximumHeapBytes / (1024 * 1024));
     sources = new WorkerMediaSourceResolver(configuration.sourceNamespaces());
     jobMapper = new WorkerVariantJobMapper(sources);
+    subtitleMapper = new WorkerSubtitleExtractionMapper(sources);
   }
 
   /**
@@ -265,6 +279,14 @@ public final class TranscodeWorker implements AutoCloseable {
             .capacities(probeCapacities)
             .summary(probeSummary)
             .build();
+    subtitleSession =
+        WorkerSubtitleExtractionSession.builder()
+            .extractor(subtitleExtractor)
+            .mapper(subtitleMapper)
+            .opener(
+                (metadata, context) -> openSubtitleReport(sessionRequests.get(), metadata, context))
+            .executor(runtime.newSubtitleExtractionScope())
+            .build();
     sessionTimers =
         Executors.newSingleThreadScheduledExecutor(
             Thread.ofVirtual().name("session-timers").factory());
@@ -304,7 +326,7 @@ public final class TranscodeWorker implements AutoCloseable {
         JOB_ATTEMPT_PROGRESS_INTERVAL.toMillis(),
         TimeUnit.MILLISECONDS);
     disconnected = new CompletableFuture<>();
-    var observer = new WorkerResponseObserver(accepted, probeSession);
+    var observer = new WorkerResponseObserver(accepted, probeSession, subtitleSession);
     responseObserver.set(observer);
     // Waiting for the channel to become ready lets the worker start before the server listens.
     requests =
@@ -448,6 +470,24 @@ public final class TranscodeWorker implements AutoCloseable {
     return Optional.of(
         openWithTheUploadDeadline(
             context, TranscodeWorkerServiceBlockingV2Stub::reportProbeAttempt));
+  }
+
+  // Opens the report call while the session that started the attempt is still the accepted one.
+  private synchronized Optional<
+          BlockingClientCall<
+              ReportSubtitleExtractionAttemptRequest, ReportSubtitleExtractionAttemptResponse>>
+      openSubtitleReport(
+          StreamObserver<EstablishWorkerSessionRequest> sessionRequests,
+          SubtitleExtractionAttemptReportMetadata.Builder metadata,
+          Context context) {
+    if (requests == null || requests != sessionRequests || workerSession == null) {
+      return Optional.empty();
+    }
+
+    metadata.setWorkerSessionId(workerSession.getWorkerSessionId()).setWorker(identity());
+    return Optional.of(
+        openWithTheUploadDeadline(
+            context, TranscodeWorkerServiceBlockingV2Stub::reportSubtitleExtractionAttempt));
   }
 
   // Holds this monitor. The deadline covers the call from its opening to the server's answer. The
@@ -1401,6 +1441,7 @@ public final class TranscodeWorker implements AutoCloseable {
     requests = null;
     workerSession = null;
     sessionProbes.shutdown();
+    subtitleSession.shutdown();
 
     if (!activeAttempts.isEmpty()) {
       log.warn(
@@ -1449,6 +1490,7 @@ public final class TranscodeWorker implements AutoCloseable {
               stopAll(closed.attempts());
               awaitStopsInProgress();
               closed.probes().close();
+              closed.subtitles().close();
             });
   }
 
@@ -1461,6 +1503,7 @@ public final class TranscodeWorker implements AutoCloseable {
     }
 
     probeSession.shutdown();
+    subtitleSession.shutdown();
     sessionTimers.shutdownNow();
     sessionTimers = null;
     encoderRecheckTimer.shutdownNow();
@@ -1489,7 +1532,14 @@ public final class TranscodeWorker implements AutoCloseable {
     channel = null;
     var closedProbes = probeSession;
     probeSession = null;
-    return Optional.of(new ClosedSession(closedProbes, attempts));
+    var closedSubtitles = subtitleSession;
+    subtitleSession = null;
+    return Optional.of(
+        ClosedSession.builder()
+            .probes(closedProbes)
+            .subtitles(closedSubtitles)
+            .attempts(attempts)
+            .build());
   }
 
   private final class WorkerResponseObserver
@@ -1498,14 +1548,18 @@ public final class TranscodeWorker implements AutoCloseable {
     private final CompletableFuture<WorkerSessionAccepted> accepted;
     private volatile boolean sessionAccepted;
     private final WorkerProbeSession sessionProbes;
+    private final WorkerSubtitleExtractionSession sessionSubtitles;
     private final SeekYields sessionYields = new SeekYields();
     private final HoldBacks sessionHoldBacks = new HoldBacks(holdBackReleases.get());
     private final CompletableFuture<Void> sessionDisconnected = disconnected;
 
     private WorkerResponseObserver(
-        CompletableFuture<WorkerSessionAccepted> accepted, WorkerProbeSession sessionProbes) {
+        CompletableFuture<WorkerSessionAccepted> accepted,
+        WorkerProbeSession sessionProbes,
+        WorkerSubtitleExtractionSession sessionSubtitles) {
       this.accepted = accepted;
       this.sessionProbes = sessionProbes;
+      this.sessionSubtitles = sessionSubtitles;
     }
 
     @Override
@@ -1514,6 +1568,7 @@ public final class TranscodeWorker implements AutoCloseable {
         workerSession = response.getSessionAccepted();
         uploadLimit.set(new SegmentUploadLimit(workerSession.getSegmentUploadLimit(), clock));
         sessionProbes.accepted(workerSession);
+        sessionSubtitles.accepted(workerSession);
         sessionAccepted = true;
         accepted.complete(workerSession);
         return;
@@ -1549,6 +1604,11 @@ public final class TranscodeWorker implements AutoCloseable {
         return;
       }
 
+      if (response.hasStartSubtitleExtraction()) {
+        startSubtitleExtraction(response.getStartSubtitleExtraction());
+        return;
+      }
+
       log.warn("Worker received unexpected control command {}", response.getCommandCase());
     }
 
@@ -1563,6 +1623,19 @@ public final class TranscodeWorker implements AutoCloseable {
       }
 
       sessionProbes.start(command.getRequest());
+    }
+
+    private void startSubtitleExtraction(StartSubtitleExtractionCommand command) {
+      if (!command.getTarget().equals(identity())) {
+        log.warn(
+            "Ignoring subtitle extraction attempt {} addressed to worker {} boot {}",
+            fromProto(command.getRequest().getSubtitleExtractionAttemptId()),
+            fromProto(command.getTarget().getWorkerId()),
+            fromProto(command.getTarget().getBootId()));
+        return;
+      }
+
+      sessionSubtitles.start(command);
     }
 
     private void cancelProbe(CancelProbeCommand command) {
@@ -1592,7 +1665,11 @@ public final class TranscodeWorker implements AutoCloseable {
     }
   }
 
-  private record ClosedSession(WorkerProbeSession probes, List<Producer> attempts) {}
+  @Builder
+  private record ClosedSession(
+      WorkerProbeSession probes,
+      WorkerSubtitleExtractionSession subtitles,
+      List<Producer> attempts) {}
 
   // A hold limit or release time as the contract carries it, counted exactly so that none
   // overflows before the worker checks that it makes a release delay.

@@ -3,6 +3,7 @@ package com.streamarr.transcode.worker;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.fileContentsProducer;
+import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.subtitleExtractor;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.streamarr.transcode.engine.MonotonicClock;
@@ -65,6 +66,7 @@ class TranscodeWorkerKeepaliveIT {
         .configuration(configuration)
         .engine(engine(ScriptedProcessLauncher.running()))
         .ffprobe(fileContentsProducer())
+        .subtitleExtractor(subtitleExtractor(ScriptedProcessLauncher.running()))
         .clock(MonotonicClock.system())
         .build();
   }

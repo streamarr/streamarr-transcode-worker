@@ -40,4 +40,9 @@ final class GrpcWorkerRuntime implements WorkerRuntime {
   public ExecutorService newProbeReportScope() {
     return Executors.newVirtualThreadPerTaskExecutor();
   }
+
+  @Override
+  public ExecutorService newSubtitleExtractionScope() {
+    return Executors.newVirtualThreadPerTaskExecutor();
+  }
 }
