@@ -2516,9 +2516,17 @@ class WorkerMediaSmokeTest {
 
   // The fixture's video, a 48 kHz tone as an AAC track whose first packet starts before zero, and
   // the second input as a track that starts 0.5 s later, in the codec that the options name.
-  // FFmpeg's -itsoffset does not move a raw PCM input, so a filter moves the track's times.
   private Path sourceWhoseSecondTrackStartsLate(List<String> secondInput, List<String> secondCodec)
       throws Exception {
+    return sourceWhoseSecondTrackTakesTimes("PTS+0.5/TB", secondInput, secondCodec);
+  }
+
+  // The fixture's video, a 48 kHz tone as an AAC track whose first packet starts before zero, and
+  // the second input as a track whose times the asetpts expression gives, in the codec that the
+  // options name. FFmpeg's -itsoffset does not move a raw PCM input, so a filter moves the track's
+  // times.
+  private Path sourceWhoseSecondTrackTakesTimes(
+      String times, List<String> secondInput, List<String> secondCodec) throws Exception {
     copyMedia();
     var source = root.resolve("second-track-starts-late.mkv");
     var arguments =
@@ -2532,7 +2540,7 @@ class WorkerMediaSmokeTest {
                     "sine=frequency=440:sample_rate=48000:duration=10"),
                 secondInput,
                 List.of("-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0", "-c:v", "copy"),
-                List.of("-c:a:0", "aac", "-filter:a:1", "asetpts=PTS+0.5/TB"),
+                List.of("-c:a:0", "aac", "-filter:a:1", "asetpts=" + times),
                 secondCodec)
             .flatMap(List::stream)
             .toList();
