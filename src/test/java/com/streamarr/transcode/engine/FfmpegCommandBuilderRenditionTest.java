@@ -16,7 +16,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 @Tag("UnitTest")
@@ -176,19 +175,30 @@ class FfmpegCommandBuilderRenditionTest {
   // The muxer writes a TrueHD track only at experimental compliance. -f_strict sets the muxer's
   // compliance alone: -strict would also reach the encoders, and FFmpeg's FLAC encoder writes 32
   // bits at experimental compliance where it otherwise writes 24.
-  @ParameterizedTest(name = "a copied {0} rendition writes with {1} {2}")
-  @CsvSource({"truehd, -f_strict, experimental, -strict", "eac3, -strict, unofficial, -f_strict"})
+  @Test
   @DisplayName(
-      "Should set the muxer alone to experimental compliance only when a rendition copies TrueHD,"
-          + " and write at unofficial compliance for any other copy of the video")
-  void shouldSetTheMuxerAloneToExperimentalComplianceOnlyWhenARenditionCopiesTrueHd(
-      String codec, String option, String compliance, String absentOption) {
-    var cmd = command(TranscodeMode.REMUX, copy(1, codec), copy(2, "ac3"));
+      "Should set the muxer alone to experimental compliance when a rendition copies TrueHD beside"
+          + " a copy of the video")
+  void shouldSetTheMuxerAloneToExperimentalComplianceWhenARenditionCopiesTrueHd() {
+    var cmd = command(TranscodeMode.REMUX, copy(1, "truehd"), copy(2, "ac3"));
 
     assertThat(variantOutput(cmd))
-        .containsSequence(option, compliance)
-        .containsOnlyOnce(option)
-        .doesNotContain(absentOption);
+        .containsSequence("-f_strict", "experimental")
+        .containsOnlyOnce("-f_strict")
+        .doesNotContain("-strict");
+  }
+
+  @Test
+  @DisplayName(
+      "Should write at unofficial compliance, as a job without renditions does, when no rendition"
+          + " copies TrueHD beside a copy of the video")
+  void shouldWriteAtUnofficialComplianceWhenNoRenditionCopiesTrueHd() {
+    var cmd = command(TranscodeMode.REMUX, copy(1, "eac3"), copy(2, "ac3"));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-strict", "unofficial")
+        .containsOnlyOnce("-strict")
+        .doesNotContain("-f_strict");
   }
 
   @Test
