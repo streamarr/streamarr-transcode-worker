@@ -21,7 +21,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -643,47 +643,75 @@ public class TranscodeCapabilityService {
   private TestEncodeOutcome featureTest(
       String encoder, EncodeFeatureCheck check, TestEncodeRun run) {
     var test =
-        new FfmpegTest(
+        new FfmpegRun<Boolean>(
             "Encode feature test for " + encoder,
             check.arguments(encoder, run.dolbyVisionFrame()),
             check::passes);
     return outcomeOf(test, run.deadline());
   }
 
-  // One run of FFmpeg whose output shows whether this FFmpeg does what a job's command asks of it:
-  // the test's name for the log, FFmpeg's arguments after its path, and whether the output passes.
-  private record FfmpegTest(String name, List<String> arguments, Predicate<byte[]> passes) {}
+  // One run of FFmpeg: its name for the log, FFmpeg's arguments after its path, and what its
+  // caller reads from its output. A test reads whether this FFmpeg does what a job's command asks.
+  private record FfmpegRun<T>(String name, List<String> arguments, Function<byte[], T> reading) {}
 
-  private TestEncodeOutcome outcomeOf(FfmpegTest test, Duration deadline) {
-    if (Thread.currentThread().isInterrupted()) {
+  // What a run left: the reading of its output when it exited with success, and whether it was
+  // still at work at its deadline or its wait was interrupted.
+  private record RunResult<T>(Optional<T> reading, boolean unfinished) {
+
+    private static <T> RunResult<T> ofAFailedRun() {
+      return new RunResult<>(Optional.empty(), false);
+    }
+
+    private static <T> RunResult<T> ofAnUnfinishedRun() {
+      return new RunResult<>(Optional.empty(), true);
+    }
+  }
+
+  private TestEncodeOutcome outcomeOf(FfmpegRun<Boolean> test, Duration deadline) {
+    var result = resultOf(test, deadline);
+    if (result.unfinished()) {
       return TestEncodeOutcome.UNFINISHED;
+    }
+
+    if (result.reading().orElse(false)) {
+      return TestEncodeOutcome.PASSED;
+    }
+
+    return TestEncodeOutcome.FAILED;
+  }
+
+  // Waits for the run within the deadline, and stops it on every path.
+  private <T> RunResult<T> resultOf(FfmpegRun<T> run, Duration deadline) {
+    if (Thread.currentThread().isInterrupted()) {
+      return RunResult.ofAnUnfinishedRun();
     }
 
     try {
       var process =
-          processFactory.start(
-              ffmpegReadingStandardOutput(test.arguments().toArray(String[]::new)));
+          processFactory.start(ffmpegReadingStandardOutput(run.arguments().toArray(String[]::new)));
       var output = new CompletableFuture<byte[]>();
       Thread.ofVirtual().name("ffmpeg-test-output").start(() -> readFully(process, output));
       try {
         if (!process.waitFor(deadline.toMillis(), TimeUnit.MILLISECONDS)) {
-          return TestEncodeOutcome.UNFINISHED;
+          return RunResult.ofAnUnfinishedRun();
         }
 
-        return process.exitValue() == 0
-                && test.passes().test(output.get(deadline.toMillis(), TimeUnit.MILLISECONDS))
-            ? TestEncodeOutcome.PASSED
-            : TestEncodeOutcome.FAILED;
+        if (process.exitValue() != 0) {
+          return RunResult.ofAFailedRun();
+        }
+
+        var written = output.get(deadline.toMillis(), TimeUnit.MILLISECONDS);
+        return new RunResult<>(Optional.of(run.reading().apply(written)), false);
       } finally {
         terminateValidation(process);
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      log.debug("{} interrupted", test.name(), e);
-      return TestEncodeOutcome.UNFINISHED;
+      log.debug("{} interrupted", run.name(), e);
+      return RunResult.ofAnUnfinishedRun();
     } catch (Exception e) {
-      log.debug("{} failed", test.name(), e);
-      return TestEncodeOutcome.FAILED;
+      log.debug("{} failed", run.name(), e);
+      return RunResult.ofAFailedRun();
     }
   }
 
@@ -711,7 +739,8 @@ public class TranscodeCapabilityService {
         .allMatch(
             check ->
                 outcomeOf(
-                        new FfmpegTest("Subtitle burn-in test", check.arguments(), check::passes),
+                        new FfmpegRun<Boolean>(
+                            "Subtitle burn-in test", check.arguments(), check::passes),
                         VALIDATION_DEADLINE)
                     == TestEncodeOutcome.PASSED);
   }
