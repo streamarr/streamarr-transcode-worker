@@ -684,8 +684,6 @@ class ProcessBuilderLauncherTest {
     }
   }
 
-  // A builder of an FFmpeg that runs this bash script. The test sets the grace period and starts
-  // the process.
   private FfmpegProcess.FfmpegProcessBuilder ffmpegRunning(String script) {
     return FfmpegProcess.builder()
         .launcher(launcher)
