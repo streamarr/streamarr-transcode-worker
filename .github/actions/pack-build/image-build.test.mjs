@@ -11,10 +11,10 @@ const fakeTools = fileURLToPath(new URL('./test-fixtures/image-build.mjs', impor
 const image = 'worker-image:tested';
 const contract = '1.84.0.2.20260914130423.f6fcaec276f5';
 
-function buildImage({ version } = {}) {
+function buildImage({ version, failingExpression } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'worker-image-build-'));
   try {
-    for (const relative of ['buildpacks/ffmpeg', '.github/actions/pack-build/build-worker-image.sh', '.github/actions/pack-build/verify-ffmpeg-image.sh']) {
+    for (const relative of ['buildpacks/ffmpeg', '.github/actions/pack-build']) {
       const destination = join(directory, relative);
       mkdirSync(dirname(destination), { recursive: true });
       cpSync(join(repository, relative), destination, {
@@ -27,7 +27,7 @@ function buildImage({ version } = {}) {
     for (const tool of ['pack', 'docker']) symlinkSync(fakeTools, join(bin, tool));
     symlinkSync(fakeTools, join(directory, 'mvnw'));
     const statePath = join(directory, 'build-state.json');
-    writeFileSync(statePath, JSON.stringify({ contract, version: '0.1.0-SNAPSHOT', images: {} }));
+    writeFileSync(statePath, JSON.stringify({ contract, version: '0.1.0-SNAPSHOT', failingExpression, images: {} }));
     const env = {
       ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_BUILD_STATE: statePath,
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
@@ -71,3 +71,12 @@ test('Should default the runtime locale to UTF-8 when building the image', () =>
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.environment.BPE_DEFAULT_LANG, 'C.UTF-8');
 });
+
+for (const expression of ['project.version', 'buf.sdk.version']) {
+  test(`Should print Maven's error and build no image when Maven cannot evaluate ${expression}`, () => {
+    const result = buildImage({ failingExpression: expression });
+    assert.notEqual(result.status, 0);
+    assert.ok(result.stderr.includes(`[ERROR] Cannot evaluate ${expression}`), result.stderr);
+    assert.equal(result.labels, undefined);
+  });
+}

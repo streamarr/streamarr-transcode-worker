@@ -37,7 +37,9 @@ jobs:
           cache: maven
       - name: Read Maven version
         id: version
-        run: echo "version=$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(.github/actions/pack-build/evaluate-maven-expression.sh project.version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/prepare-ffmpeg
       - name: Build and test the executable worker
         run: ./mvnw -B clean verify
