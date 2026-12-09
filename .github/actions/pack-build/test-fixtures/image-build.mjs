@@ -13,6 +13,7 @@ switch (basename(process.argv[1])) {
       output(`[ERROR] Cannot evaluate ${state.failingExpression}`);
       process.exit(1);
     }
+
     if (args.includes('-Dexpression=project.version')) {
       output(state.version);
       break;

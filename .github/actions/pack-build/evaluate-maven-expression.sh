@@ -13,4 +13,5 @@ if [[ ${status} -ne 0 ]]; then
   printf '%s\n' "${output}" >&2
   exit "${status}"
 fi
+
 printf '%s\n' "${output}"
