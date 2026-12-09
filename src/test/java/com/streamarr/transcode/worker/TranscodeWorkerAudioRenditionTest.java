@@ -927,7 +927,9 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(readsOfStream2())
         .satisfiesExactly(
             withinFfprobesOwnLimits ->
-                assertThat(withinFfprobesOwnLimits).doesNotContain("-analyzeduration"),
+                assertThat(withinFfprobesOwnLimits)
+                    .containsSubsequence("-select_streams", "2")
+                    .doesNotContain("-analyzeduration"),
             withinAProbesLimits ->
                 assertThat(withinAProbesLimits)
                     .containsSubsequence("-analyzeduration", "200M", "-probesize", "1G")
