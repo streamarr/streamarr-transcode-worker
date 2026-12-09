@@ -11,6 +11,7 @@ import com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames;
 import com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames.Frame;
 import com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames.Picture;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -44,8 +45,9 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
        S..... pgssub               HDMV Presentation Graphic Stream subtitles (codec hdmv_pgs_subtitle)
        S..... subrip               SubRip subtitle
       """;
+  private static final byte[] EVERY_DECODER_BYTES = EVERY_DECODER.getBytes(StandardCharsets.UTF_8);
   private static final int FAILED_EXIT_CODE = 187;
-  // A burn-in test may run for ten seconds.
+  // A burn-in test and the decoder list may each run for ten seconds.
   private static final Duration A_SECOND_TO_SPARE = Duration.ofSeconds(9);
   private static final Duration A_SECOND_TOO_LONG = Duration.ofSeconds(11);
 
@@ -145,9 +147,13 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
             Picture.PQ,
             picture -> writing(burnedIn(picture).top(0))),
         failed(
-            "the HLG test tints the whole picture",
+            "the HLG test shifts the picture's blue difference",
             Picture.HLG,
-            picture -> writing(burnedIn(picture).chroma(0))),
+            picture -> writing(burnedIn(picture).blueDifference(0))),
+        failed(
+            "the PQ test shifts the picture's red difference",
+            Picture.PQ,
+            picture -> writing(burnedIn(picture).redDifference(0))),
         failed(
             "the 10-bit test writes an 8-bit frame",
             Picture.SDR_10_BIT,
@@ -247,13 +253,26 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
     assertThat(service.burnInSubtitleFormats()).isEmpty();
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("decoderListsThatNeverEnd")
+  @Test
   @DisplayName(
-      "Should list no format, stop FFmpeg and keep its encoders when FFmpeg's decoder list never"
-          + " ends")
-  void shouldListNoFormatStopFfmpegAndKeepItsEncodersWhenFfmpegsDecoderListNeverEnds(
-      String listing, HungFfmpegRun decoderList) {
+      "Should list PGS, VobSub and DVB when FFmpeg's decoder list ends a second before its"
+          + " deadline")
+  void shouldListPgsVobSubAndDvbWhenFfmpegsDecoderListEndsASecondBeforeItsDeadline() {
+    var service =
+        serviceWhoseDecoderListIs(() -> new LongFfmpegRun(EVERY_DECODER_BYTES, A_SECOND_TO_SPARE));
+
+    service.detectCapabilities();
+
+    assertThat(service.burnInSubtitleFormats()).containsExactlyInAnyOrder(PGS, VOBSUB, DVB);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("decoderListsThatOutlastTheirDeadline")
+  @DisplayName(
+      "Should list no format, stop FFmpeg and keep its encoders when FFmpeg's decoder list outlasts"
+          + " its deadline")
+  void shouldListNoFormatStopFfmpegAndKeepItsEncodersWhenFfmpegsDecoderListOutlastsItsDeadline(
+      String listing, Process decoderList) {
     var service = serviceWhoseDecoderListIs(() -> decoderList);
 
     service.detectCapabilities();
@@ -265,11 +284,30 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
         .containsExactlyInAnyOrder("libx264", "libx265", "libsvtav1");
   }
 
-  static Stream<Arguments> decoderListsThatNeverEnd() {
+  static Stream<Arguments> decoderListsThatOutlastTheirDeadline() {
     return Stream.of(
         Arguments.of("a list that keeps its output open", HungFfmpegRun.thatNeverExits()),
         Arguments.of(
-            "a list whose output cannot be read", HungFfmpegRun.whoseOutputCannotBeRead()));
+            "a list that never exits and whose output cannot be read",
+            HungFfmpegRun.whoseOutputCannotBeRead()),
+        Arguments.of(
+            "a list that ends a second after its deadline",
+            new LongFfmpegRun(EVERY_DECODER_BYTES, A_SECOND_TOO_LONG)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should list no format and keep its encoders when FFmpeg's decoder list ends and its output"
+          + " cannot be read")
+  void shouldListNoFormatAndKeepItsEncodersWhenFfmpegsDecoderListEndsAndItsOutputCannotBeRead() {
+    var service = serviceWhoseDecoderListIs(UnreadableFfmpegRun::new);
+
+    service.detectCapabilities();
+
+    assertThat(service.burnInSubtitleFormats()).isEmpty();
+    assertThat(service.softwareEncoders())
+        .extracting(encoder -> encoder.backend().encoder())
+        .containsExactlyInAnyOrder("libx264", "libx265", "libsvtav1");
   }
 
   @Test

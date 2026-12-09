@@ -5,6 +5,7 @@ import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Optional;
 import lombok.Builder;
+import lombok.NonNull;
 
 /**
  * The frames that FFmpeg writes for the worker's burn-in tests, for an FFmpeg that a test scripts.
@@ -75,7 +76,8 @@ public final class SubtitleBurnInTestFrames {
         .left(8)
         .right(56)
         .top(HEIGHT / 2)
-        .chroma(1 << (picture.bitDepth - 1));
+        .blueDifference(1 << (picture.bitDepth - 1))
+        .redDifference(1 << (picture.bitDepth - 1));
   }
 
   /**
@@ -83,10 +85,18 @@ public final class SubtitleBurnInTestFrames {
    * and from the top row down.
    *
    * @param white the luma of the canvas
-   * @param chroma the value of every sample of both colour difference planes
+   * @param blueDifference the value of every sample of the first colour difference plane
+   * @param redDifference the value of every sample of the second colour difference plane
    */
   @Builder
-  public record Frame(Picture picture, int white, int left, int right, int top, int chroma) {
+  public record Frame(
+      @NonNull Picture picture,
+      int white,
+      int left,
+      int right,
+      int top,
+      int blueDifference,
+      int redDifference) {
 
     /** The frame as raw planar 4:2:0 video: the luma plane, then both colour difference planes. */
     public byte[] bytes() {
@@ -98,8 +108,12 @@ public final class SubtitleBurnInTestFrames {
         put(frame, lumaAt(sample / WIDTH, sample % WIDTH));
       }
 
-      for (var sample = 0; sample < WIDTH * HEIGHT / 2; sample++) {
-        put(frame, chroma);
+      for (var sample = 0; sample < WIDTH * HEIGHT / 4; sample++) {
+        put(frame, blueDifference);
+      }
+
+      for (var sample = 0; sample < WIDTH * HEIGHT / 4; sample++) {
+        put(frame, redDifference);
       }
 
       return frame.array();
