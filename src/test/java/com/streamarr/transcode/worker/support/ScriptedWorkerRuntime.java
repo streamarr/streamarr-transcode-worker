@@ -518,6 +518,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     }
 
     /**
+     * Waits until every subtitle extraction attempt that the worker has started has ended, together
+     * with any event that its end sends.
+     */
+    public void awaitSubtitleAttemptThreads() {
+      subtitleAttemptThreads.awaitIdle();
+    }
+
+    /**
      * Waits until every report that the worker has begun to send has ended or awaits its answer,
      * and returns the report calls that await their answers, in the order the worker opened them.
      * While the test withholds the answers, these are the report calls that the worker keeps open.

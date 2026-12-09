@@ -13,6 +13,7 @@ import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.subt
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionAttemptResult;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionFailure;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionRequest;
@@ -101,7 +102,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
       assertThat(connection.awaitSubtitleAttemptsEndedWithoutReport(1))
           .containsExactly(attemptIdOf(request));
       assertThat(parked.isAlive()).as("the cancel stopped ffprobe").isFalse();
-      worker.close();
+      connection.awaitSubtitleAttemptThreads();
       assertThat(connection.subtitleReportCalls()).isEmpty();
       assertThat(connection.subtitleAttemptsEndedWithoutReport()).hasSize(1);
     } finally {
@@ -130,7 +131,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
       assertThat(call.endsCancelled()).isTrue();
       assertThat(connection.awaitSubtitleAttemptsEndedWithoutReport(1))
           .containsExactly(attemptIdOf(request));
-      worker.close();
+      connection.awaitSubtitleAttemptThreads();
       assertThat(connection.subtitleReportCalls()).containsExactly(call);
       assertThat(connection.subtitleAttemptsEndedWithoutReport()).hasSize(1);
     }
@@ -152,8 +153,34 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
 
       assertThat(connection.awaitSubtitleAttemptsEndedWithoutReport(1))
           .containsExactly(attemptIdOf(request));
-      worker.close();
+      connection.awaitSubtitleAttemptThreads();
       assertThat(connection.subtitleAttemptsEndedWithoutReport()).hasSize(1);
+    }
+  }
+
+  // The server ends an attempt's open report call before it sends the cancel, so the cancel can
+  // arrive while the attempt sends the event that the call's end calls for.
+  @Test
+  @DisplayName("Should send one event when a cancel arrives while the attempt sends its event")
+  void shouldSendOneEventWhenACancelArrivesWhileTheAttemptSendsItsEvent() throws Exception {
+    var request = request();
+
+    try (var worker = worker(tools().launcher())) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.withholdSubtitleReportAnswers();
+      connection.deliverWhenTheWorkerSends(
+          EstablishWorkerSessionRequest::hasSubtitleExtractionAttemptEndedWithoutReport,
+          cancelExtraction(targetOf(connection), attemptIdOf(request)));
+      connection.deliver(startExtraction(targetOf(connection), request));
+      var call = connection.awaitSubtitleReportCalls(1).getFirst();
+      call.awaitSentWhole();
+
+      call.failWith(Status.CANCELLED);
+
+      connection.awaitSubtitleAttemptThreads();
+      assertThat(connection.subtitleAttemptsEndedWithoutReport())
+          .containsExactly(attemptIdOf(request));
     }
   }
 
@@ -176,7 +203,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
 
       assertThat(connection.awaitSubtitleAttemptsEndedWithoutReport(1))
           .containsExactly(attemptIdOf(request));
-      worker.close();
+      connection.awaitSubtitleAttemptThreads();
       assertThat(connection.subtitleReportCalls()).hasSize(1);
       assertThat(connection.subtitleAttemptsEndedWithoutReport()).hasSize(1);
     }
@@ -193,7 +220,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
       connection.deliver(startExtraction(targetOf(connection), request));
       connection.awaitAnsweredSubtitleReportCall();
 
-      worker.close();
+      connection.awaitSubtitleAttemptThreads();
 
       assertThat(connection.subtitleAttemptsEndedWithoutReport()).isEmpty();
     }
@@ -310,7 +337,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
       parked.finish();
 
       assertExtracted(answered(connection.awaitSubtitleReportCalls(1).getFirst()));
-      worker.close();
+      connection.awaitSubtitleAttemptThreads();
       assertThat(connection.subtitleAttemptsEndedWithoutReport()).isEmpty();
     } finally {
       parked.finish();
@@ -579,6 +606,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
         (connection, request) -> {
           connection.deliver(startExtraction(targetOf(connection), request));
           connection.awaitAnsweredSubtitleReportCall();
+          connection.awaitSubtitleAttemptThreads();
         });
 
     private final Ending ending;
