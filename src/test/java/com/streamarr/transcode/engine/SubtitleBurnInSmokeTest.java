@@ -80,12 +80,15 @@ class SubtitleBurnInSmokeTest {
   // one of a 10-bit picture.
   private static final double BRIGHT = 150;
   private static final double BRIGHT_IN_TEN_BITS = 430;
+  // FFmpeg's MPEG-TS muxer gives its second stream this packet identifier.
+  private static final int AUDIO_PACKET_IDENTIFIER = 0x101;
 
   @TempDir static Path root;
   private static Path earlyLine;
   private static Path pgs;
   private static Path vobSub;
   private static Path dvb;
+  private static Path audioAhead;
 
   /**
    * The image subtitle format of a generated source and how its video lies against the clock that
@@ -165,10 +168,9 @@ class SubtitleBurnInSmokeTest {
   // FFmpeg's DVD subtitle encoder writes each line's duration into its packet, so the PGS line
   // must end before it is encoded. Beside video in the same run, FFmpeg writes the subtitle's
   // packets late, so each stream is written alone and then copied. Without the two options, the
-  // MPEG-TS muxer delays every timestamp by 1.4 s. The transport stream's audio starts before its
-  // video, so FFmpeg counts an input that reads the audio from an earlier zero than one that reads
-  // only the video and the subtitle: a subtitle input left on its own timeline would show each line
-  // three pictures early.
+  // MPEG-TS muxer delays every timestamp by 1.4 s. FFmpeg's muxers write a line's packet before
+  // audio of a later time, so the last source moves the transport stream's audio packets half a
+  // second of the stream earlier.
   @BeforeAll
   static void writeTheSources() throws Exception {
     var lines = root.resolve("lines.sup");
@@ -207,6 +209,17 @@ class SubtitleBurnInSmokeTest {
             + " -bf 0 -c:a aac -c:s copy -muxdelay 0 -f mpegts %s",
         dvbAlone,
         dvb);
+    var transportStream = Files.readAllBytes(dvb);
+    var halfASecondOfPackets =
+        TransportStream.packetCountOf(transportStream) / (SOURCE_SECONDS * 2);
+    audioAhead = root.resolve("audio-ahead.ts");
+    Files.write(
+        audioAhead,
+        TransportStream.withStreamWrittenEarlier(
+            transportStream, AUDIO_PACKET_IDENTIFIER, halfASecondOfPackets));
+    assertThat(secondsOfLaterAudioBeforeASubtitlePacket(audioAhead))
+        .as("the most audio of a later time that lies before a subtitle packet, in seconds")
+        .isBetween(0.3, 0.9);
   }
 
   @ParameterizedTest(name = "{0}")
@@ -221,6 +234,36 @@ class SubtitleBurnInSmokeTest {
     assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, INSIDE_THE_BOX)))
         .containsExactlyElementsOf(format.picturesOfEveryLine());
     assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, ABOVE_THE_BOX))).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "Should show each line on exactly the pictures of its time when the source holds audio of up"
+          + " to a second later before each line's packet and an encode burns in the subtitle")
+  void shouldShowEachLineOnThePicturesOfItsTimeWhenLaterAudioLiesBeforeEachLinesPacket()
+      throws Exception {
+    var delivered = deliveredBy(requestOf(Format.DVB).sourcePath(audioAhead).build());
+
+    assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, INSIDE_THE_BOX)))
+        .containsExactlyElementsOf(Format.DVB.picturesOfEveryLine());
+  }
+
+  // FFmpeg starts an input's timeline at the earliest start among the streams that the input's
+  // outputs use. The subtitle's input uses the audio, which starts before the video, and the
+  // input of a job that delivers no audio uses the video alone: left on its own timeline, the
+  // subtitle's input would show each line three pictures late.
+  @Test
+  @DisplayName(
+      "Should show each line on exactly the pictures of its time when the job delivers none of the"
+          + " audio that starts the source's clock and an encode burns in the subtitle")
+  void shouldShowEachLineOnThePicturesOfItsTimeWhenTheJobDeliversNoneOfTheAudioThatStartsTheClock()
+      throws Exception {
+    var videoAlone = burningIn(Format.DVB.subtitleStream()).build();
+
+    var delivered = deliveredBy(request(dvb, videoAlone).build());
+
+    assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, INSIDE_THE_BOX)))
+        .containsExactlyElementsOf(Format.DVB.picturesOfEveryLine());
   }
 
   // As the worker does, the engine first finds the keyframe that the attempt reads from. It lies
@@ -735,9 +778,40 @@ class SubtitleBurnInSmokeTest {
         .toList();
   }
 
+  // The most by which the audio that the file holds before a subtitle packet runs past that
+  // packet's time, in seconds, as FFmpeg reads the transport stream's packets.
+  private static double secondsOfLaterAudioBeforeASubtitlePacket(Path source)
+      throws IOException, InterruptedException {
+    var packets =
+        printedBy(
+            List.of(
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "packet=stream_index,pts_time",
+                "-of",
+                "csv=p=0",
+                source.toString()));
+    var audioStream = "1";
+    var audioSoFar = Double.NEGATIVE_INFINITY;
+    var most = Double.NEGATIVE_INFINITY;
+    for (var packet : packets.lines().map(line -> line.split(",")).toList()) {
+      var time = Double.parseDouble(packet[1]);
+      if (packet[0].equals(audioStream)) {
+        audioSoFar = Math.max(audioSoFar, time);
+      }
+
+      if (packet[0].equals(String.valueOf(Format.DVB.subtitleStream()))) {
+        most = Math.max(most, audioSoFar - time);
+      }
+    }
+
+    return most;
+  }
+
   // Runs FFmpeg to its end with the words of the arguments, each %s of which stands for the next
-  // file, and returns what it printed. A file takes the output, so that an FFmpeg that hangs
-  // blocks no read and is stopped at the limit.
+  // file, and returns what it printed.
   private static String ffmpeg(String arguments, Path... files)
       throws IOException, InterruptedException {
     var command = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y"));
@@ -751,7 +825,13 @@ class SubtitleBurnInSmokeTest {
       command.add(word);
     }
 
-    var printed = Files.createTempFile(root, "ffmpeg", ".log");
+    return printedBy(command);
+  }
+
+  // A file takes the output, so that a process that hangs blocks no read and is stopped at the
+  // limit.
+  private static String printedBy(List<String> command) throws IOException, InterruptedException {
+    var printed = Files.createTempFile(root, "printed", ".log");
     var process =
         new ProcessBuilder(command)
             .redirectErrorStream(true)

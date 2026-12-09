@@ -35,7 +35,8 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
           + "[burn_in_pictures]trim=end_frame=1[burn_in_size];";
   private static final String ON_THE_FRAME_GRID_IN_MICROSECONDS =
       "fps=24/1:eof_action=pass," + SIZED_BY_THE_FIRST_PICTURE;
-  private static final String HALF_A_FRAME_EARLIER = ",setpts=PTS-20833";
+  private static final List<String> A_MILLION_SECONDS_AHEAD_WITH_ITS_AUDIO_A_SECOND_BEHIND =
+      List.of("-itsoffset", "1000000", "-itsscale:a:0", "0.999999");
   private static final String DRAWN_ON_THE_PICTURE =
       "[burn_in_subtitle];[burn_in_picture][burn_in_subtitle]"
           + "overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:format=";
@@ -63,8 +64,33 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
 
     assertThat(command.subList(command.indexOf("-i"), command.indexOf("-map_metadata")))
         .containsExactly(
-            "-i", SOURCE, "-isync", "0", "-i", SOURCE, "-map", "[burned_video]", "-map", "-0:s");
+            "-i",
+            SOURCE,
+            "-isync",
+            "0",
+            "-itsoffset",
+            "1000000",
+            "-itsscale:a:0",
+            "0.999999",
+            "-i",
+            SOURCE,
+            "-map",
+            "[burned_video]",
+            "-map",
+            "-0:s");
     assertThat(command).doesNotContain("-vf");
+  }
+
+  @Test
+  @DisplayName(
+      "Should count the subtitle's input a million seconds ahead and its first audio stream a"
+          + " second behind that when an encode burns in a subtitle")
+  void shouldCountTheSubtitlesInputAheadAndItsFirstAudioStreamASecondBehindWhenAnEncodeBurnsIn() {
+    var command = commandOf(request(sdrEncode().build()).build(), "libx264");
+
+    assertThat(command)
+        .containsSubsequence(
+            "-isync", "0", "-itsoffset", "1000000", "-itsscale:a:0", "0.999999", "-i", SOURCE);
   }
 
   @ParameterizedTest(name = "a seek to {0} s")
@@ -119,10 +145,9 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
             "[0:0]scale=-2:1080:out_color_matrix=bt709:out_range=tv:out_primaries=bt709"
                 + ":out_transfer=bt709,format=yuv420p,"
                 + ON_THE_FRAME_GRID_IN_MICROSECONDS
-                + "[1:3][burn_in_size]"
+                + canvasOf("1:3")
                 + FITTED_TO_THE_PICTURE
                 + IN_BT709
-                + HALF_A_FRAME_EARLIER
                 + DRAWN_ON_THE_PICTURE
                 + "yuv420,settb=1/24[burned_video]");
   }
@@ -137,16 +162,23 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
     assertThat(graphOf(command))
         .contains(
             "split[burn_in_picture][burn_in_pictures];[burn_in_pictures]trim=end_frame=1"
-                + "[burn_in_size];[1:3][burn_in_size]scale=");
+                + "[burn_in_size];"
+                + canvasOf("1:3")
+                + "scale=");
   }
 
   @ParameterizedTest(name = "{0} frames a second")
-  @CsvSource({"24000/1001, 20854, 1001/24000", "25/1, 20000, 1/25", "60/1, 8333, 1/60"})
+  @CsvSource({
+    "24000/1001, 1000000020854, 1001/24000",
+    "25/1, 1000000020000, 1/25",
+    "60/1, 1000000008333, 1/60"
+  })
   @DisplayName(
-      "Should move the subtitle half a frame of the output's rate earlier and hand on the rate's"
-          + " time base when an encode at another rate burns in a subtitle")
+      "Should move the subtitle back by its input's million seconds and half a frame of the"
+          + " output's rate, and hand on the rate's time base, when an encode at another rate"
+          + " burns in a subtitle")
   void shouldMoveTheSubtitleHalfAFrameOfTheOutputsRateEarlierWhenAnEncodeAtAnotherRateBurnsIn(
-      String rate, String halfAFrame, String timeBase) {
+      String rate, String microsecondsBack, String timeBase) {
     var numeratorAndDenominator = rate.split("/");
     var frameRate =
         new OutputFrameRate(
@@ -156,7 +188,7 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
     var command = commandOf(atTheRate, "libx264");
 
     assertThat(graphOf(command))
-        .contains(",setpts=PTS-" + halfAFrame + "[burn_in_subtitle]")
+        .contains("[1:3]setpts=PTS-" + microsecondsBack + "[burn_in_canvas]")
         .endsWith(":format=yuv420,settb=" + timeBase + "[burned_video]");
   }
 
@@ -167,7 +199,7 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
   void shouldDrawTheSubtitleOnTheStreamThatTheEncodeDecodesWhenTheVideoIsNotTheFirstStream() {
     var command = commandOf(request(sdrEncode().streamIndex(2).build()).build(), "libx264");
 
-    assertThat(graphOf(command)).startsWith("[0:2]scale=").contains("[1:3][burn_in_size]");
+    assertThat(graphOf(command)).startsWith("[0:2]scale=").contains(canvasOf("1:3"));
     assertThat(command).endsWith(subtitleClockOf("0:2", 1));
   }
 
@@ -184,13 +216,12 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
         .contains(
             ",format=yuv420p10le,"
                 + ON_THE_FRAME_GRID_IN_MICROSECONDS
-                + "[1:3][burn_in_size]"
+                + canvasOf("1:3")
                 + FITTED_TO_THE_PICTURE
                 + ":in_primaries=bt709:in_transfer=bt709:in_range=pc:out_primaries=bt2020"
                 + ":out_transfer="
                 + transfer
                 + ":out_color_matrix=bt2020nc:out_range=tv,format=yuva420p10le"
-                + HALF_A_FRAME_EARLIER
                 + DRAWN_ON_THE_PICTURE
                 + "yuv420p10,settb=1/24,setparams=color_primaries=bt2020:color_trc="
                 + transfer);
@@ -210,10 +241,9 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
         .contains(
             ":format=yuv420p,sidedata=mode=delete:type=AMBIENT_VIEWING_ENVIRONMENT,"
                 + ON_THE_FRAME_GRID_IN_MICROSECONDS
-                + "[1:3][burn_in_size]"
+                + canvasOf("1:3")
                 + FITTED_TO_THE_PICTURE
                 + IN_BT709
-                + HALF_A_FRAME_EARLIER
                 + DRAWN_ON_THE_PICTURE
                 + "yuv420,settb=1/24[burned_video]");
   }
@@ -250,7 +280,7 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
             "scale=-2:1080,format=yuv420p10le,"
                 + "tonemapx=t=smpte2084:p=bt2020:m=bt2020:r=tv:format=yuv420p10le,"
                 + ON_THE_FRAME_GRID_IN_MICROSECONDS
-                + "[1:3][burn_in_size]",
+                + canvasOf("1:3"),
             DRAWN_ON_THE_PICTURE + "yuv420p10,settb=1/24,format=p010le,setparams=");
   }
 
@@ -288,13 +318,16 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
     var command = commandOf(request, "libx264");
 
     assertThat(command.subList(command.indexOf("-i"), command.indexOf("-map_metadata")))
-        .containsExactly("-i", SOURCE, "-isync", "0", "-i", SOURCE, "-isync", "0", "-i", SOURCE);
+        .startsWith("-i", SOURCE, "-isync", "0", "-i", SOURCE, "-isync", "0")
+        .containsSubsequence(A_MILLION_SECONDS_AHEAD_WITH_ITS_AUDIO_A_SECOND_BEHIND)
+        .endsWith("-i", SOURCE)
+        .hasSize(14);
     assertThat(command.get(command.lastIndexOf("-filter_complex") + 1))
         .startsWith("[0:0]scale=-2:1080")
         .contains(
             ",fps=24/1:eof_action=pass,tpad=stop=-1:stop_mode=clone,trim=end_pts=1584,"
                 + SIZED_BY_THE_FIRST_PICTURE
-                + "[2:3][burn_in_size]")
+                + canvasOf("2:3"))
         .endsWith(
             DRAWN_ON_THE_PICTURE
                 + "yuv420,settb=1/24[held_video];[filtered_held_audio]anull[held_audio]");
@@ -323,13 +356,23 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
             .actual()
             .encodeCommand();
     assertThat(command.subList(command.indexOf("pipe:0"), command.indexOf("-map_metadata")))
-        .containsExactly(
-            "pipe:0", "-i", SOURCE, "-isync", "1", "-i", SOURCE, "-map", "[burned_video]");
+        .startsWith("pipe:0", "-i", SOURCE, "-isync", "1")
+        .containsSubsequence(A_MILLION_SECONDS_AHEAD_WITH_ITS_AUDIO_A_SECOND_BEHIND)
+        .endsWith("-i", SOURCE, "-map", "[burned_video]")
+        .hasSize(13);
     assertThat(graphOf(command))
         .startsWith("[0:v:0]trim=start=0,")
-        .contains("[2:3][burn_in_size]")
+        .contains(canvasOf("2:3"))
         .endsWith("[burned_video]");
     assertThat(command).endsWith(subtitleClockOf("0:v:0", 2));
+  }
+
+  // The canvases of the subtitle stream, moved back by the million seconds that their input counts
+  // ahead and by half a frame at 24 frames a second, beside the picture that sizes them.
+  private static String canvasOf(String subtitleStream) {
+    return "["
+        + subtitleStream
+        + "]setpts=PTS-1000000020833[burn_in_canvas];[burn_in_canvas][burn_in_size]";
   }
 
   private static String[] videoInUseOf(int input) {

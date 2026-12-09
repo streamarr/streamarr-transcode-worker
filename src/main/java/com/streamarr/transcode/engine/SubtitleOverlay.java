@@ -1,5 +1,6 @@
 package com.streamarr.transcode.engine;
 
+import java.util.List;
 import java.util.Optional;
 import lombok.Builder;
 import lombok.NonNull;
@@ -9,7 +10,7 @@ import lombok.NonNull;
  * filter graph that follows the picture in its planar format on the output's frame grid.
  *
  * @param subtitleInput the subtitle stream as a filter graph names it: its input's index, a colon
- *     and the stream's index
+ *     and the stream's index. The input carries {@link #inputTiming()}.
  * @param frameRate the rate of the frame grid that the pictures lie on
  * @param tenBit whether the picture has 10 bits
  * @param hdrTransfer the transfer of a PQ or HLG picture; empty for a BT.709 picture
@@ -24,7 +25,20 @@ record SubtitleOverlay(
   private static final String PICTURE = "[burn_in_picture]";
   private static final String PICTURES = "[burn_in_pictures]";
   private static final String PICTURE_SIZE = "[burn_in_size]";
+  private static final String CANVAS = "[burn_in_canvas]";
   private static final String SUBTITLE = "[burn_in_subtitle]";
+
+  // FFmpeg draws a subtitle's canvas up to the time of each packet that it reads from a stream in
+  // use of the subtitle's input, less one microsecond: it takes a line's packet to lie in the file
+  // before every packet of a later time. Where audio of a later time lay before a line's packet,
+  // the line started that much late, on a picture that differed between runs. FFmpeg has no option
+  // that widens the microsecond, so two input options do. The input counts a million seconds
+  // ahead, and its first audio stream, which times the canvases, counts 0.999999 of that: a second
+  // less, and a microsecond more for each second of the source. The canvases move back by the
+  // million seconds before any filter reads their times. A line starts on time when up to a second
+  // of later audio lies before its packet, and late by the rest when more does.
+  private static final long INPUT_OFFSET_SECONDS = 1_000_000;
+  private static final String FIRST_AUDIO_STREAMS_SHARE_OF_THE_TIME = "0.999999";
 
   // The scale filter reads its second input only for the picture's size, shape and pixel shape. A
   // canvas of the picture's stored shape takes the picture's size, anamorphic or not. Any other
@@ -63,6 +77,17 @@ record SubtitleOverlay(
   private static final String IN_MICROSECONDS = "settb=AVTB";
 
   /**
+   * The options of the input that the subtitle is read from, which {@link #filters()} relies on.
+   */
+  static List<String> inputTiming() {
+    return List.of(
+        "-itsoffset",
+        String.valueOf(INPUT_OFFSET_SECONDS),
+        "-itsscale:a:0",
+        FIRST_AUDIO_STREAMS_SHARE_OF_THE_TIME);
+  }
+
+  /**
    * The filters, from the comma after the picture's last filter to the overlay and the frame grid's
    * time base, which every later filter and the encoder count in. The overlay passes the picture on
    * once the subtitle's input has ended.
@@ -78,12 +103,14 @@ record SubtitleOverlay(
         + PICTURE_SIZE
         + ";["
         + subtitleInput
-        + "]"
+        + "]setpts=PTS-"
+        + (INPUT_OFFSET_SECONDS * 1_000_000 + halfAFrameInMicroseconds())
+        + CANVAS
+        + ";"
+        + CANVAS
         + PICTURE_SIZE
         + FITTED_TO_THE_PICTURE
         + subtitleColour()
-        + ",setpts=PTS-"
-        + halfAFrameInMicroseconds()
         + SUBTITLE
         + ";"
         + PICTURE

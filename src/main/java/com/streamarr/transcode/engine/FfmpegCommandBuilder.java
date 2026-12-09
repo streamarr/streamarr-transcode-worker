@@ -713,6 +713,7 @@ public class FfmpegCommandBuilder {
     }
 
     cmd.addAll(List.of(SYNC_TO_INPUT, String.valueOf(input.sourceInputIndex())));
+    cmd.addAll(SubtitleOverlay.inputTiming());
     var seekPosition = inputSeekPosition(request).minus(SUBTITLE_LOOK_BACK);
     if (seekPosition.isPositive()) {
       cmd.addAll(List.of("-ss", seekArgument(seekPosition)));
@@ -726,10 +727,11 @@ public class FfmpegCommandBuilder {
   // has no other stream in use. A video stream's packets lie in decoding order, so their times
   // run ahead of the read position by up to the reorder depth, and a line would start and end
   // that many pictures late. Audio packets lie in the order of their times, so the input's first
-  // audio stream counts the subtitle's time, through a copy to FFmpeg's null muxer, which writes
-  // nothing. That muxer refuses an output without a stream, and a source may have no audio, so
-  // the output also copies the video that the encode decodes: FFmpeg then reads the two inputs
-  // level with each other, and that input's packets time no canvas.
+  // audio stream counts the subtitle's time, a second behind (SubtitleOverlay.inputTiming),
+  // through a copy to FFmpeg's null muxer, which writes nothing. That muxer refuses an output
+  // without a stream, and a source may have no audio, so the output also copies the video that
+  // the encode decodes: FFmpeg then reads the two inputs level with each other, and that input's
+  // packets time no canvas.
   private static void addSubtitleClock(
       List<String> cmd, TranscodeRequest request, EncoderInput input) {
     var decision = request.transcodeDecision();
