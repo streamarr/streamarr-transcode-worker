@@ -657,10 +657,6 @@ public class FfmpegCommandBuilder {
   // muxer holds every picture until the audio has a packet, so its audio starts at that seek too.
   // Empty for any other attempt.
   private static Optional<Duration> copiedAudioStart(TranscodeRequest request) {
-    if (request.transcodeDecision().audioDecision().mode() != AudioMode.COPY) {
-      return Optional.empty();
-    }
-
     if (holdsLastFrame(request)) {
       return encodingStart(request);
     }
@@ -1054,6 +1050,7 @@ public class FfmpegCommandBuilder {
     if (!decision.transcodeMode().encodesVideo()) {
       cmd.addAll(List.of("-c:v", "copy"));
       cmd.addAll(copiedVideoArgs(decision.videoDecision()));
+      cmd.addAll(complianceArgs(decision));
       addAudioArgs(cmd, decision.audioDecision(), job.request());
       return;
     }
@@ -1099,21 +1096,25 @@ public class FfmpegCommandBuilder {
     return input == EncoderInput.COPY_OF_THE_SOURCE && encodingStart(request).isEmpty();
   }
 
-  // A copy of H.264 or HEVC gets the codec family's playable sample entry. The mp4 muxer drops a
-  // Dolby Vision configuration record unless the compliance is unofficial, which a copy that
-  // strips Dolby Vision therefore keeps; no encode writes one.
+  // A copy of H.264 or HEVC gets the codec family's playable sample entry.
   private static List<String> copiedVideoArgs(VideoDecision decision) {
-    var args = new ArrayList<String>();
     if (decision instanceof VideoDecision.Copy copy) {
-      PlayableSampleEntry.ofCopy(copy)
-          .ifPresent(entry -> args.addAll(sampleEntryArgs(copy, entry)));
+      return PlayableSampleEntry.ofCopy(copy)
+          .map(entry -> sampleEntryArgs(copy, entry))
+          .orElse(List.of());
     }
 
-    if (!decision.lists(BitstreamRewrite.STRIP_DOLBY_VISION)) {
-      args.addAll(List.of("-strict", "unofficial"));
+    return List.of();
+  }
+
+  // The mp4 muxer drops a Dolby Vision configuration record unless the compliance is unofficial,
+  // which a copy that strips Dolby Vision therefore keeps; no encode writes one.
+  private static List<String> complianceArgs(TranscodeDecision decision) {
+    if (decision.videoDecision().lists(BitstreamRewrite.STRIP_DOLBY_VISION)) {
+      return List.of();
     }
 
-    return List.copyOf(args);
+    return List.of("-strict", "unofficial");
   }
 
   // A copy that keeps every packet's bytes passes the source's samples and decoder configuration
@@ -1152,30 +1153,36 @@ public class FfmpegCommandBuilder {
   }
 
   private void addAudioArgs(List<String> cmd, AudioDecision audio, TranscodeRequest request) {
+    cmd.addAll(audioArgs(audio, request.sourceAudio(), request));
+  }
+
+  // The options of one audio stream, as pairs of an option and its value, in the form that
+  // applies to every audio stream of the output.
+  private static List<String> audioArgs(
+      AudioDecision audio, Optional<SourceAudio> sourceAudio, TranscodeRequest request) {
     if (audio.mode() == AudioMode.NONE) {
-      return;
+      return List.of();
     }
 
     if (audio.mode() == AudioMode.COPY) {
-      cmd.addAll(copiedAudioArgs(audio.codec(), copiedAudioStart(request)));
-      return;
+      return copiedAudioArgs(audio.codec(), copiedAudioStart(request));
     }
 
-    var namedLayout = encodeInNamedLayout(audio, request.sourceAudio());
+    var namedLayout = encodeInNamedLayout(audio, sourceAudio);
     if (namedLayout.isPresent()) {
       var options = namedLayout.orElseThrow();
-      cmd.addAll(
-          timingFilter(audio, request, framesOf(options))
-              .map(options::withTrailingFilter)
-              .orElse(options)
-              .outputOptions());
-      return;
+      return timingFilter(audio, request, framesOf(options))
+          .map(options::withTrailingFilter)
+          .orElse(options)
+          .outputOptions();
     }
 
-    audioFilter(audio, request).ifPresent(filter -> cmd.addAll(List.of("-af", filter)));
-    cmd.addAll(List.of("-c:a", audio.codec()));
-    cmd.addAll(List.of("-ac", String.valueOf(audio.channels())));
-    cmd.addAll(List.of("-b:a", audio.bitrate() / 1000 + "k"));
+    var args = new ArrayList<String>();
+    audioFilter(audio, request).ifPresent(filter -> args.addAll(List.of("-af", filter)));
+    args.addAll(List.of("-c:a", audio.codec()));
+    args.addAll(List.of("-ac", String.valueOf(audio.channels())));
+    args.addAll(List.of("-b:a", audio.bitrate() / 1000 + "k"));
+    return List.copyOf(args);
   }
 
   // A job that names its output layout encodes in it (ADR 0050); any other keeps -ac.
