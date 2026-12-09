@@ -27,19 +27,23 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 @Tag("UnitTest")
 @DisplayName("Transcode Worker Subtitle Extraction Attempt Tests")
@@ -160,6 +164,65 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
       assertThat(launches).as("ffprobe and FFmpeg launches").hasValue(0);
       assertThat(connection.subtitleReportCalls()).isEmpty();
     }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("attemptsThatHaveYetToRun")
+  @DisplayName(
+      "Should launch no process and send no report when the worker session is lost before the"
+          + " attempt runs")
+  void shouldLaunchNoProcessAndSendNoReportWhenTheWorkerSessionIsLostBeforeTheAttemptRuns(
+      SubtitleExtractionRequest.Builder request) throws Exception {
+    var launches = new AtomicInteger();
+
+    try (var worker = worker(counting(launches))) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.holdSubtitleAttemptThreads();
+      connection.deliver(startExtraction(targetOf(connection), request));
+
+      connection.fail("The control plane went away");
+      connection.releaseSubtitleAttemptThreads();
+      worker.close();
+
+      assertThat(launches).as("ffprobe and FFmpeg launches").hasValue(0);
+      assertThat(connection.subtitleReportCalls()).isEmpty();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should send no report to either worker session when the attempt's session is replaced"
+          + " before the attempt runs")
+  void shouldSendNoReportToEitherWorkerSessionWhenTheAttemptsSessionIsReplacedBeforeTheAttemptRuns()
+      throws Exception {
+    try (var worker = worker(tools().launcher());
+        var tasks = Executors.newVirtualThreadPerTaskExecutor()) {
+      worker.start("localhost", 1);
+      var closed = runtime.connection();
+      closed.holdSubtitleAttemptThreads();
+      closed.deliver(startExtraction(targetOf(closed), refusedRequest()));
+      var closing = CompletableFuture.runAsync(worker::close, tasks);
+      worker.awaitDisconnection();
+
+      worker.start("localhost", 1);
+      var next = runtime.connection();
+      closed.releaseSubtitleAttemptThreads();
+      closing.get();
+
+      assertThat(closed.subtitleReportCalls()).isEmpty();
+      assertThat(next.subtitleReportCalls()).isEmpty();
+    }
+  }
+
+  private static Stream<Named<SubtitleExtractionRequest.Builder>> attemptsThatHaveYetToRun() {
+    return Stream.of(
+        Named.of("an extraction", request()), Named.of("a refused request", refusedRequest()));
+  }
+
+  // Refused without any process, so its attempt goes straight to its report call.
+  private static SubtitleExtractionRequest.Builder refusedRequest() {
+    return request().setSubtitleExtractionVersion(2);
   }
 
   private static SubtitleExtractionRequest.Builder request() {

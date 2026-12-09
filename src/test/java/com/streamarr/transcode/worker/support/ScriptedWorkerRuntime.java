@@ -516,6 +516,18 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       reportThreads.release();
     }
 
+    /**
+     * From now on a subtitle extraction attempt's thread stops before its first statement, as a
+     * thread that has started and has yet to run, until {@link #releaseSubtitleAttemptThreads()}.
+     */
+    public void holdSubtitleAttemptThreads() {
+      subtitleAttemptThreads.hold();
+    }
+
+    public void releaseSubtitleAttemptThreads() {
+      subtitleAttemptThreads.release();
+    }
+
     /** Waits until the worker's close waits for this session's report threads to end. */
     public void awaitJoiningReportThreads(CompletableFuture<?> workerClose)
         throws InterruptedException, ExecutionException {
