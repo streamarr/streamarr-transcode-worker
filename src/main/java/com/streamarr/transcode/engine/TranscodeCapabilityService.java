@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -626,6 +627,19 @@ public class TranscodeCapabilityService {
 
   private TestEncodeOutcome featureTest(
       String encoder, EncodeFeatureCheck check, TestEncodeRun run) {
+    var test =
+        new FfmpegTest(
+            "Encode feature test for " + encoder,
+            check.arguments(encoder, run.dolbyVisionFrame()),
+            check::passes);
+    return outcomeOf(test, run.deadline());
+  }
+
+  // One run of FFmpeg whose output shows whether this FFmpeg does what a job's command asks of it:
+  // the test's name for the log, FFmpeg's arguments after its path, and whether the output passes.
+  private record FfmpegTest(String name, List<String> arguments, Predicate<byte[]> passes) {}
+
+  private TestEncodeOutcome outcomeOf(FfmpegTest test, Duration deadline) {
     if (Thread.currentThread().isInterrupted()) {
       return TestEncodeOutcome.UNFINISHED;
     }
@@ -633,17 +647,16 @@ public class TranscodeCapabilityService {
     try {
       var process =
           processFactory.start(
-              ffmpegReadingStandardOutput(
-                  check.arguments(encoder, run.dolbyVisionFrame()).toArray(String[]::new)));
+              ffmpegReadingStandardOutput(test.arguments().toArray(String[]::new)));
       var output = new CompletableFuture<byte[]>();
-      Thread.ofVirtual().name("encode-feature-test-output").start(() -> readFully(process, output));
+      Thread.ofVirtual().name("ffmpeg-test-output").start(() -> readFully(process, output));
       try {
-        if (!process.waitFor(run.deadline().toMillis(), TimeUnit.MILLISECONDS)) {
+        if (!process.waitFor(deadline.toMillis(), TimeUnit.MILLISECONDS)) {
           return TestEncodeOutcome.UNFINISHED;
         }
 
         return process.exitValue() == 0
-                && check.passes(output.get(run.deadline().toMillis(), TimeUnit.MILLISECONDS))
+                && test.passes().test(output.get(deadline.toMillis(), TimeUnit.MILLISECONDS))
             ? TestEncodeOutcome.PASSED
             : TestEncodeOutcome.FAILED;
       } finally {
@@ -651,10 +664,10 @@ public class TranscodeCapabilityService {
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      log.debug("Encode feature test interrupted for {}", encoder, e);
+      log.debug("{} interrupted", test.name(), e);
       return TestEncodeOutcome.UNFINISHED;
     } catch (Exception e) {
-      log.debug("Encode feature test failed for {}", encoder, e);
+      log.debug("{} failed", test.name(), e);
       return TestEncodeOutcome.FAILED;
     }
   }
