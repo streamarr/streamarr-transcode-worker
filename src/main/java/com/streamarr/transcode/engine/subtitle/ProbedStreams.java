@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine.subtitle;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -10,7 +12,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.MissingNode;
 
-/** The streams of a media file, as ffprobe lists them in JSON. */
+/** The streams and times of a file, as ffprobe lists them in JSON. */
 final class ProbedStreams {
 
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -30,6 +32,35 @@ final class ProbedStreams {
 
     return Optional.of(
         streams.valueStream().map(ProbedStreams::streamOf).flatMap(Optional::stream).toList());
+  }
+
+  /**
+   * Where the file's media time starts on its streams' clock, from {@code format.start_time}, in
+   * microseconds rounded half up; empty unless it is a string holding a decimal number of seconds.
+   */
+  static OptionalLong startMicros(byte @NonNull [] json) {
+    return micros(tree(json).path("format").path("start_time"));
+  }
+
+  /**
+   * The time of the first packet that a packet listing holds, in microseconds; empty without one.
+   */
+  static OptionalLong firstPacketMicros(byte @NonNull [] json) {
+    return micros(tree(json).path("packets").path(0).path("pts_time"));
+  }
+
+  // ffprobe writes a time as a string of seconds, and "N/A" for a time it does not know.
+  private static OptionalLong micros(JsonNode seconds) {
+    if (!seconds.isString()) {
+      return OptionalLong.empty();
+    }
+
+    try {
+      var micros = new BigDecimal(seconds.stringValue("")).movePointRight(6);
+      return OptionalLong.of(micros.setScale(0, RoundingMode.HALF_UP).longValueExact());
+    } catch (NumberFormatException | ArithmeticException _) {
+      return OptionalLong.empty();
+    }
   }
 
   private static JsonNode tree(byte[] json) {

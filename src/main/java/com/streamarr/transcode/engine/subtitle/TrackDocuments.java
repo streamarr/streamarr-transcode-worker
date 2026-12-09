@@ -20,6 +20,7 @@ final class TrackDocuments {
 
   private final ExtractionProcesses processes;
   private final SubtitleCommands commands;
+  private final FileProbe probe;
   private final long documentLengthLimit;
   private final long outputLimit;
 
@@ -29,6 +30,7 @@ final class TrackDocuments {
       @NonNull OptionalLong documentLengthLimit) {
     this.processes = processes;
     this.commands = commands;
+    this.probe = new FileProbe(processes, commands);
     this.documentLengthLimit = documentLengthLimit.orElse(Long.MAX_VALUE);
     this.outputLimit = OutputLimit.forDocuments(1, documentLengthLimit);
   }
@@ -59,6 +61,34 @@ final class TrackDocuments {
     }
 
     return deliveredFrom(track, run.outputBytes(), errors.decodeErrors(track.streamIndex()));
+  }
+
+  /**
+   * Delivers the captions that a video stream carries, on media time; captions without a cue are
+   * delivered as FFmpeg writes them, with no read of their first frame.
+   */
+  SubtitleTrackResult deliverCaptions(@NonNull CaptionRead read, boolean rightToLeft)
+      throws InterruptedException {
+    var run = run(commands.captions(read.media(), read.videoStreamIndex()), ByteBuffer.allocate(0));
+    var failure = failure(run);
+    if (failure.isPresent()) {
+      return failure.get();
+    }
+
+    var document = run.outputBytes();
+    if (DeliveredWebVtt.from(document, rightToLeft).cueCount() == 0) {
+      return copied(document, rightToLeft, 0);
+    }
+
+    return switch (probe.firstCaptionFrame(read.media(), read.videoStreamIndex())) {
+      case FileProbe.Frame(var firstFrameMicros) ->
+          copied(
+              CaptionCues.retimed(document, firstFrameMicros, read.mediaStartMicros()),
+              rightToLeft,
+              0);
+      case FileProbe.Failure(var reason, var diagnostic) ->
+          new FailedSubtitleTrack(reason, diagnostic);
+    };
   }
 
   private SubtitleTrackResult delivered(PassCarrier carrier, int carrierStream)

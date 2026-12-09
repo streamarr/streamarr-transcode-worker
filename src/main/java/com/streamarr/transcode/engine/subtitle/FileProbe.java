@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import lombok.NonNull;
 
 /** The ffprobe of one file of an extraction, be it the media file or a subtitle file. */
@@ -38,13 +39,36 @@ final class FileProbe {
       return failure.get();
     }
 
-    var streams = ProbedStreams.read(run.outputBytes());
+    var output = run.outputBytes();
+    var streams = ProbedStreams.read(output);
     if (streams.isEmpty()) {
       return new Failure(
           SubtitleTrackFailureReason.EXTRACTION_FAILED, "ffprobe wrote no stream list");
     }
 
-    return new Streams(streams.get());
+    return new Streams(streams.get(), ProbedStreams.startMicros(output));
+  }
+
+  /**
+   * When the first frame that carries a video stream's caption data shows, on the stream's own
+   * clock, or why its read failed.
+   */
+  FrameOutcome firstCaptionFrame(@NonNull Path media, int videoStreamIndex)
+      throws InterruptedException {
+    var run = launch(commands.firstCaptionFrame(media, videoStreamIndex));
+    var failure = failure(run);
+    if (failure.isPresent()) {
+      return failure.get();
+    }
+
+    var time = ProbedStreams.firstPacketMicros(run.outputBytes());
+    if (time.isEmpty()) {
+      return new Failure(
+          SubtitleTrackFailureReason.EXTRACTION_FAILED,
+          "ffprobe found no frame that carries caption data");
+    }
+
+    return new Frame(time.getAsLong());
   }
 
   private ProcessOutcome launch(List<String> command) throws InterruptedException {
@@ -74,7 +98,16 @@ final class FileProbe {
 
   sealed interface ProbeOutcome {}
 
-  record Streams(List<ProbedStream> streams) implements ProbeOutcome {}
+  sealed interface FrameOutcome {}
 
-  record Failure(SubtitleTrackFailureReason reason, String diagnostic) implements ProbeOutcome {}
+  /**
+   * @param startMicros where the file's media time starts on its streams' clock; empty when the
+   *     probe states no start time
+   */
+  record Streams(List<ProbedStream> streams, OptionalLong startMicros) implements ProbeOutcome {}
+
+  record Frame(long micros) implements FrameOutcome {}
+
+  record Failure(SubtitleTrackFailureReason reason, String diagnostic)
+      implements ProbeOutcome, FrameOutcome {}
 }

@@ -20,9 +20,12 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
           + ",setts=duration=if(lt(PTS\\,0)\\,PTS+DURATION\\,DURATION)"
           + ":pts=max(PTS\\,0):dts=max(DTS\\,0)";
 
-  /** Lists every stream of a media or subtitle file by its index, codec type and codec name. */
+  /**
+   * Lists every stream of a media or subtitle file by its index, codec type and codec name, and the
+   * file's start time.
+   */
   List<String> probe(@NonNull Path media) {
-    return ffprobe(List.of(), "stream=index,codec_type,codec_name", media);
+    return ffprobe(List.of(), "stream=index,codec_type,codec_name:format=start_time", media);
   }
 
   /**
@@ -104,6 +107,67 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
             "-f",
             "null",
             "-"));
+  }
+
+  /** Writes the captions that a video stream carries as WebVTT, on the stream's own clock. */
+  List<String> captions(@NonNull Path media, int videoStreamIndex) {
+    var arguments =
+        new ArrayList<>(
+            List.of(
+                "-f",
+                "lavfi",
+                "-i",
+                captionGraph(media, videoStreamIndex),
+                "-map",
+                "0:s",
+                "-c:s",
+                WEBVTT));
+    arguments.addAll(toStandardOutput(WEBVTT));
+    return ffmpeg(arguments);
+  }
+
+  /** Lists the time of the first frame of a video stream that carries caption data. */
+  List<String> firstCaptionFrame(@NonNull Path media, int videoStreamIndex) {
+    return Stream.of(
+            LOWEST_PRIORITY,
+            List.of(ffprobePath, "-v", "error"),
+            List.of("-f", "lavfi", "-i", captionGraph(media, videoStreamIndex)),
+            List.of("-select_streams", "s", "-show_entries", "packet=pts_time"),
+            List.of("-read_intervals", "%+#1", "-of", "json"))
+        .flatMap(List::stream)
+        .toList();
+  }
+
+  // The movie filter gives the stream's caption data as a subtitle stream. FFmpeg removes one level
+  // of escaping as it parses the graph and one as it parses the filter's options.
+  private static String captionGraph(Path media, int videoStreamIndex) {
+    return "movie="
+        + escaped(escaped(media.toString()))
+        + ":streams="
+        + videoStreamIndex
+        + "[out0+subcc]";
+  }
+
+  private static String escaped(String text) {
+    var escaped = new StringBuilder();
+    text.codePoints()
+        .forEach(
+            codePoint -> {
+              if (!isLiteral(codePoint)) {
+                escaped.append('\\');
+              }
+
+              escaped.appendCodePoint(codePoint);
+            });
+    return escaped.toString();
+  }
+
+  private static boolean isLiteral(int codePoint) {
+    return codePoint > 0x7F
+        || (codePoint >= 'a' && codePoint <= 'z')
+        || (codePoint >= 'A' && codePoint <= 'Z')
+        || (codePoint >= '0' && codePoint <= '9')
+        || "/._-".indexOf(codePoint) >= 0;
   }
 
   /** Converts a SubRip or ASS document on standard input to WebVTT. */

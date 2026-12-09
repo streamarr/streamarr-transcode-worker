@@ -34,7 +34,7 @@ final class FontReads {
       @NonNull SubtitleExtractionLimits limits)
       throws InterruptedException {
     return switch (probe.attachments(media)) {
-      case FileProbe.Streams(var attachments) -> readEach(media, attachments, limits);
+      case FileProbe.Streams(var attachments, _) -> readEach(media, attachments, limits);
       case FileProbe.Failure(_, var diagnostic) -> unreadable(streams, diagnostic);
     };
   }
