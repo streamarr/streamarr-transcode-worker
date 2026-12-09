@@ -11,8 +11,9 @@ public sealed interface AttemptOutcome {
    * The sink accepted every delivered segment and FFmpeg exited, either cleanly at the end of its
    * output or after the producer stopped it at the advertised end.
    *
-   * @param sourceEnd where the chosen source streams ended, as FFmpeg read them; empty after a stop
-   *     at the advertised end, which does not establish where the source ends
+   * @param sourceEnd where the chosen source streams ended, as FFmpeg read them. A stop at the
+   *     advertised end does not establish where the source ends, so the report then lists no stream
+   *     end, and lists nothing at all when the worker ended FFmpeg forcibly
    */
   record Completed(@NonNull SourceEnd sourceEnd) implements AttemptOutcome {}
 
@@ -34,9 +35,9 @@ public sealed interface AttemptOutcome {
   }
 
   /**
-   * FFmpeg exited cleanly, and the attempt has no sample of a stream that it neither pads with
-   * silence nor holds as its last frame. Every attempt that starts at the same segment reads the
-   * same samples.
+   * FFmpeg exited cleanly or at the stop at the advertised end, and the attempt has no sample of a
+   * stream that it neither pads with silence nor holds as its last frame. Every attempt that starts
+   * at the same segment reads the same samples.
    *
    * @param streams each such stream, in the order that FFmpeg maps the chosen streams
    */

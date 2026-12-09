@@ -731,19 +731,32 @@ public final class Producer {
     conclusion.run();
   }
 
+  // FFmpeg writes the framecrc records that its muxer holds as it ends, so the framecrc shows the
+  // samples that the attempt read only once FFmpeg has exited. A forced end loses those records, so
+  // the attempt then completes without a report of the source.
   private void completeAtAdvertisedEnd() {
-    if (!tryAwaitAcceptanceOfDeliveryInFlight()) {
-      return;
-    }
-
-    var completed = new Completed(new SourceEnd(List.of(), Optional.empty()));
-    if (!tryDecide()) {
+    if (!tryAwaitAcceptanceOfDeliveryInFlight() || !tryDecide()) {
       return;
     }
 
     ffmpeg.requestTermination();
-    ffmpeg.awaitExitWithinGracePeriod();
-    settle(completed);
+    if (!ffmpeg.tryAwaitExitWithinGracePeriod()) {
+      ffmpeg.endForcibly();
+      settle(new Completed(new SourceEnd(List.of(), Optional.empty())));
+      return;
+    }
+
+    settle(outcomeAtAdvertisedEnd());
+  }
+
+  private AttemptOutcome outcomeAtAdvertisedEnd() {
+    var chosenSourceStreams = ffmpeg.chosenSourceStreams();
+    var unfilled = sourceEndRule.unfilledStreamsWithoutSamples(chosenSourceStreams);
+    if (!unfilled.isEmpty()) {
+      return new StreamsWithoutSamples(unfilled);
+    }
+
+    return new Completed(sourceEndRule.reportAtAdvertisedEnd(chosenSourceStreams));
   }
 
   // FFmpeg has exited cleanly, so only the acceptance of the last segment is outstanding.

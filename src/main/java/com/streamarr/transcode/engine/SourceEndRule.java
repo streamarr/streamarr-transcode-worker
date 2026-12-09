@@ -69,6 +69,18 @@ record SourceEndRule(
   }
 
   /**
+   * The report of an attempt that the worker stopped at the advertised end. The stop does not
+   * establish where the source ends, so the report lists no stream end. It lists each chosen stream
+   * that has no sample for the attempt and that the attempt pads with silence.
+   */
+  SourceEnd reportAtAdvertisedEnd(ChosenSourceStreams chosen) {
+    return new SourceEnd(
+        List.of(),
+        Optional.empty(),
+        streamsWithoutSamples(chosen).filter(stream -> pads(stream.streamIndex())).toList());
+  }
+
+  /**
    * Each chosen stream that has no sample for the attempt, and that the attempt neither pads with
    * silence nor holds as its last frame.
    */
