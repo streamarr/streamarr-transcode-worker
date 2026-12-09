@@ -173,28 +173,34 @@ class FfmpegCommandBuilderRenditionTest {
         .containsSequence("-metadata:s:a:1", "language=und");
   }
 
-  @ParameterizedTest(name = "a copied {0} rendition writes at {1} compliance")
-  @CsvSource({"truehd, experimental", "eac3, unofficial"})
+  // The muxer writes a TrueHD track only at experimental compliance. -f_strict sets the muxer's
+  // compliance alone: -strict would also reach the encoders, and FFmpeg's FLAC encoder writes 32
+  // bits at experimental compliance where it otherwise writes 24.
+  @ParameterizedTest(name = "a copied {0} rendition writes with {1} {2}")
+  @CsvSource({"truehd, -f_strict, experimental, -strict", "eac3, -strict, unofficial, -f_strict"})
   @DisplayName(
-      "Should write at experimental compliance only when a rendition copies TrueHD, and at"
-          + " unofficial compliance for any other copy of the video")
-  void shouldWriteAtExperimentalComplianceOnlyWhenARenditionCopiesTrueHd(
-      String codec, String compliance) {
+      "Should set the muxer alone to experimental compliance only when a rendition copies TrueHD,"
+          + " and write at unofficial compliance for any other copy of the video")
+  void shouldSetTheMuxerAloneToExperimentalComplianceOnlyWhenARenditionCopiesTrueHd(
+      String codec, String option, String compliance, String absentOption) {
     var cmd = command(TranscodeMode.REMUX, copy(1, codec), copy(2, "ac3"));
 
     assertThat(variantOutput(cmd))
-        .containsSequence("-strict", compliance)
-        .containsOnlyOnce("-strict");
+        .containsSequence(option, compliance)
+        .containsOnlyOnce(option)
+        .doesNotContain(absentOption);
   }
 
   @Test
   @DisplayName(
-      "Should write at experimental compliance when the job encodes the video beside a rendition"
-          + " that copies TrueHD")
-  void shouldWriteAtExperimentalComplianceWhenTheJobEncodesTheVideoBesideATrueHdCopy() {
+      "Should set the muxer alone to experimental compliance when the job encodes the video"
+          + " beside a rendition that copies TrueHD")
+  void shouldSetTheMuxerAloneToExperimentalComplianceWhenTheJobEncodesTheVideoBesideATrueHdCopy() {
     var cmd = command(TranscodeMode.VIDEO_TRANSCODE, copy(1, "truehd"));
 
-    assertThat(variantOutput(cmd)).containsSequence("-strict", "experimental");
+    assertThat(variantOutput(cmd))
+        .containsSequence("-f_strict", "experimental")
+        .doesNotContain("-strict");
   }
 
   @Test
