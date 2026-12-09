@@ -2145,6 +2145,42 @@ class WorkerMediaSmokeTest {
         .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES - laterDelivered.firstTime(), 0, 0));
   }
 
+  // The second track is a 660 Hz tone, 0.5 s late, in AAC without perceptual noise substitution,
+  // whose decoder draws noise that differs from one FFmpeg process to the next. AAC codes 1,024
+  // samples a frame, 21 1/3 ms at 48 kHz, so Matroska's whole milliseconds hold only every third
+  // packet's time exactly. The attempt from segment 2 seeks to 3 s, and the first packet of the
+  // track that it reads holds a time that Matroska rounded.
+  @Test
+  @DisplayName(
+      "Should deliver each sample of a lossy track at the time that the attempt from the start"
+          + " delivers it when a later attempt seeks to a packet whose time the source rounds")
+  void
+      shouldDeliverEachSampleOfALossyTrackWhereTheAttemptFromTheStartDoesWhenALaterAttemptSeeksToARoundedPacket()
+          throws Exception {
+    var source =
+        sourceWhoseSecondTrackStartsLate(
+            toneInput(COUNTED_AUDIO_SAMPLE_RATE), List.of("-c:a:1", "aac", "-aac_pns:a:1", "0"));
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, monoFlac()));
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
+
+    var trackStart = probedStartOf(source, 2, COUNTED_AUDIO_SAMPLE_RATE);
+    assertThat(
+            Math.floorMod(firstLateTrackPacketReadFrom(source, 3) - trackStart, AAC_FRAME_SAMPLES))
+        .as(
+            "how far the first packet of the track that a seek to 3 s reads lies off its frame grid")
+        .isNotZero();
+    var delivered = DeliveredAudio.of(playable(uploads.contentOf(uploadsOfRendition(uploads, 2))));
+    var laterDelivered =
+        DeliveredAudio.of(playable(laterUploads.contentOf(uploadsOfRendition(laterUploads, 2))));
+    var from = laterDelivered.firstTime();
+    var until = laterDelivered.endTime();
+    assertThat(laterDelivered.samplesBeside(delivered, from, until))
+        .as("the samples of the attempt from segment 2 beside those of the attempt from the start")
+        .isEqualTo(new AttemptSamples(until - from, 0, 0));
+  }
+
   // The second track is the counted source's audio, 0.5 s late, as 24-bit ALAC. ALAC codes 4,096
   // samples a frame, 85 1/3 ms at 48 kHz, so Matroska's whole milliseconds hold only every third
   // packet's time exactly. The attempt from segment 3 seeks to 6 s, and the first packet of the
@@ -2326,6 +2362,8 @@ class WorkerMediaSmokeTest {
   private static final int LATE_TRACK_SAMPLES = 9 * COUNTED_AUDIO_SAMPLE_RATE;
 
   private static final int ALAC_FRAME_SAMPLES = 4_096;
+
+  private static final int AAC_FRAME_SAMPLES = 1_024;
 
   // The time, in samples at 48 kHz from the source's start, of the first packet of the late-track
   // source's second track that FFmpeg reads after a seek to the second.
@@ -8620,6 +8658,16 @@ class WorkerMediaSmokeTest {
   private record SilentSamples(long silent, long absent, long notSilent) {}
 
   /**
+   * How many samples of a range one attempt's delivered audio holds alike with another attempt's at
+   * the same times, lacks in either attempt, or holds with a different value.
+   */
+  private record AttemptSamples(long alike, long absent, long different) {}
+
+  // Each FFmpeg process starts its own TPDF dither, so two attempts that encode the same decoded
+  // sample to 16 bits can write values a few steps of 16 bits apart.
+  private static final long ATTEMPT_TOLERANCE = 4L << 16;
+
+  /**
    * The delivered audio's decoded samples by the time each one plays at, in samples: each decoded
    * frame's samples follow its own presentation time, so a frame that is absent leaves its times
    * without a sample instead of moving the samples after it. It keeps the decoded samples in the
@@ -8675,6 +8723,31 @@ class WorkerMediaSmokeTest {
     // The time of the first delivered sample.
     int firstTime() {
       return delivered.nextSetBit(0);
+    }
+
+    // The time after the last delivered sample.
+    int endTime() {
+      return delivered.length();
+    }
+
+    // How many samples of a range this delivered audio holds within ATTEMPT_TOLERANCE of the
+    // sample that the other delivered audio holds at the same time, lacks in either, or holds
+    // farther off.
+    AttemptSamples samplesBeside(DeliveredAudio other, int from, int until) {
+      var absent =
+          IntStream.range(from, until)
+              .filter(time -> !delivered.get(time) || !other.delivered.get(time))
+              .count();
+      var alike =
+          IntStream.range(from, until)
+              .filter(
+                  time ->
+                      delivered.get(time)
+                          && other.delivered.get(time)
+                          && Math.abs((long) byTime[time] - other.byTime[time])
+                              <= ATTEMPT_TOLERANCE)
+              .count();
+      return new AttemptSamples(alike, absent, until - from - absent - alike);
     }
 
     // The counted source's sample at index n holds n + 1 in the upper 24 bits.
