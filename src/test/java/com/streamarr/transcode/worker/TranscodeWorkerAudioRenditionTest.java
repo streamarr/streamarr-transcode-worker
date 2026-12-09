@@ -1066,8 +1066,8 @@ class TranscodeWorkerAudioRenditionTest {
   @MethodSource("firstFramesThatPlaceNothing")
   @DisplayName(
       "Should leave each decoded frame at its decoded time when the frames that ffprobe read of an"
-          + " encoded rendition's track change length after the first, number fewer than three, or"
-          + " lack samples or times")
+          + " encoded rendition's track change length after the first, number fewer than three,"
+          + " lack samples or times, or belong to a Vorbis track")
   void shouldLeaveEachDecodedFrameAtItsDecodedTimeWhenFfprobesFramesOfTheTrackCannotPlaceIt(
       String name, String stream2) throws Exception {
     var launcher = ScriptedProcessLauncher.running();
@@ -1079,9 +1079,14 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(optionOf(launcher, job, "-filter:a:1")).as(name).doesNotContain("st(1,");
   }
 
-  // An Opus stream can change its frames' length from one frame to the next.
+  // An Opus stream can change its frames' length from one frame to the next. A Vorbis encoder
+  // switches between short and long blocks as the signal changes, so a Vorbis track can change its
+  // frames' length after the frames that ffprobe read.
   private static Stream<Arguments> firstFramesThatPlaceNothing() {
     var withoutATimeBase = opusDecodedAs(OPUS_FRAMES).replace("\"time_base\":\"1/1000\",", "");
+    var vorbis =
+        opusDecodedAs(framesHolding(576, 1024, 1024, 1024, 1024, 1024, 1024))
+            .replace("\"codec_name\":\"opus\"", "\"codec_name\":\"vorbis\"");
     var firstWithoutATime =
         OPUS_FRAMES.replace("{\"pts\":501,\"nb_samples\":648}", "{\"nb_samples\":648}");
     return Stream.of(
@@ -1093,7 +1098,8 @@ class TranscodeWorkerAudioRenditionTest {
             "a first frame without samples",
             opusDecodedAs(framesHolding(0, 960, 960, 960, 960, 960, 960, 960))),
         Arguments.of("a first frame without a time", opusDecodedAs(firstWithoutATime)),
-        Arguments.of("a stream without a time base", withoutATimeBase));
+        Arguments.of("a stream without a time base", withoutATimeBase),
+        Arguments.of("Vorbis frames that hold one length after the first", vorbis));
   }
 
   @Test
