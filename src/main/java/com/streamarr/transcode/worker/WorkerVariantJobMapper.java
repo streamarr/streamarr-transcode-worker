@@ -12,6 +12,7 @@ import com.streamarr.transcode.engine.AudioRendition;
 import com.streamarr.transcode.engine.AudioRenditions;
 import com.streamarr.transcode.engine.EncoderPreset;
 import com.streamarr.transcode.engine.ExactSegmentStarts;
+import com.streamarr.transcode.engine.ImageSubtitleFormat;
 import com.streamarr.transcode.engine.OutputFrameRate;
 import com.streamarr.transcode.engine.SpeakerLayout;
 import com.streamarr.transcode.engine.SubtitleDecision;
@@ -29,6 +30,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 
 // Domain and protobuf contracts intentionally share simple names.
 final class WorkerVariantJobMapper {
@@ -40,21 +42,31 @@ final class WorkerVariantJobMapper {
   private static final BigInteger NANOSECONDS_PER_SECOND = BigInteger.valueOf(1_000_000_000L);
 
   private final WorkerMediaSourceResolver sourceResolver;
+  private final Supplier<Set<ImageSubtitleFormat>> burnedInFormats;
 
-  WorkerVariantJobMapper(WorkerMediaSourceResolver sourceResolver) {
+  /**
+   * @param burnedInFormats the image subtitle formats that the worker advertises burn-in of, read
+   *     for each job
+   */
+  WorkerVariantJobMapper(
+      WorkerMediaSourceResolver sourceResolver,
+      Supplier<Set<ImageSubtitleFormat>> burnedInFormats) {
     this.sourceResolver = sourceResolver;
+    this.burnedInFormats = burnedInFormats;
   }
 
   /**
    * @throws InvalidJobSpecificationException when the job names no transcode, audio or subtitle
-   *     mode, when its video decision is missing, contradicts the rest of the job, or lacks a value
-   *     that the worker forces or checks, or when it holds the last frame or pads its audio without
-   *     encoding that stream or without a positive advertised end, or when its exact segment starts
-   *     are not empty and do not hold one start for each media segment, from 0 and strictly
-   *     increasing, or when its exact starts come without a positive time base or a time base
-   *     without exact starts, or when its advertised end does not lie after the last listed
-   *     segment's start, or when it encodes video from a later segment without a keyframe search
-   *     time, or carries a keyframe search time on any other attempt, or when it names audio
+   *     mode, when its subtitle decision asks for burn-in, when it burns in a subtitle without
+   *     encoding its video or one that names no stream, the video stream or a format that the
+   *     worker does not advertise, when its video decision is missing, contradicts the rest of the
+   *     job, or lacks a value that the worker forces or checks, or when it holds the last frame or
+   *     pads its audio without encoding that stream or without a positive advertised end, or when
+   *     its exact segment starts are not empty and do not hold one start for each media segment,
+   *     from 0 and strictly increasing, or when its exact starts come without a positive time base
+   *     or a time base without exact starts, or when its advertised end does not lie after the last
+   *     listed segment's start, or when it encodes video from a later segment without a keyframe
+   *     search time, or carries a keyframe search time on any other attempt, or when it names audio
    *     renditions and names none, names a stream index past a signed 32-bit value, names no
    *     default track or one that is no rendition, names a rendition that neither copies nor
    *     encodes its stream, or names an audio encode in its mode when no rendition encodes or none
@@ -346,10 +358,12 @@ final class WorkerVariantJobMapper {
     return TranscodeDecision.builder()
         .transcodeMode(mode)
         .videoCodecFamily(codecFamily(decision))
-        .videoDecision(VideoDecisions.of(decision, mode))
+        .videoDecision(
+            VideoDecisions.of(
+                decision, mode, BurnedInSubtitles.of(decision, burnedInFormats.get())))
         .audioDecision(variantAudio(decision))
         .audioRenditions(renditions(decision, chosenAudio))
-        .subtitleDecision(subtitle(decision.getSubtitle()))
+        .subtitleDecision(subtitle(decision))
         .build();
   }
 
@@ -720,11 +734,26 @@ final class WorkerVariantJobMapper {
     };
   }
 
+  // A job that burns in a subtitle delivers no other one, and carries no subtitle decision. The
+  // subtitle decision names no format, so the worker burns in nothing for it.
   @SuppressWarnings("checkstyle:fullyQualifiedName")
   private SubtitleDecision subtitle(
-      build.buf.gen.streamarr.transcode.v1.SubtitleDecision subtitle) {
+      build.buf.gen.streamarr.transcode.v1.TranscodeDecision decision) {
+    if (decision.hasBurnedInSubtitle()) {
+      return new SubtitleDecision(
+          SubtitleMode.EXCLUDE, Optional.empty(), OptionalInt.empty(), Optional.empty());
+    }
+
+    var subtitle = decision.getSubtitle();
+    var mode = subtitleMode(subtitle.getMode());
+    if (mode == SubtitleMode.BURN_IN) {
+      throw new InvalidJobSpecificationException(
+          "A job burns in the subtitle that its burned-in subtitle names, not one that its"
+              + " subtitle decision names");
+    }
+
     return new SubtitleDecision(
-        subtitleMode(subtitle.getMode()),
+        mode,
         subtitle.hasCodec() ? Optional.of(subtitle.getCodec()) : Optional.empty(),
         subtitle.hasStreamIndex() ? OptionalInt.of(subtitle.getStreamIndex()) : OptionalInt.empty(),
         subtitle.hasLanguage() ? Optional.of(subtitle.getLanguage()) : Optional.empty());

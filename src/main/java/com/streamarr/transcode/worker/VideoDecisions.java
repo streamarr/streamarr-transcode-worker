@@ -7,6 +7,7 @@ import build.buf.gen.streamarr.transcode.v1.VideoCodecFamily;
 import build.buf.gen.streamarr.transcode.v1.VideoMode;
 import com.streamarr.transcode.engine.AssumedSourceMatrix;
 import com.streamarr.transcode.engine.BitstreamRewrite;
+import com.streamarr.transcode.engine.BurnedInSubtitle;
 import com.streamarr.transcode.engine.CodecFamily;
 import com.streamarr.transcode.engine.Deinterlace;
 import com.streamarr.transcode.engine.TranscodeMode;
@@ -27,9 +28,16 @@ final class VideoDecisions {
 
   private VideoDecisions() {}
 
+  /**
+   * The engine's video decision.
+   *
+   * @param burnedInSubtitle the image subtitle that the job burns into its video; empty for none
+   */
   @SuppressWarnings("checkstyle:fullyQualifiedName")
   static VideoDecision of(
-      build.buf.gen.streamarr.transcode.v1.TranscodeDecision decision, TranscodeMode mode) {
+      build.buf.gen.streamarr.transcode.v1.TranscodeDecision decision,
+      TranscodeMode mode,
+      Optional<BurnedInSubtitle> burnedInSubtitle) {
     if (!decision.hasVideo()) {
       throw new InvalidJobSpecificationException("The job carries no video decision");
     }
@@ -49,11 +57,16 @@ final class VideoDecisions {
       throw new InvalidJobSpecificationException("The video decision carries no codec string");
     }
 
+    if (!mode.encodesVideo() && burnedInSubtitle.isPresent()) {
+      throw new InvalidJobSpecificationException(
+          "Only a job that encodes its video burns in a subtitle, and this one's mode is " + mode);
+    }
+
     if (!mode.encodesVideo()) {
       return copy(video);
     }
 
-    return encode(video);
+    return encode(video, burnedInSubtitle);
   }
 
   /** The engine's name for the codec family; empty when the decision names none. */
@@ -142,7 +155,8 @@ final class VideoDecisions {
 
   @SuppressWarnings("checkstyle:fullyQualifiedName")
   private static VideoDecision.Encode encode(
-      build.buf.gen.streamarr.transcode.v1.VideoDecision video) {
+      build.buf.gen.streamarr.transcode.v1.VideoDecision video,
+      Optional<BurnedInSubtitle> burnedInSubtitle) {
     if (codecFamilyName(video.getCodecFamily()).isEmpty()) {
       throw new InvalidJobSpecificationException("The encode carries no codec family");
     }
@@ -214,6 +228,7 @@ final class VideoDecisions {
         .outputPictureFormat(pictureFormat)
         .staticHdrMetadata(staticHdrMetadata)
         .assumedSourceMatrix(assumedSourceMatrix)
+        .burnedInSubtitle(burnedInSubtitle)
         .build();
   }
 

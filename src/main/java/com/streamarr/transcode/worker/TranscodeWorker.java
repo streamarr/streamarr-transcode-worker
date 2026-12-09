@@ -207,7 +207,7 @@ public final class TranscodeWorker implements AutoCloseable {
         maximumCopies,
         maximumHeapBytes / (1024 * 1024));
     sources = new WorkerMediaSourceResolver(configuration.sourceNamespaces());
-    jobMapper = new WorkerVariantJobMapper(sources);
+    jobMapper = new WorkerVariantJobMapper(sources, engine::burnInSubtitleFormats);
     subtitleMapper = new WorkerSubtitleExtractionMapper(sources);
   }
 
@@ -385,6 +385,8 @@ public final class TranscodeWorker implements AutoCloseable {
     engine.softwareEncoders().stream()
         .map(WorkerVideoEncoders::toProto)
         .forEach(capabilities::addSoftwareVideoEncoders);
+    capabilities.addAllBurnInSubtitleFormats(
+        BurnedInSubtitles.advertised(engine.burnInSubtitleFormats()));
     configuration.sourceNamespaces().keySet().stream()
         .map(ProtoUuid::toProto)
         .forEach(capabilities::addSourceNamespaceIds);
