@@ -1771,7 +1771,7 @@ public class FfmpegCommandBuilder {
       var denominator = start.timeBaseDenominator();
       var twoBounds = Math.multiplyExact(2, Math.addExact(samplesTimesDenominator, denominator));
       return samplesTimesDenominator > denominator
-          && twoBounds < Math.multiplyExact((long) frames.frameSamples(), denominator);
+          && twoBounds < Math.multiplyExact(frames.frameSamples(), denominator);
     }
 
     // Moves each decoded frame by the distance from its boundary to the nearest of the track's
