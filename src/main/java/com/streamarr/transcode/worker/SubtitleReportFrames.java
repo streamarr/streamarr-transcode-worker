@@ -253,27 +253,28 @@ final class SubtitleReportFrames {
       writer.write(frame);
     }
 
+    // Each offset advances by the chunk just sent, so it never passes the length and never wraps.
     long chunks(byte[] bytes) throws InterruptedException, StatusException {
-      var sent = 0L;
-      for (var offset = 0; offset < bytes.length; offset += chunkBytes) {
+      var offset = 0;
+      while (offset < bytes.length) {
         var length = Math.min(chunkBytes, bytes.length - offset);
         send(dataFrame(UnsafeByteOperations.unsafeWrap(bytes, offset, length)));
-        sent += length;
+        offset += length;
       }
 
-      return sent;
+      return offset;
     }
 
     long chunks(ByteBuffer content) throws InterruptedException, StatusException {
-      var sent = 0L;
       var length = content.remaining();
-      for (var offset = 0; offset < length; offset += chunkBytes) {
-        var chunk = content.slice(offset, Math.min(chunkBytes, length - offset));
-        send(dataFrame(UnsafeByteOperations.unsafeWrap(chunk)));
-        sent += chunk.remaining();
+      var offset = 0;
+      while (offset < length) {
+        var chunk = Math.min(chunkBytes, length - offset);
+        send(dataFrame(UnsafeByteOperations.unsafeWrap(content.slice(offset, chunk))));
+        offset += chunk;
       }
 
-      return sent;
+      return offset;
     }
 
     private ReportSubtitleExtractionAttemptRequest dataFrame(ByteString data) {
