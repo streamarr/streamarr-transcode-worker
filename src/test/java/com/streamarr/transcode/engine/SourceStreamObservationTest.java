@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -443,6 +445,37 @@ class SourceStreamObservationTest {
 
   @Test
   @DisplayName(
+      "Should read a record's stream index of three digits when the framecrc holds more than a"
+          + " hundred streams and the record starts its line")
+  void shouldReadAStreamIndexOfThreeDigitsWhenTheFramecrcHoldsMoreThanAHundredStreams() {
+    readAll(copiedStreams(121));
+
+    observation.tryRead("100,       5000,       5000,       40,     1000, 0x0a1b2c3d");
+
+    assertThat(observation.streams())
+        .extracting(ObservedSourceStream::sourceIndex, ObservedSourceStream::end)
+        .containsExactly(tuple(100, MediaTime.of(Duration.ofMillis(5_040))));
+  }
+
+  // In a framecrc of more than a hundred streams, "105" after "Stream #0:" can be a record of
+  // stream 105, or of stream 5 after "Stream #0:10".
+  @Test
+  @DisplayName(
+      "Should count a record for no stream when a log line runs into it and its index's last digit"
+          + " and its last three digits each name a stream")
+  void shouldCountARecordForNoStreamWhenItsLastDigitAndItsLastThreeDigitsEachNameAStream() {
+    readAll(copiedStreams(121));
+
+    var diverted =
+        observation.tryRead(
+            "  Stream #0:105,     5000,       5000,       40,     1000, 0x0a1b2c3d");
+
+    assertThat(diverted).isTrue();
+    assertThat(observation.streams()).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
       "Should read the record's stream index as the one digit before its first comma when a log"
           + " line runs into it and the two digits there name no stream")
   void shouldReadTheOneDigitBeforeTheFirstCommaWhenTheTwoDigitsThereNameNoStream() {
@@ -615,5 +648,18 @@ class SourceStreamObservationTest {
 
   private void readAll(String errorOutput) {
     errorOutput.lines().forEach(observation::tryRead);
+  }
+
+  // The stream mapping and time bases of a framecrc that copies this many source streams.
+  private static String copiedStreams(int count) {
+    var mapping =
+        IntStream.range(0, count)
+            .mapToObj(stream -> "  Stream #0:%d -> #1:%d (copy)%n".formatted(stream, stream))
+            .collect(Collectors.joining());
+    var timeBases =
+        IntStream.range(0, count)
+            .mapToObj("#tb %d: 1/1000%n"::formatted)
+            .collect(Collectors.joining());
+    return SourceStreamObservation.MAPPING_HEADER + "\n" + mapping + timeBases;
   }
 }

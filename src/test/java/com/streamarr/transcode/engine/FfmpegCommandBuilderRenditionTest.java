@@ -812,13 +812,11 @@ class FfmpegCommandBuilderRenditionTest {
         .doesNotContain("pcm_f32le");
   }
 
-  // An index of three digits would read as an index of two, so the framecrc holds at most 100
-  // streams: the video and the first 99 renditions.
   @Test
   @DisplayName(
-      "Should hold the video and the first 99 renditions in the framecrc when the job names more"
+      "Should hold the video and every rendition in the framecrc when the job names more than 99"
           + " renditions")
-  void shouldHoldTheVideoAndTheFirst99RenditionsInTheFramecrcWhenTheJobNamesMoreRenditions() {
+  void shouldHoldTheVideoAndEveryRenditionInTheFramecrcWhenTheJobNamesMoreThan99Renditions() {
     var stereoAac = encode("aac", "stereo").build();
     var renditions =
         IntStream.rangeClosed(1, 120)
@@ -828,11 +826,11 @@ class FfmpegCommandBuilderRenditionTest {
     var framecrc = sourceStreamsOutput(command(TranscodeMode.FULL_TRANSCODE, renditions));
 
     assertThat(framecrc.stream().filter(argument -> argument.matches("0:\\d+\\??")))
-        .hasSize(100)
-        .endsWith("0:99?");
+        .hasSize(121)
+        .endsWith("0:120?");
     assertThat(framecrc)
-        .containsSubsequence("-c:a:0", "pcm_f32le", "-c:a:98", "pcm_f32le")
-        .doesNotContain("-c:a:99");
+        .containsSubsequence("-c:a:0", "pcm_f32le", "-c:a:119", "pcm_f32le")
+        .doesNotContain("-c:a:120");
   }
 
   private List<String> command(TranscodeMode mode, AudioRendition... renditions) {
