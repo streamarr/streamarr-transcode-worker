@@ -27,7 +27,7 @@ public record TranscodeWorkerConfiguration(
   static final Duration DEFAULT_AUDIO_STREAM_READ_TIMEOUT = Duration.ofSeconds(30);
   // A withdrawn hardware encoder's test encode takes under a second.
   static final Duration DEFAULT_HARDWARE_ENCODER_RECHECK_INTERVAL = Duration.ofMinutes(1);
-  // An extraction reads the whole media file, as a keyframe packet scan does.
+  // An extraction from a Matroska file reads the whole file, as a keyframe packet scan does.
   static final int DEFAULT_SUBTITLE_EXTRACTION_CAPACITY = 1;
 
   public TranscodeWorkerConfiguration {
