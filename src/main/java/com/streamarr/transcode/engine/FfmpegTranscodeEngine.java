@@ -203,6 +203,11 @@ public class FfmpegTranscodeEngine {
     return capabilityService.workerVerifiedEncoders();
   }
 
+  /** The image subtitle formats that this engine burns into an encode's pictures (ADR 0097). */
+  public Set<ImageSubtitleFormat> burnInSubtitleFormats() {
+    return capabilityService.burnInSubtitleFormats();
+  }
+
   /** The software encoder of each codec family that a job can ask for (ADR 0044). */
   public List<WorkerVerifiedEncoder> softwareEncoders() {
     return capabilityService.softwareEncoders();
