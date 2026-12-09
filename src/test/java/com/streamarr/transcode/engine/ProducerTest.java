@@ -909,6 +909,25 @@ class ProducerTest {
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
   }
 
+  // FFmpeg ignores the termination request, so the reader waits for FFmpeg's exit when the stop
+  // arrives. The framecrc shows no audio sample, so the attempt would otherwise fail.
+  @Test
+  @DisplayName(
+      "Should settle only the stop when stopped while the worker awaits FFmpeg's exit at the"
+          + " advertised end")
+  void shouldSettleOnlyTheStopWhenStoppedWhileTheWorkerAwaitsFfmpegsExitAtTheAdvertisedEnd() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process =
+        awaitingTheStopWithRecordsOfTheVideoAlone(recording).ignoresTermination(true).build();
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+    assertThat(process.exitAwaitedWithinABound()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+    process.exit();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+  }
+
   // FFmpeg writes the whole recording and then runs until the worker stops it. Its framecrc maps
   // the video, stream 0, and the audio, stream 1, and holds records of the video alone.
   private static ScriptedProcess.ScriptedProcessBuilder awaitingTheStopWithRecordsOfTheVideoAlone(
