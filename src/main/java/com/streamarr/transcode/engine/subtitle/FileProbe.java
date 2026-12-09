@@ -4,6 +4,7 @@ import com.streamarr.transcode.engine.subtitle.ProbedStreams.ProbedStream;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import lombok.NonNull;
 
 /** The ffprobe of one file of an extraction, be it the media file or a subtitle file. */
@@ -31,22 +32,10 @@ final class FileProbe {
   }
 
   private ProbeOutcome run(List<String> command) throws InterruptedException {
-    var run =
-        processes.run(
-            ProcessRun.builder()
-                .command(command)
-                .input(ByteBuffer.allocate(0))
-                .outputLimit(PROBE_OUTPUT_LIMIT)
-                .errorLines(_ -> {})
-                .build());
-    if (run.outputExceeded()) {
-      return new Failure(
-          SubtitleTrackFailureReason.EXTRACTION_FAILED,
-          "ffprobe wrote more than " + PROBE_OUTPUT_LIMIT + " bytes");
-    }
-
-    if (run.exitCode() != 0) {
-      return new Failure(run.mediaFailureReason(), run.diagnostic());
+    var run = launch(command);
+    var failure = failure(run);
+    if (failure.isPresent()) {
+      return failure.get();
     }
 
     var streams = ProbedStreams.read(run.outputBytes());
@@ -56,6 +45,31 @@ final class FileProbe {
     }
 
     return new Streams(streams.get());
+  }
+
+  private ProcessOutcome launch(List<String> command) throws InterruptedException {
+    return processes.run(
+        ProcessRun.builder()
+            .command(command)
+            .input(ByteBuffer.allocate(0))
+            .outputLimit(PROBE_OUTPUT_LIMIT)
+            .errorLines(_ -> {})
+            .build());
+  }
+
+  private static Optional<Failure> failure(ProcessOutcome run) {
+    if (run.outputExceeded()) {
+      return Optional.of(
+          new Failure(
+              SubtitleTrackFailureReason.EXTRACTION_FAILED,
+              "ffprobe wrote more than " + PROBE_OUTPUT_LIMIT + " bytes"));
+    }
+
+    if (run.exitCode() != 0) {
+      return Optional.of(new Failure(run.mediaFailureReason(), run.diagnostic()));
+    }
+
+    return Optional.empty();
   }
 
   sealed interface ProbeOutcome {}
