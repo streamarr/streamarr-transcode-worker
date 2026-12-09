@@ -16,23 +16,29 @@ import build.buf.gen.streamarr.transcode.v1.ReportSubtitleExtractionAttemptReque
 import build.buf.gen.streamarr.transcode.v1.ReportSubtitleExtractionAttemptResponse;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionRequest;
 import build.buf.gen.streamarr.transcode.v1.TranscodeWorkerServiceGrpc;
+import build.buf.gen.streamarr.transcode.v1.Uuid;
 import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools;
 import com.streamarr.transcode.worker.support.ControlPlaneServer;
 import com.streamarr.transcode.worker.support.ReceivedSubtitleReport;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 @Tag("IntegrationTest")
 @DisplayName("Transcode Worker Subtitle Report Integration Tests")
@@ -68,7 +74,7 @@ class TranscodeWorkerSubtitleReportIT {
     var document = "WEBVTT\n\n" + String.join("\n", Collections.nCopies(300, cue));
     var tools = new ScriptedSubtitleTools().probing(STREAMS).document(WEBVTT, utf8(document));
     var request = extractionRequestBuilder().addTracks(streamTrack(WEBVTT));
-    var service = new ExtractingService(request);
+    var service = ExtractingService.answering(request);
 
     try (var server =
             ControlPlaneServer.withInboundMessageLimit(service, INBOUND_MESSAGE_LIMIT_BYTES);
@@ -91,21 +97,65 @@ class TranscodeWorkerSubtitleReportIT {
     }
   }
 
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = Status.Code.class,
+      names = {"RESOURCE_EXHAUSTED", "INVALID_ARGUMENT"})
+  @DisplayName(
+      "Should send one event and open no second report call when the control plane ends the report"
+          + " call with a status but OK")
+  void shouldSendOneEventAndOpenNoSecondReportCallWhenTheControlPlaneEndsTheReportCallWithAStatus(
+      Status.Code code) throws Exception {
+    Files.createFile(root.resolve("movie.mkv"));
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(STREAMS)
+            .document(WEBVTT, utf8("WEBVTT\n\n00:01.000 --> 00:02.000\nOne\n"));
+    var request = extractionRequestBuilder().addTracks(streamTrack(WEBVTT));
+    var service = ExtractingService.endingReportCallsWith(request, code.toStatus());
+
+    try (var server =
+            ControlPlaneServer.withInboundMessageLimit(service, INBOUND_MESSAGE_LIMIT_BYTES);
+        var worker =
+            workerBuilder(root).subtitleExtractor(subtitleExtractor(tools.launcher())).build()) {
+      server.start();
+      worker.start("localhost", server.port());
+
+      assertThat(service.endedWithoutReport.get())
+          .isEqualTo(request.getSubtitleExtractionAttemptId());
+      assertThat(service.reportCalls).hasValue(1);
+    }
+  }
+
   private static byte[] utf8(String text) {
     return text.getBytes(UTF_8);
   }
 
   // Accepts the worker session with the server's limits, starts the extraction at once and
-  // receives its report call, which it answers with the bytes of the call's chunks.
+  // receives its report call, which it answers with the bytes of the call's chunks or ends with a
+  // status at its first message.
   private static final class ExtractingService
       extends TranscodeWorkerServiceGrpc.TranscodeWorkerServiceImplBase {
 
     private final SubtitleExtractionRequest.Builder request;
+    private final Optional<Status> ending;
     private final CompletableFuture<List<ReportSubtitleExtractionAttemptRequest>> report =
         new CompletableFuture<>();
+    private final CompletableFuture<Uuid> endedWithoutReport = new CompletableFuture<>();
+    private final AtomicInteger reportCalls = new AtomicInteger();
 
-    private ExtractingService(SubtitleExtractionRequest.Builder request) {
+    private ExtractingService(SubtitleExtractionRequest.Builder request, Optional<Status> ending) {
       this.request = request;
+      this.ending = ending;
+    }
+
+    static ExtractingService answering(SubtitleExtractionRequest.Builder request) {
+      return new ExtractingService(request, Optional.empty());
+    }
+
+    static ExtractingService endingReportCallsWith(
+        SubtitleExtractionRequest.Builder request, Status status) {
+      return new ExtractingService(request, Optional.of(status));
     }
 
     @Override
@@ -114,6 +164,14 @@ class TranscodeWorkerSubtitleReportIT {
       return new StreamObserver<>() {
         @Override
         public void onNext(EstablishWorkerSessionRequest event) {
+          if (event.hasSubtitleExtractionAttemptEndedWithoutReport()) {
+            endedWithoutReport.complete(
+                event
+                    .getSubtitleExtractionAttemptEndedWithoutReport()
+                    .getSubtitleExtractionAttemptId());
+            return;
+          }
+
           if (!event.hasRegistration()) {
             return;
           }
@@ -141,12 +199,24 @@ class TranscodeWorkerSubtitleReportIT {
     @Override
     public StreamObserver<ReportSubtitleExtractionAttemptRequest> reportSubtitleExtractionAttempt(
         StreamObserver<ReportSubtitleExtractionAttemptResponse> responses) {
+      reportCalls.incrementAndGet();
       return new StreamObserver<>() {
         private final List<ReportSubtitleExtractionAttemptRequest> frames = new ArrayList<>();
+        private boolean ended;
 
         @Override
         public void onNext(ReportSubtitleExtractionAttemptRequest frame) {
+          if (ended) {
+            return;
+          }
+
           frames.add(frame);
+          ending.ifPresent(this::end);
+        }
+
+        private void end(Status status) {
+          ended = true;
+          responses.onError(status.asRuntimeException());
         }
 
         @Override
@@ -156,6 +226,10 @@ class TranscodeWorkerSubtitleReportIT {
 
         @Override
         public void onCompleted() {
+          if (ended) {
+            return;
+          }
+
           responses.onNext(
               ReportSubtitleExtractionAttemptResponse.newBuilder()
                   .setSubtitleExtractionAttemptId(

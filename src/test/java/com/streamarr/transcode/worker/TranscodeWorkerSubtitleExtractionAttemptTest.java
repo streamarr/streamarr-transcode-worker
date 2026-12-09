@@ -4,6 +4,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMES
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
+import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.cancelExtraction;
 import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.extractionRequestBuilder;
 import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.startExtraction;
 import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.streamTrack;
@@ -12,6 +13,8 @@ import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.subt
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionAttemptResult;
+import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionFailure;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionRequest;
 import build.buf.gen.streamarr.transcode.v1.SubtitleTrackResult;
 import build.buf.gen.streamarr.transcode.v1.Uuid;
@@ -23,8 +26,10 @@ import com.streamarr.transcode.worker.support.ReceivedSubtitleReport;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime.Connection;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime.SubtitleReportCall;
+import io.grpc.Status;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -32,6 +37,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,6 +82,190 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
   }
 
   @Test
+  @DisplayName(
+      "Should stop the extraction and send one event without a report call when the server cancels"
+          + " a running attempt")
+  void shouldStopTheExtractionAndSendOneEventWithoutAReportCallWhenTheServerCancelsARunningAttempt()
+      throws Exception {
+    var request = request();
+    var parked = parkedFfprobe();
+
+    try (var worker = worker(parking(request, parked))) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.deliver(startExtraction(targetOf(connection), request));
+      parked.awaitStarted(UNTIL_THE_TIMEOUT);
+
+      connection.deliver(cancelExtraction(targetOf(connection), attemptIdOf(request)));
+
+      assertThat(connection.awaitSubtitleAttemptsEndedWithoutReport(1))
+          .containsExactly(attemptIdOf(request));
+      assertThat(parked.isAlive()).as("the cancel stopped ffprobe").isFalse();
+      worker.close();
+      assertThat(connection.subtitleReportCalls()).isEmpty();
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).hasSize(1);
+    } finally {
+      parked.finish();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should end the open report call and send one event when the server cancels an attempt whose"
+          + " report awaits its answer")
+  void shouldEndTheOpenReportCallAndSendOneEventWhenTheServerCancelsAnAttemptWhoseReportAwaitsIt()
+      throws Exception {
+    var request = request();
+
+    try (var worker = worker(tools().launcher())) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.withholdSubtitleReportAnswers();
+      connection.deliver(startExtraction(targetOf(connection), request));
+      var call = connection.awaitSubtitleReportCalls(1).getFirst();
+      call.awaitSentWhole();
+
+      connection.deliver(cancelExtraction(targetOf(connection), attemptIdOf(request)));
+
+      assertThat(call.endsCancelled()).isTrue();
+      assertThat(connection.awaitSubtitleAttemptsEndedWithoutReport(1))
+          .containsExactly(attemptIdOf(request));
+      worker.close();
+      assertThat(connection.subtitleReportCalls()).containsExactly(call);
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).hasSize(1);
+    }
+  }
+
+  @ParameterizedTest(name = "an attempt that {0}")
+  @EnumSource(EndedAttempt.class)
+  @DisplayName("Should send one event when the server cancels an attempt that no longer runs")
+  void shouldSendOneEventWhenTheServerCancelsAnAttemptThatNoLongerRuns(EndedAttempt attempt)
+      throws Exception {
+    var request = request();
+
+    try (var worker = worker(tools().launcher())) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      attempt.end(connection, request);
+
+      connection.deliver(cancelExtraction(targetOf(connection), attemptIdOf(request)));
+
+      assertThat(connection.awaitSubtitleAttemptsEndedWithoutReport(1))
+          .containsExactly(attemptIdOf(request));
+      worker.close();
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).hasSize(1);
+    }
+  }
+
+  @ParameterizedTest(name = "a report call that {0}")
+  @EnumSource(EndWithoutAnswer.class)
+  @DisplayName(
+      "Should send one event and open no second report call when the report call ends without the"
+          + " server's answer")
+  void shouldSendOneEventAndOpenNoSecondReportCallWhenTheReportCallEndsWithoutTheServersAnswer(
+      EndWithoutAnswer end) throws Exception {
+    var request = request();
+    var configuration = end.bounds.apply(configurationBuilder()).build();
+
+    try (var worker = worker(configuration, tools().launcher())) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      end.preparation.accept(connection);
+      connection.deliver(startExtraction(targetOf(connection), request));
+      end.ending.end(connection.awaitSubtitleReportCalls(1).getFirst());
+
+      assertThat(connection.awaitSubtitleAttemptsEndedWithoutReport(1))
+          .containsExactly(attemptIdOf(request));
+      worker.close();
+      assertThat(connection.subtitleReportCalls()).hasSize(1);
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).hasSize(1);
+    }
+  }
+
+  @Test
+  @DisplayName("Should send no event when the server answers the report call")
+  void shouldSendNoEventWhenTheServerAnswersTheReportCall() throws Exception {
+    var request = request();
+
+    try (var worker = worker(tools().launcher())) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.deliver(startExtraction(targetOf(connection), request));
+      connection.awaitAnsweredSubtitleReportCall();
+
+      worker.close();
+
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).isEmpty();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse an attempt as having no free capacity when every unit runs an extraction")
+  void shouldRefuseAnAttemptAsHavingNoFreeCapacityWhenEveryUnitRunsAnExtraction() throws Exception {
+    var running = request();
+    var refused = request();
+    var parked = parkedFfprobe();
+
+    try (var worker =
+        worker(
+            configurationBuilder().subtitleExtractionCapacity(1).build(),
+            parking(running, parked))) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.deliver(startExtraction(targetOf(connection), running));
+      parked.awaitStarted(UNTIL_THE_TIMEOUT);
+
+      connection.deliver(startExtraction(targetOf(connection), refused));
+
+      var refusal = answered(connection.awaitSubtitleReportCalls(1).getFirst());
+      assertThat(refusal.metadata().getSubtitleExtractionAttemptId())
+          .isEqualTo(attemptIdOf(refused));
+      assertThat(refusal.documents()).isEmpty();
+      assertThat(refusal.result())
+          .isEqualTo(
+              SubtitleExtractionAttemptResult.newBuilder()
+                  .setFailure(
+                      SubtitleExtractionFailure.SUBTITLE_EXTRACTION_FAILURE_NO_FREE_CAPACITY)
+                  .build());
+      parked.finish();
+      assertExtracted(answered(connection.awaitSubtitleReportCalls(2).getLast()));
+    } finally {
+      parked.finish();
+    }
+  }
+
+  // The server counts the attempt until its report call ends, so the worker's count never exceeds
+  // the server's when the unit frees once the extraction ends.
+  @Test
+  @DisplayName(
+      "Should extract a new attempt on the only unit when an earlier attempt's report awaits its"
+          + " answer")
+  void shouldExtractANewAttemptOnTheOnlyUnitWhenAnEarlierAttemptsReportAwaitsItsAnswer()
+      throws Exception {
+    var earlier = request();
+    var later = request();
+
+    try (var worker =
+        worker(configurationBuilder().subtitleExtractionCapacity(1).build(), tools().launcher())) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.withholdSubtitleReportAnswers();
+      connection.deliver(startExtraction(targetOf(connection), earlier));
+      connection.awaitSubtitleReportCalls(1).getFirst().awaitSentWhole();
+
+      connection.deliver(startExtraction(targetOf(connection), later));
+      var laterCall = connection.awaitSubtitleReportCalls(2).getLast();
+      laterCall.awaitSentWhole();
+      connection.releaseSubtitleReportAnswers();
+
+      var report = answered(laterCall);
+      assertThat(report.metadata().getSubtitleExtractionAttemptId()).isEqualTo(attemptIdOf(later));
+      assertExtracted(report);
+    }
+  }
+
+  @Test
   @DisplayName("Should ignore a second start of an attempt when the attempt runs")
   void shouldIgnoreASecondStartOfAnAttemptWhenTheAttemptRuns() throws Exception {
     var request = request();
@@ -97,11 +288,42 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
     }
   }
 
+  @ParameterizedTest(name = "the cancel targets {0}")
+  @MethodSource("otherTargets")
+  @DisplayName(
+      "Should ignore a cancel command when it targets another worker or another boot of this"
+          + " worker")
+  void shouldIgnoreACancelCommandWhenItTargetsAnotherWorkerOrAnotherBootOfThisWorker(
+      Consumer<WorkerIdentity.Builder> retarget) throws Exception {
+    var request = request();
+    var parked = parkedFfprobe();
+
+    try (var worker = worker(parking(request, parked))) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.deliver(startExtraction(targetOf(connection), request));
+      parked.awaitStarted(UNTIL_THE_TIMEOUT);
+      var target = targetOf(connection).toBuilder();
+      retarget.accept(target);
+
+      connection.deliver(cancelExtraction(target.build(), attemptIdOf(request)));
+      parked.finish();
+
+      assertExtracted(answered(connection.awaitSubtitleReportCalls(1).getFirst()));
+      worker.close();
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).isEmpty();
+    } finally {
+      parked.finish();
+    }
+  }
+
   @ParameterizedTest(name = "the worker session {0}")
   @EnumSource(SessionEnd.class)
-  @DisplayName("Should stop the extraction and send no report when the worker session ends")
-  void shouldStopTheExtractionAndSendNoReportWhenTheWorkerSessionEnds(SessionEnd end)
-      throws Exception {
+  @DisplayName(
+      "Should stop the extraction and send neither a report nor an event when the worker session"
+          + " ends")
+  void shouldStopTheExtractionAndSendNeitherAReportNorAnEventWhenTheWorkerSessionEnds(
+      SessionEnd end) throws Exception {
     var request = request();
     var parked = parkedFfprobe();
 
@@ -116,6 +338,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
 
       assertThat(parked.isAlive()).as("the session's end stopped ffprobe").isFalse();
       assertThat(connection.subtitleReportCalls()).isEmpty();
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).isEmpty();
     } finally {
       parked.finish();
     }
@@ -124,10 +347,10 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
   @ParameterizedTest(name = "the worker session {0}")
   @EnumSource(SessionEnd.class)
   @DisplayName(
-      "Should end the open report call when the worker session ends while the report awaits its"
-          + " answer")
-  void shouldEndTheOpenReportCallWhenTheWorkerSessionEndsWhileTheReportAwaitsIt(SessionEnd end)
-      throws Exception {
+      "Should end the open report call and send no event when the worker session ends while the"
+          + " report awaits its answer")
+  void shouldEndTheOpenReportCallAndSendNoEventWhenTheWorkerSessionEndsWhileTheReportAwaitsIt(
+      SessionEnd end) throws Exception {
     var request = request();
 
     try (var worker = worker(tools().launcher())) {
@@ -142,6 +365,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
       worker.close();
 
       assertThat(call.endsCancelled()).isTrue();
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).isEmpty();
     }
   }
 
@@ -163,6 +387,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
       worker.close();
       assertThat(launches).as("ffprobe and FFmpeg launches").hasValue(0);
       assertThat(connection.subtitleReportCalls()).isEmpty();
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).isEmpty();
     }
   }
 
@@ -187,6 +412,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
 
       assertThat(launches).as("ffprobe and FFmpeg launches").hasValue(0);
       assertThat(connection.subtitleReportCalls()).isEmpty();
+      assertThat(connection.subtitleAttemptsEndedWithoutReport()).isEmpty();
     }
   }
 
@@ -212,6 +438,8 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
 
       assertThat(closed.subtitleReportCalls()).isEmpty();
       assertThat(next.subtitleReportCalls()).isEmpty();
+      assertThat(closed.subtitleAttemptsEndedWithoutReport()).isEmpty();
+      assertThat(next.subtitleAttemptsEndedWithoutReport()).isEmpty();
     }
   }
 
@@ -223,6 +451,52 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
   // Refused without any process, so its attempt goes straight to its report call.
   private static SubtitleExtractionRequest.Builder refusedRequest() {
     return request().setSubtitleExtractionVersion(2);
+  }
+
+  @Test
+  @DisplayName(
+      "Should send no event on a later worker session when an attempt ends after its worker"
+          + " session was replaced")
+  void shouldSendNoEventOnALaterWorkerSessionWhenAnAttemptEndsAfterItsSessionWasReplaced()
+      throws Exception {
+    var request = request();
+    var launching = new CompletableFuture<Void>();
+    var release = new CompletableFuture<Void>();
+    var scripted = tools().launcher();
+    // Holds the attempt's thread until the session that replaces its own has started. The wait
+    // ignores the interrupt with which the session's end stops the extraction.
+    ProcessLauncher held =
+        (command, attemptId) -> {
+          launching.complete(null);
+          release.join();
+          return scripted.launch(command, attemptId);
+        };
+
+    try (var worker = worker(held);
+        var tasks = Executors.newVirtualThreadPerTaskExecutor()) {
+      try {
+        worker.start("localhost", 1);
+        var old = runtime.connection();
+        old.deliver(startExtraction(targetOf(old), request));
+        launching.get();
+        var closing = CompletableFuture.runAsync(worker::close, tasks);
+        worker.awaitDisconnection();
+
+        worker.start("localhost", 1);
+        var replacement = runtime.connection();
+        release.complete(null);
+        closing.get();
+
+        assertThat(old.subtitleAttemptsEndedWithoutReport()).isEmpty();
+        assertThat(replacement.subtitleAttemptsEndedWithoutReport()).isEmpty();
+      } finally {
+        release.complete(null);
+      }
+    }
+  }
+
+  static Stream<Named<Consumer<WorkerIdentity.Builder>>> otherTargets() {
+    return TranscodeWorkerSubtitleExtractionTest.otherTargets();
   }
 
   private static SubtitleExtractionRequest.Builder request() {
@@ -296,6 +570,69 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
     assertThat(report.result().getTracks().getTracksList())
         .extracting(SubtitleTrackResult::hasExtracted)
         .containsExactly(true);
+  }
+
+  @RequiredArgsConstructor
+  private enum EndedAttempt {
+    THE_WORKER_NEVER_STARTED((_, _) -> {}),
+    THE_SERVER_HAS_ANSWERED(
+        (connection, request) -> {
+          connection.deliver(startExtraction(targetOf(connection), request));
+          connection.awaitAnsweredSubtitleReportCall();
+        });
+
+    private final Ending ending;
+
+    void end(Connection connection, SubtitleExtractionRequest.Builder request) throws Exception {
+      ending.end(connection, request);
+    }
+
+    @FunctionalInterface
+    private interface Ending {
+      void end(Connection connection, SubtitleExtractionRequest.Builder request) throws Exception;
+    }
+  }
+
+  @RequiredArgsConstructor
+  private enum EndWithoutAnswer {
+    IS_REFUSED_WITH_INVALID_ARGUMENT(
+        UnaryOperator.identity(),
+        connection -> connection.refuseNextSubtitleReport(Status.INVALID_ARGUMENT),
+        _ -> {}),
+    IS_REFUSED_WITH_RESOURCE_EXHAUSTED(
+        UnaryOperator.identity(),
+        connection -> connection.refuseNextSubtitleReport(Status.RESOURCE_EXHAUSTED),
+        _ -> {}),
+    LOSES_ITS_TRANSPORT_BEFORE_THE_ANSWER(
+        UnaryOperator.identity(),
+        Connection::withholdSubtitleReportAnswers,
+        call -> {
+          call.awaitSentWhole();
+          call.failWith(Status.UNAVAILABLE);
+        }),
+    ENDS_WITH_A_STATUS_BUT_OK_AFTER_THE_ANSWER(
+        UnaryOperator.identity(), Connection::failSubtitleReportCallsAfterTheirAnswers, _ -> {}),
+    IS_ANSWERED_WITH_ANOTHER_LENGTH(
+        UnaryOperator.identity(),
+        Connection::withholdSubtitleReportAnswers,
+        call -> {
+          call.awaitSentWhole();
+          call.answerWithAcceptedLength(call.content().length - 1L);
+        }),
+    IS_NOT_ANSWERED_WITHIN_THE_UPLOAD_DEADLINE(
+        configuration -> configuration.uploadDeadline(Duration.ofMillis(200)),
+        Connection::withholdSubtitleReportAnswers,
+        _ -> {});
+
+    private final UnaryOperator<TranscodeWorkerConfiguration.TranscodeWorkerConfigurationBuilder>
+        bounds;
+    private final Consumer<Connection> preparation;
+    private final Ending ending;
+
+    @FunctionalInterface
+    private interface Ending {
+      void end(SubtitleReportCall call) throws Exception;
+    }
   }
 
   @RequiredArgsConstructor
