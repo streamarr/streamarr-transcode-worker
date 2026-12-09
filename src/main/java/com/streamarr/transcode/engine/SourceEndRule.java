@@ -18,10 +18,10 @@ import lombok.Singular;
  * holds the start of the last keyframe that a stream copy reads, as a copy opens its segments only
  * at keyframes, or the last instant that the last video frame an encode reads covers, as the encode
  * repeats that frame at the output rate up to its end. An encode that holds the last frame carries
- * every stream's samples to the advertised end, so the latest of them decides: the last instant
- * that the video's or encoded audio's last sample covers, as the encode converts each sample over
- * its whole duration, or the start of the last copied audio packet, which the producer places whole
- * by its start.
+ * the samples of the variant's own streams to the advertised end, so the latest of them decides:
+ * the last instant that the video's or encoded audio's last sample covers, as the encode converts
+ * each sample over its whole duration, or the start of the last copied audio packet, which the
+ * producer places whole by its start.
  *
  * <p>The segment that holds the video's last keyframe or frame carries every video sample after it,
  * so only the audio can have source media after the last segment: encoded audio whose last sample
@@ -56,7 +56,10 @@ record SourceEndRule(
   private Optional<Long> lastSegmentWithSourceMedia(
       List<ObservedSourceStream> streams, OptionalInt lastDeliveredMediaSegment) {
     if (video instanceof VideoDecision.Encode encode && encode.holdsLastFrameToAdvertisedEnd()) {
-      return streams.stream().map(this::segmentOfLastSourceInstant).max(Comparator.naturalOrder());
+      return streams.stream()
+          .filter(stream -> !renditionStreamIndexes.contains(stream.sourceIndex()))
+          .map(this::segmentOfLastSourceInstant)
+          .max(Comparator.naturalOrder());
     }
 
     if (lastDeliveredMediaSegment.isPresent()) {
