@@ -80,6 +80,10 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
 
   void requestQuit();
 
+  /**
+   * Sends FFmpeg SIGTERM. The error output that carries the framecrc stays open until its FFmpeg
+   * exits, so the drain holds what that FFmpeg writes there as it ends.
+   */
   void requestTermination();
 
   /** Waits for FFmpeg to exit; an interrupt of the waiting thread destroys FFmpeg at once. */
