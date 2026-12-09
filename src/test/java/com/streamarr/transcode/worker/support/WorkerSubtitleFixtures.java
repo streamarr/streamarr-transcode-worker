@@ -9,6 +9,7 @@ import build.buf.gen.streamarr.transcode.v1.StartSubtitleExtractionCommand;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionRequest;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionTrack;
 import build.buf.gen.streamarr.transcode.v1.Uuid;
+import build.buf.gen.streamarr.transcode.v1.VideoStreamCaptions;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
 import build.buf.gen.streamarr.transcode.v1.WorkerSessionAccepted;
 import com.streamarr.transcode.engine.ProcessLauncher;
@@ -44,6 +45,13 @@ public final class WorkerSubtitleFixtures {
   /** A track of the media file's stream, with no language and not right to left. */
   public static SubtitleExtractionTrack.Builder streamTrack(int streamIndex) {
     return SubtitleExtractionTrack.newBuilder().setStreamIndex(streamIndex);
+  }
+
+  /** A track of the captions that the media file's video stream carries. */
+  public static SubtitleExtractionTrack.Builder captionTrack(int videoStreamIndex) {
+    return SubtitleExtractionTrack.newBuilder()
+        .setVideoStreamCaptions(
+            VideoStreamCaptions.newBuilder().setVideoStreamIndex(videoStreamIndex));
   }
 
   /** A track of the subtitle file under the media's source namespace. */
