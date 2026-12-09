@@ -4,6 +4,20 @@ package com.streamarr.transcode.engine;
 final class FramecrcFixtures {
 
   /**
+   * The stream mapping and the framecrc of an FFmpeg that copies the video, stream 0, and the
+   * audio, stream 1. The framecrc holds records of the video alone.
+   */
+  static final String VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE =
+      """
+      Stream mapping:
+        Stream #0:0 -> #1:0 (copy)
+        Stream #0:1 -> #1:1 (copy)
+      #tb 0: 1/1000
+      #tb 1: 1/48000
+      0, 11960, 11960, 40, 1000, 0x0a1b2c3d
+      """;
+
+  /**
    * The stream mapping and the framecrc of an FFmpeg that copies the video, stream 0, and ten audio
    * streams, 1 to 10. The framecrc holds a record from 0 s of each stream except stream 10.
    */

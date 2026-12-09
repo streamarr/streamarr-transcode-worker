@@ -984,23 +984,14 @@ class ProducerTest {
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
   }
 
-  // FFmpeg writes the whole recording and then runs until the worker stops it. Its framecrc maps
-  // the video, stream 0, and the audio, stream 1, and holds records of the video alone.
+  // FFmpeg writes the whole recording and then runs until the worker stops it.
   private static ScriptedProcess.ScriptedProcessBuilder awaitingTheStopWithRecordsOfTheVideoAlone(
       Recording recording) {
     var bytes = bytesOf(recording.file());
     return ScriptedProcess.builder()
         .output(bytes)
         .pauseAfter(bytes.length)
-        .stderr(
-            """
-            Stream mapping:
-              Stream #0:0 -> #1:0 (copy)
-              Stream #0:1 -> #1:1 (copy)
-            #tb 0: 1/1000
-            #tb 1: 1/48000
-            0, 11960, 11960, 40, 1000, 0x0a1b2c3d
-            """);
+        .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE);
   }
 
   private Producer.ProducerBuilder producerEndingAtTwelveSeconds(
