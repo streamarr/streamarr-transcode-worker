@@ -1825,6 +1825,126 @@ class WorkerMediaSmokeTest {
     }
   }
 
+  // The first track's tone lasts 7 s and the second's 4 s, beside the fixture's 10 s of video. An
+  // AAC frame of 48 kHz lasts 21.3 ms, and Matroska writes a packet's time in whole milliseconds.
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = TranscodeMode.class,
+      names = {"TRANSCODE_MODE_AUDIO_TRANSCODE", "TRANSCODE_MODE_FULL_TRANSCODE"})
+  @DisplayName(
+      "Should report where each rendition's track ends, and not where its silence ends, when a job"
+          + " of a real source copies one rendition and encodes and pads another")
+  void shouldReportWhereEachRenditionsTrackEndsWhenAJobCopiesOneRenditionAndEncodesAndPadsAnother(
+      TranscodeMode mode) throws Exception {
+    var source = sourceWithAacTracksLasting(7, 4);
+    var paddedAac =
+        AudioDecision.newBuilder()
+            .setMode(AudioMode.AUDIO_MODE_TRANSCODE)
+            .setCodec("aac")
+            .setChannels(2)
+            .setBitrateBitsPerSecond(128_000)
+            .setPadWithSilenceToAdvertisedEnd(true);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, renditionWith(paddedAac))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(mode, source, renditions).toBuilder();
+    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(FIXTURE_SECONDS);
+
+    var completion = executeToCompletion(engine(softwareCapabilities()), root, job.build());
+
+    assertThat(completion.report().getStreamEndsList())
+        .extracting(SourceStreamEnd::getStreamIndex)
+        .containsExactly(0, 1, 2);
+    assertThat(streamEnd(completion, 1))
+        .as("the end of the copied track's 7 s")
+        .isBetween(Duration.ofMillis(6_999), Duration.ofMillis(7_022));
+    assertThat(streamEnd(completion, 2))
+        .as("the end of the encoded track's 4 s, before the silence up to 10 s")
+        .isBetween(Duration.ofMillis(3_999), Duration.ofMillis(4_022));
+  }
+
+  // The video's 10 s end in the variant's segment 1, of four advertised segments of 6 s. The first
+  // track's tone ends at 4 s, inside segment 0, and the second's at 20 s, inside segment 3.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("renditionsOfATrackThatOutlastsTheVideo")
+  @DisplayName(
+      "Should list after the variant's last segment the rendition whose track runs on, and not the"
+          + " one whose track ended before, when a copy's video ends before the advertised end")
+  void shouldListAfterTheLastSegmentTheRenditionWhoseTrackRunsOnWhenACopysVideoEndsEarly(
+      TranscodeMode mode, AudioRendition outlasting) throws Exception {
+    var source = sourceWithAacTracksLasting(4, 20);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, outlasting)
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(mode, source, renditions).toBuilder();
+    job.getExecutionBuilder().setMediaSegmentCount(4);
+
+    var completion = executeToCompletion(engine(softwareCapabilities()), root, job.build());
+
+    assertThat(completion.report().getSourceEndedEarly())
+        .isEqualTo(
+            SourceEndedEarly.newBuilder()
+                .setLastSegmentWithSourceMedia(1)
+                .addStreamIndexesWithMediaAfterLastSegment(2)
+                .build());
+    assertThat(streamEnd(completion, 1))
+        .as("the end of the first track's 4 s")
+        .isBetween(Duration.ofMillis(3_999), Duration.ofMillis(4_022));
+    assertThat(streamEnd(completion, 2))
+        .as("the end of the second track's 20 s")
+        .isBetween(Duration.ofMillis(19_999), Duration.ofMillis(20_022));
+    assertThat(completion.uploads().names())
+        .as("each rendition's media segments end with its own track")
+        .contains("1/segment0.m4s", "2/segment3.m4s")
+        .doesNotContain("1/segment1.m4s", "segment2.m4s");
+  }
+
+  static Stream<Arguments> renditionsOfATrackThatOutlastsTheVideo() {
+    var encoded =
+        AudioDecision.newBuilder()
+            .setMode(AudioMode.AUDIO_MODE_TRANSCODE)
+            .setCodec("aac")
+            .setChannels(2)
+            .setBitrateBitsPerSecond(128_000);
+    return Stream.of(
+        Arguments.of(TranscodeMode.TRANSCODE_MODE_REMUX, copiedRendition("aac")),
+        Arguments.of(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionWith(encoded)));
+  }
+
+  // The video and eleven tracks are twelve streams, so the framecrc names its last two streams by
+  // an index of two digits. The tone of the track at stream index n lasts n seconds.
+  @Test
+  @DisplayName(
+      "Should report where each of eleven renditions' tracks ends when the framecrc of a real"
+          + " source's job holds more than ten streams")
+  void shouldReportWhereEachOfElevenRenditionsTracksEndsWhenTheFramecrcHoldsMoreThanTenStreams()
+      throws Exception {
+    var source = sourceWithAacTracksLasting(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+    var renditions = AudioRenditions.newBuilder().setDefaultTrackStreamIndex(1);
+    IntStream.rangeClosed(1, 11)
+        .forEach(
+            streamIndex ->
+                renditions.putRenditionsByStreamIndex(streamIndex, copiedRendition("aac")));
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, source, renditions);
+
+    var completion = executeToCompletion(engine(softwareCapabilities()), root, job);
+
+    assertThat(completion.report().getStreamEndsList())
+        .extracting(SourceStreamEnd::getStreamIndex)
+        .containsExactly(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+    for (var streamIndex = 1; streamIndex <= 11; streamIndex++) {
+      assertThat(streamEnd(completion, streamIndex))
+          .as("the end of the track at stream index %d", streamIndex)
+          .isBetween(
+              Duration.ofMillis(streamIndex * 1_000L - 1),
+              Duration.ofMillis(streamIndex * 1_000L + 22));
+    }
+  }
+
   @Test
   @DisplayName(
       "Should give each copied rendition's samples the decode times of the attempt from segment 0,"
@@ -2794,6 +2914,26 @@ class WorkerMediaSmokeTest {
     assertThat(streams.getStreamsList())
         .extracting(ProbeStreamInfo::getCodecType)
         .containsExactly("video", "audio", "audio", "subtitle", "attachment", "video");
+    return source;
+  }
+
+  // The fixture's video, then one 48 kHz tone as an AAC track for each duration in seconds.
+  private Path sourceWithAacTracksLasting(int... seconds) throws Exception {
+    copyMedia();
+    var source = root.resolve("aac-tracks.mkv");
+    var arguments = new ArrayList<>(List.of("-i", root.resolve("movie.mkv").toString()));
+    for (var duration : seconds) {
+      var tone = "sine=frequency=440:sample_rate=48000:duration=" + duration;
+      arguments.addAll(List.of("-f", "lavfi", "-i", tone));
+    }
+
+    arguments.addAll(List.of("-map", "0:v:0"));
+    for (var input = 1; input <= seconds.length; input++) {
+      arguments.addAll(List.of("-map", input + ":a:0"));
+    }
+
+    arguments.addAll(List.of("-c:v", "copy", "-c:a", "aac"));
+    runFfmpeg(arguments, source);
     return source;
   }
 
