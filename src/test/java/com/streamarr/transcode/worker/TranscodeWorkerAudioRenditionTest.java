@@ -1,8 +1,11 @@
 package com.streamarr.transcode.worker;
 
+import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMESPACE_ID;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
+import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,6 +30,7 @@ import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.ProbeCommand;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
+import com.streamarr.transcode.worker.support.SilentFfprobe;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,6 +40,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -89,6 +95,7 @@ class TranscodeWorkerAudioRenditionTest {
   private final ScriptedWorkerRuntime runtime = new ScriptedWorkerRuntime();
   private final List<ProbeCommand> probeCommands = new CopyOnWriteArrayList<>();
   private final List<TranscodeWorker> workers = new ArrayList<>();
+  private final List<SilentFfprobe> silentFfprobes = new ArrayList<>();
 
   @BeforeEach
   void setUp() throws Exception {
@@ -98,6 +105,7 @@ class TranscodeWorkerAudioRenditionTest {
   @AfterEach
   void tearDown() {
     workers.forEach(TranscodeWorker::close);
+    silentFfprobes.forEach(SilentFfprobe::close);
   }
 
   @Test
@@ -327,6 +335,100 @@ class TranscodeWorkerAudioRenditionTest {
 
   @Test
   @DisplayName(
+      "Should fail at startup, read no later stream and start no FFmpeg when ffprobe cannot read"
+          + " the second of three streams that a job's encoded renditions name")
+  void shouldFailAtStartupAndReadNoLaterStreamWhenFfprobeCannotReadTheSecondOfThreeStreams()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var ffprobe =
+        ffprobeReadingStream4With(
+            () -> ScriptedProcess.builder().output(new byte[0]).exitCode(1).build());
+
+    var connection = start(launcher, ffprobe, threeStereoEncodesJob());
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+    assertThat(probeCommands)
+        .extracting(ProbeCommand::arguments)
+        .satisfiesExactly(
+            ffprobeOfStream2 ->
+                assertThat(ffprobeOfStream2).containsSubsequence("-select_streams", "2"),
+            levelsOfStream2 -> assertThat(levelsOfStream2).containsSubsequence("-map", "0:2"),
+            ffprobeOfStream4 ->
+                assertThat(ffprobeOfStream4).containsSubsequence("-select_streams", "4"));
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
+  @Test
+  @DisplayName(
+      "Should report the attempt stopped, end ffprobe and start no FFmpeg when a stop arrives while"
+          + " ffprobe reads the stream of a later rendition")
+  void shouldReportTheAttemptStoppedAndEndFfprobeWhenAStopArrivesWhileFfprobeReadsALaterStream()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var blocked = silentFfprobe();
+    var job = threeStereoEncodesJob();
+    var connection = connect(worker(launcher, ffprobeReadingStream4With(blocked::launch)));
+    startVariant(connection, job);
+    blocked.awaitLaunched();
+
+    stopVariant(connection, job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STOPPED);
+    blocked.awaitKilled();
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
+  @Test
+  @DisplayName(
+      "Should end ffprobe and start no FFmpeg when the session ends while ffprobe reads the stream"
+          + " of a later rendition")
+  void shouldEndFfprobeAndStartNoFfmpegWhenTheSessionEndsWhileFfprobeReadsALaterStream()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var blocked = silentFfprobe();
+    var connection = connect(worker(launcher, ffprobeReadingStream4With(blocked::launch)));
+    startVariant(connection, threeStereoEncodesJob());
+    blocked.awaitLaunched();
+
+    connection.fail("control connection lost while ffprobe reads a rendition's stream");
+
+    // The default read timeout is 30 s, so only the session's end can kill ffprobe this soon.
+    blocked.awaitKilled();
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt at startup, end ffprobe and start no FFmpeg when the read of a later"
+          + " rendition's stream outlasts the audio stream read timeout")
+  void shouldFailTheAttemptAtStartupAndEndFfprobeWhenALaterStreamsReadOutlastsTheReadTimeout()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var blocked = silentFfprobe();
+    // One timeout bounds all of a job's reads: the read of stream 2 has a second to finish in.
+    var configuration =
+        workerConfigurationBuilder()
+            .availableSlots(2)
+            .sourceNamespaces(Map.of(SOURCE_NAMESPACE_ID, tempDir))
+            .audioStreamReadTimeout(Duration.ofSeconds(1))
+            .build();
+    var worker =
+        worker(launcher, ffprobeReadingStream4With(blocked::launch)).configuration(configuration);
+    var connection = connect(worker);
+
+    startVariant(connection, threeStereoEncodesJob());
+    blocked.awaitLaunched();
+
+    await()
+        .atMost(EVENT_LIMIT)
+        .untilAsserted(
+            () -> assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED));
+    blocked.awaitKilled();
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
+  @Test
+  @DisplayName(
       "Should upload each rendition's segments under the source stream index of its track, without"
           + " a content type, media duration or production time, when the job names renditions")
   void shouldUploadEachRenditionsSegmentsUnderItsSourceStreamIndexWhenTheJobNamesRenditions()
@@ -457,6 +559,21 @@ class TranscodeWorkerAudioRenditionTest {
     return jobWithStream2As(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionOf(stereo));
   }
 
+  // A copy of stream 1 beside AAC stereo encodes, in a named layout, of streams 2, 4 and 6.
+  private static VariantJob threeStereoEncodesJob() {
+    var stereo =
+        renditionOf(
+            encoded("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO));
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copied("ac3"))
+            .putRenditionsByStreamIndex(2, stereo)
+            .putRenditionsByStreamIndex(4, stereo)
+            .putRenditionsByStreamIndex(6, stereo)
+            .setDefaultTrackStreamIndex(1);
+    return renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
+  }
+
   // A copy of stream 1, the default track, beside the rendition of stream 2.
   private static VariantJob jobWithStream2As(TranscodeMode mode, AudioRendition rendition) {
     var renditions =
@@ -522,11 +639,7 @@ class TranscodeWorkerAudioRenditionTest {
 
   private ScriptedWorkerRuntime.Connection start(
       ScriptedProcessLauncher launcher, FfprobeExecutor ffprobe, VariantJob job) throws Exception {
-    var worker =
-        workerBuilder(tempDir).runtime(runtime).engine(engine(launcher)).ffprobe(ffprobe).build();
-    worker.start("localhost", 1);
-    workers.add(worker);
-    var connection = runtime.connection();
+    var connection = connect(worker(launcher, ffprobe));
     startVariant(connection, job);
     // An attempt that reads a rendition's stream starts on its own thread, after the command
     // returns.
@@ -534,24 +647,63 @@ class TranscodeWorkerAudioRenditionTest {
     return connection;
   }
 
+  private TranscodeWorker.TranscodeWorkerBuilder worker(
+      ScriptedProcessLauncher launcher, FfprobeExecutor ffprobe) {
+    return workerBuilder(tempDir).engine(engine(launcher)).ffprobe(ffprobe);
+  }
+
+  private ScriptedWorkerRuntime.Connection connect(TranscodeWorker.TranscodeWorkerBuilder builder)
+      throws Exception {
+    var worker = builder.runtime(runtime).build();
+    worker.start("localhost", 1);
+    workers.add(worker);
+    return runtime.connection();
+  }
+
+  private SilentFfprobe silentFfprobe() {
+    var ffprobe = new SilentFfprobe();
+    silentFfprobes.add(ffprobe);
+    return ffprobe;
+  }
+
   // ffprobe prints the stream that the command selects, or no stream, on standard output, and
   // FFmpeg's ashowinfo prints the AC-3 stream's levels on standard error.
   private FfprobeExecutor ffprobeAnswering(Map<String, String> streamsBySpecifier) {
+    return ffprobeStarting(command -> answerOf(streamsBySpecifier, command));
+  }
+
+  // ffprobe answers for stream 2, and the given process is its read of stream 4.
+  private FfprobeExecutor ffprobeReadingStream4With(Supplier<Process> readOfStream4) {
+    var answers = Map.of("2", AC3_SIDE_SURROUND);
+    return ffprobeStarting(
+        command -> readsStream4(command) ? readOfStream4.get() : answerOf(answers, command));
+  }
+
+  private FfprobeExecutor ffprobeStarting(Function<ProbeCommand, Process> processes) {
     return new FfprobeExecutor(
         new ObjectMapper(),
         command -> {
           probeCommands.add(command);
-          return switch (command.tool()) {
-            case FFPROBE ->
-                ScriptedProcess.builder()
-                    .output(
-                        streamsBySpecifier
-                            .getOrDefault(selectedStreamOf(command), "{\"streams\":[]}")
-                            .getBytes(StandardCharsets.UTF_8))
-                    .build();
-            case FFMPEG -> ScriptedProcess.builder().output(new byte[0]).stderr(AC3_LEVELS).build();
-          };
+          return processes.apply(command);
         });
+  }
+
+  private static Process answerOf(Map<String, String> streamsBySpecifier, ProbeCommand command) {
+    return switch (command.tool()) {
+      case FFPROBE ->
+          ScriptedProcess.builder()
+              .output(
+                  streamsBySpecifier
+                      .getOrDefault(selectedStreamOf(command), "{\"streams\":[]}")
+                      .getBytes(StandardCharsets.UTF_8))
+              .build();
+      case FFMPEG -> ScriptedProcess.builder().output(new byte[0]).stderr(AC3_LEVELS).build();
+    };
+  }
+
+  private static boolean readsStream4(ProbeCommand command) {
+    return command.tool() == ProbeCommand.ProbeTool.FFPROBE
+        && "4".equals(selectedStreamOf(command));
   }
 
   private static String selectedStreamOf(ProbeCommand command) {
