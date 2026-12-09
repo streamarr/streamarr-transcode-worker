@@ -13,6 +13,7 @@ import java.util.function.IntPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -45,6 +46,8 @@ final class SourceStreamObservation {
               + "(?:, F=0x([0-9A-F]{1,8}))?(?:, S=.*)?$");
   // What framecrc prints for a time the packet does not carry: FFmpeg's AV_NOPTS_VALUE.
   private static final long NO_TIME = Long.MIN_VALUE;
+  // The digits of the longest stream index that the stream mapping lists.
+  private static final int MOST_STREAM_INDEX_DIGITS = 9;
   private static final Pattern MAPPING =
       Pattern.compile("Stream #\\d{1,9}:(\\d{1,9}) -> #(\\d{1,9}):(\\d{1,9})\\b( \\(copy\\))?");
   private static final int KEYFRAME = 0x1;
@@ -222,22 +225,26 @@ final class SourceStreamObservation {
 
   // A record that starts its line, or follows a log line's prefix, names its stream with all of
   // its digits. Otherwise part of a log line's message precedes the record and can end in digits
-  // of its own. The index is then the last digit, as a framecrc of at most ten streams has no
-  // other. In a framecrc of more streams, the last two digits can name a stream too: a record of
-  // stream 10 after "Stream #0:" reads as a record of stream 0 does after "Stream #0:1". Such a
-  // record counts for no stream, as a count for the wrong stream could move that stream's end by
-  // minutes.
+  // of its own: a record of stream 10 after "Stream #0:" reads as a record of stream 0 does after
+  // "Stream #0:1". The record then counts for the one stream that an end of its digits names, and
+  // for no stream when several ends do, as a count for the wrong stream could move that stream's
+  // end by minutes.
   private OptionalInt streamOf(String line, Matcher recordMatch) {
     var digits = recordMatch.group(1);
     if (followsNoLogMessage(line, recordMatch.start()) && namesAStream(digits)) {
       return OptionalInt.of(Integer.parseInt(digits));
     }
 
-    if (digits.length() > 1 && namesAStream(digits.substring(digits.length() - 2))) {
+    var namingEnds =
+        IntStream.range(0, digits.length())
+            .mapToObj(digits::substring)
+            .filter(this::namesAStream)
+            .toList();
+    if (namingEnds.size() != 1) {
       return OptionalInt.empty();
     }
 
-    return OptionalInt.of(Character.digit(digits.charAt(digits.length() - 1), 10));
+    return OptionalInt.of(Integer.parseInt(namingEnds.getFirst()));
   }
 
   private static boolean followsNoLogMessage(String line, int recordStart) {
@@ -248,7 +255,8 @@ final class SourceStreamObservation {
   // Whether the digits are the index of a stream that the stream mapping listed. FFmpeg writes an
   // index without leading zeros.
   private boolean namesAStream(String digits) {
-    if (digits.length() > 2 || digits.length() == 2 && digits.charAt(0) == '0') {
+    if (digits.length() > MOST_STREAM_INDEX_DIGITS
+        || digits.length() > 1 && digits.charAt(0) == '0') {
       return false;
     }
 

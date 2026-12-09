@@ -172,8 +172,6 @@ public class FfmpegCommandBuilder {
 
   private static final String FLUSH_PACKETS = "-flush_packets";
   private static final String COPY_PRIOR_SEEK_START = "-copypriorss";
-  // The renditions beside the video in a framecrc of 100 streams.
-  private static final int MOST_SOURCE_RENDITION_STREAMS = 99;
   // Places the input that follows on the timeline of the input whose index the option names.
   private static final String SYNC_TO_INPUT = "-isync";
 
@@ -532,21 +530,17 @@ public class FfmpegCommandBuilder {
   // carries no packets of an encoded rendition's stream. FFmpeg copies a stream with the
   // parameters that it read when it opened the source, and it writes no framecrc for an audio
   // stream whose sample rate it had not read by then, as for an MPEG-TS track that starts late;
-  // the encode reads such a track's parameters from its first decoded frame. The worker reads a
-  // stream index of at most two digits from the framecrc (SourceStreamObservation), so the
-  // framecrc holds the video and at most 99 renditions, and leaves out any further one.
+  // the encode reads such a track's parameters from its first decoded frame.
   private static void addSourceRenditionStreams(
       List<String> cmd, List<AudioRendition> renditions, int source) {
-    var observed =
-        renditions.subList(0, Math.min(renditions.size(), MOST_SOURCE_RENDITION_STREAMS));
-    for (var rendition : observed) {
+    for (var rendition : renditions) {
       cmd.addAll(List.of("-map", audioMap(rendition.decision(), source)));
     }
 
-    addNamedAudioStreamExclusions(cmd, observed.getFirst().decision(), source);
+    addNamedAudioStreamExclusions(cmd, renditions.getFirst().decision(), source);
     cmd.addAll(List.of("-c", "copy", COPY_PRIOR_SEEK_START, "1"));
-    IntStream.range(0, observed.size())
-        .filter(audioStream -> observed.get(audioStream).encodes())
+    IntStream.range(0, renditions.size())
+        .filter(audioStream -> renditions.get(audioStream).encodes())
         .forEach(audioStream -> cmd.addAll(List.of("-c:a:" + audioStream, "pcm_f32le")));
   }
 
