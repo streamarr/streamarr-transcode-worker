@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import lombok.Builder;
@@ -236,20 +237,32 @@ public class FfmpegCommandBuilder {
       Map.of(1, "mono", 2, STEREO, 6, "5.1", 8, "7.1");
 
   private static final String LIBOPUS = "libopus";
+  private static final String FLAC = "flac";
+  private static final String FRAME_SIZE = "-frame_size:a";
+  private static final StreamTime MEDIA_TIME_ZERO = new StreamTime(0, 1, 1);
 
   // Each audio option that a job's audio takes, and the form that names one audio stream of the
   // output once that stream's position among the output's audio streams follows it.
   private static final Map<String, String> PER_STREAM_AUDIO_OPTIONS =
       Map.of(
-          "-c:a", "-c:a:",
-          "-af", "-filter:a:",
-          "-b:a", "-b:a:",
-          "-ac", "-ac:a:",
-          "-ch_layout", "-ch_layout:a:",
-          "-frame_size:a", "-frame_size:a:",
-          "-bsf:a", "-bsf:a:",
-          "-vbr", "-vbr:a:",
-          "-mapping_family", "-mapping_family:a:");
+          "-c:a",
+          "-c:a:",
+          "-af",
+          "-filter:a:",
+          "-b:a",
+          "-b:a:",
+          "-ac",
+          "-ac:a:",
+          "-ch_layout",
+          "-ch_layout:a:",
+          FRAME_SIZE,
+          "-frame_size:a:",
+          "-bsf:a",
+          "-bsf:a:",
+          "-vbr",
+          "-vbr:a:",
+          "-mapping_family",
+          "-mapping_family:a:");
 
   private static final Map<Integer, String> AC3_CHANNEL_LAYOUTS =
       Map.of(1, "mono", 2, STEREO, 3, "3.0(back)", 4, "quad(side)", 5, "5.0(side)", 6, "5.1(side)");
@@ -269,7 +282,7 @@ public class FfmpegCommandBuilder {
           AudioEncoderInput.of("fltp", "48000", Map.of(1, "mono", 2, STEREO)),
           LIBOPUS,
           AudioEncoderInput.of("s16|flt", "48000|24000|16000|12000|8000", DEFAULT_CHANNEL_LAYOUTS),
-          "flac",
+          FLAC,
           new AudioEncoderInput("s16|s32", Optional.empty(), DEFAULT_CHANNEL_LAYOUTS),
           "alac",
           new AudioEncoderInput(
@@ -312,7 +325,7 @@ public class FfmpegCommandBuilder {
           new AudioFrames("SR/50", "SR*27/2000"),
           "alac",
           new AudioFrames("4096", "0"),
-          "flac",
+          FLAC,
           new AudioFrames(longestBlockWithin105Milliseconds(), "0"));
 
   // How long after its keyframe seek position an encoded replacement attempt's audio starts at the
@@ -1248,15 +1261,17 @@ public class FfmpegCommandBuilder {
           new OutputAudio(
               encodedAudio(rendition.decision(), input),
               rendition.sourceAudio(),
-              gridOf(rendition, origin));
+              Optional.of(gridOf(rendition, origin)));
       cmd.addAll(namingAudioStream(position, audioArgs(audio, request)));
       cmd.addAll(List.of("-metadata:s:a:" + position, "language=und"));
     }
   }
 
   // The audio frame grids of a job's renditions count from the default track's first sample (ADR
-  // 0043). Empty when the worker read none.
-  private static Optional<StreamTime> gridOrigin(TranscodeDecision decision) {
+  // 0043). A default track for which the worker read none, as for a stream without a timed packet,
+  // gives the grids no origin. They then count from media time zero, so that every attempt of
+  // every variant still counts the same grid.
+  private static StreamTime gridOrigin(TranscodeDecision decision) {
     return decision
         .audioRenditions()
         .flatMap(
@@ -1266,13 +1281,14 @@ public class FfmpegCommandBuilder {
                         rendition ->
                             rendition.streamIndex() == renditions.defaultTrackStreamIndex())
                     .findFirst()
-                    .flatMap(AudioRendition::firstSample));
+                    .flatMap(AudioRendition::firstSample))
+        .orElse(MEDIA_TIME_ZERO);
   }
 
-  private static Optional<AudioFrameGrid> gridOf(
-      AudioRendition rendition, Optional<StreamTime> origin) {
-    return origin.flatMap(
-        first -> rendition.firstSample().map(start -> AudioFrameGrid.of(first, start)));
+  // A track for which the worker read no first sample starts at the grid's origin: an attempt from
+  // the start then encodes from there, and writes silence up to the track's first decoded sample.
+  private static AudioFrameGrid gridOf(AudioRendition rendition, StreamTime origin) {
+    return AudioFrameGrid.of(origin, rendition.firstSample().orElse(origin));
   }
 
   private static List<String> namingAudioStream(int position, List<String> args) {
@@ -1311,13 +1327,31 @@ public class FfmpegCommandBuilder {
           .outputOptions();
     }
 
-    var frames = framesOf(audio.codec());
+    var frameSize = flacFrameSizeOnAGrid(output);
+    var frames = framesOf(audio.codec(), frameSize);
     var args = new ArrayList<String>();
     audioFilter(output, request, frames).ifPresent(filter -> args.addAll(List.of("-af", filter)));
     args.addAll(List.of("-c:a", audio.codec()));
     args.addAll(List.of("-ac", String.valueOf(audio.channels())));
     args.addAll(List.of("-b:a", audio.bitrate() / 1000 + "k"));
+    frameSize.ifPresent(size -> args.addAll(List.of(FRAME_SIZE, String.valueOf(size))));
     return List.copyOf(args);
+  }
+
+  // ADR 0043: a rendition's FLAC frames hold its sample rate divided by 20, rounded down. An encode
+  // to a channel count keeps the track's rate, which the worker read; without that rate, and in a
+  // job without renditions, FLAC's encoder keeps its own frames.
+  private static OptionalInt flacFrameSizeOnAGrid(OutputAudio output) {
+    if (output.grid().isEmpty() || !FLAC.equals(output.decision().codec())) {
+      return OptionalInt.empty();
+    }
+
+    var rate = output.source().map(SourceAudio::sampleRate).orElse(OptionalInt.empty());
+    if (rate.isEmpty()) {
+      return OptionalInt.empty();
+    }
+
+    return OptionalInt.of(AudioEncodeOptions.flacFrameSamples(rate.getAsInt()));
   }
 
   // A job that names its output layout encodes in it (ADR 0050); any other keeps -ac.
@@ -1554,8 +1588,12 @@ public class FfmpegCommandBuilder {
 
   // A named layout's encode runs libopus for Opus, and FLAC frames of the size its options set.
   private static Optional<AudioFrames> framesOf(AudioEncodeOptions options) {
-    var frames = framesOf(options.encoder());
-    var frameSize = options.frameSize();
+    return framesOf(options.encoder(), options.frameSize());
+  }
+
+  // The encoder's frames, of the size that the encode's options set when they set one.
+  private static Optional<AudioFrames> framesOf(String encoder, OptionalInt frameSize) {
+    var frames = framesOf(encoder);
     if (frameSize.isEmpty()) {
       return frames;
     }

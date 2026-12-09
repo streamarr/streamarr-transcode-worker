@@ -732,7 +732,8 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // Reads the first sample of each rendition's track, from which the renditions' grids count (ADR
   // 0043), and, in ascending source stream index, the stream of each rendition that the job
-  // encodes in a layout that it names.
+  // encodes in a layout that it names. It then reads the stream of each rendition that the job
+  // encodes to FLAC without naming a layout, whose frames follow the track's sample rate.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
@@ -741,6 +742,11 @@ public final class TranscodeWorker implements AutoCloseable {
     for (var layout : WorkerVariantJobMapper.renditionLayoutsOf(job).entrySet()) {
       var streamIndex = layout.getKey();
       facts.put(streamIndex, readStream(source, String.valueOf(streamIndex), layout.getValue()));
+    }
+
+    for (var streamIndex : WorkerVariantJobMapper.flacRenditionsWithoutLayoutOf(job)) {
+      var stream = ffprobe.readChosenAudio(source, String.valueOf(streamIndex));
+      facts.put(streamIndex, ChosenAudio.factsOf(stream, Optional.empty()));
     }
 
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
