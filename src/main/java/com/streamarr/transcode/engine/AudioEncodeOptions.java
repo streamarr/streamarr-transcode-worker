@@ -68,6 +68,11 @@ record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<Stri
     return withFilterChain(chain -> chain + "," + filter);
   }
 
+  /** These options with {@code filter} before the encode's own filters, in its one filter chain. */
+  AudioEncodeOptions withLeadingFilter(String filter) {
+    return withFilterChain(chain -> filter + "," + chain);
+  }
+
   private AudioEncodeOptions withFilterChain(UnaryOperator<String> change) {
     var options = new ArrayList<>(outputOptions);
     var chain = options.indexOf("-af") + 1;
