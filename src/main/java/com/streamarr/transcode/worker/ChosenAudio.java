@@ -3,16 +3,28 @@ package com.streamarr.transcode.worker;
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
 import com.streamarr.transcode.engine.SourceAudio;
 import com.streamarr.transcode.probe.DownmixLevels;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 
-/** What the worker read of the audio stream that a job attempt encodes, before the attempt. */
+/** What the worker read of the audio that a job attempt encodes, before the attempt. */
 sealed interface ChosenAudio {
 
   /** The job copies its audio, carries none, or encodes it without naming a layout. */
   record NotRead() implements ChosenAudio {}
 
   record Read(SourceAudio facts) implements ChosenAudio {}
+
+  /**
+   * The facts of each audio rendition that the job encodes in a layout that it names, by the
+   * rendition's source stream index.
+   */
+  record RenditionsRead(Map<Integer, SourceAudio> factsByStreamIndex) implements ChosenAudio {
+
+    public RenditionsRead {
+      factsByStreamIndex = Map.copyOf(factsByStreamIndex);
+    }
+  }
 
   /** The stream that the job names as its audio is not an audio stream of the source. */
   record NotAnAudioStream() implements ChosenAudio {}
@@ -23,6 +35,13 @@ sealed interface ChosenAudio {
   /** The facts of the stream that the variant's own segments carry, when the worker read it. */
   default Optional<SourceAudio> variantAudio() {
     return this instanceof Read(var facts) ? Optional.of(facts) : Optional.empty();
+  }
+
+  /** The facts of the rendition's stream, when the worker read that stream. */
+  default Optional<SourceAudio> renditionAudio(int streamIndex) {
+    return this instanceof RenditionsRead(var facts)
+        ? Optional.ofNullable(facts.get(streamIndex))
+        : Optional.empty();
   }
 
   static SourceAudio factsOf(ProbeStreamInfo stream, Optional<DownmixLevels> levels) {

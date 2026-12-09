@@ -8,6 +8,8 @@ import build.buf.gen.streamarr.transcode.v1.TranscodeExecution;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import com.streamarr.transcode.engine.AudioDecision;
 import com.streamarr.transcode.engine.AudioMode;
+import com.streamarr.transcode.engine.AudioRendition;
+import com.streamarr.transcode.engine.AudioRenditions;
 import com.streamarr.transcode.engine.EncoderPreset;
 import com.streamarr.transcode.engine.ExactSegmentStarts;
 import com.streamarr.transcode.engine.OutputFrameRate;
@@ -23,6 +25,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 
 // Domain and protobuf contracts intentionally share simple names.
 final class WorkerVariantJobMapper {
@@ -48,15 +52,19 @@ final class WorkerVariantJobMapper {
    *     increasing, or when its exact starts come without a positive time base or a time base
    *     without exact starts, or when its advertised end does not lie after the last listed
    *     segment's start, or when it encodes video from a later segment without a keyframe search
-   *     time, or carries a keyframe search time on any other attempt
+   *     time, or carries a keyframe search time on any other attempt, or when it names audio
+   *     renditions and names none, names a stream index past a signed 32-bit value, names no
+   *     default track or one that is no rendition, names a rendition that neither copies nor
+   *     encodes its stream, or names an audio encode in its mode when no rendition encodes or none
+   *     when one does
    */
   TranscodeRequest map(VariantJob job) {
     return map(job, new ChosenAudio.NotRead());
   }
 
   /**
-   * Maps the job with what the worker read of the audio stream that it encodes, which a job that
-   * names its audio's output layout needs.
+   * Maps the job with what the worker read of the audio that it encodes, which a job that names an
+   * output layout for its audio or for an audio rendition needs.
    *
    * @throws InvalidJobSpecificationException as {@link #map(VariantJob)} does
    */
@@ -69,7 +77,7 @@ final class WorkerVariantJobMapper {
         .sourcePath(sourceResolver.resolve(job.getSource()))
         .targetSegmentDuration(execution.getTargetSegmentDurationSeconds())
         .outputFrameRate(outputFrameRate(job))
-        .transcodeDecision(decision(job.getDecision()))
+        .transcodeDecision(decision(job.getDecision(), chosenAudio))
         .encoderPreset(encoderPresetOf(variant.getEncoderPreset()).orElse(null))
         .width(variant.getWidth())
         .height(variant.getHeight())
@@ -194,8 +202,12 @@ final class WorkerVariantJobMapper {
 
   private static void requireNoEarlyEndInstruction(VariantJob job) {
     var decision = job.getDecision();
+    var padsARendition =
+        decision.getAudioRenditions().getRenditionsByStreamIndexMap().values().stream()
+            .anyMatch(rendition -> rendition.getDecision().getPadWithSilenceToAdvertisedEnd());
     if (!decision.getVideo().getHoldLastFrameToAdvertisedEnd()
-        && !decision.getAudio().getPadWithSilenceToAdvertisedEnd()) {
+        && !decision.getAudio().getPadWithSilenceToAdvertisedEnd()
+        && !padsARendition) {
       return;
     }
 
@@ -327,15 +339,119 @@ final class WorkerVariantJobMapper {
 
   @SuppressWarnings("checkstyle:fullyQualifiedName")
   private TranscodeDecision decision(
-      build.buf.gen.streamarr.transcode.v1.TranscodeDecision decision) {
+      build.buf.gen.streamarr.transcode.v1.TranscodeDecision decision, ChosenAudio chosenAudio) {
     var mode = mode(decision.getMode());
     return TranscodeDecision.builder()
         .transcodeMode(mode)
         .videoCodecFamily(codecFamily(decision))
         .videoDecision(VideoDecisions.of(decision, mode))
-        .audioDecision(audio(decision.getAudio()))
+        .audioDecision(variantAudio(decision))
+        .audioRenditions(renditions(decision, chosenAudio))
         .subtitleDecision(subtitle(decision.getSubtitle()))
         .build();
+  }
+
+  // The variant's own segments carry no audio when the job names audio renditions.
+  @SuppressWarnings("checkstyle:fullyQualifiedName")
+  private static AudioDecision variantAudio(
+      build.buf.gen.streamarr.transcode.v1.TranscodeDecision decision) {
+    if (decision.hasAudioRenditions()) {
+      return AudioDecision.builder().mode(AudioMode.NONE).build();
+    }
+
+    return audio(decision.getAudio());
+  }
+
+  @SuppressWarnings("checkstyle:fullyQualifiedName")
+  private static Optional<AudioRenditions> renditions(
+      build.buf.gen.streamarr.transcode.v1.TranscodeDecision decision, ChosenAudio chosenAudio) {
+    if (!decision.hasAudioRenditions()) {
+      return Optional.empty();
+    }
+
+    var renditions =
+        AudioRenditions.builder()
+            .defaultTrackStreamIndex(decision.getAudioRenditions().getDefaultTrackStreamIndex());
+    renditionDecisions(decision)
+        .forEach(
+            (streamIndex, rendition) ->
+                renditions.rendition(
+                    AudioRendition.builder()
+                        .streamIndex(streamIndex)
+                        .decision(rendition)
+                        .sourceAudio(chosenAudio.renditionAudio(streamIndex))
+                        .build()));
+    return Optional.of(renditions.build());
+  }
+
+  // The contract's rules for a job that names audio renditions (streamarr/streamarr-server#503).
+  // A rendition's stream is its key: the stream index of its decision is not read. The contract's
+  // stream indexes are uint32, which Java reads as int; an index past a signed 32-bit value reads
+  // as negative, and the worker refuses it rather than name a stream that FFmpeg cannot.
+  @SuppressWarnings("checkstyle:fullyQualifiedName")
+  private static SortedMap<Integer, AudioDecision> renditionDecisions(
+      build.buf.gen.streamarr.transcode.v1.TranscodeDecision decision) {
+    var named = decision.getAudioRenditions();
+    var byStreamIndex = named.getRenditionsByStreamIndexMap();
+    if (byStreamIndex.isEmpty()) {
+      throw new InvalidJobSpecificationException(
+          "A job that names audio renditions names at least one");
+    }
+
+    if (byStreamIndex.keySet().stream().anyMatch(streamIndex -> streamIndex < 0)) {
+      throw new InvalidJobSpecificationException(
+          "An audio rendition names a stream index past a signed 32-bit value");
+    }
+
+    if (!named.hasDefaultTrackStreamIndex()
+        || !byStreamIndex.containsKey(named.getDefaultTrackStreamIndex())) {
+      throw new InvalidJobSpecificationException(
+          "The default track of a job that names audio renditions is one of its renditions");
+    }
+
+    var decisions = new TreeMap<Integer, AudioDecision>();
+    byStreamIndex.forEach(
+        (streamIndex, rendition) ->
+            decisions.put(streamIndex, renditionDecision(streamIndex, rendition)));
+    requireAnAudioEncodeInTheModeExactlyWhenARenditionEncodes(decision, decisions);
+    return decisions;
+  }
+
+  @SuppressWarnings("checkstyle:fullyQualifiedName")
+  private static AudioDecision renditionDecision(
+      int streamIndex, build.buf.gen.streamarr.transcode.v1.AudioRendition rendition) {
+    var decision = audio(rendition.getDecision());
+    if (decision.mode() == AudioMode.NONE) {
+      throw new InvalidJobSpecificationException(
+          "Audio rendition " + streamIndex + " neither copies nor encodes its stream");
+    }
+
+    return decision;
+  }
+
+  @SuppressWarnings("checkstyle:fullyQualifiedName")
+  private static void requireAnAudioEncodeInTheModeExactlyWhenARenditionEncodes(
+      build.buf.gen.streamarr.transcode.v1.TranscodeDecision decision,
+      SortedMap<Integer, AudioDecision> renditions) {
+    var namesAnAudioEncode =
+        switch (decision.getMode()) {
+          case TRANSCODE_MODE_AUDIO_TRANSCODE, TRANSCODE_MODE_FULL_TRANSCODE -> true;
+          case TRANSCODE_MODE_REMUX,
+              TRANSCODE_MODE_VIDEO_TRANSCODE,
+              TRANSCODE_MODE_UNSPECIFIED,
+              UNRECOGNIZED ->
+              false;
+        };
+    var encodesARendition =
+        renditions.values().stream().anyMatch(rendition -> rendition.mode() == AudioMode.TRANSCODE);
+    if (namesAnAudioEncode == encodesARendition) {
+      return;
+    }
+
+    throw new InvalidJobSpecificationException(
+        "A job that names audio renditions names an audio encode in its mode exactly when a"
+            + " rendition encodes, and its mode is "
+            + decision.getMode());
   }
 
   // The video decision's codec family replaces the string; while the server sends both, they agree.
@@ -425,9 +541,18 @@ final class WorkerVariantJobMapper {
     return job.getExecution().hasReadFromLastKeyframePresentingAtOrBefore();
   }
 
-  /** Whether the job encodes its audio in a layout that it names. */
+  /** Whether the job encodes its audio, or an audio rendition, in a layout that it names. */
   static boolean namesAudioLayout(VariantJob job) {
-    return namesLayout(job.getDecision().getAudio());
+    var decision = job.getDecision();
+    return namesLayout(decision.getAudio())
+        || decision.getAudioRenditions().getRenditionsByStreamIndexMap().values().stream()
+            .anyMatch(rendition -> namesLayout(rendition.getDecision()));
+  }
+
+  /** Whether the job names the source stream of the audio that it copies or encodes. */
+  static boolean namesItsAudioStreams(VariantJob job) {
+    var decision = job.getDecision();
+    return decision.hasAudioRenditions() || decision.getAudio().hasStreamIndex();
   }
 
   @SuppressWarnings("checkstyle:fullyQualifiedName")
@@ -448,6 +573,21 @@ final class WorkerVariantJobMapper {
    */
   static Optional<SpeakerLayout> audioLayoutOf(VariantJob job) {
     return audio(job.getDecision().getAudio()).channelLayout();
+  }
+
+  /**
+   * The layout that each audio rendition of the job names for its encode, by the rendition's source
+   * stream index in ascending order; empty when no rendition names a layout.
+   *
+   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
+   */
+  static SortedMap<Integer, SpeakerLayout> renditionLayoutsOf(VariantJob job) {
+    var layouts = new TreeMap<Integer, SpeakerLayout>();
+    renditionDecisions(job.getDecision())
+        .forEach(
+            (streamIndex, rendition) ->
+                rendition.channelLayout().ifPresent(layout -> layouts.put(streamIndex, layout)));
+    return layouts;
   }
 
   // The contract refuses a layout on a job that does not encode audio, a value that it does not
