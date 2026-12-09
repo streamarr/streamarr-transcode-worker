@@ -29,15 +29,11 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * Burns image subtitles into encodes (streamarr/streamarr-server#506) through the producer over the
- * FFmpeg on {@code PATH}, the locked build in CI, and reads from the delivered pictures where and
- * when each line shows. Every source is generated here (ADR 0029): a flat grey picture at 24 fps
- * with a keyframe every 2 s, and a PGS stream whose lines are boxes of video white, which FFmpeg's
- * encoders turn into the VobSub and DVB streams. A line starts and ends 5 ms after a picture's
- * time, as a container's rounding moves a line that was timed to a picture, so it shows from that
- * picture up to the one before its end's. A test counts the delivered pictures in presentation
- * order from the attempt's first: an encoder that reorders pictures delays every presentation time
- * by its reorder depth, with or without a subtitle.
+ * Every source is generated here (ADR 0029). A line starts and ends 5 ms after a picture's time, as
+ * a container's rounding moves a line that was timed to a picture, so it shows from that picture up
+ * to the one before its end's. Pictures count in presentation order from the attempt's first: an
+ * encoder that reorders pictures delays every presentation time by its reorder depth, with or
+ * without a subtitle.
  */
 @Tag("SmokeTest")
 @DisplayName("Subtitle Burn-In Smoke Tests")
@@ -49,9 +45,7 @@ class SubtitleBurnInSmokeTest {
   private static final int SOURCE_SECONDS = 16;
   private static final Duration OUTCOME_LIMIT = Duration.ofSeconds(120);
   private static final Duration FRAGMENTATION_TARGET = Duration.ofMillis(250);
-  // The words of FFmpeg's arguments for a grey picture, which its size and length follow, for the
-  // subtitle file that becomes stream 1 beside it, and for the H.264 encoder, which reorders no
-  // picture unless the words that follow these name a count of B-frames.
+  // libx264's ultrafast preset reorders no picture unless a count of B-frames follows.
   private static final String GREY_PICTURE = "-f lavfi -i color=c=0x404040:rate=24:size=";
   private static final String SUBTITLE_AS_STREAM_1 = " -i %s -map 0:v -map 1:s -copyts";
   private static final String H264 =

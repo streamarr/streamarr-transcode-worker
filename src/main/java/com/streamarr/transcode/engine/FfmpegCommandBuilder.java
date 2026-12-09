@@ -744,8 +744,6 @@ public class FfmpegCommandBuilder {
     cmd.addAll(List.of("-f", "null", "-"));
   }
 
-  // The video that the encode decodes: the source's stream, or the only stream of the copy that
-  // the worker passes on.
   private static String decodedVideo(TranscodeDecision decision, EncoderInput input) {
     if (input == EncoderInput.SOURCE) {
       return "0:" + decision.videoDecision().streamIndex();

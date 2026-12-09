@@ -124,17 +124,18 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
                 + "yuv420,settb=1/24[burned_video]");
   }
 
-  @ParameterizedTest(name = "{0}/{1} frames a second")
-  @CsvSource({"24000, 1001, 20854, 1001/24000", "25, 1, 20000, 1/25", "60, 1, 8333, 1/60"})
+  @ParameterizedTest(name = "{0} frames a second")
+  @CsvSource({"24000/1001, 20854, 1001/24000", "25/1, 20000, 1/25", "60/1, 8333, 1/60"})
   @DisplayName(
       "Should move the subtitle half a frame of the output's rate earlier and hand on the rate's"
           + " time base when an encode at another rate burns in a subtitle")
   void shouldMoveTheSubtitleHalfAFrameOfTheOutputsRateEarlierWhenAnEncodeAtAnotherRateBurnsIn(
-      long numerator, long denominator, String halfAFrame, String timeBase) {
-    var atTheRate =
-        request(sdrEncode().build())
-            .outputFrameRate(Optional.of(new OutputFrameRate(numerator, denominator)))
-            .build();
+      String rate, String halfAFrame, String timeBase) {
+    var numeratorAndDenominator = rate.split("/");
+    var frameRate =
+        new OutputFrameRate(
+            Long.parseLong(numeratorAndDenominator[0]), Long.parseLong(numeratorAndDenominator[1]));
+    var atTheRate = request(sdrEncode().build()).outputFrameRate(Optional.of(frameRate)).build();
 
     var command = commandOf(atTheRate, "libx264");
 
@@ -245,8 +246,7 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
   void shouldKeepTheFirstAudioStreamOfTheSubtitlesInputInUseWhenAnEncodeBurnsInASubtitle() {
     var command = commandOf(request(sdrEncode().build()).build(), "libx264");
 
-    assertThat(command).endsWith(subtitleClockOf("0:0", 1));
-    assertThat(command).doesNotContain("1:0");
+    assertThat(command).endsWith(subtitleClockOf("0:0", 1)).doesNotContain("1:0");
   }
 
   @Test
