@@ -1136,15 +1136,19 @@ class FfmpegAutomationWorkflowTest {
             .orElseThrow();
     var smoke = stepNamed(smokeSteps, "Exercise the worker with real media processes");
     assertThat(smokeSteps.indexOf(installation)).isLessThan(smokeSteps.indexOf(smoke));
-    assertThat(smoke.get("run").toString())
+    var run = smoke.get("run").toString();
+    var selection = Pattern.compile("-Dtest=(\\S+)").matcher(run);
+    assertThat(selection.find()).as("the smoke step selects its test classes").isTrue();
+    assertThat(List.of(selection.group(1).split(",")))
         .contains(
-            "-Dtest=WorkerMediaSmokeTest",
+            "WorkerMediaSmokeTest",
             "DownmixLimiterSmokeTest",
             "HdrEncodeSmokeTest",
             "AssumedMatrixCopySmokeTest",
             "KeyframeSearchSmokeTest",
             "SubtitleExtractionSmokeTest",
-            "-Dsurefire.excludedGroups=");
+            "WorkerSubtitleExtractionSmokeTest");
+    assertThat(run).contains("-Dsurefire.excludedGroups=");
     var image = map(jobs.get("image"));
     var targets = listOfMaps(map(map(image.get("strategy")).get("matrix")).get("include"));
     assertThat(targets.stream().map(target -> target.get("architecture")))
