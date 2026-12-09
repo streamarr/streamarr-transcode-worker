@@ -2405,10 +2405,12 @@ class WorkerMediaSmokeTest {
           .as("the initialization segment of the attempt from segment %d", start)
           .isEqualTo(initialization);
       var laterCopied = playable(laterUploads.contentOf(delivery.namesOf(laterUploads)));
-      var laterPackets = audioPacketHashes(laterCopied);
-      assertThat(sourcePackets)
-          .as("the source's packets end with the packets of the attempt from segment %d", start)
-          .endsWith(laterPackets.toArray(String[]::new));
+      var sameSegments = playable(uploads.contentOf(delivery.namesFrom(uploads, start)));
+      assertThat(audioPacketHashes(laterCopied))
+          .as(
+              "the packets of the attempt from segment %d, as the first attempt's from there",
+              start)
+          .isEqualTo(audioPacketHashes(sameSegments));
     }
   }
 
@@ -2452,6 +2454,18 @@ class WorkerMediaSmokeTest {
       return uploads.names().stream()
           .filter(name -> name.startsWith("1/") == (this == AS_A_RENDITION))
           .toList();
+    }
+
+    // The track's initialization segment, and its media segments from the one numbered first.
+    List<String> namesFrom(MediaUploads uploads, int first) {
+      return namesOf(uploads).stream()
+          .filter(
+              name -> name.equals(initializationName) || numberOf(mediaSegmentOf(name)) >= first)
+          .toList();
+    }
+
+    private static String mediaSegmentOf(String uploadName) {
+      return uploadName.substring(uploadName.lastIndexOf('/') + 1);
     }
   }
 
