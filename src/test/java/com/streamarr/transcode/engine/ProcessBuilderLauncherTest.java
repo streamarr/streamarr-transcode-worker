@@ -430,7 +430,8 @@ class ProcessBuilderLauncherTest {
   }
 
   // The script answers SIGTERM with a line on its error output and runs on, as a hung FFmpeg
-  // does, so only the forced end after the grace period ends it.
+  // does, so only the forced end after the grace period ends the script. The script then creates a
+  // file, which shows that the line has reached the error output before the forced end.
   @Test
   @Timeout(value = 10, unit = TimeUnit.SECONDS)
   @DisplayName(
@@ -438,13 +439,15 @@ class ProcessBuilderLauncherTest {
           + " grace period after the termination request")
   void shouldEndFfmpegAndReportItsErrorOutputWhenItOutlivesTheGracePeriodAfterTermination()
       throws IOException {
+    var answered = tempDir.resolve("answered");
     var ffmpeg =
         ffmpegRunning(
                 """
-                trap 'echo "Received the termination request" >&2' TERM
+                trap 'echo "Received the termination request" >&2; : > "%s"' TERM
                 echo trapped
                 while :; do sleep 0.05; done
-                """)
+                """
+                    .formatted(answered))
             .gracePeriod(Duration.ofMillis(300))
             .start();
     try {
@@ -452,6 +455,7 @@ class ProcessBuilderLauncherTest {
 
       ffmpeg.requestTermination();
 
+      await().atMost(OUTCOME_LIMIT).until(() -> Files.exists(answered));
       assertThat(ffmpeg.tryAwaitExitWithinGracePeriod()).isFalse();
       ffmpeg.endForcibly();
       assertThat(ffmpeg.failureAtExit())
