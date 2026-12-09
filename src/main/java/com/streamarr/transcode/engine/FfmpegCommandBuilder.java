@@ -685,10 +685,10 @@ public class FfmpegCommandBuilder {
   private void addSourceInput(List<String> cmd, TranscodeRequest request) {
     addSeekArgs(cmd, request);
     var decision = request.transcodeDecision();
-    encodeInNamedLayout(decision.audioDecision(), request.sourceAudio())
+    encodeInNamedLayout(new OutputAudio(decision.audioDecision(), request.sourceAudio()))
         .ifPresent(options -> cmd.addAll(options.inputOptions()));
     for (var rendition : decision.renditions()) {
-      encodeInNamedLayout(rendition.decision(), rendition.sourceAudio())
+      encodeInNamedLayout(new OutputAudio(rendition.decision(), rendition.sourceAudio()))
           .ifPresent(options -> cmd.addAll(options.inputOptions()));
     }
 
@@ -1223,7 +1223,7 @@ public class FfmpegCommandBuilder {
   }
 
   private void addAudioArgs(List<String> cmd, AudioDecision audio, TranscodeRequest request) {
-    cmd.addAll(audioArgs(audio, request.sourceAudio(), request));
+    cmd.addAll(audioArgs(new OutputAudio(audio, request.sourceAudio()), request));
   }
 
   // FFmpeg applies an audio option that names no stream to every audio stream of the output, so
@@ -1235,8 +1235,9 @@ public class FfmpegCommandBuilder {
     var renditions = request.transcodeDecision().renditions();
     for (var position = 0; position < renditions.size(); position++) {
       var rendition = renditions.get(position);
-      var audio = encodedAudio(rendition.decision(), input);
-      cmd.addAll(namingAudioStream(position, audioArgs(audio, rendition.sourceAudio(), request)));
+      var audio =
+          new OutputAudio(encodedAudio(rendition.decision(), input), rendition.sourceAudio());
+      cmd.addAll(namingAudioStream(position, audioArgs(audio, request)));
       cmd.addAll(List.of("-metadata:s:a:" + position, "language=und"));
     }
   }
@@ -1258,8 +1259,8 @@ public class FfmpegCommandBuilder {
 
   // The options of one audio stream, as pairs of an option and its value, in the form that
   // applies to every audio stream of the output.
-  private static List<String> audioArgs(
-      AudioDecision audio, Optional<SourceAudio> sourceAudio, TranscodeRequest request) {
+  private static List<String> audioArgs(OutputAudio output, TranscodeRequest request) {
+    var audio = output.decision();
     if (audio.mode() == AudioMode.NONE) {
       return List.of();
     }
@@ -1268,7 +1269,7 @@ public class FfmpegCommandBuilder {
       return copiedAudioArgs(audio.codec(), copiedAudioStart(request));
     }
 
-    var namedLayout = encodeInNamedLayout(audio, sourceAudio);
+    var namedLayout = encodeInNamedLayout(output);
     if (namedLayout.isPresent()) {
       var options = namedLayout.orElseThrow();
       return timingFilter(audio, request, framesOf(options))
@@ -1286,13 +1287,13 @@ public class FfmpegCommandBuilder {
   }
 
   // A job that names its output layout encodes in it (ADR 0050); any other keeps -ac.
-  private static Optional<AudioEncodeOptions> encodeInNamedLayout(
-      AudioDecision audio, Optional<SourceAudio> sourceAudio) {
+  private static Optional<AudioEncodeOptions> encodeInNamedLayout(OutputAudio output) {
+    var audio = output.decision();
     if (audio.mode() != AudioMode.TRANSCODE || audio.channelLayout().isEmpty()) {
       return Optional.empty();
     }
 
-    return Optional.of(AudioEncodeOptions.of(audio, sourceAudio.orElseThrow()));
+    return Optional.of(AudioEncodeOptions.of(audio, output.source().orElseThrow()));
   }
 
   // The padding and the frame-aligned shift read the sample rate that the encoder takes, so the
@@ -1504,6 +1505,10 @@ public class FfmpegCommandBuilder {
 
   // FFmpeg expressions of the sample rate SR.
   private record AudioFrames(String samples, String lead) {}
+
+  // One audio stream of the output: how the job copies or encodes it, and what the worker read of
+  // its source stream.
+  private record OutputAudio(AudioDecision decision, Optional<SourceAudio> source) {}
 
   private static List<String> copiedAudioArgs(String codec, Optional<Duration> start) {
     var args = new ArrayList<>(List.of("-c:a", "copy"));
