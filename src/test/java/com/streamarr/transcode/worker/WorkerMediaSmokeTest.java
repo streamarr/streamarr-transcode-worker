@@ -1825,6 +1825,207 @@ class WorkerMediaSmokeTest {
     }
   }
 
+  @Test
+  @DisplayName(
+      "Should give each copied rendition's samples the decode times of the attempt from segment 0,"
+          + " on the grid that counts from the track's first packet, when a second attempt starts"
+          + " at a later segment")
+  void shouldGiveEachCopiedRenditionsSamplesTheFirstAttemptsDecodeTimesWhenAnAttemptStartsLater()
+      throws Exception {
+    var source = sourceWithTwoAudioTracksOnMillisecondTimes();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, copiedRendition("ac3"))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, source, renditions);
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+    var replacement = job.toBuilder().setJobAttemptId(toProto(UUID.randomUUID()));
+    replacement.getExecutionBuilder().setStartSequenceNumber(1);
+
+    var replacementUploads = execute(engine(softwareCapabilities()), root, replacement.build());
+
+    for (var streamIndex : List.of(1, 2)) {
+      assertThat(renditionSamplesOf(replacementUploads, streamIndex, 1))
+          .as("stream %d's samples of segment 1", streamIndex)
+          .isNotEmpty()
+          .containsExactlyElementsOf(renditionSamplesOf(uploads, streamIndex, 1));
+    }
+
+    var firstAacSample = firstSampleOf(source, 1, 48_000);
+    assertThat(Math.floorMod(firstAacSample, 1_024))
+        .as("the AAC track's first packet lies off the grid of 1,024 samples that counts from zero")
+        .isNotZero();
+    assertThat(renditionSamplesOf(uploads, 1, 0))
+        .as("the AAC samples count whole frames of 1,024 samples from the first packet")
+        .isNotEmpty()
+        .allMatch(sample -> Math.floorMod(sample.decodeTime() - firstAacSample, 1_024) == 0);
+    var firstAc3Sample = firstSampleOf(source, 2, 44_100);
+    assertThat(renditionSamplesOf(uploads, 2, 0))
+        .as("the AC-3 samples count whole frames of 1,536 samples from the first packet")
+        .isNotEmpty()
+        .allMatch(sample -> Math.floorMod(sample.decodeTime() - firstAc3Sample, 1_536) == 0);
+  }
+
+  // FFmpeg starts an MPEG-TS input's timeline at the earliest start among the streams that its
+  // command uses, not at the container's start time. The job uses the video and stream 1.
+  @Test
+  @DisplayName(
+      "Should leave a copied rendition's samples where FFmpeg writes them when an unused stream of"
+          + " an MPEG-TS source starts before the streams that the job uses")
+  void shouldLeaveACopiedRenditionsSamplesWhereFfmpegWritesThemWhenAnUnusedStreamStartsFirst()
+      throws Exception {
+    var source = mpegTsWhoseUnusedAudioStartsFirst();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, source, renditions);
+
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var written = firstAudioSampleThatFfmpegWrites(source);
+    var fromTheContainersStart =
+        firstSampleOf(source, 1, 48_000) - containerStartOf(source, 48_000);
+    assertThat(Math.floorMod(written - fromTheContainersStart, 1_024))
+        .as("the first packet's time from the container's start lies off the samples FFmpeg writes")
+        .isNotZero();
+    assertThat(renditionSamplesOf(uploads, 1, 0))
+        .as("the samples count whole frames of 1,024 samples from the first sample FFmpeg writes")
+        .isNotEmpty()
+        .allMatch(sample -> Math.floorMod(sample.decodeTime() - written, 1_024) == 0);
+  }
+
+  // The fixture's video and audio 120 ms late, as streams 0 and 1, then its audio on time, as
+  // stream 2: stream 2 starts first, at the container's start time.
+  private Path mpegTsWhoseUnusedAudioStartsFirst() throws Exception {
+    copyMedia();
+    var movie = root.resolve("movie.mkv").toString();
+    var source = root.resolve("unused-audio-first.ts");
+    runFfmpeg(
+        List.of(
+            "-i",
+            movie,
+            "-itsoffset",
+            "0.12",
+            "-i",
+            movie,
+            "-map",
+            "1:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "0:a:0",
+            "-c",
+            "copy",
+            "-f",
+            "mpegts"),
+        source);
+    return source;
+  }
+
+  // The decode time that FFmpeg's own copy of the video and stream 1 gives stream 1's first
+  // sample, under the worker's timestamp options, in samples of 48 kHz.
+  private long firstAudioSampleThatFfmpegWrites(Path source) throws Exception {
+    var copy = root.resolve("ffmpegs-own-copy.mp4");
+    runFfmpeg(
+        List.of(
+            "-copyts",
+            "-start_at_zero",
+            "-i",
+            source.toString(),
+            "-map",
+            "0:0",
+            "-map",
+            "0:1",
+            "-c",
+            "copy",
+            "-bsf:a",
+            "aac_adtstoasc",
+            "-avoid_negative_ts",
+            "disabled",
+            "-movflags",
+            "frag_keyframe+empty_moov"),
+        copy);
+    var firstPacket =
+        List.of("-select_streams", "1", "-read_intervals", "%+#1", "-show_entries", "packet=pts");
+    return Long.parseLong(
+        ffprobe(firstPacket, copy).lines().findFirst().orElseThrow().split(",")[0]);
+  }
+
+  private static long containerStartOf(Path source, int sampleRate) throws Exception {
+    var seconds = ffprobe(List.of("-show_entries", "format=start_time"), source);
+    return new BigDecimal(seconds.lines().findFirst().orElseThrow().split(",")[0])
+        .multiply(BigDecimal.valueOf(sampleRate))
+        .setScale(0, RoundingMode.HALF_UP)
+        .longValueExact();
+  }
+
+  // The fixture's video, then a 48 kHz tone as an AAC track and a 44.1 kHz tone as an AC-3 track.
+  // Each encoder's first packet starts before zero, and Matroska writes a packet's time in whole
+  // milliseconds, so the packets' times lie off the samples that count from zero.
+  private Path sourceWithTwoAudioTracksOnMillisecondTimes() throws Exception {
+    copyMedia();
+    var source = root.resolve("two-tones.mkv");
+    runFfmpeg(
+        List.of(
+            "-i",
+            root.resolve("movie.mkv").toString(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:sample_rate=44100:duration=10",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "2:a:0",
+            "-c:v",
+            "copy",
+            "-c:a:0",
+            "aac",
+            "-c:a:1",
+            "ac3"),
+        source);
+    return source;
+  }
+
+  // The decode time, duration and size of each sample of the rendition's media segment.
+  private static List<PlacedSample> renditionSamplesOf(
+      MediaUploads uploads, int streamIndex, int sequenceNumber) {
+    var names =
+        List.of(streamIndex + "/init.mp4", streamIndex + "/segment" + sequenceNumber + ".m4s");
+    var movie = Mp4Samples.read(uploads.contentOf(names));
+    return movie.samplesOf(movie.audioTrack()).stream()
+        .map(sample -> new PlacedSample(sample.decodeTime(), sample.duration(), sample.size()))
+        .toList();
+  }
+
+  private record PlacedSample(long decodeTime, long duration, long size) {}
+
+  // The time of the stream's first packet in samples of the stream's rate, on the source's own
+  // timeline, which starts at zero.
+  private static long firstSampleOf(Path source, int streamIndex, int sampleRate) throws Exception {
+    var firstPacket =
+        List.of(
+            "-select_streams",
+            String.valueOf(streamIndex),
+            "-read_intervals",
+            "%+#1",
+            "-show_entries",
+            "packet=pts_time");
+    var seconds = ffprobe(firstPacket, source).lines().findFirst().orElseThrow().split(",")[0];
+    return new BigDecimal(seconds)
+        .multiply(BigDecimal.valueOf(sampleRate))
+        .setScale(0, RoundingMode.HALF_UP)
+        .longValueExact();
+  }
+
   // The language tag of each audio stream, the first field of its line in ffprobe's CSV.
   private static List<String> audioLanguagesOf(Path media) throws Exception {
     var language = List.of("-select_streams", "a", "-show_entries", "stream_tags=language");

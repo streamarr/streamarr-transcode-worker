@@ -408,19 +408,7 @@ class FfmpegTranscodeEngineTest {
             .rendition(copiedRendition(2))
             .defaultTrackStreamIndex(2)
             .build();
-    var request =
-        requestBuilder(TranscodeMode.REMUX, "h264")
-            .transcodeDecision(
-                TranscodeDecision.builder()
-                    .transcodeMode(TranscodeMode.REMUX)
-                    .videoCodecFamily("h264")
-                    .videoDecision(VideoDecisionFixtures.forMode(TranscodeMode.REMUX))
-                    .audioRenditions(Optional.of(renditions))
-                    .subtitleDecision(SubtitleDecisions.EXCLUDED)
-                    .build())
-            .attemptId(UUID.randomUUID())
-            .targetSegmentDuration(1)
-            .build();
+    var request = remuxOfOneSecondSegments(renditions);
     var sink = new RecordingSegmentSink();
 
     var producer = executor.startProducer(request, sink, SegmentMemoryBudget.forSlots(1));
@@ -448,11 +436,76 @@ class FfmpegTranscodeEngineTest {
     assertThat(variant.tracks()).as("the variant's tracks").hasSize(1);
   }
 
+  // FFmpeg writes each sound track's samples at 0 and at 48,000 ticks of 48 kHz.
+  @Test
+  @DisplayName(
+      "Should deliver a copied rendition's samples on the grid that counts from the track's first"
+          + " sample, and leave another copy's where FFmpeg wrote them, when the request names the"
+          + " first sample of one")
+  void shouldDeliverACopiedRenditionOnTheGridFromItsFirstSampleWhenTheRequestNamesThatSample() {
+    executor =
+        engineLaunching(
+            ScriptedProcess.builder().output(RenditionOutputs.videoWithSoundTracks(2, 2)).build(),
+            createCapabilityService(true, noHardware()));
+    // -21 ms is -1,008 samples of 48 kHz, so the grid of 1,024-sample frames passes through 16.
+    var offTheOutputsTimes =
+        copiedRenditionBuilder(2).firstSample(Optional.of(new StreamTime(-21, 1, 1000))).build();
+    var renditions =
+        AudioRenditions.builder()
+            .rendition(offTheOutputsTimes)
+            .rendition(copiedRendition(5))
+            .defaultTrackStreamIndex(2)
+            .build();
+    var sink = new RecordingSegmentSink();
+
+    var producer =
+        executor.startProducer(
+            remuxOfOneSecondSegments(renditions), sink, SegmentMemoryBudget.forSlots(1));
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    assertThat(
+            List.of(decodeTimesOf(sink, "2/segment0.m4s"), decodeTimesOf(sink, "2/segment1.m4s")))
+        .as("stream 2's samples on the grid points nearest to where FFmpeg wrote them")
+        .containsExactly(List.of(16L), List.of(48_144L));
+    assertThat(
+            List.of(decodeTimesOf(sink, "5/segment0.m4s"), decodeTimesOf(sink, "5/segment1.m4s")))
+        .as("stream 5's samples where FFmpeg wrote them")
+        .containsExactly(List.of(0L), List.of(48_000L));
+  }
+
+  private static TranscodeRequest remuxOfOneSecondSegments(AudioRenditions renditions) {
+    return requestBuilder(TranscodeMode.REMUX, "h264")
+        .transcodeDecision(
+            TranscodeDecision.builder()
+                .transcodeMode(TranscodeMode.REMUX)
+                .videoCodecFamily("h264")
+                .videoDecision(VideoDecisionFixtures.forMode(TranscodeMode.REMUX))
+                .audioRenditions(Optional.of(renditions))
+                .subtitleDecision(SubtitleDecisions.EXCLUDED)
+                .build())
+        .attemptId(UUID.randomUUID())
+        .targetSegmentDuration(1)
+        .build();
+  }
+
+  // The decode times of the samples of a rendition's media segment at the path.
+  private static List<Long> decodeTimesOf(RecordingSegmentSink sink, String path) {
+    var initialization = path.substring(0, path.indexOf('/')) + "/init.mp4";
+    var movie =
+        Mp4Samples.read(IsoBoxes.concat(sink.contentOf(initialization), sink.contentOf(path)));
+    return movie.samplesOf(movie.audioTrack()).stream().map(Sample::decodeTime).toList();
+  }
+
   private static AudioRendition copiedRendition(int streamIndex) {
+    return copiedRenditionBuilder(streamIndex).build();
+  }
+
+  private static AudioRendition.AudioRenditionBuilder copiedRenditionBuilder(int streamIndex) {
     return AudioRendition.builder()
         .streamIndex(streamIndex)
-        .decision(AudioDecision.builder().mode(AudioMode.COPY).codec("aac").channels(2).build())
-        .build();
+        .decision(AudioDecision.builder().mode(AudioMode.COPY).codec("aac").channels(2).build());
   }
 
   // A fragment of the second's video from a keyframe and the audio samples it carries from the

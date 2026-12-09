@@ -67,11 +67,13 @@ import com.streamarr.transcode.engine.SourceAudio;
 import com.streamarr.transcode.engine.SourceEnd;
 import com.streamarr.transcode.engine.Speaker;
 import com.streamarr.transcode.engine.SpeakerLayout;
+import com.streamarr.transcode.engine.StreamTime;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import com.streamarr.transcode.engine.UnadvertisedCodecFamilyException;
 import com.streamarr.transcode.engine.subtitle.SubtitleExtractor;
 import com.streamarr.transcode.probe.DownmixLevels;
 import com.streamarr.transcode.probe.FfprobeExecutor;
+import com.streamarr.transcode.probe.FirstSampleTime;
 import com.streamarr.transcode.protocol.ProtoUuid;
 import io.grpc.Context;
 import io.grpc.ManagedChannel;
@@ -564,7 +566,7 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
-    if (WorkerVariantJobMapper.namesAudioLayout(job)
+    if (WorkerVariantJobMapper.readsItsAudio(job)
         || WorkerVariantJobMapper.searchesForItsKeyframe(job)) {
       startReading(command, session);
       return;
@@ -612,7 +614,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private void readAndStart(StartVariantCommand command, KeyframeSearchProgress searchProgress) {
     var job = command.getJob();
     ChosenAudio chosenAudio = new ChosenAudio.NotRead();
-    if (WorkerVariantJobMapper.namesAudioLayout(job)) {
+    if (WorkerVariantJobMapper.readsItsAudio(job)) {
       chosenAudio = readChosenAudio(job);
     }
 
@@ -719,7 +721,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private ChosenAudio readSourceAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     if (job.getDecision().hasAudioRenditions()) {
-      return new ChosenAudio.RenditionsRead(readRenditionAudio(job));
+      return readRenditionAudio(job);
     }
 
     var output = WorkerVariantJobMapper.audioLayoutOf(job).orElseThrow();
@@ -728,19 +730,42 @@ public final class TranscodeWorker implements AutoCloseable {
     return new ChosenAudio.Read(readStream(source, specifier, output));
   }
 
-  // Reads the stream of each rendition that the job encodes in a layout that it names, in
-  // ascending source stream index. A copied rendition needs no facts of its stream.
-  private Map<Integer, SourceAudio> readRenditionAudio(VariantJob job)
+  // Reads, in ascending source stream index, the first sample of each rendition that the job
+  // copies, from which the copy's grid counts (ADR 0043), and the stream of each rendition that the
+  // job encodes in a layout that it names.
+  private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
-    var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
     var source = sources.resolve(job.getSource());
+    var firstSamples = readFirstSamples(job, source);
     var facts = new TreeMap<Integer, SourceAudio>();
-    for (var rendition : layouts.entrySet()) {
-      var specifier = String.valueOf(rendition.getKey());
-      facts.put(rendition.getKey(), readStream(source, specifier, rendition.getValue()));
+    for (var layout : WorkerVariantJobMapper.renditionLayoutsOf(job).entrySet()) {
+      var streamIndex = layout.getKey();
+      facts.put(streamIndex, readStream(source, String.valueOf(streamIndex), layout.getValue()));
     }
 
-    return facts;
+    return new ChosenAudio.RenditionsRead(facts, firstSamples);
+  }
+
+  private Map<Integer, StreamTime> readFirstSamples(VariantJob job, Path source)
+      throws ExecutionException, InterruptedException {
+    var firstSamples = new TreeMap<Integer, StreamTime>();
+    var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
+    if (copies.isEmpty()) {
+      return firstSamples;
+    }
+
+    var inputStart = ffprobe.readInputStart(source, WorkerVariantJobMapper.usedStreamsOf(job));
+    for (var streamIndex : copies) {
+      ffprobe
+          .readFirstSampleTime(source, String.valueOf(streamIndex), inputStart)
+          .ifPresent(first -> firstSamples.put(streamIndex, streamTimeOf(first)));
+    }
+
+    return firstSamples;
+  }
+
+  private static StreamTime streamTimeOf(FirstSampleTime first) {
+    return new StreamTime(first.ticks(), first.timeBaseNumerator(), first.timeBaseDenominator());
   }
 
   private SourceAudio readStream(Path source, String specifier, SpeakerLayout output)

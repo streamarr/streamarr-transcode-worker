@@ -11,10 +11,14 @@ import lombok.NonNull;
  * with.
  *
  * @param sourceAudio what the worker read of the stream, which an encode in a named layout requires
+ * @param firstSample the time of the track's first sample, as the worker read it from the source
  */
 @Builder
 public record AudioRendition(
-    int streamIndex, @NonNull AudioDecision decision, @NonNull Optional<SourceAudio> sourceAudio) {
+    int streamIndex,
+    @NonNull AudioDecision decision,
+    @NonNull Optional<SourceAudio> sourceAudio,
+    @NonNull Optional<StreamTime> firstSample) {
 
   public AudioRendition {
     if (streamIndex < 0) {
@@ -41,7 +45,7 @@ public record AudioRendition(
   }
 
   public static AudioRenditionBuilder builder() {
-    return new AudioRenditionBuilder().sourceAudio(Optional.empty());
+    return new AudioRenditionBuilder().sourceAudio(Optional.empty()).firstSample(Optional.empty());
   }
 
   /** Whether the job encodes the rendition's stream; it copies the stream otherwise. */

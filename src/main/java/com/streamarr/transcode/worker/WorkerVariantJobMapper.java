@@ -1,5 +1,6 @@
 package com.streamarr.transcode.worker;
 
+import static build.buf.gen.streamarr.transcode.v1.AudioMode.AUDIO_MODE_COPY;
 import static build.buf.gen.streamarr.transcode.v1.AudioMode.AUDIO_MODE_TRANSCODE;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 
@@ -26,7 +27,9 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 // Domain and protobuf contracts intentionally share simple names.
 final class WorkerVariantJobMapper {
@@ -380,6 +383,7 @@ final class WorkerVariantJobMapper {
                         .streamIndex(streamIndex)
                         .decision(rendition)
                         .sourceAudio(chosenAudio.renditionAudio(streamIndex))
+                        .firstSample(chosenAudio.renditionFirstSample(streamIndex))
                         .build()));
     return Optional.of(renditions.build());
   }
@@ -549,6 +553,17 @@ final class WorkerVariantJobMapper {
             .anyMatch(rendition -> namesLayout(rendition.getDecision()));
   }
 
+  /**
+   * Whether the worker reads the job's audio from the source before FFmpeg starts: the facts of a
+   * stream that the job encodes in a layout that it names, and the first sample of a rendition that
+   * it copies.
+   */
+  static boolean readsItsAudio(VariantJob job) {
+    return namesAudioLayout(job)
+        || job.getDecision().getAudioRenditions().getRenditionsByStreamIndexMap().values().stream()
+            .anyMatch(rendition -> rendition.getDecision().getMode() == AUDIO_MODE_COPY);
+  }
+
   /** Whether the job names the source stream of the audio that it copies or encodes. */
   static boolean namesItsAudioStreams(VariantJob job) {
     var decision = job.getDecision();
@@ -588,6 +603,36 @@ final class WorkerVariantJobMapper {
             (streamIndex, rendition) ->
                 rendition.channelLayout().ifPresent(layout -> layouts.put(streamIndex, layout)));
     return layouts;
+  }
+
+  /**
+   * The source stream index of each audio rendition that the job copies, in ascending order.
+   *
+   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
+   */
+  static SortedSet<Integer> copiedRenditionStreamsOf(VariantJob job) {
+    var copies = new TreeSet<Integer>();
+    renditionDecisions(job.getDecision())
+        .forEach(
+            (streamIndex, rendition) -> {
+              if (rendition.mode() == AudioMode.COPY) {
+                copies.add(streamIndex);
+              }
+            });
+    return copies;
+  }
+
+  /**
+   * The index of each source stream that the FFmpeg command of a job with audio renditions uses:
+   * the video stream and every rendition's stream.
+   *
+   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
+   */
+  static Set<Integer> usedStreamsOf(VariantJob job) {
+    var decision = job.getDecision();
+    var streams = new TreeSet<>(renditionDecisions(decision).keySet());
+    streams.add(decision.getVideo().getStreamIndex());
+    return streams;
   }
 
   // The contract refuses a layout on a job that does not encode audio, a value that it does not

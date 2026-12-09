@@ -2,8 +2,10 @@ package com.streamarr.transcode.engine;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.LongConsumer;
+import java.util.stream.Collectors;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
@@ -95,6 +97,7 @@ public class FfmpegTranscodeEngine {
             .videoDecision(request.transcodeDecision().videoDecision())
             .requiresSoundTrack(namesItsAudioStream(request))
             .renditionStreamIndexes(renditionStreamIndexesOf(request))
+            .copiedRenditionOrigins(copiedRenditionOriginsOf(request))
             .paddedAudioEnd(paddedAudioEndOf(request))
             .memoryBudget(memoryBudget)
             .pauses(producerPauses)
@@ -238,6 +241,17 @@ public class FfmpegTranscodeEngine {
         .audioRenditions()
         .map(AudioRenditions::streamIndexes)
         .orElse(List.of());
+  }
+
+  // The producer places a copied rendition's samples on the grid that counts from the track's
+  // first sample in the source, which is the same for every job attempt (ADR 0043).
+  private static Map<Integer, MediaTime> copiedRenditionOriginsOf(TranscodeRequest request) {
+    return request.transcodeDecision().renditions().stream()
+        .filter(rendition -> !rendition.encodes() && rendition.firstSample().isPresent())
+        .collect(
+            Collectors.toMap(
+                AudioRendition::streamIndex,
+                rendition -> rendition.firstSample().orElseThrow().mediaTime()));
   }
 
   private static boolean namesItsAudioStream(TranscodeRequest request) {
