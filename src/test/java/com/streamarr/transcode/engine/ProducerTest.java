@@ -3865,6 +3865,26 @@ class ProducerTest {
 
   @Test
   @DisplayName(
+      "Should fail the attempt as a stream without samples and deliver nothing when FFmpeg writes a"
+          + " moov with no size, exits cleanly and shows no sample of a chosen stream")
+  void shouldFailAsAStreamWithoutSamplesWhenFfmpegWritesAnUnsizedMoovAndShowsNoAudioSample() {
+    var process =
+        ScriptedProcess.builder()
+            .output(UNSIZED_MOOV)
+            .exitTiming(ExitTiming.AT_LAUNCH)
+            .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
+            .build();
+
+    var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new StreamsWithoutSamples(List.of(new StreamWithoutSamples(1, Duration.ZERO))));
+    assertThat(sink.acceptedNames()).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
       "Should fail the attempt as an output mismatch when the initialization segment declares no"
           + " video track")
   void shouldFailTheAttemptAsAnOutputMismatchWhenTheInitializationSegmentDeclaresNoVideoTrack() {

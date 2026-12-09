@@ -10359,13 +10359,15 @@ class WorkerMediaSmokeTest {
 
   // With no audio frame to read, the mp4 muxer cannot write the AC-3 or E-AC-3 sample entry: FFmpeg
   // logs that it cannot write the moov before the first packet, writes the moov's header with no
-  // size, and still exits 0.
+  // size, and still exits 0. The framecrc shows that the attempt read no audio sample from its
+  // first segment's start, at 30 s.
   @ParameterizedTest(name = "{0}")
   @ValueSource(strings = {"ac3", "eac3"})
   @DisplayName(
-      "Should report a failed transcode and upload no initialization segment when an attempt that"
-          + " encodes AC-3 or E-AC-3 audio starts after the audio's end")
-  void shouldReportAFailedTranscodeAndUploadNothingWhenAnAc3AttemptStartsAfterTheAudiosEnd(
+      "Should fail the attempt as a stream without samples, naming the audio's stream and the first"
+          + " segment's start, and upload nothing when an attempt that encodes AC-3 or E-AC-3 audio"
+          + " starts after the audio's end")
+  void shouldFailAsAStreamWithoutSamplesAndUploadNothingWhenAnAc3AttemptStartsAfterTheAudiosEnd(
       String codec) throws Exception {
     var source = audioEndsLongBeforeVideoSource();
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
@@ -10382,7 +10384,9 @@ class WorkerMediaSmokeTest {
         executeExpectingFailure(engine(softwareCapabilities()), source.getParent(), job.build());
 
     assertThat(failure.failure().getFailure())
-        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_TRANSCODE_FAILED);
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failure.failure().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(30)));
     assertThat(failure.uploads().names()).isEmpty();
   }
 
