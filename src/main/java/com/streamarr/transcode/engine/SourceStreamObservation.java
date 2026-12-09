@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -35,12 +36,11 @@ import java.util.stream.Stream;
 final class SourceStreamObservation {
 
   private static final Pattern TIME_BASE = Pattern.compile("#tb (\\d+): (\\d+)/(\\d+)$");
-  // The framecrc carries at most the video, one audio stream and that stream decoded, so a record's
-  // stream index is the one digit before its first comma, even when a log line that ends in digits
-  // runs into it.
+  // The digits before a record's first comma end in its stream index, and a log line that ends in
+  // digits can run into them (streamOf).
   private static final Pattern RECORD =
       Pattern.compile(
-          "(\\d), *(-?\\d+), *(-?\\d+), *(-?\\d+), *\\d+, 0x[0-9a-f]{8}"
+          "(\\d+), *(-?\\d+), *(-?\\d+), *(-?\\d+), *\\d+, 0x[0-9a-f]{8}"
               + "(?:, F=0x([0-9A-F]{1,8}))?(?:, S=.*)?$");
   // What framecrc prints for a time the packet does not carry: FFmpeg's AV_NOPTS_VALUE.
   private static final long NO_TIME = Long.MIN_VALUE;
@@ -186,7 +186,11 @@ final class SourceStreamObservation {
         return;
       }
 
-      var stream = Integer.parseInt(recordMatch.group(1));
+      var stream = streamOf(recordMatch);
+      if (stream.isEmpty()) {
+        return;
+      }
+
       var start = Long.parseLong(recordMatch.group(3));
       if (start == NO_TIME) {
         start = Long.parseLong(recordMatch.group(2));
@@ -197,10 +201,40 @@ final class SourceStreamObservation {
       }
 
       var end = Math.addExact(start, Long.parseLong(recordMatch.group(4)));
-      packets.merge(stream, Packets.of(start, end, (flags & KEYFRAME) != 0), Packets::andThen);
+      var read = Packets.of(start, end, (flags & KEYFRAME) != 0);
+      packets.merge(stream.getAsInt(), read, Packets::andThen);
     } catch (ArithmeticException | NumberFormatException _) {
       // A packet whose times do not fit 64 bits names no position on the attempt's timeline.
     }
+  }
+
+  // A record that starts its line names its stream with all of its digits. Otherwise part of a
+  // log line precedes the record and can end in digits of its own. The index is then the last
+  // digit, as a framecrc of at most ten streams has no other. In a framecrc of more streams, the
+  // last two digits can name a stream too: a record of stream 10 after "Stream #0:" reads as a
+  // record of stream 0 does after "Stream #0:1". Such a record counts for no stream, as a count
+  // for the wrong stream could move that stream's end by minutes.
+  private OptionalInt streamOf(Matcher recordMatch) {
+    var digits = recordMatch.group(1);
+    if (recordMatch.start() == 0 && namesAStream(digits)) {
+      return OptionalInt.of(Integer.parseInt(digits));
+    }
+
+    if (digits.length() > 1 && namesAStream(digits.substring(digits.length() - 2))) {
+      return OptionalInt.empty();
+    }
+
+    return OptionalInt.of(Character.digit(digits.charAt(digits.length() - 1), 10));
+  }
+
+  // Whether the digits are the index of a stream that the stream mapping listed. FFmpeg writes an
+  // index without leading zeros.
+  private boolean namesAStream(String digits) {
+    if (digits.length() > 2 || digits.length() == 2 && digits.charAt(0) == '0') {
+      return false;
+    }
+
+    return sourceIndexes.containsKey(Integer.parseInt(digits));
   }
 
   // A stream whose times do not fit a signed 64-bit count of nanoseconds stays unobserved.
