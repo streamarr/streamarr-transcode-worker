@@ -105,6 +105,9 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
+// The worker's monitor guards the whole session, so each operation that the session carries
+// reaches this class: jobs, probes and subtitle extractions.
+@SuppressWarnings("java:S6539")
 public final class TranscodeWorker implements AutoCloseable {
 
   private static final int CONNECTION_TIMEOUT_SECONDS = 5;

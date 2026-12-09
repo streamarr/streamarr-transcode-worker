@@ -468,9 +468,9 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
      * must end with the server's answer, not with the worker's cancel.
      */
     public SubtitleReportCall awaitAnsweredSubtitleReportCall() throws InterruptedException {
-      var call = awaitSubtitleReportCalls(1).getFirst();
-      assertThat(call.endsCancelled()).as("the worker cancelled its report call").isFalse();
-      return call;
+      var answered = awaitSubtitleReportCalls(1).getFirst();
+      assertThat(answered.endsCancelled()).as("the worker cancelled its report call").isFalse();
+      return answered;
     }
 
     /** Waits until every report that the worker has begun to send has ended. */

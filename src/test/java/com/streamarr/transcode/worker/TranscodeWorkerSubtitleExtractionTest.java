@@ -843,10 +843,15 @@ class TranscodeWorkerSubtitleExtractionTest {
   private static String webVttOf(int cueCount) {
     var document = new StringBuilder("WEBVTT\n");
     for (var cue = 0; cue < cueCount; cue++) {
-      document.append(
-          "\n%02d:%02d:%02d.000 --> %02d:%02d:%02d.500\nLine %d\n"
-              .formatted(
-                  cue / 3600, cue / 60 % 60, cue % 60, cue / 3600, cue / 60 % 60, cue % 60, cue));
+      var start = "%02d:%02d:%02d".formatted(cue / 3600, cue / 60 % 60, cue % 60);
+      document
+          .append('\n')
+          .append(start)
+          .append(".000 --> ")
+          .append(start)
+          .append(".500\nLine ")
+          .append(cue)
+          .append('\n');
     }
 
     return document.toString();
