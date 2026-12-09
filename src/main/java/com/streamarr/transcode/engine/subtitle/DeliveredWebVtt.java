@@ -4,7 +4,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import lombok.Builder;
@@ -24,7 +23,6 @@ record DeliveredWebVtt(
     @NonNull String document, int cueCount, int zeroDurationCueCount, int unreadableCueCount) {
 
   private static final String HEADER = "WEBVTT\n";
-  private static final String TIMING_ARROW = "-->";
   private static final String RIGHT_TO_LEFT_EMBEDDING = "\u202B";
   private static final String POP_DIRECTIONAL_FORMATTING = "\u202C";
   private static final Pattern BLANK_LINES = Pattern.compile("\n\n+");
@@ -72,7 +70,7 @@ record DeliveredWebVtt(
         return;
       }
 
-      if (Cue.timingIndex(lines).isPresent()) {
+      if (WebVttCueText.timingLineIndex(lines).isPresent()) {
         unreadableCueCount++;
         return;
       }
@@ -121,23 +119,9 @@ record DeliveredWebVtt(
 
   private record Cue(List<String> lines, int timingIndex, long startMillis, long endMillis) {
 
-    // A cue's timing line is its first line, or its second after a cue identifier. A block
-    // without one, such as a note, is no cue.
-    static OptionalInt timingIndex(List<String> lines) {
-      if (lines.getFirst().contains(TIMING_ARROW)) {
-        return OptionalInt.of(0);
-      }
-
-      if (lines.size() > 1 && lines.get(1).contains(TIMING_ARROW)) {
-        return OptionalInt.of(1);
-      }
-
-      return OptionalInt.empty();
-    }
-
     // Empty when the block has no timing line, or its timing line holds no two WebVTT timestamps.
     static Optional<Cue> parsed(List<String> lines) {
-      var timingIndex = timingIndex(lines);
+      var timingIndex = WebVttCueText.timingLineIndex(lines);
       return timingIndex.isEmpty() ? Optional.empty() : of(lines, timingIndex.getAsInt());
     }
 
