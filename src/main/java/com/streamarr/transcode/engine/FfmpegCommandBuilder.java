@@ -32,6 +32,12 @@ public class FfmpegCommandBuilder {
   private static final String HELD_VIDEO_LABEL = "[held_video]";
   private static final String HELD_AUDIO_LABEL = "[held_audio]";
   private static final String FILTERED_HELD_AUDIO_LABEL = "[filtered_held_audio]";
+  // The video of the filter graph that draws a subtitle onto each picture.
+  private static final String BURNED_VIDEO_LABEL = "[burned_video]";
+  // How long before the attempt's seek the subtitle's input starts reading: as far back as mpv
+  // reads for a Matroska subtitle by default (demuxer-mkv-subtitle-preroll-secs-index). A line
+  // that began longer before the seek stays unseen until the stream's next line.
+  private static final Duration SUBTITLE_LOOK_BACK = Duration.ofSeconds(10);
   // The 8-bit 4:2:0 format every encoder takes unless its traits name another.
   private static final String DEFAULT_EIGHT_BIT_PIXEL_FORMAT = "yuv420p";
   private static final String PROFILE_OPTION = "-profile:v";
@@ -449,6 +455,10 @@ public class FfmpegCommandBuilder {
       addVideoInUse(cmd, decision, AUDIO_INPUT);
     }
 
+    if (burnedInSubtitleOf(decision).isPresent()) {
+      addVideoInUse(cmd, decision, subtitleInput(job.request(), input));
+    }
+
     return List.copyOf(cmd);
   }
 
@@ -687,9 +697,65 @@ public class FfmpegCommandBuilder {
             "-i",
             "pipe:0"));
     addSourceInput(cmd, request);
-    cmd.addAll(List.of("-map", "0:v:0"));
+    addSubtitleInput(cmd, request, input);
+    cmd.addAll(List.of("-map", encodedVideoMap(decision, "0:v:0")));
     addAudioStreamSelection(cmd, decision.audioDecision(), source);
     addRenditionStreamSelection(cmd, decision, source);
+  }
+
+  // A demuxer that seeks reads on from a keyframe and never returns the packet of a line that
+  // began before it, so an attempt that read its subtitle from the video's input would draw a line
+  // already on screen only from the stream's next line. The subtitle therefore comes from an input
+  // of its own, which starts reading earlier (SUBTITLE_LOOK_BACK). FFmpeg draws a subtitle up to
+  // the time of the last packet that its input read, and reads on to the stream's next line
+  // otherwise, so this input keeps its video in use (addVideoInUse). That time is the packet's
+  // presentation time, which runs ahead of the read position by up to the video's reorder depth:
+  // a line starts and ends that much late on a source whose video reorders its pictures. An input
+  // of a format whose timestamps may jump starts its timeline at the earliest start among the
+  // streams in use, which differ here from the source input's, so -isync places this input on
+  // that input's timeline.
+  private static void addSubtitleInput(
+      List<String> cmd, TranscodeRequest request, EncoderInput input) {
+    if (burnedInSubtitleOf(request.transcodeDecision()).isEmpty()) {
+      return;
+    }
+
+    cmd.addAll(List.of(SYNC_TO_INPUT, String.valueOf(input.sourceInputIndex())));
+    var seekPosition = inputSeekPosition(request).minus(SUBTITLE_LOOK_BACK);
+    if (seekPosition.isPositive()) {
+      cmd.addAll(List.of("-ss", seekArgument(seekPosition)));
+    }
+
+    cmd.addAll(List.of("-i", request.sourcePath().toString()));
+  }
+
+  // The subtitle's input follows the source's inputs: the one that the video reads, the source
+  // beside the copy, and the audio's own.
+  private static int subtitleInput(TranscodeRequest request, EncoderInput input) {
+    if (readsAudioFromItsOwnInput(request, input)) {
+      return AUDIO_INPUT + 1;
+    }
+
+    return input.sourceInputIndex() + 1;
+  }
+
+  // Only an encode draws on its pictures: a job whose mode copies the video decodes nothing.
+  private static Optional<BurnedInSubtitle> burnedInSubtitleOf(TranscodeDecision decision) {
+    if (!decision.transcodeMode().encodesVideo()
+        || !(decision.videoDecision() instanceof VideoDecision.Encode encode)) {
+      return Optional.empty();
+    }
+
+    return encode.burnedInSubtitle();
+  }
+
+  // An encode that burns in a subtitle maps its video from the filter graph that draws it.
+  private static String encodedVideoMap(TranscodeDecision decision, String sourceVideo) {
+    if (burnedInSubtitleOf(decision).isPresent()) {
+      return BURNED_VIDEO_LABEL;
+    }
+
+    return sourceVideo;
   }
 
   // The options apply to the input that follows them, the one whose video the encode decodes. A
@@ -707,13 +773,15 @@ public class FfmpegCommandBuilder {
   // no recording shows the hardware decode of AV1 profile 10.0 with its RPUs, so an interlaced
   // source and a source of another codec than HEVC keep the CPU filters. FFmpeg turns a picture by
   // its display matrix only in system memory, so a source that turns its picture keeps them too.
+  // So does an encode that burns in a subtitle, which the overlay draws in system memory.
   private static boolean reshapesDolbyVisionOnTheGpu(TranscodeJob job) {
     return job.gpuDolbyVisionReshapeVerified()
         && pictureConversion(job) == PictureConversion.RESHAPE_DOLBY_VISION_TO_PQ
         && job.request().transcodeDecision().videoDecision() instanceof VideoDecision.Encode encode
         && encode.sourceCodecFamily().equals(Optional.of(CodecFamily.HEVC))
         && encode.deinterlace().isEmpty()
-        && encode.sourceRotationDegrees() == 0;
+        && encode.sourceRotationDegrees() == 0
+        && encode.burnedInSubtitle().isEmpty();
   }
 
   // ADR 0043 reads each track of an encoded replacement attempt from at most one segment period
@@ -778,6 +846,7 @@ public class FfmpegCommandBuilder {
   private void addSourceInputsAndStreamSelection(List<String> cmd, TranscodeRequest request) {
     if (!readsAudioFromItsOwnInput(request, EncoderInput.SOURCE)) {
       addSourceInput(cmd, request);
+      addSubtitleInput(cmd, request, EncoderInput.SOURCE);
       addStreamSelection(cmd, request.transcodeDecision());
       return;
     }
@@ -786,6 +855,7 @@ public class FfmpegCommandBuilder {
       addSourceInput(cmd, request);
       cmd.addAll(List.of(SYNC_TO_INPUT, String.valueOf(EncoderInput.SOURCE.sourceInputIndex())));
       addSourceInput(cmd, request);
+      addSubtitleInput(cmd, request, EncoderInput.SOURCE);
       return;
     }
 
@@ -1035,7 +1105,8 @@ public class FfmpegCommandBuilder {
 
   // The video from the first input and the audio from this one.
   private void addStreamSelection(List<String> cmd, TranscodeDecision decision, int audioInput) {
-    cmd.addAll(List.of("-map", "0:" + decision.videoDecision().streamIndex()));
+    var sourceVideo = "0:" + decision.videoDecision().streamIndex();
+    cmd.addAll(List.of("-map", encodedVideoMap(decision, sourceVideo)));
     var audio = decision.audioDecision();
     addAudioStreamSelection(cmd, audio, audioInput);
     addRenditionStreamSelection(cmd, decision, audioInput);
@@ -1848,12 +1919,12 @@ public class FfmpegCommandBuilder {
     var videoFilter =
         deinterlaceFilter(job)
             + trimBeforeTheScale(request, input)
-            + scaleAndFormat(job)
+            + scaleAndFormat(job, input)
             + ","
             + frameGridFilter(request)
             + heldFrameFilter(request)
             + trimAfterTheFrameGrid(request, input).map(trim -> ",trim=" + trim).orElse("");
-    cmd.addAll(List.of("-vf", videoFilter));
+    cmd.addAll(videoFilterArguments(job, input, videoFilter));
     var bitrate = String.valueOf(request.bitrate());
     // SVT-AV1 supports a bitrate cap only in CRF mode. Its default CRF is 35. FFmpeg keeps only
     // the last -svtav1-params of an output, so the HDR settings join the cap's value.
@@ -1873,9 +1944,27 @@ public class FfmpegCommandBuilder {
             "-bufsize", String.valueOf(request.bitrate() * 2)));
   }
 
+  // The filters of an encode that burns in a subtitle read two inputs, which only a filter graph
+  // that names its inputs and its output can. The graph of a held encode's two inputs names them
+  // itself (addOneFilterGraphOfBothInputs).
+  private static List<String> videoFilterArguments(
+      TranscodeJob job, EncoderInput input, String filters) {
+    var decision = job.request().transcodeDecision();
+    if (burnedInSubtitleOf(decision).isEmpty() || readsAudioFromItsOwnInput(job.request(), input)) {
+      return List.of("-vf", filters);
+    }
+
+    var video = "0:v:0";
+    if (input == EncoderInput.SOURCE) {
+      video = "0:" + decision.videoDecision().streamIndex();
+    }
+
+    return List.of("-filter_complex", "[" + video + "]" + filters + BURNED_VIDEO_LABEL);
+  }
+
   // The filters that scale the picture to the variant's height and turn it into the format and
   // range that the encoder takes.
-  private static String scaleAndFormat(TranscodeJob job) {
+  private static String scaleAndFormat(TranscodeJob job, EncoderInput input) {
     if (reshapesDolbyVisionOnTheGpu(job)) {
       return gpuDolbyVisionReshapeFilters(
           job.videoEncoder(),
@@ -1902,7 +1991,38 @@ public class FfmpegCommandBuilder {
         + job.request().height()
         + colorConversion
         + ","
-        + videoFormat(job);
+        + burnedInSubtitleOf(job.request().transcodeDecision())
+            .map(subtitle -> subtitleInput(job.request(), input) + ":" + subtitle.streamIndex())
+            .map(subtitleInput -> videoFormatWithSubtitle(job, subtitleInput))
+            .orElseGet(() -> videoFormat(job));
+  }
+
+  // The overlay draws on the planar picture in the output's range, after any tone mapping or
+  // reshape, so that the subtitle's colours are converted once, to that range, and no later filter
+  // changes them. The encoder's own format follows the overlay.
+  private static String videoFormatWithSubtitle(TranscodeJob job, String subtitleInput) {
+    var encoder = job.videoEncoder();
+    var decision = job.request().transcodeDecision().videoDecision();
+    var overlay =
+        SubtitleOverlay.builder()
+            .subtitleInput(subtitleInput)
+            .tenBit(outputPictureFormat(decision).bitDepth() > 8)
+            .hdrTransfer(hdrTransferOf(decision))
+            .build();
+    return planarPicture(decision)
+        + ","
+        + overlay.filters()
+        + encoderFormatAfterThePlanarOne(encoder, decision)
+        + hdrColourParameters(encoder, decision);
+  }
+
+  // The filters that turn a scaled picture into the planar format of the output's range.
+  private static String planarPicture(VideoDecision decision) {
+    return switch (pictureConversion(decision)) {
+      case TONE_MAP_TO_SDR -> toneMapToSdrFilters(decision);
+      case RESHAPE_DOLBY_VISION_TO_PQ -> DOLBY_VISION_TO_PQ_RESHAPE_FILTERS;
+      case KEEP_THE_SOURCES_RANGE, CONVERT_TO_BT709 -> FORMAT_FILTER + planarFormat(decision);
+    };
   }
 
   // fps places each picture on the output's frame grid by its presentation time alone, and -r
