@@ -189,6 +189,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     private volatile boolean refusingNextReport;
     private volatile boolean uploadsFailAfterTheirAnswers;
     private volatile boolean reportCallsFailAfterTheirAnswers;
+    private volatile boolean subtitleReportAnswersWithheld;
     private boolean shutdown;
 
     // The worker's upload calls and report calls run on gRPC's in-process transport, against a
@@ -547,6 +548,11 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       reportCallsFailAfterTheirAnswers = true;
     }
 
+    /** From now on a subtitle report call that the worker half-closes is not answered. */
+    public void withholdSubtitleReportAnswers() {
+      subtitleReportAnswersWithheld = true;
+    }
+
     /** The next report call that the worker opens is refused once its first message arrives. */
     public void refuseNextReport() {
       refusingNextReport = true;
@@ -625,7 +631,8 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     }
 
     private SubtitleReportCall newSubtitleReportCall() {
-      return new SubtitleReportCall(subtitleReportReadiness, openSubtitleReportCalls, () -> false);
+      return new SubtitleReportCall(
+          subtitleReportReadiness, openSubtitleReportCalls, () -> subtitleReportAnswersWithheld);
     }
 
     private void recordSubtitleReportCall(SubtitleReportCall report) {

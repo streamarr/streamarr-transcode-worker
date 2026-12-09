@@ -76,6 +76,7 @@ class TranscodeWorkerSubtitleExtractionTest {
   private static final int WEBVTT = 3;
   private static final int MOV_TEXT = 4;
   private static final int PGS = 5;
+  private static final int MICRODVD = 6;
   private static final int MISSING = 42;
   private static final int TRUETYPE = 2;
   private static final int OPENTYPE = 3;
@@ -89,7 +90,8 @@ class TranscodeWorkerSubtitleExtractionTest {
         {"index": 2, "codec_name": "subrip", "codec_type": "subtitle"},
         {"index": 3, "codec_name": "webvtt", "codec_type": "subtitle"},
         {"index": 4, "codec_name": "mov_text", "codec_type": "subtitle"},
-        {"index": 5, "codec_name": "hdmv_pgs_subtitle", "codec_type": "subtitle"}
+        {"index": 5, "codec_name": "hdmv_pgs_subtitle", "codec_type": "subtitle"},
+        {"index": 6, "codec_name": "microdvd", "codec_type": "subtitle"}
       ]}
       """;
 
@@ -325,23 +327,33 @@ class TranscodeWorkerSubtitleExtractionTest {
           + " cannot be extracted")
   void shouldReportEachFailedTrackWithoutADocumentByItsPositionWhenSomeTracksCannotBeExtracted()
       throws Exception {
-    var tools = new ScriptedSubtitleTools().probing(STREAMS).document(WEBVTT, utf8(ONE_CUE));
+    var subtitleFile = Files.createFile(root.resolve("movie.en.srt")).toRealPath();
+    // ffprobe writes no stream list for the subtitle file.
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(STREAMS)
+            .probing(subtitleFile, "{}")
+            .document(WEBVTT, utf8(ONE_CUE));
     var request =
         extractionRequestBuilder()
             .addTracks(streamTrack(PGS))
             .addTracks(streamTrack(MISSING))
+            .addTracks(streamTrack(MICRODVD))
+            .addTracks(fileTrack("movie.en.srt"))
             .addTracks(streamTrack(WEBVTT));
 
     var report = extract(tools.launcher(), request);
 
     assertThat(report.documents())
         .extracting(document -> document.header().getTrackIndex())
-        .containsExactly(2);
+        .containsExactly(4);
     assertThat(report.result())
         .isEqualTo(
             tracks(
                 failed(SubtitleTrackFailure.SUBTITLE_TRACK_FAILURE_IMAGE_SUBTITLE_CODEC),
                 failed(SubtitleTrackFailure.SUBTITLE_TRACK_FAILURE_NOT_A_SUBTITLE_STREAM),
+                failed(SubtitleTrackFailure.SUBTITLE_TRACK_FAILURE_UNSUPPORTED_CODEC),
+                failed(SubtitleTrackFailure.SUBTITLE_TRACK_FAILURE_EXTRACTION_FAILED),
                 extracted(1)));
   }
 
@@ -461,6 +473,32 @@ class TranscodeWorkerSubtitleExtractionTest {
                     .setContentLengthBytes(OPENTYPE_BYTES.length)
                     .build(),
                 ByteString.copyFrom(OPENTYPE_BYTES)));
+  }
+
+  @Test
+  @DisplayName("Should fail a font as unreadable when FFmpeg writes no byte of its attachment")
+  void shouldFailAFontAsUnreadableWhenFfmpegWritesNoByteOfItsAttachment() throws Exception {
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(FONT_STREAMS)
+            .document(ASS, utf8(ASS_DOCUMENT))
+            .conversion(ASS, ONE_CUE)
+            .font(TRUETYPE, new byte[0])
+            .font(OPENTYPE, OPENTYPE_BYTES);
+
+    var report = extract(tools.launcher(), extractionRequestBuilder().addTracks(streamTrack(ASS)));
+
+    assertThat(report.fonts())
+        .first()
+        .isEqualTo(
+            new ReceivedSubtitleReport.Font(
+                SubtitleFont.newBuilder()
+                    .setStreamIndex(TRUETYPE)
+                    .setFileName("Synthetic.ttf")
+                    .setMediaType("font/ttf")
+                    .setFailure(SubtitleFontFailure.SUBTITLE_FONT_FAILURE_UNREADABLE)
+                    .build(),
+                ByteString.EMPTY));
   }
 
   // The contract states both limits as unsigned 64-bit counts.
