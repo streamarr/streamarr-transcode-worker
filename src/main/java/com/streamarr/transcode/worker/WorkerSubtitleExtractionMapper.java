@@ -6,6 +6,7 @@ import build.buf.gen.streamarr.transcode.v1.MediaSourceRef;
 import build.buf.gen.streamarr.transcode.v1.StartSubtitleExtractionCommand;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionFailure;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionTrack;
+import build.buf.gen.streamarr.transcode.v1.VideoStreamCaptions;
 import com.streamarr.transcode.engine.subtitle.SubtitleExtractionLimits;
 import com.streamarr.transcode.engine.subtitle.SubtitleExtractionRequest;
 import com.streamarr.transcode.engine.subtitle.SubtitleSource;
@@ -29,8 +30,12 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 final class WorkerSubtitleExtractionMapper {
 
-  /** The subtitle extraction version whose rules the worker follows. */
-  static final int SUBTITLE_EXTRACTION_VERSION = 1;
+  private static final int TEXT_SUBTITLES_VERSION = 1;
+  private static final int CAPTIONS_VERSION = 2;
+
+  /** The subtitle extraction versions whose rules the worker follows; version 2 adds captions. */
+  static final List<Integer> SUBTITLE_EXTRACTION_VERSIONS =
+      List.of(TEXT_SUBTITLES_VERSION, CAPTIONS_VERSION);
 
   private static final UUID NIL = new UUID(0, 0);
 
@@ -48,11 +53,12 @@ final class WorkerSubtitleExtractionMapper {
       @NonNull StartSubtitleExtractionCommand command, @NonNull SubtitleExtractionLimits limits) {
     var request = command.getRequest();
     // A later version may change any other rule, so the version decides first.
-    if (request.getSubtitleExtractionVersion() == 0) {
+    var version = request.getSubtitleExtractionVersion();
+    if (version == 0) {
       return refused(SubtitleExtractionFailure.SUBTITLE_EXTRACTION_FAILURE_INVALID_REQUEST);
     }
 
-    if (request.getSubtitleExtractionVersion() != SUBTITLE_EXTRACTION_VERSION) {
+    if (!SUBTITLE_EXTRACTION_VERSIONS.contains(version)) {
       return refused(SubtitleExtractionFailure.SUBTITLE_EXTRACTION_FAILURE_UNSUPPORTED_VERSION);
     }
 
@@ -66,7 +72,7 @@ final class WorkerSubtitleExtractionMapper {
 
     var tracks = new ArrayList<SubtitleTrackRequest>();
     for (var track : request.getTracksList()) {
-      var source = sourceOf(track);
+      var source = sourceOf(track, version);
       if (source.isEmpty()) {
         return refused(SubtitleExtractionFailure.SUBTITLE_EXTRACTION_FAILURE_INVALID_REQUEST);
       }
@@ -107,14 +113,24 @@ final class WorkerSubtitleExtractionMapper {
     return sources < tracks.size();
   }
 
-  // Empty when the track names no source.
-  private Optional<SubtitleSource> sourceOf(SubtitleExtractionTrack track) {
+  // Empty when the track names no source that the request's version knows.
+  private Optional<SubtitleSource> sourceOf(SubtitleExtractionTrack track, int version) {
     return switch (track.getTrackSourceCase()) {
       case STREAM_INDEX -> Optional.of(new SubtitleSource.MediaStream(track.getStreamIndex()));
       case SUBTITLE_FILE ->
           Optional.of(new SubtitleSource.SubtitleFile(resolved(track.getSubtitleFile())));
+      case VIDEO_STREAM_CAPTIONS -> captionsOf(track.getVideoStreamCaptions(), version);
       case TRACKSOURCE_NOT_SET -> Optional.empty();
     };
+  }
+
+  // Version 1 knows no captions, and a caption track names the video stream that carries them.
+  private static Optional<SubtitleSource> captionsOf(VideoStreamCaptions captions, int version) {
+    if (version < CAPTIONS_VERSION || !captions.hasVideoStreamIndex()) {
+      return Optional.empty();
+    }
+
+    return Optional.of(new SubtitleSource.VideoStreamCaptions(captions.getVideoStreamIndex()));
   }
 
   private Optional<Path> resolved(MediaSourceRef source) {
