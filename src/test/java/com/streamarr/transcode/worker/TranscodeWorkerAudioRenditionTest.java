@@ -4,6 +4,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMES
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
+import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
@@ -23,10 +24,12 @@ import build.buf.gen.streamarr.transcode.v1.SegmentContentType;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata.ContentCase;
 import build.buf.gen.streamarr.transcode.v1.TranscodeMode;
+import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import com.streamarr.transcode.engine.RenditionOutputs;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
+import com.streamarr.transcode.fixtures.Mp4Samples;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.ProbeCommand;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
@@ -36,9 +39,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -90,6 +95,10 @@ class TranscodeWorkerAudioRenditionTest {
           + " levels: center 0.594604 (0.707107 ltrt) - surround 0.500000 (0.707107 ltrt) - lfe"
           + " 0.000000\n";
 
+  // The pinned ffprobe's answer to the read of an audio stream's first packet, here at 0 in a
+  // container that starts at 0.
+  private static final String FIRST_PACKET_AT_ZERO = firstPacket(0, "1/48000", "0.000000");
+
   @TempDir Path tempDir;
 
   private final ScriptedWorkerRuntime runtime = new ScriptedWorkerRuntime();
@@ -130,7 +139,6 @@ class TranscodeWorkerAudioRenditionTest {
         .containsSequence("-c:a:0", "copy")
         .containsSequence("-c:a:1", "copy")
         .doesNotContain("-c:a", "0:a:0");
-    assertThat(probeCommands).isEmpty();
   }
 
   @Test
@@ -154,7 +162,10 @@ class TranscodeWorkerAudioRenditionTest {
         .containsSequence("-map", "1:1?", "-map", "1:3?")
         .containsSequence("-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "128k")
         .containsSequence("-c:a:1", "copy");
-    assertThat(probeCommands).isEmpty();
+    assertThat(probeCommands)
+        .as("nothing of stream 1, whose encode names no layout")
+        .extracting(TranscodeWorkerAudioRenditionTest::selectedStreamOf)
+        .containsExactly("3");
   }
 
   @Test
@@ -179,8 +190,8 @@ class TranscodeWorkerAudioRenditionTest {
 
   @Test
   @DisplayName(
-      "Should read each encoded rendition's stream with ffprobe before FFmpeg, and no copied"
-          + " rendition's, when the encoded renditions name their layouts")
+      "Should read each encoded rendition's stream with ffprobe before FFmpeg, and of a copied"
+          + " rendition's only the first packet, when the encoded renditions name their layouts")
   void shouldReadEachEncodedRenditionsStreamBeforeFfmpegWhenTheEncodedRenditionsNameTheirLayouts()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
@@ -202,12 +213,19 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(probeCommands)
         .extracting(ProbeCommand::arguments)
         .satisfiesExactly(
+            firstPacketOfStream1 ->
+                assertThat(firstPacketOfStream1)
+                    .containsSubsequence("-select_streams", "1", "-read_intervals", "%+#1"),
             ffprobeOfStream2 ->
-                assertThat(ffprobeOfStream2).containsSubsequence("-select_streams", "2"),
+                assertThat(ffprobeOfStream2)
+                    .containsSubsequence("-select_streams", "2")
+                    .doesNotContain("-read_intervals"),
             levelsOfStream2 ->
                 assertThat(levelsOfStream2).containsSubsequence("-map", "0:2", "-frames:a", "1"),
             ffprobeOfStream4 ->
-                assertThat(ffprobeOfStream4).containsSubsequence("-select_streams", "4"));
+                assertThat(ffprobeOfStream4)
+                    .containsSubsequence("-select_streams", "4")
+                    .doesNotContain("-read_intervals"));
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSubsequence("-drc_scale:2", "0", "-target_level:2", "-31", "-i")
         .containsSequence("-map", "1:1?", "-map", "1:2?", "-map", "1:4?")
@@ -350,6 +368,8 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(probeCommands)
         .extracting(ProbeCommand::arguments)
         .satisfiesExactly(
+            firstPacketOfStream1 ->
+                assertThat(firstPacketOfStream1).containsSubsequence("-select_streams", "1"),
             ffprobeOfStream2 ->
                 assertThat(ffprobeOfStream2).containsSubsequence("-select_streams", "2"),
             levelsOfStream2 -> assertThat(levelsOfStream2).containsSubsequence("-map", "0:2"),
@@ -509,14 +529,8 @@ class TranscodeWorkerAudioRenditionTest {
   void shouldOpenNoMediaSegmentsUploadWhenTheServerHasNotYetAcceptedEveryInitializationSegment()
       throws Exception {
     var job = twoCopiedRenditionsOfOneSecondSegments();
-    var worker =
-        workerBuilder(tempDir)
-            .runtime(runtime)
-            .engine(engine(writingTwoSecondsOfTwoSoundTracks()))
-            .build();
-    worker.start("localhost", 1);
-    workers.add(worker);
-    var connection = runtime.connection();
+    var connection =
+        connect(worker(writingTwoSecondsOfTwoSoundTracks(), ffprobeAnswering(Map.of())));
     connection.withholdAcknowledgements();
     var initializationSegments = List.of("init.mp4", "2/init.mp4", "5/init.mp4");
 
@@ -534,6 +548,180 @@ class TranscodeWorkerAudioRenditionTest {
 
     connection.releaseAcknowledgements();
     awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+  }
+
+  @Test
+  @DisplayName(
+      "Should place a copied rendition's samples on the grid that counts from the track's first"
+          + " sample when the source's first packet lies off the output's sample times")
+  void shouldPlaceACopiedRenditionOnTheGridFromItsFirstSampleWhenTheFirstPacketLiesOffTheOutput()
+      throws Exception {
+    var job = twoCopiedRenditionsOfOneSecondSegments();
+    // Matroska rounds an AAC priming packet at -1,024 samples of 48 kHz to -21 ms: -1,008 samples.
+    var ffprobe = ffprobeAnsweringFirstPackets(Map.of("2", firstPacket(-21, "1/1000", "0.000000")));
+
+    var connection = start(writingTwoSecondsOfTwoSoundTracks(), ffprobe, job);
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(decodeTimesOf(connection, job, "2/segment0.m4s"))
+        .as("FFmpeg wrote the sample at 0, 16 samples before the grid point -1,008 + 1,024")
+        .containsExactly(16L);
+    assertThat(decodeTimesOf(connection, job, "2/segment1.m4s"))
+        .as("FFmpeg wrote the sample at 48,000, and the nearest grid point is -1,008 + 48 x 1,024")
+        .containsExactly(48_144L);
+    assertThat(decodeTimesOf(connection, job, "5/segment0.m4s"))
+        .as("stream 5's first packet lies at 0")
+        .containsExactly(0L);
+  }
+
+  @Test
+  @DisplayName(
+      "Should count a copied rendition's first sample from the container's start time when the"
+          + " container starts after zero")
+  void shouldCountACopiedRenditionsFirstSampleFromTheContainersStartWhenTheContainerStartsLate()
+      throws Exception {
+    var job = twoCopiedRenditionsOfOneSecondSegments();
+    // An MPEG-TS that starts at 1.4 s, whose stream 2 starts 90 ticks of 90 kHz later: 1 ms.
+    var ffprobe =
+        ffprobeAnsweringFirstPackets(Map.of("2", firstPacket(126_090, "1/90000", "1.400000")));
+
+    var connection = start(writingTwoSecondsOfTwoSoundTracks(), ffprobe, job);
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(decodeTimesOf(connection, job, "2/segment0.m4s"))
+        .as("1 ms is 48 samples of 48 kHz")
+        .containsExactly(48L);
+  }
+
+  @Test
+  @DisplayName(
+      "Should read the first packet of each copied rendition's stream, and nothing else, in"
+          + " ascending stream index when the job copies its renditions")
+  void shouldReadTheFirstPacketOfEachCopiedRenditionsStreamWhenTheJobCopiesItsRenditions()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+
+    var connection =
+        start(launcher, ffprobeAnswering(Map.of()), twoCopiedRenditionsOfOneSecondSegments());
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(probeCommands)
+        .allSatisfy(command -> assertThat(command.tool()).isEqualTo(ProbeCommand.ProbeTool.FFPROBE))
+        .extracting(ProbeCommand::arguments)
+        .satisfiesExactly(
+            firstPacketOfStream2 ->
+                assertThat(firstPacketOfStream2)
+                    .containsSubsequence("-select_streams", "2", "-read_intervals", "%+#1"),
+            firstPacketOfStream5 ->
+                assertThat(firstPacketOfStream5)
+                    .containsSubsequence("-select_streams", "5", "-read_intervals", "%+#1"));
+  }
+
+  @Test
+  @DisplayName(
+      "Should give a segment's samples the decode times of the attempt from segment 0 when a"
+          + " second attempt of the same source starts at a later segment")
+  void shouldGiveASegmentsSamplesTheFirstAttemptsDecodeTimesWhenAnAttemptStartsAtALaterSegment()
+      throws Exception {
+    var fromSegment0 = twoCopiedRenditionsOfOneSecondSegments();
+    var later = fromSegment0.toBuilder().setJobAttemptId(randomUuid());
+    later.getExecutionBuilder().setStartSequenceNumber(1).getSeekPositionBuilder().setSeconds(1);
+    var fromSegment1 = later.build();
+    var ffprobe = ffprobeAnsweringFirstPackets(Map.of("2", firstPacket(-21, "1/1000", "0.000000")));
+    var connection = start(writingTwoSecondsOfTwoSoundTracks(), ffprobe, fromSegment0);
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    var readsOfTheFirstAttempt = List.copyOf(probeCommands);
+
+    startVariant(connection, fromSegment1);
+
+    awaitEvents(
+        connection,
+        EventCase.JOB_ATTEMPT_STARTED,
+        EventCase.JOB_ATTEMPT_COMPLETED,
+        EventCase.JOB_ATTEMPT_STARTED,
+        EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(decodeTimesOf(connection, fromSegment1, "2/segment1.m4s"))
+        .as("the grid counts from the source's first packet, not from the attempt's first segment")
+        .containsExactly(48_144L)
+        .isEqualTo(decodeTimesOf(connection, fromSegment0, "2/segment1.m4s"));
+    assertThat(probeCommands.subList(readsOfTheFirstAttempt.size(), probeCommands.size()))
+        .as("the second attempt's reads name neither its first segment nor its seek")
+        .isEqualTo(readsOfTheFirstAttempt);
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt at startup and start no FFmpeg when ffprobe cannot read the first"
+          + " packet of a copied rendition's stream")
+  void shouldFailTheAttemptAtStartupWhenFfprobeCannotReadACopiedRenditionsFirstPacket()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var failing =
+        new FfprobeExecutor(
+            new ObjectMapper(),
+            _ -> ScriptedProcess.builder().output(new byte[0]).exitCode(1).build());
+
+    var connection = start(launcher, failing, twoCopiedRenditionsOfOneSecondSegments());
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("firstPacketReadsWithoutAnAudioStream")
+  @DisplayName(
+      "Should refuse the job as an invalid specification and start no FFmpeg when a copied"
+          + " rendition's stream is not an audio stream of the source")
+  void shouldRefuseTheJobAsAnInvalidSpecificationWhenACopiedRenditionsStreamIsNotAnAudioStream(
+      String description, String answer) throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var ffprobe = ffprobeAnsweringFirstPackets(Map.of("5", answer));
+
+    var connection = start(launcher, ffprobe, twoCopiedRenditionsOfOneSecondSegments());
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
+  static Stream<Arguments> firstPacketReadsWithoutAnAudioStream() {
+    return Stream.of(
+        Arguments.of(
+            "the stream is a subtitle stream",
+            """
+            {"packets":[{"pts":0}],"programs":[],"stream_groups":[],
+              "streams":[{"codec_type":"subtitle","time_base":"1/1000"}],
+              "format":{"start_time":"0.000000"}}
+            """),
+        Arguments.of(
+            "the source has no such stream",
+            """
+            {"packets":[],"programs":[],"stream_groups":[],"streams":[],
+              "format":{"start_time":"0.000000"}}
+            """));
+  }
+
+  @Test
+  @DisplayName(
+      "Should leave a copied rendition's samples where FFmpeg wrote them when ffprobe finds no"
+          + " packet in the rendition's stream")
+  void shouldLeaveACopiedRenditionsSamplesWhereFfmpegWroteThemWhenItsStreamHoldsNoPacket()
+      throws Exception {
+    var job = twoCopiedRenditionsOfOneSecondSegments();
+    var noPacket =
+        """
+        {"packets":[],"programs":[],"stream_groups":[],
+          "streams":[{"codec_type":"audio","time_base":"1/1000"}],
+          "format":{"start_time":"0.000000"}}
+        """;
+
+    var connection =
+        start(
+            writingTwoSecondsOfTwoSoundTracks(),
+            ffprobeAnsweringFirstPackets(Map.of("2", noPacket)),
+            job);
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(decodeTimesOf(connection, job, "2/segment1.m4s")).containsExactly(48_000L);
   }
 
   // A copy of renditions 5 and 2, whose output's sound tracks follow in ascending stream index.
@@ -629,6 +817,37 @@ class TranscodeWorkerAudioRenditionTest {
     return metadata.getAudioRenditionSegment().getStreamIndex() + "/" + metadata.getSegmentName();
   }
 
+  // The decode times, in ticks of the track's timescale, of the samples that the attempt uploaded
+  // at the place: a rendition's media segment behind the same rendition's initialization segment.
+  private static List<Long> decodeTimesOf(
+      ScriptedWorkerRuntime.Connection connection, VariantJob job, String place) {
+    var initialization = place.substring(0, place.indexOf('/')) + "/init.mp4";
+    var movie =
+        Mp4Samples.read(
+            concat(contentOf(connection, job, initialization), contentOf(connection, job, place)));
+    return movie.samplesOf(movie.audioTrack()).stream().map(Mp4Samples.Sample::decodeTime).toList();
+  }
+
+  private static byte[] contentOf(
+      ScriptedWorkerRuntime.Connection connection, VariantJob job, String place) {
+    return connection.uploads().stream()
+        .filter(upload -> upload.metadata().getJobAttemptId().equals(job.getJobAttemptId()))
+        .filter(upload -> placeOf(upload).equals(place))
+        .findFirst()
+        .orElseThrow()
+        .content();
+  }
+
+  private static byte[] concat(byte[] first, byte[] second) {
+    var both = Arrays.copyOf(first, first.length + second.length);
+    System.arraycopy(second, 0, both, first.length, second.length);
+    return both;
+  }
+
+  private static Uuid randomUuid() {
+    return toProto(UUID.randomUUID());
+  }
+
   private static List<SegmentUploadMetadata> renditionUploadsOf(
       ScriptedWorkerRuntime.Connection connection) {
     return connection.uploads().stream()
@@ -672,6 +891,28 @@ class TranscodeWorkerAudioRenditionTest {
     return ffprobeStarting(command -> answerOf(streamsBySpecifier, command));
   }
 
+  // ffprobe prints, for the read of a stream's first packet, the answer for the stream that the
+  // command selects, or a first packet at 0.
+  private FfprobeExecutor ffprobeAnsweringFirstPackets(Map<String, String> answersBySpecifier) {
+    return ffprobeStarting(
+        command ->
+            ScriptedProcess.builder()
+                .output(
+                    answersBySpecifier
+                        .getOrDefault(selectedStreamOf(command), FIRST_PACKET_AT_ZERO)
+                        .getBytes(StandardCharsets.UTF_8))
+                .build());
+  }
+
+  // What the pinned ffprobe prints for the read of an audio stream's first packet.
+  private static String firstPacket(long pts, String timeBase, String containerStart) {
+    return """
+        {"packets":[{"pts":%d,"side_data_list":[{}]}],"programs":[],"stream_groups":[],
+          "streams":[{"codec_type":"audio","time_base":"%s"}],"format":{"start_time":"%s"}}
+        """
+        .formatted(pts, timeBase, containerStart);
+  }
+
   // ffprobe answers for stream 2, and the given process is its read of stream 4.
   private FfprobeExecutor ffprobeReadingStream4With(Supplier<Process> readOfStream4) {
     var answers = Map.of("2", AC3_SIDE_SURROUND);
@@ -688,17 +929,17 @@ class TranscodeWorkerAudioRenditionTest {
         });
   }
 
+  // The read of a stream's first packet finds one at 0, whichever stream the command selects.
   private static Process answerOf(Map<String, String> streamsBySpecifier, ProbeCommand command) {
-    return switch (command.tool()) {
-      case FFPROBE ->
-          ScriptedProcess.builder()
-              .output(
-                  streamsBySpecifier
-                      .getOrDefault(selectedStreamOf(command), "{\"streams\":[]}")
-                      .getBytes(StandardCharsets.UTF_8))
-              .build();
-      case FFMPEG -> ScriptedProcess.builder().output(new byte[0]).stderr(AC3_LEVELS).build();
-    };
+    if (command.tool() == ProbeCommand.ProbeTool.FFMPEG) {
+      return ScriptedProcess.builder().output(new byte[0]).stderr(AC3_LEVELS).build();
+    }
+
+    var answer =
+        command.arguments().contains("-read_intervals")
+            ? FIRST_PACKET_AT_ZERO
+            : streamsBySpecifier.getOrDefault(selectedStreamOf(command), "{\"streams\":[]}");
+    return ScriptedProcess.builder().output(answer.getBytes(StandardCharsets.UTF_8)).build();
   }
 
   private static boolean readsStream4(ProbeCommand command) {

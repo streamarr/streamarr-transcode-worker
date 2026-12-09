@@ -122,6 +122,13 @@ class AudioRenditionsTest {
   }
 
   @Test
+  @DisplayName("Should refuse a stream time when a part of its time base is not positive")
+  void shouldRefuseAStreamTimeWhenAPartOfItsTimeBaseIsNotPositive() {
+    assertThatIllegalArgumentException().isThrownBy(() -> new StreamTime(0, 1, 0));
+    assertThatIllegalArgumentException().isThrownBy(() -> new StreamTime(0, 0, 1000));
+  }
+
+  @Test
   @DisplayName("Should report that a rendition encodes only when its decision encodes")
   void shouldReportThatARenditionEncodesOnlyWhenItsDecisionEncodes() {
     var source = SourceAudio.builder().codec("ac3").channels(6).build();
