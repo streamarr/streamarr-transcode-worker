@@ -3922,6 +3922,28 @@ class ProducerTest {
   }
 
   @Test
+  @DisplayName(
+      "Should fail the attempt and end FFmpeg when the wait for FFmpeg's exit at the advertised end"
+          + " throws unexpectedly")
+  void shouldFailTheAttemptAndEndFfmpegWhenTheWaitForItsExitAtTheAdvertisedEndThrows() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var bytes = bytesOf(recording.file());
+    var process =
+        ScriptedProcess.builder()
+            .output(bytes)
+            .pauseAfter(bytes.length)
+            .failExitWaitWith(new IllegalStateException("scripted defect"))
+            .build();
+
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    var failure = failureOf(producer);
+    assertThat(failure.reason()).isEqualTo(ProducerFailure.UNEXPECTED_ERROR);
+    assertThat(failure.detail()).contains("scripted defect");
+    assertThat(process.wasDestroyedForcibly()).isTrue();
+  }
+
+  @Test
   @DisplayName("Should fail the attempt and end FFmpeg when the sink throws an error")
   void shouldFailTheAttemptAndEndFfmpegWhenTheSinkThrowsAnError() {
     var recording = recording(ENCODED_RECORDING);

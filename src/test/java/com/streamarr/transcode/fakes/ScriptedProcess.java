@@ -29,7 +29,8 @@ import lombok.NonNull;
  * termination, like SIGTERM, ends the output where it stands and exits with 143 unless the process
  * ignores termination, as a hung FFmpeg does. A process that a signal stopped takes the termination
  * only once it continues. A forcible end, like SIGKILL, ends the output and exits with 137, or
- * lingers until the test says it exits.
+ * lingers until the test says it exits. A bounded wait for the exit can throw an unchecked
+ * exception that the test supplies.
  *
  * <p>Like the JDK's process on Unix, {@link #destroy()} and {@link #destroyForcibly()} also close
  * the process's standard input, output and error: a read of either output then fails with "Stream
@@ -85,6 +86,7 @@ public final class ScriptedProcess extends Process {
   private final OptionalInt pauseOffset;
   private final OptionalInt readFailureOffset;
   private final Optional<RuntimeException> uncheckedReadFailure;
+  private final Optional<RuntimeException> uncheckedExitWaitFailure;
   private final boolean resumesOnQuit;
   private final boolean ignoresTermination;
   private final boolean keepsRunningWhenPaused;
@@ -138,6 +140,7 @@ public final class ScriptedProcess extends Process {
       Integer pauseAfter,
       Integer failReadAfter,
       RuntimeException failReadWith,
+      RuntimeException failExitWaitWith,
       boolean resumesOnQuit,
       boolean ignoresTermination,
       boolean keepsRunningWhenPaused,
@@ -154,6 +157,7 @@ public final class ScriptedProcess extends Process {
     this.pauseOffset = optionalOffset(pauseAfter);
     this.readFailureOffset = optionalOffset(failReadAfter);
     this.uncheckedReadFailure = Optional.ofNullable(failReadWith);
+    this.uncheckedExitWaitFailure = Optional.ofNullable(failExitWaitWith);
     this.resumesOnQuit = resumesOnQuit;
     this.ignoresTermination = ignoresTermination;
     this.keepsRunningWhenPaused = keepsRunningWhenPaused;
@@ -395,6 +399,10 @@ public final class ScriptedProcess extends Process {
   @Override
   public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
     exitAwaitedWithinABound.complete(null);
+    if (uncheckedExitWaitFailure.isPresent()) {
+      throw uncheckedExitWaitFailure.get();
+    }
+
     if (exitTiming == ExitTiming.AFTER_ANY_DEADLINE && !exit.isDone()) {
       return outlastTheBound();
     }
