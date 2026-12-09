@@ -45,14 +45,14 @@ sealed interface ChosenAudio {
 
   /** The facts of the rendition's stream, when the worker read that stream. */
   default Optional<SourceAudio> renditionAudio(int streamIndex) {
-    return this instanceof RenditionsRead(var facts, var _)
+    return this instanceof RenditionsRead(var facts, _)
         ? Optional.ofNullable(facts.get(streamIndex))
         : Optional.empty();
   }
 
   /** The time of the first sample of the rendition's stream, when the worker read it. */
   default Optional<StreamTime> renditionFirstSample(int streamIndex) {
-    return this instanceof RenditionsRead(var _, var firstSamples)
+    return this instanceof RenditionsRead(_, var firstSamples)
         ? Optional.ofNullable(firstSamples.get(streamIndex))
         : Optional.empty();
   }

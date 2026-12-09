@@ -65,6 +65,7 @@ public final class FfprobeExecutor {
       List.of("-v", "quiet", "-print_format", "json");
 
   private static final String SHOW_STREAMS = "-show_streams";
+  private static final String SELECT_STREAMS = "-select_streams";
 
   private static final List<String> LOWEST_CPU_PRIORITY = List.of("nice", "-n", "19");
 
@@ -167,7 +168,7 @@ public final class FfprobeExecutor {
   public ProbeStreamInfo readChosenAudio(@NonNull Path source, @NonNull String streamSpecifier)
       throws ExecutionException, InterruptedException {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
-    arguments.addAll(List.of(SHOW_STREAMS, "-select_streams", streamSpecifier, source.toString()));
+    arguments.addAll(List.of(SHOW_STREAMS, SELECT_STREAMS, streamSpecifier, source.toString()));
     var output = run(arguments);
     if (output.exitCode() != 0) {
       throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
@@ -218,7 +219,7 @@ public final class FfprobeExecutor {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
     arguments.addAll(
         List.of(
-            "-select_streams",
+            SELECT_STREAMS,
             streamSpecifier,
             "-read_intervals",
             "%+#1",
@@ -437,7 +438,7 @@ public final class FfprobeExecutor {
         List.of(
             "-v",
             ERRORS_ONLY,
-            "-select_streams",
+            SELECT_STREAMS,
             String.valueOf(streamIndex),
             "-read_intervals",
             "%+30",
