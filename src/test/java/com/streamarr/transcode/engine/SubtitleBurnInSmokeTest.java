@@ -33,12 +33,11 @@ import org.junit.jupiter.params.provider.EnumSource;
  * FFmpeg on {@code PATH}, the locked build in CI, and reads from the delivered pictures where and
  * when each line shows. Every source is generated here (ADR 0029): a flat grey picture at 24 fps
  * with a keyframe every 2 s, and a PGS stream whose lines are boxes of video white, which FFmpeg's
- * encoders turn into the VobSub and DVB streams. A line starts and ends 20 ms after a picture's
- * time, so each line's first and last picture are known exactly. The generated video never reorders
- * its pictures, which lets a test name those pictures exactly (the profile 5 test tells why). A
- * test counts the delivered pictures in presentation order from the attempt's first: an encoder
- * that reorders pictures delays every presentation time by its reorder depth, with or without a
- * subtitle.
+ * encoders turn into the VobSub and DVB streams. A line starts and ends 5 ms after a picture's
+ * time, as a container's rounding moves a line that was timed to a picture, so it shows from that
+ * picture up to the one before its end's. A test counts the delivered pictures in presentation
+ * order from the attempt's first: an encoder that reorders pictures delays every presentation time
+ * by its reorder depth, with or without a subtitle.
  */
 @Tag("SmokeTest")
 @DisplayName("Subtitle Burn-In Smoke Tests")
@@ -51,11 +50,13 @@ class SubtitleBurnInSmokeTest {
   private static final Duration OUTCOME_LIMIT = Duration.ofSeconds(120);
   private static final Duration FRAGMENTATION_TARGET = Duration.ofMillis(250);
   // The words of FFmpeg's arguments for a grey picture, which its size and length follow, for the
-  // subtitle file that becomes stream 1 beside it, and for the H.264 encoder.
+  // subtitle file that becomes stream 1 beside it, and for the H.264 encoder, which reorders no
+  // picture unless the words that follow these name a count of B-frames.
   private static final String GREY_PICTURE = "-f lavfi -i color=c=0x404040:rate=24:size=";
   private static final String SUBTITLE_AS_STREAM_1 = " -i %s -map 0:v -map 1:s -copyts";
   private static final String H264 =
-      " -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 48 -keyint_min 48 -sc_threshold 0 -bf 0";
+      " -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 48 -keyint_min 48 -sc_threshold 0";
+  private static final String TONE = " -f lavfi -i sine=frequency=440:duration=";
   // libx264 at 320x180 and 24 fps in the High profile at level 1.3, and libx265 in Main 10 at level
   // 2.0 in the Main tier.
   private static final int H264_LEVEL = 13;
@@ -65,21 +66,20 @@ class SubtitleBurnInSmokeTest {
   // libx265 at 64x64 and 24 fps in Main 10 at level 1.0 in the Main tier.
   private static final int PROFILE_5_HEVC_LEVEL = 10;
   private static final String PROFILE_5_HEVC_CODEC_STRING = "hvc1.2.4.L30.90";
-  // The most pictures by which a packet of the profile 5 fixture presents after a packet that
-  // follows it in the file.
-  private static final int PROFILE_5_REORDER_DEPTH = 3;
-
   // The part of the lines' box that the picture shows without the box's edges, and a part above it.
   private static final Region INSIDE_THE_BOX =
       Region.builder().x(88).y(144).width(144).height(12).build();
   private static final Region ABOVE_THE_BOX =
       Region.builder().x(88).y(120).width(144).height(12).build();
-  private static final PgsStream.Line EARLY_LINE = boxShownBetweenMillis(1_020, 3_020).build();
-  private static final PgsStream.Line LATE_LINE = boxShownBetweenMillis(11_020, 15_020).build();
-  // The source's pictures that start within each line, counted from 0: 25/24 s is the first at or
-  // after 1.02 s and 72/24 s the last before 3.02 s; 265/24 s and 360/24 s bound the late line.
-  private static final List<Integer> EARLY_LINE_PICTURES = picturesFromTo(25, 72);
-  private static final List<Integer> LATE_LINE_PICTURES = picturesFromTo(265, 360);
+  private static final PgsStream.Line EARLY_LINE = boxShownBetweenMillis(1_005, 3_005).build();
+  private static final PgsStream.Line SHORT_LINE = boxShownBetweenMillis(5_005, 5_085).build();
+  private static final PgsStream.Line LATE_LINE = boxShownBetweenMillis(11_005, 15_005).build();
+  // The source's pictures, counted from 0, that each line shows on: from the picture whose time
+  // lies nearest the line's start, 24/24 s for 1.005 s, up to the one before the picture nearest
+  // its end, 72/24 s for 3.005 s. The short line ends nearest 122/24 s.
+  private static final List<Integer> EARLY_LINE_PICTURES = picturesFromTo(24, 71);
+  private static final List<Integer> SHORT_LINE_PICTURES = picturesFromTo(120, 121);
+  private static final List<Integer> LATE_LINE_PICTURES = picturesFromTo(264, 359);
   // Segment 7 starts at 14 s, three seconds into the late line.
   private static final int SEGMENT_INSIDE_THE_LATE_LINE = 7;
   // Video white is 235 in 8 bits. Between it and the grey picture's 71 lies this bound, and the
@@ -94,27 +94,23 @@ class SubtitleBurnInSmokeTest {
   private static Path dvb;
 
   /**
-   * The image subtitle format of a generated source, where its subtitle stream lies, and how its
-   * video lies against the clock that the lines' times count on. The transport stream's audio
-   * starts that clock. Its video starts two pictures later, so each line shows two pictures earlier
-   * in the video. The AAC encoder's delay adds 23 ms, which the encode's frame rate filter rounds
-   * to a third picture: segment 7 starts with the video's picture 333, 26 pictures before the late
-   * line's end, where a Matroska source's segment starts with picture 336.
+   * The image subtitle format of a generated source and how its video lies against the clock that
+   * the lines' times count on. The PGS source's video reorders its pictures and follows an audio
+   * stream that no job names. The VobSub source has no audio. The transport stream's audio starts
+   * the clock, and its video starts two pictures later, so each line shows two pictures earlier in
+   * the video. The AAC encoder's delay adds 23 ms, which the encode's frame grid rounds to a third
+   * picture: segment 7 starts with the video's picture 333, 25 pictures before the late line's
+   * end, where a Matroska source's segment starts with picture 336.
    */
   private enum Format {
-    PGS(1, 0, 25),
-    VOBSUB(1, 0, 25),
-    DVB(2, 2, 26);
+    PGS(0, 24),
+    VOBSUB(0, 24),
+    DVB(2, 25);
 
-    private final int subtitleStream;
     private final int picturesByWhichTheVideoStartsLate;
     private final int picturesOfTheLateLineFromSegment7;
 
-    Format(
-        int subtitleStream,
-        int picturesByWhichTheVideoStartsLate,
-        int picturesOfTheLateLineFromSegment7) {
-      this.subtitleStream = subtitleStream;
+    Format(int picturesByWhichTheVideoStartsLate, int picturesOfTheLateLineFromSegment7) {
       this.picturesByWhichTheVideoStartsLate = picturesByWhichTheVideoStartsLate;
       this.picturesOfTheLateLineFromSegment7 = picturesOfTheLateLineFromSegment7;
     }
@@ -124,6 +120,20 @@ class SubtitleBurnInSmokeTest {
         case PGS -> pgs;
         case VOBSUB -> vobSub;
         case DVB -> dvb;
+      };
+    }
+
+    int videoStream() {
+      return switch (this) {
+        case PGS -> 1;
+        case VOBSUB, DVB -> 0;
+      };
+    }
+
+    int subtitleStream() {
+      return switch (this) {
+        case PGS, DVB -> 2;
+        case VOBSUB -> 1;
       };
     }
 
@@ -150,8 +160,9 @@ class SubtitleBurnInSmokeTest {
       return SOURCE_SECONDS / PERIOD_SECONDS;
     }
 
-    List<Integer> picturesOfBothLines() {
-      return Stream.concat(EARLY_LINE_PICTURES.stream(), LATE_LINE_PICTURES.stream())
+    List<Integer> picturesOfEveryLine() {
+      return Stream.of(EARLY_LINE_PICTURES, SHORT_LINE_PICTURES, LATE_LINE_PICTURES)
+          .flatMap(List::stream)
           .map(picture -> picture - picturesByWhichTheVideoStartsLate)
           .toList();
     }
@@ -167,10 +178,24 @@ class SubtitleBurnInSmokeTest {
   @BeforeAll
   static void writeTheSources() throws Exception {
     var lines = root.resolve("lines.sup");
-    Files.write(lines, PgsStream.of(320, 180, List.of(EARLY_LINE, LATE_LINE)));
+    Files.write(lines, PgsStream.of(320, 180, List.of(EARLY_LINE, SHORT_LINE, LATE_LINE)));
     earlyLine = root.resolve("early-line.sup");
     Files.write(earlyLine, PgsStream.of(320, 180, List.of(EARLY_LINE)));
-    pgs = h264Matroska("320x180:duration=16", lines);
+    pgs = root.resolve("pgs.mkv");
+    ffmpeg(
+        GREY_PICTURE
+            + "320x180:duration=16"
+            + TONE
+            + "16 -i %s -map 1:a -map 0:v -map 2:s -copyts"
+            + H264
+            + " -bf 3 -c:a ac3 -c:s copy %s",
+        lines,
+        pgs);
+    var videoPacketTimes = presentationTimesOfThePackets(pgs, Format.PGS.videoStream());
+    assertThat(videoPacketTimes)
+        .as("the times of the PGS source's video packets, which must not lie in time order")
+        .isNotEmpty()
+        .isNotEqualTo(videoPacketTimes.stream().sorted().toList());
     var vobSubAlone = root.resolve("vobsub-alone.mkv");
     ffmpeg("-copyts -fix_sub_duration -i %s -c:s dvdsub %s", lines, vobSubAlone);
     vobSub = h264Matroska("320x180:duration=16", vobSubAlone);
@@ -181,10 +206,11 @@ class SubtitleBurnInSmokeTest {
     dvb = root.resolve("dvb.ts");
     ffmpeg(
         GREY_PICTURE
-            + "320x180:duration=16,setpts=PTS+2 -f lavfi -i sine=frequency=440:duration=16"
-            + " -copyts -i %s -map 0:v -map 1:a -map 2:s"
+            + "320x180:duration=16,setpts=PTS+2"
+            + TONE
+            + "16 -copyts -i %s -map 0:v -map 1:a -map 2:s"
             + H264
-            + " -c:a aac -c:s copy -muxdelay 0 -f mpegts %s",
+            + " -bf 0 -c:a aac -c:s copy -muxdelay 0 -f mpegts %s",
         dvbAlone,
         dvb);
   }
@@ -199,7 +225,7 @@ class SubtitleBurnInSmokeTest {
     var delivered = deliveredBy(requestOf(format).build());
 
     assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, INSIDE_THE_BOX)))
-        .containsExactlyElementsOf(format.picturesOfBothLines());
+        .containsExactlyElementsOf(format.picturesOfEveryLine());
     assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, ABOVE_THE_BOX))).isEmpty();
   }
 
@@ -237,14 +263,14 @@ class SubtitleBurnInSmokeTest {
           + " the subtitle")
   void shouldScaleTheLineWithThePictureWhenAVariantOfHalfTheSourcesHeightBurnsInTheSubtitle()
       throws Exception {
-    var request = request(pgs, burningIn(Format.PGS.subtitleStream).build()).width(160).height(90);
+    var request = requestOf(Format.PGS).width(160).height(90);
 
     var delivered = deliveredBy(request.build());
 
     var insideTheHalvedBox = Region.builder().x(44).y(72).width(72).height(6).build();
     var aboveTheHalvedBox = Region.builder().x(44).y(60).width(72).height(6).build();
     assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, insideTheHalvedBox)))
-        .containsExactlyElementsOf(Format.PGS.picturesOfBothLines());
+        .containsExactlyElementsOf(Format.PGS.picturesOfEveryLine());
     assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, aboveTheHalvedBox))).isEmpty();
   }
 
@@ -302,7 +328,7 @@ class SubtitleBurnInSmokeTest {
   void shouldMixAHalfTransparentLineHalfwayBetweenThePictureAndReferenceWhiteWhenAPqEncodeBurnsIn()
       throws Exception {
     var halfTransparentLine = root.resolve("half-transparent-line.sup");
-    var line = boxShownBetweenMillis(1_020, 3_020).transparency(128).build();
+    var line = boxShownBetweenMillis(1_005, 3_005).transparency(128).build();
     Files.write(halfTransparentLine, PgsStream.of(320, 180, List.of(line)));
     var source = tenBitMatroska("smpte2084", halfTransparentLine);
     var pq = hdrEncode(VideoDynamicRange.CompatibleBase.PQ).build();
@@ -347,30 +373,42 @@ class SubtitleBurnInSmokeTest {
             .filter(backend -> backend.encoder().equals("h264_nvenc"))
             .isPresent(),
         "this host's H.264 encoder is not h264_nvenc");
-    var onTheGpu = burningIn(Format.PGS.subtitleStream).softwareEncoder(false).build();
+    var onTheGpu =
+        burningIn(Format.PGS.subtitleStream())
+            .streamIndex(Format.PGS.videoStream())
+            .softwareEncoder(false)
+            .build();
 
     var delivered = deliveredBy(request(pgs, onTheGpu).build());
 
     assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, INSIDE_THE_BOX)))
-        .containsExactlyElementsOf(Format.PGS.picturesOfBothLines());
+        .containsExactlyElementsOf(Format.PGS.picturesOfEveryLine());
   }
 
-  // The source's video ends at 4 s and its audio at 6 s. The held encode reads the video, the
-  // audio and the subtitle from an input each, and repeats the last picture, which shows no line.
+  // The source's video ends at 4 s, with picture 95, and its audio at 6 s. The held encode repeats
+  // that picture up to the advertised end. One line starts on the video's pictures and ends
+  // nearest 108/24 s, among the repeated ones, and the other shows only on repeated pictures, from
+  // 120/24 s until nearest 132/24 s. The encode reads the video, the audio and the subtitle from an
+  // input each.
   @Test
   @DisplayName(
-      "Should show the line on exactly the pictures of its time and hold the last picture to the"
-          + " advertised end when an encode that holds its last frame burns in the subtitle")
-  void shouldShowTheLineOnItsPicturesAndHoldTheLastPictureWhenAHeldEncodeBurnsInTheSubtitle()
+      "Should start and end each line on the repeated pictures of its time when an encode that"
+          + " holds its last frame to the advertised end burns in the subtitle")
+  void shouldStartAndEndEachLineOnTheRepeatedPicturesOfItsTimeWhenAHeldEncodeBurnsInTheSubtitle()
       throws Exception {
+    var linesAroundTheHold = root.resolve("lines-around-the-hold.sup");
+    var intoTheHold = boxShownBetweenMillis(3_505, 4_505).build();
+    var withinTheHold = boxShownBetweenMillis(5_005, 5_505).build();
+    Files.write(linesAroundTheHold, PgsStream.of(320, 180, List.of(intoTheHold, withinTheHold)));
     var source = root.resolve("longer-audio.mkv");
     ffmpeg(
         GREY_PICTURE
-            + "320x180:duration=4 -f lavfi -i sine=frequency=440:duration=6 -i %s"
-            + " -map 0:v -map 1:a -map 2:s -copyts"
+            + "320x180:duration=4"
+            + TONE
+            + "6 -i %s -map 0:v -map 1:a -map 2:s -copyts"
             + H264
-            + " -c:a aac -c:s copy %s",
-        earlyLine,
+            + " -bf 0 -c:a aac -c:s copy %s",
+        linesAroundTheHold,
         source);
     var held = burningIn(2).holdsLastFrameToAdvertisedEnd(true).build();
     var paddedAudio =
@@ -391,22 +429,77 @@ class SubtitleBurnInSmokeTest {
     var luma = lumaOf(deliveredBy(request.build()), INSIDE_THE_BOX);
 
     assertThat(luma).hasSize(6 * FRAME_RATE);
-    assertThat(picturesBrighterThan(BRIGHT, luma)).containsExactlyElementsOf(EARLY_LINE_PICTURES);
+    assertThat(picturesBrighterThan(BRIGHT, luma))
+        .containsExactlyElementsOf(
+            Stream.concat(picturesFromTo(84, 107).stream(), picturesFromTo(120, 131).stream())
+                .toList());
+  }
+
+  // The source holds no picture between 47/24 s and 121/24 s, so the frame grid repeats picture 47
+  // there. The line starts and ends within the gap.
+  @Test
+  @DisplayName(
+      "Should show a line on the repeated pictures of its time when the source's video has a gap"
+          + " that the line starts and ends in")
+  void shouldShowALineOnTheRepeatedPicturesOfItsTimeWhenTheSourcesVideoHasAGapAroundTheLine()
+      throws Exception {
+    var lineInTheGap = root.resolve("line-in-the-gap.sup");
+    Files.write(
+        lineInTheGap, PgsStream.of(320, 180, List.of(boxShownBetweenMillis(3_005, 4_005).build())));
+    var source = root.resolve("gap.mkv");
+    ffmpeg(
+        GREY_PICTURE
+            + "320x180:duration=8"
+            + SUBTITLE_AS_STREAM_1
+            + " -vf select='not(between(t,2,5))' -fps_mode vfr"
+            + H264
+            + " -bf 0 -c:s copy %s",
+        lineInTheGap,
+        source);
+    var request = request(source, burningIn(1).build()).mediaSegmentCount(4);
+
+    var luma = lumaOf(deliveredBy(request.build()), INSIDE_THE_BOX);
+
+    assertThat(luma).hasSize(8 * FRAME_RATE);
+    assertThat(picturesBrighterThan(BRIGHT, luma))
+        .containsExactlyElementsOf(picturesFromTo(72, 95));
+  }
+
+  // A line 15 ms after a picture's time lies nearest that picture, and one 26 ms after it lies
+  // nearest the next: half a frame is 20.8 ms.
+  @Test
+  @DisplayName(
+      "Should start and end each line on the picture nearest its time when a line's times lie"
+          + " between two pictures")
+  void shouldStartAndEndEachLineOnThePictureNearestItsTimeWhenItsTimesLieBetweenTwoPictures()
+      throws Exception {
+    var linesBetweenPictures = root.resolve("lines-between-pictures.sup");
+    var nearerThePictureBefore = boxShownBetweenMillis(1_015, 2_015).build();
+    var nearerThePictureAfter = boxShownBetweenMillis(11_026, 12_026).build();
+    Files.write(
+        linesBetweenPictures,
+        PgsStream.of(320, 180, List.of(nearerThePictureBefore, nearerThePictureAfter)));
+    var source = h264Matroska("320x180:duration=16", linesBetweenPictures);
+
+    var luma = lumaOf(deliveredBy(request(source, burningIn(1).build()).build()), INSIDE_THE_BOX);
+
+    assertThat(picturesBrighterThan(BRIGHT, luma))
+        .containsExactlyElementsOf(
+            Stream.concat(picturesFromTo(24, 47).stream(), picturesFromTo(265, 288).stream())
+                .toList());
   }
 
   // The repository's profile 5 fixture: 6 s of a 64x64 test pattern at 24 fps, whose reshaped
   // picture stays darker than the bound where the box lies. The job leaves open where the source's
   // RPUs lie, so a second process moves them. The encode reads its video from that process's pipe,
   // the source itself for its times alone, and the subtitle from a third input. Matroska refuses
-  // the fixture's dvh1 tag, and every RPU stays in the copied stream. Unlike the generated
-  // sources, the fixture's video reorders its pictures, by up to three. FFmpeg sends a subtitle's
-  // canvas on at the presentation time of each video packet in the order it reads them, so a line
-  // starts and ends late by up to that depth.
+  // the fixture's dvh1 tag, and every RPU stays in the copied stream. The fixture's video reorders
+  // its pictures, by up to three, and the source has no audio.
   @Test
   @DisplayName(
-      "Should show the line within the video's reorder depth of its time when an encode burns the"
-          + " subtitle into a Dolby Vision profile 5 source whose RPUs the worker moves first")
-  void shouldShowTheLineWithinTheReorderDepthWhenAnEncodeBurnsInAProfile5SourceWhoseRpusAreMoved()
+      "Should show the line on exactly the pictures of its time when an encode burns the subtitle"
+          + " into a Dolby Vision profile 5 source whose RPUs the worker moves first")
+  void shouldShowTheLineOnExactlyThePicturesOfItsTimeWhenAnEncodeBurnsInAProfile5Source()
       throws Exception {
     var fixture = getClass().getResource("/sample-entries/dolby-vision-5-dvh1.mp4");
     assertThat(fixture).isNotNull();
@@ -445,10 +538,8 @@ class SubtitleBurnInSmokeTest {
     var insideTheBox = Region.builder().x(20).y(8).width(24).height(8).build();
     var luma = lumaOf(deliveredBy(request.build()), insideTheBox);
 
-    var shown = picturesBrighterThan(BRIGHT_IN_TEN_BITS, luma);
-    assertThat(shown).containsExactlyElementsOf(picturesFromTo(shown.getFirst(), shown.getLast()));
-    assertThat(shown.getFirst()).isBetween(25, 25 + PROFILE_5_REORDER_DEPTH);
-    assertThat(shown.getLast()).isBetween(72, 72 + PROFILE_5_REORDER_DEPTH);
+    assertThat(picturesBrighterThan(BRIGHT_IN_TEN_BITS, luma))
+        .containsExactlyElementsOf(EARLY_LINE_PICTURES);
   }
 
   /** A rectangle of the delivered picture, in pixels from its top left corner. */
@@ -520,15 +611,13 @@ class SubtitleBurnInSmokeTest {
         .build();
   }
 
-  // An encode of the format's whole source that burns in its subtitle, beside the source's audio.
   private static TranscodeRequest.TranscodeRequestBuilder requestOf(Format format) {
-    var encode = burningIn(format.subtitleStream).build();
+    var encode = burningIn(format.subtitleStream()).streamIndex(format.videoStream()).build();
     return request(format.source(), encode)
         .transcodeDecision(decision(encode, format.audio()))
         .mediaSegmentCount(format.segmentCount());
   }
 
-  // An encode of the whole 16 s source at its own size, without audio.
   private static TranscodeRequest.TranscodeRequestBuilder request(
       Path source, VideoDecision.Encode encode) {
     var noAudio = AudioDecision.builder().mode(AudioMode.NONE).build();
@@ -546,7 +635,6 @@ class SubtitleBurnInSmokeTest {
         .mediaSegmentCount(SOURCE_SECONDS / PERIOD_SECONDS);
   }
 
-  // The decision of the mode that encodes the video and, when the audio is encoded, both.
   private static TranscodeDecision decision(VideoDecision.Encode encode, AudioDecision audio) {
     var mode = TranscodeMode.VIDEO_TRANSCODE;
     if (audio.mode() == AudioMode.TRANSCODE) {
@@ -568,7 +656,7 @@ class SubtitleBurnInSmokeTest {
         .build();
   }
 
-  // The software H.264 encode of an SDR source that burns in the subtitle stream.
+  // The level and codec string are those of libx264 at the sources' size and rate.
   private static VideoDecision.Encode.EncodeBuilder burningIn(int subtitleStream) {
     return VideoDecisionFixtures.encodeBuilder()
         .level(H264_LEVEL)
@@ -621,7 +709,7 @@ class SubtitleBurnInSmokeTest {
   private static Path h264Matroska(String sizeAndLength, Path subtitle) throws Exception {
     var written = Files.createTempFile(root, "h264", ".mkv");
     ffmpeg(
-        GREY_PICTURE + sizeAndLength + SUBTITLE_AS_STREAM_1 + H264 + " -c:s copy %s",
+        GREY_PICTURE + sizeAndLength + SUBTITLE_AS_STREAM_1 + H264 + " -bf 0 -c:s copy %s",
         subtitle,
         written);
     return written;
@@ -641,6 +729,16 @@ class SubtitleBurnInSmokeTest {
         subtitle,
         written);
     return written;
+  }
+
+  // The presentation time of each packet of the stream, in the order the file holds them.
+  private static List<Long> presentationTimesOfThePackets(Path source, int stream)
+      throws IOException, InterruptedException {
+    return ffmpeg("-i %s -map 0:" + stream + " -c copy -f framecrc -", source)
+        .lines()
+        .filter(line -> line.startsWith("0,"))
+        .map(line -> Long.parseLong(line.split(",")[2].strip()))
+        .toList();
   }
 
   // Runs FFmpeg to its end with the words of the arguments, each %s of which stands for the next

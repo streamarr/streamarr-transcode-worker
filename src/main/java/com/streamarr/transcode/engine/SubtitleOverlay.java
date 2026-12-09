@@ -6,16 +6,20 @@ import lombok.NonNull;
 
 /**
  * The filters that draw an image subtitle onto each picture of an encode (ADR 0097): the part of a
- * filter graph that follows the picture in its planar format.
+ * filter graph that follows the picture in its planar format on the output's frame grid.
  *
  * @param subtitleInput the subtitle stream as a filter graph names it: its input's index, a colon
  *     and the stream's index
+ * @param frameRate the rate of the frame grid that the pictures lie on
  * @param tenBit whether the picture has 10 bits
  * @param hdrTransfer the transfer of a PQ or HLG picture; empty for a BT.709 picture
  */
 @Builder
 record SubtitleOverlay(
-    @NonNull String subtitleInput, boolean tenBit, @NonNull Optional<HdrTransfer> hdrTransfer) {
+    @NonNull String subtitleInput,
+    @NonNull OutputFrameRate frameRate,
+    boolean tenBit,
+    @NonNull Optional<HdrTransfer> hdrTransfer) {
 
   private static final String PICTURE = "[burn_in_picture]";
   private static final String PICTURE_SIZE = "[burn_in_size]";
@@ -42,12 +46,22 @@ record SubtitleOverlay(
       ":in_primaries=bt709:in_transfer=bt709:in_range=pc:out_primaries=bt2020:out_transfer=%s"
           + ":out_color_matrix=bt2020nc:out_range=tv,format=yuva420p10le";
 
+  // The overlay counts in its picture input's time base alone and rounds each canvas's time to
+  // the nearest count, and it draws on a picture the first canvas of that picture's count. On the
+  // frame grid's own time base, a canvas that starts a line shares its count with a blank canvas
+  // that FFmpeg sent for a packet shortly before it. Which blank canvases FFmpeg sends differs
+  // between runs, so the line showed on that picture in some runs and from the next in others.
+  // In microseconds, the time base of FFmpeg's canvases, no two canvases share a count.
+  private static final String IN_MICROSECONDS = "settb=AVTB";
+
   /**
-   * The filters, from the comma after the picture's last filter to the overlay. The overlay passes
-   * the picture on once the subtitle's input has ended.
+   * The filters, from the comma after the picture's last filter to the overlay and the frame grid's
+   * time base, which every later filter and the encoder count in. The overlay passes the picture on
+   * once the subtitle's input has ended.
    */
   String filters() {
-    return "split"
+    return IN_MICROSECONDS
+        + ",split"
         + PICTURE
         + PICTURE_SIZE
         + ";["
@@ -56,12 +70,26 @@ record SubtitleOverlay(
         + PICTURE_SIZE
         + FITTED_TO_THE_PICTURE
         + subtitleColour()
+        + ",setpts=PTS-"
+        + halfAFrameInMicroseconds()
         + SUBTITLE
         + ";"
         + PICTURE
         + SUBTITLE
         + "overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:format="
-        + overlayFormat();
+        + overlayFormat()
+        + ",settb="
+        + frameRate.denominator()
+        + "/"
+        + frameRate.numerator();
+  }
+
+  // The frame grid moved each picture to the grid time nearest its own, up to half a frame away,
+  // so a line starts and ends on the picture nearest its time once its canvases lie half a frame
+  // earlier. Compared with the grid times as they are, a line timed to a picture whose container
+  // rounds that time up, as Matroska's milliseconds do for 1.041667 s, would start a picture late.
+  private long halfAFrameInMicroseconds() {
+    return 500_000 * frameRate.denominator() / frameRate.numerator();
   }
 
   private String subtitleColour() {
