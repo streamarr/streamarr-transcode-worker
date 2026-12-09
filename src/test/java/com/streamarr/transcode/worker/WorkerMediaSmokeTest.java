@@ -1905,7 +1905,6 @@ class WorkerMediaSmokeTest {
     job.getExecutionBuilder()
         .setTargetSegmentDurationSeconds(3)
         .setMediaSegmentCount(4)
-        .setFramerate(30)
         .setOutputFrameRate(
             Fraction.newBuilder().setNumerator(numerator).setDenominator(denominator));
 
@@ -2021,7 +2020,6 @@ class WorkerMediaSmokeTest {
     job.getExecutionBuilder()
         .setTargetSegmentDurationSeconds(3)
         .setMediaSegmentCount(INTERLACED_SOURCE_SEGMENT_COUNT)
-        .setFramerate(30000.0 / 1001)
         .setOutputFrameRate(Fraction.newBuilder().setNumerator(60000).setDenominator(1001));
     return job;
   }
@@ -4768,10 +4766,7 @@ class WorkerMediaSmokeTest {
         firstKeyframeIndexOfSegment(sourcePackets, REPLACEMENT_START_SEQUENCE_NUMBER);
     var fromStart = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_REMUX);
     var replacement = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_REMUX);
-    replacement
-        .getExecutionBuilder()
-        .setStartSequenceNumber(REPLACEMENT_START_SEQUENCE_NUMBER)
-        .setSeekPositionSeconds(REPLACEMENT_START_SEQUENCE_NUMBER * 6);
+    replacement.getExecutionBuilder().setStartSequenceNumber(REPLACEMENT_START_SEQUENCE_NUMBER);
     setSeekPosition(
         replacement.getExecutionBuilder(),
         probedDecodeTime(source, sourcePackets.get(keyframeIndex)));
@@ -9272,9 +9267,7 @@ class WorkerMediaSmokeTest {
             Fraction.newBuilder()
                 .setNumerator(timeBase.numerator().intValueExact())
                 .setDenominator(timeBase.denominator().intValueExact()))
-        .setStartSequenceNumber(startSequenceNumber)
-        .setSeekPositionSeconds(
-            Math.toIntExact(new BigFraction(1, 1).ticksIn(times.get(startSequenceNumber))));
+        .setStartSequenceNumber(startSequenceNumber);
 
     var uploads = execute(engine(softwareCapabilities()), source.getParent(), job.build());
 
@@ -9307,9 +9300,7 @@ class WorkerMediaSmokeTest {
         .setMediaSegmentCount(TEN_SECOND_KEYFRAME_SEGMENT_STARTS.size())
         .addAllSegmentStartTicks(tenSecondKeyframeSegmentStartSeconds())
         .setSegmentStartTimeBase(WHOLE_SECONDS)
-        .setStartSequenceNumber(startSequenceNumber)
-        .setSeekPositionSeconds(
-            TEN_SECOND_KEYFRAME_SEGMENT_STARTS.get(startSequenceNumber) * SLOT_SECONDS);
+        .setStartSequenceNumber(startSequenceNumber);
 
     var uploads = execute(engine(softwareCapabilities()), source.getParent(), job.build());
 
@@ -9385,7 +9376,7 @@ class WorkerMediaSmokeTest {
     var startAttempt =
         execute(engine(softwareCapabilities()), source.getParent(), pictureGapJob(source).build());
     var replacementJob = pictureGapJob(source);
-    replacementJob.getExecutionBuilder().setStartSequenceNumber(3).setSeekPositionSeconds(30);
+    replacementJob.getExecutionBuilder().setStartSequenceNumber(3);
     setSeekPosition(
         replacementJob.getExecutionBuilder(),
         decodeTimeOfTheLastKeyframePresentedBy(source, new BigDecimal("29.5")));
@@ -9414,7 +9405,7 @@ class WorkerMediaSmokeTest {
     var engine = engine(softwareCapabilities(), withX264ThreadsOfOne(new ProcessBuilderLauncher()));
     var startAttempt = execute(engine, source.getParent(), profile5PictureGapJob(source).build());
     var replacementJob = profile5PictureGapJob(source);
-    replacementJob.getExecutionBuilder().setStartSequenceNumber(3).setSeekPositionSeconds(30);
+    replacementJob.getExecutionBuilder().setStartSequenceNumber(3);
     setSeekPosition(
         replacementJob.getExecutionBuilder(),
         decodeTimeOfTheLastKeyframePresentedBy(source, new BigDecimal("29.5")));
@@ -9629,8 +9620,7 @@ class WorkerMediaSmokeTest {
     job.getExecutionBuilder()
         .setTargetSegmentDurationSeconds(3)
         .setMediaSegmentCount(3)
-        .setStartSequenceNumber(number)
-        .setSeekPositionSeconds(number * 3);
+        .setStartSequenceNumber(number);
     return job;
   }
 
@@ -9838,8 +9828,7 @@ class WorkerMediaSmokeTest {
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE);
     job.getExecutionBuilder()
         .setMediaSegmentCount(SPARSE_KEYFRAME_SEGMENT_COUNT)
-        .setStartSequenceNumber(startSequenceNumber)
-        .setSeekPositionSeconds(startSequenceNumber * 6);
+        .setStartSequenceNumber(startSequenceNumber);
     return job;
   }
 
@@ -10097,7 +10086,7 @@ class WorkerMediaSmokeTest {
             source.getParent(),
             exactStartGapAudioJob(source, codec).build());
     var replacementJob = exactStartGapAudioJob(source, codec);
-    replacementJob.getExecutionBuilder().setStartSequenceNumber(3).setSeekPositionSeconds(30);
+    replacementJob.getExecutionBuilder().setStartSequenceNumber(3);
 
     var replacement =
         execute(engine(softwareCapabilities()), source.getParent(), replacementJob.build());
@@ -10403,7 +10392,7 @@ class WorkerMediaSmokeTest {
   private static VariantJob.Builder pictureGapAudioReplacementJob(
       Path source, String codec, BigDecimal keyframePosition) {
     var job = pictureGapAudioJob(source, codec);
-    job.getExecutionBuilder().setStartSequenceNumber(3).setSeekPositionSeconds(30);
+    job.getExecutionBuilder().setStartSequenceNumber(3);
     if (keyframePosition != null) {
       setSeekPosition(job.getExecutionBuilder(), keyframePosition);
     }
@@ -10737,9 +10726,6 @@ class WorkerMediaSmokeTest {
       var replacementJob = copyEncodingAudioJob(source, starts, codec);
       replacementJob.getExecutionBuilder().setStartSequenceNumber(number);
       if (sendsTheServersPosition) {
-        replacementJob
-            .getExecutionBuilder()
-            .setSeekPositionSeconds(Math.toIntExact(new BigFraction(1, 1).ticksIn(start)));
         setSeekPosition(
             replacementJob.getExecutionBuilder(),
             new BigDecimal(starts.get(number))

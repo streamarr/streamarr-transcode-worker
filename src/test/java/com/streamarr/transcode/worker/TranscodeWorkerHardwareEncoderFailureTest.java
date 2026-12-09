@@ -191,7 +191,7 @@ class TranscodeWorkerHardwareEncoderFailureTest {
     var launcher = launcherFailingNvencWith(DEVICE_LOST);
     var failed = encodeJob();
     var next = encodeJob().toBuilder();
-    next.getExecutionBuilder().setStartSequenceNumber(5).setSeekPositionSeconds(30);
+    next.getExecutionBuilder().setStartSequenceNumber(5);
     next.getExecutionBuilder().getSeekPositionBuilder().setSeconds(28);
     next.getExecutionBuilder()
         .getReadFromLastKeyframePresentingAtOrBeforeBuilder()

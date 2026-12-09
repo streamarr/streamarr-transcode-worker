@@ -289,14 +289,14 @@ class TranscodeWorkerJobAttemptTest {
 
   @ParameterizedTest
   @CsvSource({"24000/1001, 145", "30000/1001, 181", "4294967295/4294967295, 7"})
-  @DisplayName("Should preserve the exact output frame rate when the legacy decimal disagrees")
-  void shouldPreserveTheExactOutputFrameRateWhenTheLegacyDecimalDisagrees(
+  @DisplayName(
+      "Should pass the exact output frame rate to FFmpeg when the job states it as a fraction")
+  void shouldPassTheExactOutputFrameRateToFfmpegWhenTheJobStatesItAsAFraction(
       String exactRate, String expectedGop) throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = variantJobBuilder(TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE);
     var terms = exactRate.split("/");
     job.getExecutionBuilder()
-        .setFramerate(30)
         .setOutputFrameRate(
             Fraction.newBuilder()
                 .setNumerator(Integer.parseUnsignedInt(terms[0]))
@@ -2019,10 +2019,7 @@ class TranscodeWorkerJobAttemptTest {
           TranscodeMode mode, String expectedSeek) throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = variantJobBuilder(mode);
-    job.getExecutionBuilder()
-        .setTargetSegmentDurationSeconds(6)
-        .setStartSequenceNumber(5)
-        .setSeekPositionSeconds(17);
+    job.getExecutionBuilder().setTargetSegmentDurationSeconds(6).setStartSequenceNumber(5);
 
     try (var worker = worker(launcher)) {
       worker.start("localhost", 1);
@@ -2187,8 +2184,7 @@ class TranscodeWorkerJobAttemptTest {
         .setMediaSegmentCount(4)
         .addAllSegmentStartTicks(List.of(0L, 10_000L, 20_000L, 30_000L))
         .setSegmentStartTimeBase(Fraction.newBuilder().setNumerator(1).setDenominator(1000))
-        .setStartSequenceNumber(3)
-        .setSeekPositionSeconds(30);
+        .setStartSequenceNumber(3);
 
     try (var worker = worker(launcher)) {
       worker.start("localhost", 1);
@@ -2213,8 +2209,7 @@ class TranscodeWorkerJobAttemptTest {
     job.getExecutionBuilder()
         .setTargetSegmentDurationSeconds(3)
         .setMediaSegmentCount(4)
-        .setStartSequenceNumber(3)
-        .setSeekPositionSeconds(30);
+        .setStartSequenceNumber(3);
     job.setExecution(withSlotList(job.getExecution(), List.of(0, 3, 6, 10)));
 
     try (var worker = worker(launcher)) {
@@ -2447,7 +2442,6 @@ class TranscodeWorkerJobAttemptTest {
     job.getExecutionBuilder()
         .setTargetSegmentDurationSeconds(6)
         .setStartSequenceNumber(5)
-        .setSeekPositionSeconds(30)
         .getSeekPositionBuilder()
         .setSeconds(31)
         .setNanos(281_250_000);
