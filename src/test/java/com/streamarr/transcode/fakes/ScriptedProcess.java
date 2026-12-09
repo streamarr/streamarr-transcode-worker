@@ -37,10 +37,11 @@ import lombok.NonNull;
  * closed", at once or once a read that waits for more output ends, and the close of standard input
  * waits for a write in progress. Its {@link #toHandle() handle} only signals the process. Standard
  * error stays open until the process exits, or, when the test says so, past the exit until
- * something closes the stream, as when a child of FFmpeg holds FFmpeg's error output. Standard
- * input holds at most the capacity the test gives it, as a pipe to a process that reads nothing
- * does. The output can wait until the error output has been read whole, as FFmpeg writes the
- * packets that it copies to its error output before the picture that they decode to on its output.
+ * something closes the stream, as when a child of FFmpeg holds FFmpeg's error output. A read that
+ * waits on that error output ignores an interrupt, as a read of a pipe does. Standard input holds
+ * at most the capacity the test gives it, as a pipe to a process that reads nothing does. The
+ * output can wait until the error output has been read whole, as FFmpeg writes the packets that it
+ * copies to its error output before the picture that they decode to on its output.
  */
 public final class ScriptedProcess extends Process {
 
@@ -706,9 +707,11 @@ public final class ScriptedProcess extends Process {
 
   private synchronized int readErrorOutput(byte[] buffer, int offset, int length)
       throws IOException {
-    while (!errorOutputClosed
-        && errorPosition >= stderr.length
-        && (errorOutputOutlivesExit || !exit.isDone())) {
+    if (errorOutputOutlivesExit) {
+      awaitErrorOutputOrClose();
+    }
+
+    while (!errorOutputClosed && errorPosition >= stderr.length && !exit.isDone()) {
       awaitChange("interrupted while reading the scripted error output");
     }
 
@@ -725,6 +728,22 @@ public final class ScriptedProcess extends Process {
     errorPosition += readable;
     notifyAll();
     return readable;
+  }
+
+  @SuppressWarnings("java:S2142") // The wait restores the interrupt once it ends.
+  private synchronized void awaitErrorOutputOrClose() {
+    var interrupted = false;
+    while (!errorOutputClosed && errorPosition >= stderr.length) {
+      try {
+        wait();
+      } catch (InterruptedException _) {
+        interrupted = true;
+      }
+    }
+
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private void awaitChange(String interruption) throws InterruptedIOException {

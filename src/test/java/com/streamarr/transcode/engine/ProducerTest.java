@@ -908,9 +908,13 @@ class ProducerTest {
 
     var producer = producerEndingAtTwelveSeconds(process, recording).start();
 
-    assertThat(producer.outcome())
-        .succeedsWithin(OUTCOME_LIMIT)
-        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    } finally {
+      process.destroyForcibly();
+    }
   }
 
   // The job advertises one media segment more than FFmpeg writes. Without the framecrc, the worker
@@ -933,9 +937,13 @@ class ProducerTest {
             .mediaSegmentCount(recording.startSequenceNumber() + recording.segments().size() + 1)
             .start();
 
-    assertThat(producer.outcome())
-        .succeedsWithin(OUTCOME_LIMIT)
-        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    } finally {
+      process.destroyForcibly();
+    }
   }
 
   // FFmpeg's log runs into the framecrc's one record of audio stream 10, so the record's digits
@@ -3813,14 +3821,17 @@ class ProducerTest {
       "Should fail the attempt as malformed output and deliver nothing when FFmpeg writes a moov"
           + " with no size and does not show a chosen stream without a sample")
   void shouldFailAsMalformedOutputWhenFfmpegWritesAnUnsizedMoovAndShowsNoStreamWithoutSamples(
-      String description, ScriptedProcess.ScriptedProcessBuilder process) {
-    var producer =
-        producerLaunching(process.output(UNSIZED_MOOV).exitTiming(ExitTiming.AT_LAUNCH).build())
-            .intervals(SegmentIntervals.onPlainGrid(6))
-            .start();
+      String description, ScriptedProcess.ScriptedProcessBuilder builder) {
+    var process = builder.output(UNSIZED_MOOV).exitTiming(ExitTiming.AT_LAUNCH).build();
 
-    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
-    assertThat(sink.acceptedNames()).isEmpty();
+    var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
+
+    try {
+      assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
+      assertThat(sink.acceptedNames()).isEmpty();
+    } finally {
+      process.destroyForcibly();
+    }
   }
 
   static Stream<Arguments> unsizedMoovsThatShowNoStreamWithoutSamples() {
