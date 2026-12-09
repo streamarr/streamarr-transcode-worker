@@ -55,5 +55,9 @@ public record TranscodeWorkerConfiguration(
     if (subtitleExtractionCapacity == null) {
       subtitleExtractionCapacity = DEFAULT_SUBTITLE_EXTRACTION_CAPACITY;
     }
+
+    if (subtitleExtractionCapacity < 1) {
+      throw new IllegalArgumentException("Subtitle extraction capacity must be positive");
+    }
   }
 }

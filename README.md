@@ -48,6 +48,7 @@ Each worker grants the server a separate capacity for each kind of work, as [ADR
 | Playback probe capacity | Probes that a playback request waits for | 2 |
 | Background probe capacity | Other probes, such as a library scan's | Adapts from 1 to the cores available to the JVM, starting at 4. `TRANSCODE_WORKER_PROBE_CAPACITY` fixes it instead |
 | Keyframe packet scan capacity | Keyframe packet scans and bitrate scan chunks | 0 while any job attempt runs, and 1 once no job attempt has run for 30 s |
+| Subtitle extraction capacity | Subtitle extraction attempts | `TRANSCODE_WORKER_SUBTITLE_EXTRACTION_CAPACITY`, 1 by default |
 
 A bitrate scan chunk lists the packets of a run of keyframe intervals with ffprobe and reports each video and audio stream's bytes and packets in each interval ([ADR 0054](https://github.com/streamarr/streamarr-adr/blob/main/adr/0054-workers-measure-each-stream-bitrate-and-a-copy-advertises-its-measured-peak.adoc)). The worker advertises the stream measurement version whose chunks it runs, and the server sends chunks only to a worker that lists the server's version.
 
@@ -72,6 +73,24 @@ The server states four limits on a probe report as well, and the worker checks e
 The upload deadline, `TRANSCODE_WORKER_UPLOAD_DEADLINE`, bounds a report call as it bounds a segment upload. The worker opens each call with that gRPC deadline, which covers the whole call, from its opening to the server's answer, and the server sees it. The worker sends a message only when gRPC's flow control lets the call take it, and a call that the server stops reading ends at the deadline.
 
 The worker never sends a probe report twice. A report call ends without the server's answer when the server refuses the call, when the transport fails, when the upload deadline passes, or when the answer names another length than the report's. The worker then logs the failure with the probe attempt, discards the report and sends one `ProbeAttemptEndedWithoutReport` event for the attempt, so the server no longer counts the probe. The worker session stays open, and the server runs the probe again. A report call that the server answered sends no event.
+
+## Subtitle Extraction
+
+A subtitle extraction attempt is one request from the server to extract the subtitle tracks of one media file. The server starts an attempt with a `StartSubtitleExtractionCommand` on the worker session. The worker states subtitle extraction version 1 and its subtitle extraction capacity when it registers. The server starts an attempt only on a worker that states the server's version. The server also starts an attempt only while the worker has a free unit of its subtitle extraction capacity.
+
+The worker extracts SubRip, ASS, SSA, WebVTT and MP4 timed text (`mov_text`) tracks. The worker converts each of these tracks to a WebVTT document. The worker also keeps the original document of each SubRip, ASS or SSA track. A SubRip cue or an ASS or SSA line that is not UTF-8 is converted from the Windows code page of the track's language. A track without a language, or with a language that has no code page of its own, is converted from windows-1252. The worker also extracts the font attachments of the media file. A track in an image format, such as PGS or DVD subtitles, fails with `SUBTITLE_TRACK_FAILURE_IMAGE_SUBTITLE_CODEC`.
+
+The worker sends the whole attempt in one `ReportSubtitleExtractionAttempt` call ([ADR 0113](https://github.com/streamarr/streamarr-adr/blob/main/adr/0113-a-worker-reports-each-subtitle-extraction-attempt-in-one-call-of-its-own.adoc)). The call carries each document, each font and the attempt's result. The result holds one result for each track. The result of an extracted track gives the track's cue count and the track's lost lines by reason. A lost line is a line of the source track that the WebVTT document does not show.
+
+The server states limits on a report when it accepts the worker session. A document that is longer than its limit fails its track with `SUBTITLE_TRACK_FAILURE_DOCUMENT_TOO_LARGE`. A font that is longer than its limit fails with `SUBTITLE_FONT_FAILURE_TOO_LARGE`. The other tracks and fonts of the attempt are still reported. An attempt that names more tracks than the server's track limit fails with `SUBTITLE_EXTRACTION_FAILURE_INVALID_REQUEST`.
+
+An attempt that starts while every unit of the capacity runs an extraction fails with `SUBTITLE_EXTRACTION_FAILURE_NO_FREE_CAPACITY`. The worker sends that failure in a report call of its own. The attempt's unit becomes free when the extraction ends, before the report call opens. A subtitle extraction never takes a playback slot or a probe capacity.
+
+The worker answers a `CancelSubtitleExtractionCommand` with one `SubtitleExtractionAttemptEndedWithoutReport` event on the worker session. The worker never answers a cancel command with a report call. When the extraction still runs, the worker stops the extraction and then sends the event. When the attempt's report call is open, the worker ends the report call and then sends the event. When the worker no longer runs the attempt, the worker sends the event at once.
+
+The upload deadline, `TRANSCODE_WORKER_UPLOAD_DEADLINE`, bounds a subtitle report call as it bounds a probe report call. A report call ends without the server's answer when the server refuses the call, when the transport fails, when the upload deadline passes, or when the answer names another length than the report's. The worker then sends one `SubtitleExtractionAttemptEndedWithoutReport` event. The worker never opens a second report call for an attempt. The worker sends no report and no event for a worker session that has ended.
+
+The `streamarr.worker.subtitle_lost_lines` counter counts the lost lines of the extracted tracks. Its `reason` tag is `not_utf8`, `ass_drawing` or `other`. The worker also logs one warning for each track that lost lines.
 
 ## Encoders
 
