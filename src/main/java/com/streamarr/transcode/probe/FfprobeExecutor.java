@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -111,6 +112,12 @@ public final class FfprobeExecutor {
     }
   }
 
+  /**
+   * Probes {@code source} as {@code request} asks.
+   *
+   * @throws CancellationException when the calling thread is interrupted, which leaves its
+   *     interrupt flag set: a cancelled probe attempt has no probe report
+   */
   public ProbeAttemptReport probe(Path source, ProbeRequest request) {
     var result =
         ProbeAttemptResult.newBuilder()
@@ -122,8 +129,7 @@ public final class FfprobeExecutor {
     }
 
     if (Thread.currentThread().isInterrupted()) {
-      return ProbeReports.resultOnly(
-          result.setFailure(ProbeFailure.PROBE_FAILURE_CANCELLED).build());
+      throw cancelled(request);
     }
 
     var attempt = new Attempt(source, request, result);
@@ -132,8 +138,7 @@ public final class FfprobeExecutor {
     } catch (InterruptedException | ClosedByInterruptException _) {
       // An interrupt closes a FileChannel that the keyframe step is reading.
       Thread.currentThread().interrupt();
-      return ProbeReports.resultOnly(
-          result.setFailure(ProbeFailure.PROBE_FAILURE_CANCELLED).build());
+      throw cancelled(request);
     } catch (Exception failure) {
       log.warn(
           "ffprobe attempt {} failed for source {}",
@@ -143,6 +148,11 @@ public final class FfprobeExecutor {
       return ProbeReports.resultOnly(
           result.setFailure(ProbeFailure.PROBE_FAILURE_EXECUTION_FAILED).build());
     }
+  }
+
+  private static CancellationException cancelled(ProbeRequest request) {
+    return new CancellationException(
+        "Probe attempt " + fromProto(request.getProbeAttemptId()) + " was cancelled");
   }
 
   /**

@@ -13,6 +13,7 @@ import com.streamarr.transcode.probe.ProbeReports;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -206,7 +207,11 @@ final class WorkerProbeSession implements AutoCloseable {
         runningThread.interrupt();
       }
 
-      complete(execute());
+      try {
+        complete(execute());
+      } catch (CancellationException _) {
+        completeCancelled();
+      }
     }
 
     private ProbeAttemptReport execute() {
@@ -216,6 +221,8 @@ final class WorkerProbeSession implements AutoCloseable {
     private ProbeAttemptReport probe() {
       try {
         return ffprobe.probe(sources.resolve(request.getSource()), request);
+      } catch (CancellationException cancelled) {
+        throw cancelled;
       } catch (WorkerJobException exception) {
         log.warn(
             "Probe {} cannot resolve source namespace {} key {}",
@@ -242,7 +249,25 @@ final class WorkerProbeSession implements AutoCloseable {
     // The unit is free before the report is handed over or the event leaves, so the server's count
     // never falls below the worker's.
     private void complete(ProbeAttemptReport report) {
-      var attemptId = fromProto(request.getProbeAttemptId());
+      var attemptId = end();
+      summary.finished(attemptId, report.getResult());
+      if (!handOver(report)) {
+        endedWithoutReport.accept(attemptId);
+      }
+    }
+
+    // Only a cancel interrupts a probe, so a probe that ffprobe ended as cancelled has no report.
+    private void completeCancelled() {
+      var attemptId = end();
+      summary.cancelled(attemptId);
+      synchronized (WorkerProbeSession.this) {
+        attempts.remove(attemptId, this);
+      }
+
+      endedWithoutReport.accept(attemptId);
+    }
+
+    private UUID end() {
       boolean endedAtProbeTimeout;
       synchronized (WorkerProbeSession.this) {
         ended = true;
@@ -250,10 +275,7 @@ final class WorkerProbeSession implements AutoCloseable {
       }
 
       releaseUnit(endedAtProbeTimeout);
-      summary.finished(attemptId, report.getResult());
-      if (!handOver(report)) {
-        endedWithoutReport.accept(attemptId);
-      }
+      return fromProto(request.getProbeAttemptId());
     }
 
     // Returns whether the report went to the sender. A stopped probe attempt has no probe report.

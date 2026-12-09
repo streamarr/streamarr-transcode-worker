@@ -4,6 +4,7 @@ import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptResult;
 import build.buf.gen.streamarr.transcode.v1.ProbeContainerInfo;
@@ -21,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -89,24 +91,23 @@ class FfprobeExecutorTest {
     var process = new DelayedTerminationProcess();
     var executor = new FfprobeExecutor(new ObjectMapper(), _ -> process);
     var request = request();
-    var completion = new CompletableFuture<ProbeAttemptResult>();
+    var thrown = new CompletableFuture<Throwable>();
     var task =
         Thread.ofVirtual()
-            .start(() -> completion.complete(executor.probe(SOURCE, request).getResult()));
+            .start(() -> thrown.complete(catchThrowable(() -> executor.probe(SOURCE, request))));
     try {
       assertThat(process.started.await(2, TimeUnit.SECONDS)).isTrue();
       task.interrupt();
       assertThat(process.terminationRequested.await(2, TimeUnit.SECONDS)).isTrue();
 
-      assertThatThrownBy(() -> completion.get(100, TimeUnit.MILLISECONDS))
+      assertThatThrownBy(() -> thrown.get(100, TimeUnit.MILLISECONDS))
           .isInstanceOf(TimeoutException.class);
       task.interrupt();
-      assertThatThrownBy(() -> completion.get(100, TimeUnit.MILLISECONDS))
+      assertThatThrownBy(() -> thrown.get(100, TimeUnit.MILLISECONDS))
           .isInstanceOf(TimeoutException.class);
       process.finish();
 
-      assertThat(completion.get(2, TimeUnit.SECONDS).getFailure())
-          .isEqualTo(ProbeFailure.PROBE_FAILURE_CANCELLED);
+      assertThat(thrown.get(2, TimeUnit.SECONDS)).isInstanceOf(CancellationException.class);
       assertThat(process.isAlive()).isFalse();
     } finally {
       process.finish();
@@ -126,8 +127,8 @@ class FfprobeExecutorTest {
             });
     Thread.currentThread().interrupt();
     try {
-      assertThat(executor.probe(SOURCE, request()).getResult().getFailure())
-          .isEqualTo(ProbeFailure.PROBE_FAILURE_CANCELLED);
+      assertThatThrownBy(() -> executor.probe(SOURCE, request()))
+          .isInstanceOf(CancellationException.class);
       assertThat(Thread.currentThread().isInterrupted()).isTrue();
     } finally {
       Thread.interrupted();

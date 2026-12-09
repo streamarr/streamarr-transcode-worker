@@ -11,6 +11,7 @@ import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.start;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.within;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -124,6 +125,7 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1557,9 +1559,9 @@ class WorkerMediaSmokeTest {
 
   @Test
   @DisplayName(
-      "Should report CANCELLED and stop FFmpeg when a packet scan is cancelled while the source"
+      "Should end as cancelled and stop FFmpeg when a packet scan is cancelled while the source"
           + " blocks reads")
-  void shouldReportCancelledAndStopFfmpegWhenPacketScanIsCancelledWhileSourceBlocksReads()
+  void shouldEndAsCancelledAndStopFfmpegWhenPacketScanIsCancelledWhileSourceBlocksReads()
       throws Exception {
     var fixture = getClass().getResource("/keyframes/mpegts.ts");
     assertThat(fixture).isNotNull();
@@ -1572,20 +1574,19 @@ class WorkerMediaSmokeTest {
     var scanReady = new CompletableFuture<ProcessHandle>();
     var writer =
         Thread.ofVirtual().start(() -> serveUntilThePacketScanOpens(source, media, scanReady));
-    var result = new CompletableFuture<ProbeAttemptResult>();
+    var thrown = new CompletableFuture<Throwable>();
     var probe =
         Thread.ofVirtual()
             .start(
                 () ->
-                    result.complete(
-                        probeExecutor().probe(source, packetScanRequest()).getResult()));
+                    thrown.complete(
+                        catchThrowable(() -> probeExecutor().probe(source, packetScanRequest()))));
 
     try {
       var scan = scanReady.get(30, TimeUnit.SECONDS);
       probe.interrupt();
 
-      assertThat(result.get(10, TimeUnit.SECONDS).getFailure())
-          .isEqualTo(ProbeFailure.PROBE_FAILURE_CANCELLED);
+      assertThat(thrown.get(10, TimeUnit.SECONDS)).isInstanceOf(CancellationException.class);
       assertThat(scan.isAlive()).isFalse();
     } finally {
       probe.interrupt();
