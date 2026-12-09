@@ -237,6 +237,7 @@ public final class Producer {
                     .mediaSegmentCount(mediaSegmentCount)
                     .video(videoDecision)
                     .copiesAudio(copiesAudio)
+                    .renditionStreamIndexes(renditionStreamIndexes)
                     .copiedRenditionStreamIndexes(copiedRenditionStreamIndexes)
                     .build())
             .startSequenceNumber(startSequenceNumber)

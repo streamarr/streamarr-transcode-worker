@@ -36,6 +36,7 @@ record SourceEndRule(
     int mediaSegmentCount,
     @NonNull VideoDecision video,
     boolean copiesAudio,
+    @NonNull @Singular("renditionStreamIndex") Set<Integer> renditionStreamIndexes,
     @NonNull @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes) {
 
   SourceEnd reportOn(List<ObservedSourceStream> streams, OptionalInt lastDeliveredMediaSegment) {
