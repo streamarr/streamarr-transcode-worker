@@ -2053,7 +2053,9 @@ class WorkerMediaSmokeTest {
   }
 
   // The MPEG-TS source's second track starts 12 s after the source's start. Within its own read
-  // limits, ffprobe reads no packet of the track and names no sample rate for it.
+  // limits, ffprobe reads no packet of the track and names no sample rate for it. The source's
+  // start time differs from one run of FFmpeg to the next, so the grid counts from the default
+  // track's first packet on the timeline that starts there.
   @Test
   @DisplayName(
       "Should encode FLAC frames of a twentieth of a second on the rendition's grid when ffprobe"
@@ -2077,8 +2079,8 @@ class WorkerMediaSmokeTest {
         .as("each frame of segment 0 lasts a twentieth of a second")
         .isNotEmpty()
         .allMatch(sample -> sample.duration() == 2_205);
-    assertEveryFrameStartsOnTheGrid(
-        uploads, 2, new FrameGrid(firstSampleOf(source, 1, 44_100), 2_205));
+    var firstDefaultSample = firstSampleOf(source, 1, 44_100) - containerStartOf(source, 44_100);
+    assertEveryFrameStartsOnTheGrid(uploads, 2, new FrameGrid(firstDefaultSample, 2_205));
   }
 
   // The stereo encode of a 5.1 track limits the downmix, and the limiter holds its first frame
