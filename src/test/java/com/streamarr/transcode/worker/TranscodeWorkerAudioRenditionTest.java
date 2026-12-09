@@ -823,27 +823,46 @@ class TranscodeWorkerAudioRenditionTest {
             """));
   }
 
-  @Test
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("firstPacketReadsWithoutAFirstSample")
   @DisplayName(
-      "Should leave a copied rendition's samples where FFmpeg wrote them when ffprobe finds no"
-          + " packet in the rendition's stream")
-  void shouldLeaveACopiedRenditionsSamplesWhereFfmpegWroteThemWhenItsStreamHoldsNoPacket()
-      throws Exception {
+      "Should leave a copied rendition's samples where FFmpeg wrote them when ffprobe prints no"
+          + " first sample for the rendition's stream")
+  void
+      shouldLeaveACopiedRenditionsSamplesWhereFfmpegWroteThemWhenFfprobePrintsNoFirstSampleForItsStream(
+          String description, String answer) throws Exception {
     var job = twoCopiedRenditionsOfOneSecondSegments();
-    var noPacket =
-        """
-        {"packets":[],"programs":[],"stream_groups":[],
-          "streams":[{"codec_type":"audio","time_base":"1/1000"}]}
-        """;
 
     var connection =
         start(
             writingTwoSecondsOfTwoSoundTracks(),
-            ffprobeAnsweringFirstPackets(Map.of("2", noPacket)),
+            ffprobeAnsweringFirstPackets(Map.of("2", answer)),
             job);
 
     awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
     assertThat(decodeTimesOf(connection, job, "2/segment1.m4s")).containsExactly(48_000L);
+  }
+
+  static Stream<Arguments> firstPacketReadsWithoutAFirstSample() {
+    return Stream.of(
+        Arguments.of(
+            "the stream holds no packet",
+            """
+            {"packets":[],"programs":[],"stream_groups":[],
+              "streams":[{"codec_type":"audio","time_base":"1/1000"}]}
+            """),
+        Arguments.of(
+            "the first packet states no presentation time",
+            """
+            {"packets":[{"side_data_list":[{}]}],"programs":[],"stream_groups":[],
+              "streams":[{"codec_type":"audio","time_base":"1/1000"}]}
+            """),
+        Arguments.of(
+            "the stream states no time base",
+            """
+            {"packets":[{"pts":-21}],"programs":[],"stream_groups":[],
+              "streams":[{"codec_type":"audio"}]}
+            """));
   }
 
   // A copy of renditions 5 and 2, whose output's sound tracks follow in ascending stream index.
