@@ -6,8 +6,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import lombok.Builder;
 import lombok.NonNull;
+import lombok.Singular;
 
 /**
  * Decides where an attempt's source ended from what FFmpeg read of its chosen streams. An attempt
@@ -30,7 +32,8 @@ record SourceEndRule(
     @NonNull SegmentIntervals intervals,
     int mediaSegmentCount,
     @NonNull VideoDecision video,
-    boolean copiesAudio) {
+    boolean copiesAudio,
+    @NonNull @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes) {
 
   SourceEnd reportOn(List<ObservedSourceStream> streams, OptionalInt lastDeliveredMediaSegment) {
     var ends =

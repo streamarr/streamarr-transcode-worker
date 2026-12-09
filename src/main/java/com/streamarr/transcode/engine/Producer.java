@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
@@ -174,6 +175,8 @@ public final class Producer {
    *     producer reports whether the source ended early
    * @param copiesAudio whether the attempt copies the source's audio packets, which the producer
    *     places whole in the segment whose interval holds their start
+   * @param copiedRenditionStreamIndexes the source stream index of each rendition that the attempt
+   *     copies
    * @param memoryBudget the worker's segment memory, which every producer of the worker shares
    * @param pauses the tally of pauses and holds that every producer of the engine keeps
    * @param clock the clock that times each media segment's production
@@ -198,6 +201,7 @@ public final class Producer {
       boolean requiresSoundTrack,
       @Singular("renditionStreamIndex") List<Integer> renditionStreamIndexes,
       @Singular Map<Integer, MediaTime> copiedRenditionOrigins,
+      @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes,
       @NonNull Optional<Duration> paddedAudioEnd,
       @NonNull SegmentMemoryBudget memoryBudget,
       @NonNull ProducerPauses pauses,
@@ -233,6 +237,7 @@ public final class Producer {
                     .mediaSegmentCount(mediaSegmentCount)
                     .video(videoDecision)
                     .copiesAudio(copiesAudio)
+                    .copiedRenditionStreamIndexes(copiedRenditionStreamIndexes)
                     .build())
             .startSequenceNumber(startSequenceNumber)
             .build();
