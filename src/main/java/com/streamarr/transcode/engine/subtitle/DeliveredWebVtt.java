@@ -5,7 +5,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.OptionalLong;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import lombok.Builder;
@@ -148,8 +147,8 @@ record DeliveredWebVtt(
         return Optional.empty();
       }
 
-      var start = millis(timing.group(1));
-      var end = millis(timing.group(2));
+      var start = WebVttCueText.millis(timing.group(1));
+      var end = WebVttCueText.millis(timing.group(2));
       if (start.isEmpty() || end.isEmpty()) {
         return Optional.empty();
       }
@@ -171,18 +170,6 @@ record DeliveredWebVtt(
       for (var line : lines.subList(timingIndex + 1, lines.size())) {
         delivered.append(payload(line, rightToLeft)).append('\n');
       }
-    }
-
-    private static OptionalLong millis(String timestamp) {
-      var parts = WebVttCueText.TIMESTAMP.matcher(timestamp);
-      if (!parts.matches()) {
-        return OptionalLong.empty();
-      }
-
-      var hours = parts.group(1) == null ? 0 : Long.parseLong(parts.group(1));
-      var minutes = hours * 60 + Long.parseLong(parts.group(2));
-      var seconds = minutes * 60 + Long.parseLong(parts.group(3));
-      return OptionalLong.of(seconds * 1_000 + Long.parseLong(parts.group(4)));
     }
 
     private static String payload(String line, boolean rightToLeft) {

@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.NonNull;
@@ -32,6 +33,19 @@ final class WebVttCueText {
   private static final Pattern WHITESPACE = Pattern.compile("\\s");
 
   private WebVttCueText() {}
+
+  /** The milliseconds that a WebVTT timestamp states; empty when the text is no timestamp. */
+  static OptionalLong millis(@NonNull String timestamp) {
+    var parts = TIMESTAMP.matcher(timestamp);
+    if (!parts.matches()) {
+      return OptionalLong.empty();
+    }
+
+    var hours = parts.group(1) == null ? 0 : Long.parseLong(parts.group(1));
+    var minutes = hours * 60 + Long.parseLong(parts.group(2));
+    var seconds = minutes * 60 + Long.parseLong(parts.group(3));
+    return OptionalLong.of(seconds * 1_000 + Long.parseLong(parts.group(4)));
+  }
 
   /**
    * Escapes each {@code &} of a cue text line that begins no character reference, numeric or named
