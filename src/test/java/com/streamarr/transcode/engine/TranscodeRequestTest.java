@@ -53,6 +53,27 @@ class TranscodeRequestTest {
     assertThat(request.transcodeDecision().transcodeMode()).isEqualTo(mode);
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = TranscodeMode.class,
+      names = {"REMUX", "AUDIO_TRANSCODE"})
+  @DisplayName(
+      "Should reject the request when a job whose mode copies the video burns in a subtitle")
+  void shouldRejectTheRequestWhenAJobWhoseModeCopiesTheVideoBurnsInASubtitle(TranscodeMode mode) {
+    var burningIn =
+        VideoDecisionFixtures.encodeBuilder()
+            .burnedInSubtitle(Optional.of(new BurnedInSubtitle(3)))
+            .build();
+    var request =
+        request(mode)
+            .transcodeDecision(
+                TranscodeDecision.builder().transcodeMode(mode).videoDecision(burningIn).build());
+
+    assertThatIllegalArgumentException()
+        .isThrownBy(request::build)
+        .withMessageContaining("Burning in a subtitle");
+  }
+
   @Test
   @DisplayName("Should carry no seek position when the request is built without one")
   void shouldCarryNoSeekPositionWhenTheRequestIsBuiltWithoutOne() {

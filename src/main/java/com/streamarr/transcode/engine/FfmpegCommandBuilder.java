@@ -739,14 +739,14 @@ public class FfmpegCommandBuilder {
     return input.sourceInputIndex() + 1;
   }
 
-  // Only an encode draws on its pictures: a job whose mode copies the video decodes nothing.
+  // Only an encode draws on its pictures, and a request refuses a burned-in subtitle in a mode
+  // that copies the video.
   private static Optional<BurnedInSubtitle> burnedInSubtitleOf(TranscodeDecision decision) {
-    if (!decision.transcodeMode().encodesVideo()
-        || !(decision.videoDecision() instanceof VideoDecision.Encode encode)) {
-      return Optional.empty();
+    if (decision.videoDecision() instanceof VideoDecision.Encode encode) {
+      return encode.burnedInSubtitle();
     }
 
-    return encode.burnedInSubtitle();
+    return Optional.empty();
   }
 
   // An encode that burns in a subtitle maps its video from the filter graph that draws it.

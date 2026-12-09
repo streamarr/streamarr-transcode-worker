@@ -57,6 +57,11 @@ public record TranscodeRequest(
       throw new IllegalArgumentException(
           "An encode that holds its last frame delivers copied audio renditions only");
     }
+
+    if (burnsInASubtitle(transcodeDecision) && !encodesVideo(transcodeDecision)) {
+      throw new IllegalArgumentException(
+          "Burning in a subtitle requires a mode that encodes the video");
+    }
   }
 
   public static TranscodeRequestBuilder builder() {
@@ -99,6 +104,11 @@ public record TranscodeRequest(
 
   private static boolean encodesARendition(TranscodeDecision decision) {
     return decision.renditions().stream().anyMatch(AudioRendition::encodes);
+  }
+
+  private static boolean burnsInASubtitle(TranscodeDecision decision) {
+    return decision.videoDecision() instanceof VideoDecision.Encode encode
+        && encode.burnedInSubtitle().isPresent();
   }
 
   private static boolean encodesVideo(TranscodeDecision decision) {
