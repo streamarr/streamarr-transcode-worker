@@ -15,15 +15,15 @@ final class RenditionSegment implements ClosedSegment {
 
   private static final long TRACK_ID = 1;
 
-  private final String renditionLabel;
+  private final int renditionStreamIndex;
   private final int sequenceNumber;
   private final List<CarriedSample> samples;
   private final List<MovieFragmentWriter.Track> tracks;
 
   @Builder
   private RenditionSegment(
-      @NonNull String renditionLabel, int sequenceNumber, @NonNull List<CarriedSample> samples) {
-    this.renditionLabel = renditionLabel;
+      int renditionStreamIndex, int sequenceNumber, @NonNull List<CarriedSample> samples) {
+    this.renditionStreamIndex = renditionStreamIndex;
     this.sequenceNumber = sequenceNumber;
     this.samples = List.copyOf(samples);
     this.tracks =
@@ -52,6 +52,6 @@ final class RenditionSegment implements ClosedSegment {
     var parts = new ArrayList<ByteBuffer>();
     parts.add(ByteBuffer.wrap(MovieFragmentWriter.header(sequenceNumber + 1L, tracks)));
     parts.addAll(CarriedSample.bytesOf(samples));
-    return ProducedSegment.RenditionMedia.of(renditionLabel, sequenceNumber, parts);
+    return ProducedSegment.RenditionMedia.of(renditionStreamIndex, sequenceNumber, parts);
   }
 }

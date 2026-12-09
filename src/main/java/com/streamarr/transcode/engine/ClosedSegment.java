@@ -50,8 +50,7 @@ sealed interface ClosedSegment
    * A rendition's initialization segment, which the producer split from the output's. The reader
    * holds none of its bytes: the variant's initialization segment holds those that it read.
    */
-  record RenditionInitialization(
-      @NonNull String renditionLabel, @NonNull InitializationSegment segment)
+  record RenditionInitialization(int renditionStreamIndex, @NonNull InitializationSegment segment)
       implements ClosedSegment {
 
     @Override
@@ -66,7 +65,7 @@ sealed interface ClosedSegment
 
     @Override
     public ProducedSegment write(ProductionTimer timer) {
-      return ProducedSegment.ofRendition(renditionLabel, segment);
+      return ProducedSegment.ofRendition(renditionStreamIndex, segment);
     }
   }
 }
