@@ -6,6 +6,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMES
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
+import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.subtitleExtractor;
 
 import build.buf.gen.streamarr.transcode.v1.AudioDecision;
 import build.buf.gen.streamarr.transcode.v1.AudioMode;
@@ -66,6 +67,7 @@ public final class WorkerProbeFixtures {
                 .sourceNamespaces(Map.of(SOURCE_NAMESPACE_ID, root))
                 .build())
         .engine(engine(ScriptedProcessLauncher.running()))
+        .subtitleExtractor(subtitleExtractor(ScriptedProcessLauncher.running()))
         .clock(MonotonicClock.system());
   }
 

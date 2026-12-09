@@ -4,6 +4,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMES
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.fileContentsProducer;
+import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.subtitleExtractor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -152,6 +153,7 @@ class TranscodeWorkerTransportIT {
         .configuration(configuration)
         .engine(engine(ScriptedProcessLauncher.running()))
         .ffprobe(fileContentsProducer())
+        .subtitleExtractor(subtitleExtractor(ScriptedProcessLauncher.running()))
         .clock(MonotonicClock.system())
         .build();
   }

@@ -10,6 +10,8 @@ import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReportMetadata;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptResult;
 import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptRequest;
 import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptResponse;
+import build.buf.gen.streamarr.transcode.v1.ReportSubtitleExtractionAttemptRequest;
+import build.buf.gen.streamarr.transcode.v1.ReportSubtitleExtractionAttemptResponse;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadLimitReached;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.TranscodeWorkerServiceGrpc;
@@ -171,6 +173,9 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     private final UploadReadiness reportReadiness = new UploadReadiness();
     private final OpenUploads openReportCalls = new OpenUploads();
     private final ReportThreads reportThreads = new ReportThreads();
+    private final List<SubtitleReportCall> subtitleReportCalls = new ArrayList<>();
+    private final UploadReadiness subtitleReportReadiness = new UploadReadiness();
+    private final OpenUploads openSubtitleReportCalls = new OpenUploads();
     // The scripted server's upload and report calls, by the id that each of the worker's calls
     // carries in its headers.
     private final Map<String, ScriptedUpload<?, ?>> callsById = new ConcurrentHashMap<>();
@@ -424,6 +429,50 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       }
     }
 
+    /**
+     * Every subtitle extraction report call that the worker has opened so far, in the order it
+     * opened them.
+     */
+    public List<SubtitleReportCall> subtitleReportCalls() {
+      synchronized (subtitleReportCalls) {
+        return List.copyOf(subtitleReportCalls);
+      }
+    }
+
+    /**
+     * Waits until the worker has opened this many subtitle extraction report calls, and returns
+     * them in order.
+     */
+    public List<SubtitleReportCall> awaitSubtitleReportCalls(int count)
+        throws InterruptedException {
+      synchronized (subtitleReportCalls) {
+        while (subtitleReportCalls.size() < count) {
+          subtitleReportCalls.wait();
+        }
+
+        return List.copyOf(subtitleReportCalls);
+      }
+    }
+
+    /**
+     * Waits until the first subtitle extraction report call has ended, and returns its report as
+     * the server reads it. The call must end with the server's answer, not with the worker's
+     * cancel.
+     */
+    public ReceivedSubtitleReport awaitSubtitleReport() throws InterruptedException {
+      return awaitAnsweredSubtitleReportCall().report();
+    }
+
+    /**
+     * Waits until the first subtitle extraction report call has ended, and returns it. The call
+     * must end with the server's answer, not with the worker's cancel.
+     */
+    public SubtitleReportCall awaitAnsweredSubtitleReportCall() throws InterruptedException {
+      var call = awaitSubtitleReportCalls(1).getFirst();
+      assertThat(call.endsCancelled()).as("the worker cancelled its report call").isFalse();
+      return call;
+    }
+
     /** Waits until every report that the worker has begun to send has ended. */
     public void awaitReportThreads() {
       reportThreads.awaitIdle();
@@ -541,7 +590,8 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     @Override
     public <Q, R> ClientCall<Q, R> newCall(MethodDescriptor<Q, R> method, CallOptions options) {
       if (method.equals(TranscodeWorkerServiceGrpc.getUploadSegmentMethod())
-          || method.equals(TranscodeWorkerServiceGrpc.getReportProbeAttemptMethod())) {
+          || method.equals(TranscodeWorkerServiceGrpc.getReportProbeAttemptMethod())
+          || method.equals(TranscodeWorkerServiceGrpc.getReportSubtitleExtractionAttemptMethod())) {
         return uploadChannel.newCall(method, options);
       }
 
@@ -574,6 +624,17 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       return report;
     }
 
+    private SubtitleReportCall newSubtitleReportCall() {
+      return new SubtitleReportCall(subtitleReportReadiness, openSubtitleReportCalls, () -> false);
+    }
+
+    private void recordSubtitleReportCall(SubtitleReportCall report) {
+      synchronized (subtitleReportCalls) {
+        subtitleReportCalls.add(report);
+        subtitleReportCalls.notifyAll();
+      }
+    }
+
     private void recordReportCall(ReportCall report) {
       synchronized (reportCalls) {
         reportCalls.add(report);
@@ -603,6 +664,10 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
         return readiness;
       }
 
+      if (method.equals(TranscodeWorkerServiceGrpc.getReportSubtitleExtractionAttemptMethod())) {
+        return subtitleReportReadiness;
+      }
+
       return reportReadiness;
     }
 
@@ -622,6 +687,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
           StreamObserver<ReportProbeAttemptResponse> responses) {
         var report = accept(newReportCall(), responses);
         recordReportCall(report);
+        return report;
+      }
+
+      @Override
+      public StreamObserver<ReportSubtitleExtractionAttemptRequest> reportSubtitleExtractionAttempt(
+          StreamObserver<ReportSubtitleExtractionAttemptResponse> responses) {
+        var report = accept(newSubtitleReportCall(), responses);
+        recordSubtitleReportCall(report);
         return report;
       }
     }
@@ -1390,6 +1463,40 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     ReportProbeAttemptResponse acknowledgementOf(long acceptedLengthBytes) {
       return ReportProbeAttemptResponse.newBuilder()
           .setProbeAttemptId(metadata().getProbeAttemptId())
+          .setAcceptedLengthBytes(acceptedLengthBytes)
+          .build();
+    }
+  }
+
+  /**
+   * A subtitle extraction attempt's report call, whose first message names the attempt and whose
+   * data messages carry its documents and fonts. The server answers with the bytes of every data
+   * message.
+   */
+  public static final class SubtitleReportCall
+      extends ScriptedUpload<
+          ReportSubtitleExtractionAttemptRequest, ReportSubtitleExtractionAttemptResponse> {
+
+    private SubtitleReportCall(
+        UploadReadiness readiness, OpenUploads openCalls, BooleanSupplier answersWithheld) {
+      super(readiness, openCalls, answersWithheld);
+    }
+
+    /** The report as the server reads it from the call's messages. */
+    public ReceivedSubtitleReport report() {
+      return ReceivedSubtitleReport.of(messages());
+    }
+
+    @Override
+    Optional<ByteString> dataOf(ReportSubtitleExtractionAttemptRequest message) {
+      return message.hasData() ? Optional.of(message.getData()) : Optional.empty();
+    }
+
+    @Override
+    ReportSubtitleExtractionAttemptResponse acknowledgementOf(long acceptedLengthBytes) {
+      return ReportSubtitleExtractionAttemptResponse.newBuilder()
+          .setSubtitleExtractionAttemptId(
+              messages().getFirst().getMetadata().getSubtitleExtractionAttemptId())
           .setAcceptedLengthBytes(acceptedLengthBytes)
           .build();
     }

@@ -9,6 +9,7 @@ import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.fileContentsProducer;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
+import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.subtitleExtractor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
@@ -423,6 +424,7 @@ class TranscodeWorkerHardwareEncoderFailureTest {
                 .build())
         .engine(engine)
         .ffprobe(fileContentsProducer())
+        .subtitleExtractor(subtitleExtractor(ScriptedProcessLauncher.running()))
         .runtime(runtime)
         .clock(MonotonicClock.system())
         .build();
