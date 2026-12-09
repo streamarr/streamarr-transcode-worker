@@ -13,7 +13,8 @@ public sealed interface AttemptOutcome {
    *
    * @param sourceEnd where the chosen source streams ended, as FFmpeg read them. A stop at the
    *     advertised end does not establish where the source ends, so the report then lists no stream
-   *     end, and lists nothing at all when the worker ended FFmpeg forcibly
+   *     end. The report lists nothing at all when the worker ended FFmpeg forcibly or did not read
+   *     FFmpeg's error output to its end
    */
   record Completed(@NonNull SourceEnd sourceEnd) implements AttemptOutcome {}
 
