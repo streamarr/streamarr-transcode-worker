@@ -1,6 +1,7 @@
 package com.streamarr.transcode.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Duration;
 import java.util.Optional;
@@ -58,6 +59,53 @@ class SourceStreamObservationTest {
       #tb 1: 1/1000
       #tb 2: 1/48000
       """;
+
+  // The mapping of a command with audio renditions, whose framecrc copies the video and seven
+  // audio streams and decodes four of them: twelve streams, so two carry an index of two digits.
+  private static final String TWELVE_STREAM_MAPPING =
+      """
+      Stream mapping:
+        Stream #0:0 -> #1:0 (copy)
+        Stream #0:1 -> #1:1 (copy)
+        Stream #0:2 -> #1:2 (copy)
+        Stream #0:3 -> #1:3 (copy)
+        Stream #0:4 -> #1:4 (copy)
+        Stream #0:5 -> #1:5 (copy)
+        Stream #0:6 -> #1:6 (copy)
+        Stream #0:7 -> #1:7 (copy)
+        Stream #0:2 -> #1:8 (aac (native) -> pcm_f32le (native))
+        Stream #0:4 -> #1:9 (aac (native) -> pcm_f32le (native))
+        Stream #0:6 -> #1:10 (aac (native) -> pcm_f32le (native))
+        Stream #0:7 -> #1:11 (aac (native) -> pcm_f32le (native))
+      """;
+
+  private static final String TWELVE_STREAM_HEADER =
+      """
+      #tb 0: 1/1000
+      #tb 1: 1/1000
+      #tb 2: 1/1000
+      #tb 3: 1/1000
+      #tb 4: 1/1000
+      #tb 5: 1/1000
+      #tb 6: 1/1000
+      #tb 7: 1/1000
+      #tb 8: 1/48000
+      #tb 9: 1/48000
+      #tb 10: 1/48000
+      #tb 11: 1/48000
+      """;
+
+  // The video's first packet, and the first packet of source stream 6 with its decoded samples,
+  // which end before the packet does.
+  private static final String TWELVE_STREAM_RECORDS =
+      """
+      0,          0,          0,       40,     1000, 0x0a1b2c3d
+      6,          0,          0,       64,      163, 0x0a1b2c3d
+      10,          0,          0,     1024,     4096, 0x0a1b2c3d
+      10,       1024,       1024,     1024,     4096, 0x0a1b2c3d
+      """;
+
+  private static final TimeBase SAMPLES_AT_48_KHZ = new TimeBase(1, 48_000);
 
   private final SourceStreamObservation observation = new SourceStreamObservation();
 
@@ -276,6 +324,78 @@ class SourceStreamObservationTest {
             stream -> {
               assertThat(stream.sourceIndex()).isEqualTo(2);
               assertThat(stream.end()).isEqualTo(MediaTime.of(Duration.ofMillis(854)));
+            });
+  }
+
+  @Test
+  @DisplayName(
+      "Should read a record's stream index of two digits when the framecrc holds more than ten"
+          + " streams and the record starts its line")
+  void shouldReadAStreamIndexOfTwoDigitsWhenTheFramecrcHoldsMoreThanTenStreams() {
+    readAll(TWELVE_STREAM_MAPPING + TWELVE_STREAM_HEADER + TWELVE_STREAM_RECORDS);
+
+    assertThat(observation.streams())
+        .extracting(ObservedSourceStream::sourceIndex, ObservedSourceStream::end)
+        .containsExactly(
+            tuple(0, MediaTime.of(Duration.ofMillis(40))),
+            tuple(6, new MediaTime(2_048, SAMPLES_AT_48_KHZ)));
+  }
+
+  // FFmpeg's own log prints "Stream #0:1" as one part of a line. A record of stream 0 that follows
+  // it reads as the record of stream 10 does after a part that ends in a colon.
+  @Test
+  @DisplayName(
+      "Should count a record for no stream when a log line runs into it and the two digits before"
+          + " its first comma also name a stream")
+  void shouldCountARecordForNoStreamWhenALogLineRunsIntoItAndItsLastTwoDigitsAlsoNameAStream() {
+    readAll(TWELVE_STREAM_MAPPING + TWELVE_STREAM_HEADER + TWELVE_STREAM_RECORDS);
+
+    var diverted =
+        observation.tryRead("  Stream #0:10,     5000,       5000,       40,     1000, 0x0a1b2c3d");
+
+    assertThat(diverted).isTrue();
+    assertThat(observation.streams())
+        .extracting(ObservedSourceStream::sourceIndex, ObservedSourceStream::end)
+        .containsExactly(
+            tuple(0, MediaTime.of(Duration.ofMillis(40))),
+            tuple(6, new MediaTime(2_048, SAMPLES_AT_48_KHZ)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should read the record's stream index as the one digit before its first comma when a log"
+          + " line runs into it and the two digits there name no stream")
+  void shouldReadTheOneDigitBeforeTheFirstCommaWhenTheTwoDigitsThereNameNoStream() {
+    readAll(TWELVE_STREAM_MAPPING + TWELVE_STREAM_HEADER + TWELVE_STREAM_RECORDS);
+
+    observation.tryRead(
+        "    encoder         : Lavf62.3.1000,       40,         40,       40,      300, 0x0a1b2c3d");
+    observation.tryRead(
+        "      cpb: bitrate max/min/avg: 0/0/0 buffer size: 0 vbv_delay: 170,       80,"
+            + "         80,       40,      300, 0x0a1b2c3d");
+
+    assertThat(observation.streams())
+        .extracting(ObservedSourceStream::sourceIndex, ObservedSourceStream::end)
+        .containsExactly(
+            tuple(0, MediaTime.of(Duration.ofMillis(120))),
+            tuple(6, new MediaTime(2_048, SAMPLES_AT_48_KHZ)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should read the record's stream index as the one digit before its first comma when the"
+          + " digits that start its line name no stream")
+  void shouldReadTheOneDigitBeforeTheFirstCommaWhenTheDigitsThatStartItsLineNameNoStream() {
+    readAll(MAPPING + HEADER);
+
+    observation.tryRead("41,      771,        813,       41,      300, 0x0a1b2c3d");
+
+    assertThat(observation.streams())
+        .singleElement()
+        .satisfies(
+            stream -> {
+              assertThat(stream.sourceIndex()).isEqualTo(1);
+              assertThat(stream.end()).isEqualTo(new MediaTime(854, SAMPLES_AT_48_KHZ));
             });
   }
 
