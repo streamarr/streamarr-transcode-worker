@@ -317,6 +317,10 @@ class WorkerMediaSmokeTest {
   // end.
   private static final int AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER = 5;
 
+  // Seven segments of 6 s end at 42 s, 48 s before the video's end, so the worker stops FFmpeg
+  // once the video has passed the last segment.
+  private static final int SEGMENTS_BEFORE_THE_STOP = 7;
+
   // 84 s of audio in 6 s segments; the 64 s of video end inside segment 10.
   private static final int VIDEO_ENDS_BEFORE_AUDIO_SEGMENT_COUNT = 14;
   private static final int VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT = 10;
@@ -1986,6 +1990,25 @@ class WorkerMediaSmokeTest {
         .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
     assertThat(failed.failure().getStreamsWithoutSamplesList())
         .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(30)));
+  }
+
+  // The audio ends at 10 s and the video at 90 s. The attempt reads both from its first segment's
+  // start, at 0 s, and the worker stops FFmpeg at the advertised end, at 42 s.
+  @Test
+  @DisplayName(
+      "Should complete listing no stream when the worker stops FFmpeg at the advertised end and the"
+          + " attempt read every stream from its first segment's start")
+  void shouldCompleteListingNoStreamWhenTheWorkerStopsFfmpegAtTheAdvertisedEnd() throws Exception {
+    var source = audioEndsLongBeforeVideoSource();
+    var job = stoppedAtTheAdvertisedEnd(source, TranscodeMode.TRANSCODE_MODE_REMUX);
+
+    var completion =
+        executeToCompletion(engine(softwareCapabilities()), source.getParent(), job.build());
+
+    assertThat(completion.report().getStreamsWithoutSamplesList()).isEmpty();
+    assertThat(completion.report().getStreamEndsList()).isEmpty();
+    assertThat(completion.uploads().names())
+        .containsExactlyElementsOf(uploadNames(SEGMENTS_BEFORE_THE_STOP));
   }
 
   // A job of the two-track source that names the first track in a rendition, and copies the second
@@ -13368,6 +13391,16 @@ class WorkerMediaSmokeTest {
 
   private static String segmentName(int number) {
     return "segment" + number + ".m4s";
+  }
+
+  // A job of the source whose audio ends at 10 s and whose video ends at 90 s. Its seven segments
+  // end at 42 s, where the worker stops FFmpeg.
+  private static VariantJob.Builder stoppedAtTheAdvertisedEnd(Path source, TranscodeMode mode) {
+    var job = seekableSourceJob(source, mode);
+    job.getExecutionBuilder().setMediaSegmentCount(SEGMENTS_BEFORE_THE_STOP);
+    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(SEGMENTS_BEFORE_THE_STOP * 6L);
+    job.getDecisionBuilder().getAudioBuilder().setStreamIndex(1);
+    return job;
   }
 
   private static VariantJob.Builder audioEndsLongBeforeVideoJob(Path source) {

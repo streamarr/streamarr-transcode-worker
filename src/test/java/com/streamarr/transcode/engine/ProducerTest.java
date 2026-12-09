@@ -821,6 +821,50 @@ class ProducerTest {
     assertThat(process.isAlive()).isFalse();
   }
 
+  // FFmpeg writes the framecrc records that its muxer holds only as it ends on its own. After a
+  // forced end, the records that remain do not show which streams the attempt read.
+  @Test
+  @DisplayName(
+      "Should complete reporting nothing read from the source when FFmpeg outlives the grace period"
+          + " after the advertised end")
+  void shouldReportNothingReadWhenFfmpegOutlivesTheGracePeriodAfterTheAdvertisedEnd() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process =
+        awaitingTheStopWithRecordsOfTheVideoAlone(recording).ignoresTermination(true).build();
+    var producer =
+        producerEndingAtTwelveSeconds(process, recording)
+            .gracePeriod(Duration.ofMillis(200))
+            .start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+      assertThat(process.wasDestroyedForcibly()).isTrue();
+    } finally {
+      producer.stop();
+    }
+  }
+
+  // FFmpeg writes the whole recording and then runs until the worker stops it. Its framecrc maps
+  // the video, stream 0, and the audio, stream 1, and holds records of the video alone.
+  private static ScriptedProcess.ScriptedProcessBuilder awaitingTheStopWithRecordsOfTheVideoAlone(
+      Recording recording) {
+    var bytes = bytesOf(recording.file());
+    return ScriptedProcess.builder()
+        .output(bytes)
+        .pauseAfter(bytes.length)
+        .stderr(
+            """
+            Stream mapping:
+              Stream #0:0 -> #1:0 (copy)
+              Stream #0:1 -> #1:1 (copy)
+            #tb 0: 1/1000
+            #tb 1: 1/48000
+            0, 11960, 11960, 40, 1000, 0x0a1b2c3d
+            """);
+  }
+
   private Producer.ProducerBuilder producerEndingAtTwelveSeconds(
       ScriptedProcess process, Recording recording) {
     return producerFor(process, recording)
