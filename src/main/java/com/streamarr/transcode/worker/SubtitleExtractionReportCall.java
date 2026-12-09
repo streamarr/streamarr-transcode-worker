@@ -50,11 +50,14 @@ final class SubtitleExtractionReportCall {
   }
 
   /**
-   * Sends the report and waits for the server's answer.
+   * Sends the report and waits for the server's answer, which only a call that closes with OK
+   * carries (streamarr/streamarr-server#60).
    *
-   * @return whether the call opened; the report of a worker session that has ended is never sent
-   * @throws StatusException when the call ended without the server's answer
-   * @throws WorkerJobException when the server accepted another length than the report's
+   * @return whether the server answered; false when no call opened, because the report of a worker
+   *     session that has ended is never sent
+   * @throws StatusException when the call ended with a status but OK, even after an answer
+   * @throws WorkerJobException when the call closed without an answer, or the server accepted
+   *     another length than the report's
    */
   boolean send(Opener opener) throws InterruptedException, StatusException {
     var metadata =
@@ -73,9 +76,9 @@ final class SubtitleExtractionReportCall {
     }
   }
 
-  // A write after the server has closed the call sends nothing, and the answer then decides. A
-  // cancelled context ends the call's stream but leaves the end of its deadline timer to the call's
-  // close, which only this thread reads, so this thread cancels a call that it leaves open.
+  // A write after the server has closed the call sends nothing, and the call's close then decides.
+  // A cancelled context ends the call's stream but leaves the end of its deadline timer to the
+  // call's close, which only this thread reads, so this thread cancels a call that it leaves open.
   private void sendOn(
       BlockingClientCall<
               ReportSubtitleExtractionAttemptRequest, ReportSubtitleExtractionAttemptResponse>
@@ -85,9 +88,12 @@ final class SubtitleExtractionReportCall {
     try {
       call.write(ReportSubtitleExtractionAttemptRequest.newBuilder().setMetadata(metadata).build());
       var sent = SubtitleReportFrames.write(report, chunkBytes, call::write);
+      call.halfClose();
       var accepted =
-          CallAnswers.answerOf(call)
+          Optional.ofNullable(call.read())
               .map(ReportSubtitleExtractionAttemptResponse::getAcceptedLengthBytes);
+      // Reads the call's close, which throws for a status but OK.
+      call.read();
       if (accepted.filter(length -> length == sent).isEmpty()) {
         throw new WorkerJobException(
             "Server accepted "
