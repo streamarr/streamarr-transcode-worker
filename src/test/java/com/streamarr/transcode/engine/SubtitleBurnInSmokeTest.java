@@ -99,8 +99,8 @@ class SubtitleBurnInSmokeTest {
    * stream that no job names. The VobSub source has no audio. The transport stream's audio starts
    * the clock, and its video starts two pictures later, so each line shows two pictures earlier in
    * the video. The AAC encoder's delay adds 23 ms, which the encode's frame grid rounds to a third
-   * picture: segment 7 starts with the video's picture 333, 25 pictures before the late line's
-   * end, where a Matroska source's segment starts with picture 336.
+   * picture: segment 7 starts with the video's picture 333, 25 pictures before the late line's end,
+   * where a Matroska source's segment starts with picture 336.
    */
   private enum Format {
     PGS(0, 24),
