@@ -43,6 +43,7 @@ import build.buf.gen.streamarr.transcode.v1.KeyframePositions;
 import build.buf.gen.streamarr.transcode.v1.KeyframesUnavailable;
 import build.buf.gen.streamarr.transcode.v1.KeyframesUnavailableReason;
 import build.buf.gen.streamarr.transcode.v1.MasteringDisplayColorVolume;
+import build.buf.gen.streamarr.transcode.v1.MatrixCoefficients;
 import build.buf.gen.streamarr.transcode.v1.Presence;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReport;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptResult;
@@ -261,6 +262,13 @@ class WorkerMediaSmokeTest {
   // allows 80 kb/s at level 1.0, H.265 1.0 and AV1 2.0.
   private static final Map<String, Integer> TINY_VARIANT_LEVELS =
       Map.of("h264", 11, "hevc", 10, "av1", 20);
+
+  // The source that names only its range, and its variant at its own height: H.264 level 3.1 holds
+  // 1280x720 at 24 fps. Sixteen filter threads cut those 720 lines into slices of 45.
+  private static final int RANGE_ONLY_WIDTH = 1280;
+  private static final int RANGE_ONLY_HEIGHT = 720;
+  private static final int RANGE_ONLY_VARIANT_LEVEL = 31;
+  private static final int HOST_FILTER_THREADS = 16;
 
   // The sample-entry sources span segments 0 and 1 at a 1 s period, with a keyframe every second.
   private static final int SAMPLE_ENTRY_SOURCE_SECONDS = 2;
@@ -4068,6 +4076,111 @@ class WorkerMediaSmokeTest {
                 "color_space", "bt709",
                 "color_transfer", "bt709",
                 "color_primaries", "bt709"));
+  }
+
+  @Test
+  @DisplayName(
+      "Should upload every chroma row of each picture when an encode at the source's height assumes"
+          + " the BT.709 matrix of a source that names only its range")
+  void shouldUploadEveryChromaRowWhenAnEncodeAtTheSourcesHeightAssumesTheBt709Matrix()
+      throws Exception {
+    var source = rangeOnlySource();
+    var job = variantJobBuilder(TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE);
+    withVideo(
+        job,
+        forcedSoftwareEncode("h264", RANGE_ONLY_VARIANT_LEVEL)
+            .setAssumedSourceMatrix(MatrixCoefficients.MATRIX_COEFFICIENTS_BT709));
+    job.getSourceBuilder().setRelativeKey(source.getFileName().toString());
+    job.getDecisionBuilder()
+        .setVideoCodecFamily("h264")
+        .getAudioBuilder()
+        .setMode(AudioMode.AUDIO_MODE_NONE);
+    job.getVariantBuilder()
+        .setWidth(RANGE_ONLY_WIDTH)
+        .setHeight(RANGE_ONLY_HEIGHT)
+        .setBitrateBitsPerSecond(4_000_000);
+    job.getExecutionBuilder().setTargetSegmentDurationSeconds(1).setMediaSegmentCount(2);
+
+    var uploads =
+        execute(
+            engine(softwareCapabilities(), withHostFilterThreads(new ProcessBuilderLauncher())),
+            root,
+            job.build());
+
+    assertThat(greenChromaRows(playable(uploads.contentOf(uploads.names())))).isEmpty();
+  }
+
+  // 2 s of 1280x720 H.264 at 24 fps, keyed every second, whose container names its limited range
+  // and no primaries, transfer or matrix.
+  private Path rangeOnlySource() throws Exception {
+    var source = root.resolve("range-only.mkv");
+    runFfmpeg(
+        List.of(
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=%dx%d:rate=24:duration=2".formatted(RANGE_ONLY_WIDTH, RANGE_ONLY_HEIGHT),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-x264-params",
+            "keyint=24:min-keyint=24:scenecut=0",
+            "-color_range",
+            "tv"),
+        source);
+    return source;
+  }
+
+  // FFmpeg slices each filter over min(CPUs + 1, 16) threads unless told otherwise. A CI runner
+  // has fewer CPUs, so the encode asks for the 16 that a host with 15 or more CPUs runs.
+  private static ProcessLauncher withHostFilterThreads(ProcessLauncher launcher) {
+    return (command, jobAttemptId) -> {
+      var adjusted = new ArrayList<>(command);
+      adjusted.addAll(1, List.of("-filter_threads", String.valueOf(HOST_FILTER_THREADS)));
+      return launcher.launch(adjusted, jobAttemptId);
+    };
+  }
+
+  // Each chroma row of the media's decoded pictures whose every U and V sample is under 40: a
+  // green line, which testsrc2 never draws.
+  private List<ChromaRow> greenChromaRows(Path media) throws Exception {
+    var pictures = Files.createTempFile(root, "pictures", ".yuv");
+    runFfmpeg(
+        List.of("-i", media.toString(), "-map", "0:v:0", "-pix_fmt", "yuv420p", "-f", "rawvideo"),
+        pictures);
+    var samples = Files.readAllBytes(pictures);
+    var pictureSize = RANGE_ONLY_WIDTH * RANGE_ONLY_HEIGHT * 3 / 2;
+    assertThat(samples.length).as("whole decoded pictures").isPositive();
+    assertThat(samples.length % pictureSize).as("whole decoded pictures").isZero();
+    return IntStream.range(0, samples.length / pictureSize)
+        .boxed()
+        .flatMap(
+            picture ->
+                IntStream.range(0, RANGE_ONLY_HEIGHT / 2)
+                    .mapToObj(row -> new ChromaRow(picture, row)))
+        .filter(row -> row.isGreenIn(samples))
+        .toList();
+  }
+
+  private record ChromaRow(int picture, int row) {
+    private static final int CHROMA_WIDTH = RANGE_ONLY_WIDTH / 2;
+    private static final int CHROMA_PLANE_SIZE = CHROMA_WIDTH * RANGE_ONLY_HEIGHT / 2;
+    private static final int GREEN_CHROMA_CEILING = 40;
+
+    private boolean isGreenIn(byte[] samples) {
+      var lumaPlaneSize = RANGE_ONLY_WIDTH * RANGE_ONLY_HEIGHT;
+      var u =
+          picture * (lumaPlaneSize + 2 * CHROMA_PLANE_SIZE) + lumaPlaneSize + row * CHROMA_WIDTH;
+      var v = u + CHROMA_PLANE_SIZE;
+      return IntStream.range(0, CHROMA_WIDTH)
+          .allMatch(
+              x ->
+                  (samples[u + x] & 0xFF) < GREEN_CHROMA_CEILING
+                      && (samples[v + x] & 0xFF) < GREEN_CHROMA_CEILING);
+    }
   }
 
   @ParameterizedTest(name = "{0} source, {1}")
