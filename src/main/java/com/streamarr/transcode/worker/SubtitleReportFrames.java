@@ -1,6 +1,7 @@
 package com.streamarr.transcode.worker;
 
 import static build.buf.gen.streamarr.transcode.v1.SubtitleDocumentFormat.SUBTITLE_DOCUMENT_FORMAT_ASS;
+import static build.buf.gen.streamarr.transcode.v1.SubtitleDocumentFormat.SUBTITLE_DOCUMENT_FORMAT_PGS;
 import static build.buf.gen.streamarr.transcode.v1.SubtitleDocumentFormat.SUBTITLE_DOCUMENT_FORMAT_SUBRIP;
 import static build.buf.gen.streamarr.transcode.v1.SubtitleDocumentFormat.SUBTITLE_DOCUMENT_FORMAT_WEBVTT;
 import static build.buf.gen.streamarr.transcode.v1.SubtitleFontFailure.SUBTITLE_FONT_FAILURE_TOO_LARGE;
@@ -23,6 +24,7 @@ import build.buf.gen.streamarr.transcode.v1.SubtitleTrackFailure;
 import build.buf.gen.streamarr.transcode.v1.SubtitleTrackResults;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.UnsafeByteOperations;
+import com.streamarr.transcode.engine.subtitle.ExtractedPgsTrack;
 import com.streamarr.transcode.engine.subtitle.ExtractedSubtitleFont;
 import com.streamarr.transcode.engine.subtitle.ExtractedSubtitleTrack;
 import com.streamarr.transcode.engine.subtitle.FailedSubtitleFont;
@@ -105,8 +107,28 @@ final class SubtitleReportFrames {
           writeDocument(
                   new Document(trackIndex, SUBTITLE_DOCUMENT_FORMAT_WEBVTT, webVttDocument), frames)
               + writeOriginalDocument(original, trackIndex, frames);
+      case ExtractedPgsTrack(var supDocument) -> writePgsDocument(trackIndex, supDocument, frames);
       case FailedSubtitleTrack(_, _) -> 0L;
     };
+  }
+
+  // A PGS track's SUP document is binary, written as FFmpeg wrote it; an empty one writes no frame.
+  private static long writePgsDocument(int trackIndex, ByteBuffer supDocument, Frames frames)
+      throws InterruptedException, StatusException {
+    if (supDocument.remaining() == 0) {
+      return 0L;
+    }
+
+    frames.send(
+        ReportSubtitleExtractionAttemptRequest.newBuilder()
+            .setDocument(
+                SubtitleDocumentMetadata.newBuilder()
+                    .setTrackIndex(trackIndex)
+                    .setFormat(SUBTITLE_DOCUMENT_FORMAT_PGS)
+                    .setContentLengthBytes(supDocument.remaining())
+                    .build())
+            .build());
+    return frames.chunks(supDocument);
   }
 
   private static long writeOriginalDocument(
@@ -209,6 +231,11 @@ final class SubtitleReportFrames {
                       .setLostAssDrawingLineCount(lostAssDrawing)
                       .setLostOtherLineCount(lostOther)
                       .build())
+              .build();
+      case ExtractedPgsTrack _ ->
+          build.buf.gen.streamarr.transcode.v1.SubtitleTrackResult.newBuilder()
+              .setExtracted(
+                  build.buf.gen.streamarr.transcode.v1.ExtractedSubtitleTrack.getDefaultInstance())
               .build();
       case FailedSubtitleTrack(var reason, _) ->
           build.buf.gen.streamarr.transcode.v1.SubtitleTrackResult.newBuilder()

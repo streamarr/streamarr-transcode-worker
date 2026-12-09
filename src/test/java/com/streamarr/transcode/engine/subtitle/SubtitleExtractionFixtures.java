@@ -107,8 +107,8 @@ final class SubtitleExtractionFixtures {
   }
 
   /**
-   * The limits that the server states when it accepts a session, with no document or font length
-   * limit.
+   * The limits that the server states when it accepts a session, with no document, PGS document or
+   * font length limit.
    */
   static SubtitleExtractionLimits.SubtitleExtractionLimitsBuilder limits() {
     return SubtitleExtractionLimits.builder()
@@ -117,6 +117,7 @@ final class SubtitleExtractionFixtures {
         .fontFileNameLengthLimit(512)
         .fontMediaTypeLengthLimit(512)
         .documentLengthLimit(OptionalLong.empty())
+        .pgsDocumentLengthLimit(OptionalLong.empty())
         .fontLengthLimit(OptionalLong.empty());
   }
 
@@ -131,7 +132,7 @@ final class SubtitleExtractionFixtures {
         .map(
             result ->
                 switch (result) {
-                  case ExtractedSubtitleTrack _ -> "extracted";
+                  case ExtractedSubtitleTrack _, ExtractedPgsTrack _ -> "extracted";
                   case FailedSubtitleTrack(var reason, _) -> reason.name();
                 })
         .toList();

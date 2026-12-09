@@ -95,6 +95,12 @@ final class WorkerSubtitleExtractionSession implements AutoCloseable {
                 : stated(
                     accepted.hasSubtitleDocumentLengthLimitBytes(),
                     accepted.getSubtitleDocumentLengthLimitBytes()))
+        .pgsDocumentLengthLimit(
+            dataLengthLimit == 0
+                ? noData
+                : stated(
+                    accepted.hasSubtitlePgsDocumentLengthLimitBytes(),
+                    accepted.getSubtitlePgsDocumentLengthLimitBytes()))
         .fontLengthLimit(
             dataLengthLimit == 0
                 ? noData

@@ -9,10 +9,10 @@ import lombok.NonNull;
 
 /**
  * Extracts the text subtitle tracks of a media file and of each subtitle file beside it as WebVTT
- * documents, each SubRip, ASS and SSA track also as its original document, and the media file's
- * font attachments (streamarr/streamarr-server#60), and the captions that a video stream carries
- * (streamarr/streamarr-server#505). FFmpeg and ffprobe run at the lowest scheduling priority, one
- * process at a time.
+ * documents, each SubRip, ASS and SSA track also as its original document, a PGS track as its SUP
+ * document, and the media file's font attachments (streamarr/streamarr-server#60), and the captions
+ * that a video stream carries (streamarr/streamarr-server#505). FFmpeg and ffprobe run at the
+ * lowest scheduling priority, one process at a time.
  */
 public final class SubtitleExtractor {
 
@@ -39,7 +39,7 @@ public final class SubtitleExtractor {
     var results = new TrackResults(tracks.size());
     var processes = new ExtractionProcesses(launcher, request.attemptId());
     var limits = request.limits();
-    var documents = new TrackDocuments(processes, commands, limits.documentLengthLimit());
+    var documents = new TrackDocuments(processes, commands, limits);
     var probe = new FileProbe(processes, commands);
     var files = new SubtitleFiles(probe, documents);
 
@@ -51,10 +51,8 @@ public final class SubtitleExtractor {
 
     var media = request.mediaFile().orElseThrow();
     var streams = probed.get().streams();
-    var gated = SubtitleGate.gate(tracks, streams, results);
-    var carrier =
-        new CarrierPasses(processes, commands, limits.documentLengthLimit())
-            .run(media, gated, results);
+    var gated = SubtitleGate.gate(request, streams, results);
+    var carrier = new CarrierPasses(processes, commands, limits).run(media, gated, results);
     if (carrier.isPresent()) {
       documents.deliverEach(carrier.get(), results);
     }

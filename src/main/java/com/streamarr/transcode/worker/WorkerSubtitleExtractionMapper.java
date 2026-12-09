@@ -32,10 +32,14 @@ final class WorkerSubtitleExtractionMapper {
 
   private static final int TEXT_SUBTITLES_VERSION = 1;
   private static final int CAPTIONS_VERSION = 2;
+  private static final int PGS_VERSION = 3;
 
-  /** The subtitle extraction versions whose rules the worker follows; version 2 adds captions. */
+  /**
+   * The subtitle extraction versions whose rules the worker follows; version 2 adds captions,
+   * version 3 PGS tracks.
+   */
   static final List<Integer> SUBTITLE_EXTRACTION_VERSIONS =
-      List.of(TEXT_SUBTITLES_VERSION, CAPTIONS_VERSION);
+      List.of(TEXT_SUBTITLES_VERSION, CAPTIONS_VERSION, PGS_VERSION);
 
   private static final UUID NIL = new UUID(0, 0);
 
@@ -91,6 +95,7 @@ final class WorkerSubtitleExtractionMapper {
             .mediaFile(resolved(request.getSource()))
             .tracks(tracks)
             .limits(limits)
+            .extractsPgsTracks(version >= PGS_VERSION)
             .build());
   }
 

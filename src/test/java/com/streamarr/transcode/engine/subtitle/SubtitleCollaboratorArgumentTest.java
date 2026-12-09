@@ -10,7 +10,6 @@ import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.OptionalLong;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
@@ -43,9 +42,9 @@ class SubtitleCollaboratorArgumentTest {
     var commands = new SubtitleCommands(FFMPEG, FFPROBE);
     var probe = new FileProbe(processes, commands);
     var fonts = new FontReads(processes, commands);
-    var documents = new TrackDocuments(processes, commands, OptionalLong.empty());
-    var files = new SubtitleFiles(probe, documents);
     var limits = limits().build();
+    var documents = new TrackDocuments(processes, commands, limits);
+    var files = new SubtitleFiles(probe, documents);
     var gated = new GatedTrack(0, 0, track(0).build(), SubtitleCodec.SUBRIP);
     return Stream.of(
         lacking("FileProbe", "processes", () -> new FileProbe(null, commands)),
@@ -72,6 +71,11 @@ class SubtitleCollaboratorArgumentTest {
         lacking("SubtitleFiles.run", "tracks", () -> files.run(null, new TrackResults(0))),
         lacking("SubtitleFiles.run", "results", () -> files.run(List.of(), null)),
         lacking("SubtitleGate.decideFile", "streams", () -> SubtitleGate.decideFile(null)),
+        lacking(
+            "SubtitleGate.gate",
+            "request",
+            () -> SubtitleGate.gate(null, List.of(), new TrackResults(0))),
+        lacking("TrackDocuments", "limits", () -> new TrackDocuments(processes, commands, null)),
         lacking(
             "TrackDocuments.deliverFileTrack",
             "track",

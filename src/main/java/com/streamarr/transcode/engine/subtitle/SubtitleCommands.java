@@ -22,6 +22,7 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
       "noise=drop=lte(pts+duration\\,0)"
           + ",setts=duration=if(lt(PTS\\,0)\\,PTS+DURATION\\,DURATION)"
           + ":pts=max(PTS\\,0):dts=max(DTS\\,0)";
+  private static final String CLAMP_AT_ZERO = "setts=pts=max(PTS\\,0):dts=max(DTS\\,0)";
 
   /**
    * Lists every stream of a media or subtitle file by its index, codec type and codec name, and the
@@ -67,9 +68,16 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
       }
     }
 
-    arguments.addAll(
-        List.of(
-            "-bsf:s", DROP_BEFORE_ZERO_THEN_CLAMP, "-map_metadata", "-1", "-map_chapters", "-1"));
+    arguments.addAll(List.of("-bsf:s", DROP_BEFORE_ZERO_THEN_CLAMP));
+    // A display set has no duration, so the drop above would lose one at media time zero. FFmpeg
+    // uses the last -bsf that matches a stream, so a PGS stream only clamps its times.
+    for (var position = 0; position < tracks.size(); position++) {
+      if (tracks.get(position).codec() == SubtitleCodec.PGS) {
+        arguments.addAll(List.of("-bsf:s:" + position, CLAMP_AT_ZERO));
+      }
+    }
+
+    arguments.addAll(List.of("-map_metadata", "-1", "-map_chapters", "-1"));
     arguments.addAll(List.of("-avoid_negative_ts", "disabled", "-max_error_rate", "1"));
     arguments.addAll(toStandardOutput(CARRIER_FORMAT));
     return ffmpeg(arguments);

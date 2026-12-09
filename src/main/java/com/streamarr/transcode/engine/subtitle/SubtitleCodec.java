@@ -5,7 +5,8 @@ enum SubtitleCodec {
   SUBRIP("srt"),
   ASS("ass"),
   WEBVTT("webvtt"),
-  MOV_TEXT("webvtt");
+  MOV_TEXT("webvtt"),
+  PGS("sup");
 
   private final String format;
 
