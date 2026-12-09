@@ -40,7 +40,7 @@ class FfmpegCommandBuilderRenditionTest {
   private static final StreamTime AT_HALF_A_SECOND = new StreamTime(500, 1, 1000);
   // The first grid point at or after 60 s, counted from -21 ms in AAC frames, as samples.
   private static final String AAC_GRID_POINT_FROM_60_S =
-      "60*SR+mod(mod(round(-21*SR/1000)-60*SR,(1024))+(1024),(1024))";
+      "60*SR+mod(round(-21*SR/1000)-60*SR,(1024))";
 
   private final FfmpegCommandBuilder builder =
       new FfmpegCommandBuilder("ffmpeg", Duration.ofSeconds(1));
@@ -417,8 +417,7 @@ class FfmpegCommandBuilderRenditionTest {
         .endsWith(
             ","
                 + startingTheInputAt(
-                    "round(500*SR/1000)-mod(mod(round(500*SR/1000)-round(-21*SR/1000)+(0),(1024))"
-                        + "+(1024),(1024))"));
+                    "round(500*SR/1000)-mod(round(500*SR/1000)-round(-21*SR/1000)+(0),(1024))"));
     assertThat(variantOutput(cmd)).doesNotContain("-filter:a:0");
   }
 
@@ -453,8 +452,8 @@ class FfmpegCommandBuilderRenditionTest {
         .endsWith(
             ","
                 + startingTheInputAt(
-                    "round(21*SR/1000)-mod(mod(round(21*SR/1000)-round(21*SR/1000)+(%s),(%s))+(%s),(%s))"
-                        .formatted(lead, frame, frame, frame)));
+                    "round(21*SR/1000)-mod(round(21*SR/1000)-round(21*SR/1000)+(%s),(%s))"
+                        .formatted(lead, frame)));
   }
 
   @Test
@@ -491,7 +490,7 @@ class FfmpegCommandBuilderRenditionTest {
         .endsWith(
             ","
                 + startingTheInputAt(
-                    "60*SR+mod(mod(round(-21*SR/1000)-60*SR,(1536))+(1536),(1536))"
+                    "60*SR+mod(round(-21*SR/1000)-60*SR,(1536))"
                         + "-(1280)-max(0,floor((2*SR-(1280))/(1536)))*(1536)"));
   }
 
@@ -523,9 +522,9 @@ class FfmpegCommandBuilderRenditionTest {
             ","
                 + startingTheInputAt(
                     start
-                        + "+mod(mod(round(21*SR/1000)-"
+                        + "+mod(round(21*SR/1000)-"
                         + start
-                        + ",(1024))+(1024),(1024))-(0)-floor(6*SR/(1024))*(1024)"));
+                        + ",(1024))-(0)-floor(6*SR/(1024))*(1024)"));
   }
 
   @Test
@@ -550,8 +549,7 @@ class FfmpegCommandBuilderRenditionTest {
 
     // Silence that follows no sample carries no time, and starts where the input starts.
     var silence = "apad,asetpts='if(isnan(PTS),N/SR/TB,PTS)',";
-    var theStart =
-        "round(21*SR/1000)-mod(mod(round(21*SR/1000)-round(21*SR/1000)+(0),(1024))+(1024),(1024))";
+    var theStart = "round(21*SR/1000)-mod(round(21*SR/1000)-round(21*SR/1000)+(0),(1024))";
     assertThat(first)
         .endsWith(
             ",asetpts='PTS-round(("
@@ -589,8 +587,7 @@ class FfmpegCommandBuilderRenditionTest {
         .isEqualTo(
             AAC_STEREO_INPUT
                 + startingTheInputAt(
-                    "round(500*SR/1000)-mod(mod(round(500*SR/1000)-round(500*SR/1000)+(0),(1024))"
-                        + "+(1024),(1024))"));
+                    "round(500*SR/1000)-mod(round(500*SR/1000)-round(500*SR/1000)+(0),(1024))"));
   }
 
   // The grid then counts from media time zero, which every attempt of every variant shares.
@@ -621,25 +618,22 @@ class FfmpegCommandBuilderRenditionTest {
         .endsWith(
             ","
                 + startingTheInputAt(
-                    "round(500*SR/1000)-mod(mod(round(500*SR/1000)-round(0*SR/1)+(0),(1024))"
-                        + "+(1024),(1024))"));
+                    "round(500*SR/1000)-mod(round(500*SR/1000)-round(0*SR/1)+(0),(1024))"));
     assertThat(valueOf(fromTheStart, "-filter:a:2"))
         .as("a track without a first sample of its own, from the start")
         .endsWith(
             ","
                 + startingTheInputAt(
-                    "round(0*SR/1)-mod(mod(round(0*SR/1)-round(0*SR/1)+(1280),(1536))"
-                        + "+(1536),(1536))"));
+                    "round(0*SR/1)-mod(round(0*SR/1)-round(0*SR/1)+(1280),(1536))"));
     assertThat(valueOf(fromSegment10, "-filter:a:1"))
         .as("the first grid point at or after 60 s, from segment 10")
         .endsWith(
             ","
                 + startingTheInputAt(
-                    "60*SR+mod(mod(round(0*SR/1)-60*SR,(1024))+(1024),(1024))"
-                        + "-(0)-floor(2*SR/(1024))*(1024)"))
+                    "60*SR+mod(round(0*SR/1)-60*SR,(1024))-(0)-floor(2*SR/(1024))*(1024)"))
         .doesNotContain("atrim");
     assertThat(valueOf(fromSegment10, "-filter:a:2"))
-        .contains("60*SR+mod(mod(round(0*SR/1)-60*SR,(1536))+(1536),(1536))")
+        .contains("60*SR+mod(round(0*SR/1)-60*SR,(1536))")
         .doesNotContain("atrim");
   }
 
@@ -667,8 +661,7 @@ class FfmpegCommandBuilderRenditionTest {
         .endsWith(
             ","
                 + startingTheInputAt(
-                    "round(-21*SR/1000)-mod(mod(round(-21*SR/1000)-round(-21*SR/1000)+(0),(1024))"
-                        + "+(1024),(1024))"));
+                    "round(-21*SR/1000)-mod(round(-21*SR/1000)-round(-21*SR/1000)+(0),(1024))"));
     assertThat(valueOf(fromSegment10, "-filter:a:1"))
         .as("the grid of the attempt from the start")
         .endsWith(
@@ -702,8 +695,8 @@ class FfmpegCommandBuilderRenditionTest {
         .endsWith(
             ","
                 + startingTheInputAt(
-                    "round(21*SR/1000)-mod(mod(round(21*SR/1000)-round(21*SR/1000)+(0),(%s))+(%s),(%s))"
-                        .formatted(frame, frame, frame)));
+                    "round(21*SR/1000)-mod(round(21*SR/1000)-round(21*SR/1000)+(0),(%s))"
+                        .formatted(frame)));
   }
 
   @Test

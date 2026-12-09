@@ -812,7 +812,7 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(optionOf(launcher, fromSegment0, "-filter:a:1")).contains("-round(-21*SR/1000)+");
     assertThat(optionOf(launcher, fromSegment1, "-filter:a:1"))
         .as("the first grid point at or after the first segment's start, at 1 s")
-        .contains("1*SR+mod(mod(round(-21*SR/1000)-1*SR,");
+        .contains("1*SR+mod(round(-21*SR/1000)-1*SR,(");
     assertThat(probeCommands.subList(readsOfTheFirstAttempt.size(), probeCommands.size()))
         .as("the second attempt's reads name neither its first segment nor its seek")
         .isEqualTo(readsOfTheFirstAttempt);
@@ -834,7 +834,7 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
     assertThat(optionOf(launcher, job, "-filter:a:1"))
         .as("the copy's first packet, -21 ms after the source's start, as both times")
-        .contains("round(-21*SR/1000)-mod(mod(round(-21*SR/1000)-round(-21*SR/1000)+");
+        .contains("round(-21*SR/1000)-mod(round(-21*SR/1000)-round(-21*SR/1000)+(");
   }
 
   @Test
@@ -889,7 +889,7 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSequence("-c:a:1", "flac", "-ac:a:1", "2")
         .containsSequence("-frame_size:a:1", "2205");
-    assertThat(optionOf(launcher, job, "-filter:a:1")).contains(",(2205))+(2205),(2205))");
+    assertThat(optionOf(launcher, job, "-filter:a:1")).contains("+(0),(2205))");
   }
 
   @Test
