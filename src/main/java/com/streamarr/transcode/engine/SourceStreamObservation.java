@@ -31,7 +31,8 @@ import java.util.stream.Stream;
  * the stream ends where the earlier of its packets and its decoded samples end. A decoder discards
  * trailing padding that only side data records, as Matroska's DiscardPadding, while a packet's
  * duration keeps it; an MP4 edit list shortens the last packet's duration, while the decoder still
- * writes the whole frame.
+ * writes the whole frame. A stream of which the framecrc carries only the decoded samples, as that
+ * of an audio rendition that the command encodes, ends where those samples end.
  */
 final class SourceStreamObservation {
 
@@ -99,22 +100,31 @@ final class SourceStreamObservation {
   }
 
   /**
-   * Each copied stream whose packets and source the output showed, in the order the command maps
-   * them.
+   * Each stream whose source the output showed with its packets or its decoded samples, in the
+   * order the command maps them.
    */
   synchronized List<ObservedSourceStream> streams() {
-    var decoded =
-        observedStreams(decodedStreams::contains)
-            .collect(
-                Collectors.toMap(
-                    ObservedSourceStream::sourceIndex, Function.identity(), (first, _) -> first));
-    return observedStreams(stream -> !decodedStreams.contains(stream))
+    var copied = bySourceIndex(observedStreams(stream -> !decodedStreams.contains(stream)));
+    var decoded = bySourceIndex(observedStreams(decodedStreams::contains));
+    return observedStreams(_ -> true)
+        .map(ObservedSourceStream::sourceIndex)
+        .distinct()
         .map(
-            copied ->
-                Optional.ofNullable(decoded.get(copied.sourceIndex()))
-                    .map(samples -> endingWithDecodedSamples(copied, samples))
-                    .orElse(copied))
+            source ->
+                Optional.ofNullable(copied.get(source))
+                    .map(
+                        packetsRead ->
+                            endingWithDecodedSamples(
+                                packetsRead, decoded.getOrDefault(source, packetsRead)))
+                    .orElseGet(() -> decoded.get(source)))
         .toList();
+  }
+
+  private static Map<Integer, ObservedSourceStream> bySourceIndex(
+      Stream<ObservedSourceStream> streams) {
+    return streams.collect(
+        Collectors.toMap(
+            ObservedSourceStream::sourceIndex, Function.identity(), (first, _) -> first));
   }
 
   private Stream<ObservedSourceStream> observedStreams(IntPredicate outputStream) {
