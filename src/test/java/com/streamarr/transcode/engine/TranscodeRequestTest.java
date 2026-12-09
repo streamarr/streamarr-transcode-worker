@@ -106,6 +106,88 @@ class TranscodeRequestTest {
   }
 
   @Test
+  @DisplayName(
+      "Should reject the request when a rendition pads with silence without an advertised end")
+  void shouldRejectTheRequestWhenARenditionPadsWithSilenceWithoutAnAdvertisedEnd() {
+    var padded = stereoAac().padsWithSilenceToAdvertisedEnd(true).build();
+    var request =
+        request(TranscodeMode.FULL_TRANSCODE)
+            .encoderPreset(EncoderPreset.FASTER)
+            .transcodeDecision(
+                renditionDecision(VideoDecisionFixtures.forMode(TranscodeMode.FULL_TRANSCODE))
+                    .audioRenditions(Optional.of(renditionsOf(copiedAc3(), padded)))
+                    .build());
+
+    assertThatIllegalArgumentException()
+        .isThrownBy(request::build)
+        .withMessageContaining("advertised end");
+  }
+
+  @Test
+  @DisplayName(
+      "Should reject the request when an encode that holds its last frame encodes a rendition")
+  void shouldRejectTheRequestWhenAnEncodeThatHoldsItsLastFrameEncodesARendition() {
+    var request =
+        heldEncode()
+            .transcodeDecision(
+                renditionDecision(heldVideo())
+                    .audioRenditions(Optional.of(renditionsOf(copiedAc3(), stereoAac().build())))
+                    .build());
+
+    assertThatIllegalArgumentException()
+        .isThrownBy(request::build)
+        .withMessageContaining("copied audio renditions only");
+  }
+
+  @Test
+  @DisplayName(
+      "Should accept the request when an encode that holds its last frame copies every rendition")
+  void shouldAcceptTheRequestWhenAnEncodeThatHoldsItsLastFrameCopiesEveryRendition() {
+    var request =
+        heldEncode()
+            .transcodeDecision(
+                renditionDecision(heldVideo())
+                    .audioRenditions(Optional.of(renditionsOf(copiedAc3(), copiedAc3())))
+                    .build())
+            .build();
+
+    assertThat(request.transcodeDecision().renditions()).hasSize(2);
+  }
+
+  private static TranscodeRequest.TranscodeRequestBuilder heldEncode() {
+    return request(TranscodeMode.FULL_TRANSCODE)
+        .encoderPreset(EncoderPreset.FASTER)
+        .advertisedEnd(Optional.of(Duration.ofSeconds(60)));
+  }
+
+  private static VideoDecision heldVideo() {
+    return VideoDecisionFixtures.encodeBuilder().holdsLastFrameToAdvertisedEnd(true).build();
+  }
+
+  private static TranscodeDecision.TranscodeDecisionBuilder renditionDecision(VideoDecision video) {
+    return TranscodeDecision.builder()
+        .transcodeMode(TranscodeMode.FULL_TRANSCODE)
+        .videoDecision(video);
+  }
+
+  // Renditions of streams 1 and 2, whose default track is stream 1.
+  private static AudioRenditions renditionsOf(AudioDecision first, AudioDecision second) {
+    return AudioRenditions.builder()
+        .rendition(AudioRendition.builder().streamIndex(1).decision(first).build())
+        .rendition(AudioRendition.builder().streamIndex(2).decision(second).build())
+        .defaultTrackStreamIndex(1)
+        .build();
+  }
+
+  private static AudioDecision copiedAc3() {
+    return AudioDecision.builder().mode(AudioMode.COPY).codec("ac3").channels(6).build();
+  }
+
+  private static AudioDecision.AudioDecisionBuilder stereoAac() {
+    return AudioDecision.builder().mode(AudioMode.TRANSCODE).codec("aac").channels(2);
+  }
+
+  @Test
   @DisplayName("Should carry no advertised end when the request is built without one")
   void shouldCarryNoAdvertisedEndWhenTheRequestIsBuiltWithoutOne() {
     var request = request(TranscodeMode.REMUX).build();

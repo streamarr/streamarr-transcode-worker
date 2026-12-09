@@ -3514,6 +3514,41 @@ class FfmpegCommandBuilderTest {
 
   @Test
   @DisplayName(
+      "Should map each rendition's stream from the source input of the encode, which waits for"
+          + " that input's audio, and encode a rendition's Opus with libopus, when the encode of a"
+          + " profile 5 source whose RPU starts its sample names renditions")
+  void
+      shouldMapEachRenditionsStreamFromTheSourceInputOfTheEncodeWhenTheEncodeOfAProfile5SourceNamesRenditions() {
+    var opus =
+        AudioDecision.builder().mode(AudioMode.TRANSCODE).codec("opus").channels(2).bitrate(96_000);
+    var renditions =
+        AudioRenditions.builder()
+            .rendition(AudioRendition.builder().streamIndex(3).decision(copiedAudio("ac3")).build())
+            .rendition(AudioRendition.builder().streamIndex(4).decision(opus.build()).build())
+            .defaultTrackStreamIndex(3)
+            .build();
+    var decision =
+        TranscodeDecision.builder()
+            .transcodeMode(TranscodeMode.FULL_TRANSCODE)
+            .videoCodecFamily("h264")
+            .videoDecision(profile5Encode(DolbyVisionRpuPlacement.STARTS_SAMPLE).build())
+            .audioRenditions(Optional.of(renditions))
+            .subtitleDecision(SubtitleDecisions.EXCLUDED)
+            .build();
+
+    var pipe = rpuMovingPipe(builder.buildPipeline(job(request(decision).build(), "libx264")));
+
+    assertThat(pipe.copyCommand()).doesNotContain("0:3?", "0:4?", "-c:a:0");
+    assertThat(pipe.audioInputReadsAhead()).isTrue();
+    var encode = pipe.encodeCommand();
+    assertThat(encode.subList(0, encode.indexOf("pipe:1")))
+        .containsSequence("-map", "0:v:0", "-map", "1:3?", "-map", "1:4?", "-map", "-1:s")
+        .containsSequence("-c:a:0", "copy", "-b:a:0", "0")
+        .containsSequence("-c:a:1", "libopus", "-ac:a:1", "2", "-b:a:1", "96k");
+  }
+
+  @Test
+  @DisplayName(
       "Should map no audio in either FFmpeg when the encode of a profile 5 source whose RPU starts"
           + " its sample has none")
   void
