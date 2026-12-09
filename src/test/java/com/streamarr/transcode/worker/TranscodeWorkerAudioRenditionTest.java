@@ -215,16 +215,11 @@ class TranscodeWorkerAudioRenditionTest {
   void shouldPadWithSilenceTheRenditionWhoseDecisionPadsWhenTheJobCarriesTheAdvertisedEnd()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
-    var renditions =
-        AudioRenditions.newBuilder()
-            .putRenditionsByStreamIndex(1, copied("ac3"))
-            .putRenditionsByStreamIndex(
-                2, renditionOf(encoded("aac").setPadWithSilenceToAdvertisedEnd(true)))
-            .setDefaultTrackStreamIndex(1);
-    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions);
-    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(66);
+    var padded = renditionOf(encoded("aac").setPadWithSilenceToAdvertisedEnd(true));
+    var job =
+        withAdvertisedEnd(jobWithStream2As(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, padded));
 
-    var connection = start(launcher, ffprobeAnswering(Map.of()), job.build());
+    var connection = start(launcher, ffprobeAnswering(Map.of()), job);
 
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
     var command = launcher.command(fromProto(job.getJobAttemptId()));
@@ -288,7 +283,7 @@ class TranscodeWorkerAudioRenditionTest {
             jobWithStream2As(audioEncode, copied("ac3"))),
         Arguments.of(
             "a copied rendition that pads with silence",
-            jobWithStream2As(remux, renditionOf(paddedCopy))),
+            withAdvertisedEnd(jobWithStream2As(remux, renditionOf(paddedCopy)))),
         Arguments.of(
             "an encoded rendition that pads with silence without an advertised end",
             jobWithStream2As(
@@ -470,6 +465,13 @@ class TranscodeWorkerAudioRenditionTest {
             .putRenditionsByStreamIndex(2, rendition)
             .setDefaultTrackStreamIndex(1);
     return renditionJob(mode, renditions).build();
+  }
+
+  // The job with an advertised end at the end of its last media segment, at 66 s.
+  private static VariantJob withAdvertisedEnd(VariantJob job) {
+    var advertised = job.toBuilder();
+    advertised.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(66);
+    return advertised.build();
   }
 
   private static VariantJob.Builder renditionJob(
