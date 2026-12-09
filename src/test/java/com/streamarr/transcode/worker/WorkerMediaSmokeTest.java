@@ -321,6 +321,9 @@ class WorkerMediaSmokeTest {
   // once the video has passed the last segment.
   private static final int SEGMENTS_BEFORE_THE_STOP = 7;
 
+  // FFmpeg exits with 255 once SIGTERM has ended it, and with 0 at the end of its input.
+  private static final int EXIT_CODE_OF_FFMPEG_ENDED_BY_SIGTERM = 255;
+
   // 84 s of audio in 6 s segments; the 64 s of video end inside segment 10.
   private static final int VIDEO_ENDS_BEFORE_AUDIO_SEGMENT_COUNT = 14;
   private static final int VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT = 10;
@@ -2001,14 +2004,19 @@ class WorkerMediaSmokeTest {
   void shouldCompleteListingNoStreamWhenTheWorkerStopsFfmpegAtTheAdvertisedEnd() throws Exception {
     var source = audioEndsLongBeforeVideoSource();
     var job = stoppedAtTheAdvertisedEnd(source, TranscodeMode.TRANSCODE_MODE_REMUX);
+    var ffmpegs = new CopyOnWriteArrayList<Process>();
 
     var completion =
-        executeToCompletion(engine(softwareCapabilities()), source.getParent(), job.build());
+        executeToCompletion(
+            engine(softwareCapabilities(), capturingTheFfmpegThatReadsTheSource(ffmpegs)),
+            source.getParent(),
+            job.build());
 
     assertThat(completion.report().getStreamsWithoutSamplesList()).isEmpty();
     assertThat(completion.report().getStreamEndsList()).isEmpty();
     assertThat(completion.uploads().names())
         .containsExactlyElementsOf(uploadNames(SEGMENTS_BEFORE_THE_STOP));
+    assertTheWorkerEndedFfmpegWithSigterm(ffmpegs);
   }
 
   // The audio ends at 10 s and the video at 90 s. The attempt starts at segment 5, at 30 s, where a
@@ -2024,15 +2032,19 @@ class WorkerMediaSmokeTest {
     var source = audioEndsLongBeforeVideoSource();
     var job = stoppedAtTheAdvertisedEnd(source, TranscodeMode.TRANSCODE_MODE_REMUX);
     job.getExecutionBuilder().setStartSequenceNumber(AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER);
+    var ffmpegs = new CopyOnWriteArrayList<Process>();
 
     var failed =
         executeProbedJobExpectingFailure(
-            engine(softwareCapabilities()), source.getParent(), job.build());
+            engine(softwareCapabilities(), capturingTheFfmpegThatReadsTheSource(ffmpegs)),
+            source.getParent(),
+            job.build());
 
     assertThat(failed.failure().getFailure())
         .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
     assertThat(failed.failure().getStreamsWithoutSamplesList())
         .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(30)));
+    assertTheWorkerEndedFfmpegWithSigterm(ffmpegs);
   }
 
   // The attempt starts at segment 2, at 12 s. Its encode reads the audio from one 6 s period
@@ -2049,14 +2061,19 @@ class WorkerMediaSmokeTest {
     var job = stoppedAtTheAdvertisedEnd(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
     job.getExecutionBuilder().setStartSequenceNumber(2);
     job.getDecisionBuilder().getAudioBuilder().setPadWithSilenceToAdvertisedEnd(true);
+    var ffmpegs = new CopyOnWriteArrayList<Process>();
 
     var completion =
-        executeToCompletion(engine(softwareCapabilities()), source.getParent(), job.build());
+        executeToCompletion(
+            engine(softwareCapabilities(), capturingTheFfmpegThatReadsTheSource(ffmpegs)),
+            source.getParent(),
+            job.build());
 
     assertThat(completion.report().getStreamsWithoutSamplesList())
         .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(12)));
     assertThat(completion.report().getStreamEndsList()).isEmpty();
     assertThat(completion.uploads().names()).contains("segment6.m4s");
+    assertTheWorkerEndedFfmpegWithSigterm(ffmpegs);
   }
 
   // A job of the two-track source that names the first track in a rendition, and copies the second
@@ -13449,6 +13466,29 @@ class WorkerMediaSmokeTest {
     job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(SEGMENTS_BEFORE_THE_STOP * 6L);
     job.getDecisionBuilder().getAudioBuilder().setStreamIndex(1);
     return job;
+  }
+
+  // The FFmpeg that reads the source writes the framecrc of the source's streams to its error
+  // output, pipe:2. The FFmpeg that finds an encode's first picture also writes a framecrc to its
+  // standard output, pipe:1.
+  private static ProcessLauncher capturingTheFfmpegThatReadsTheSource(List<Process> ffmpegs) {
+    var launcher = new ProcessBuilderLauncher();
+    return (command, jobAttemptId) -> {
+      var process = launcher.launch(command, jobAttemptId);
+      if (command.contains("pipe:2")
+          && Collections.indexOfSubList(command, List.of("-f", "framecrc", "pipe:1")) < 0) {
+        ffmpegs.add(process);
+      }
+
+      return process;
+    };
+  }
+
+  private static void assertTheWorkerEndedFfmpegWithSigterm(List<Process> ffmpegs) {
+    assertThat(ffmpegs)
+        .singleElement()
+        .extracting(ffmpeg -> ffmpeg.onExit().join().exitValue())
+        .isEqualTo(EXIT_CODE_OF_FFMPEG_ENDED_BY_SIGTERM);
   }
 
   private static VariantJob.Builder audioEndsLongBeforeVideoJob(Path source) {
