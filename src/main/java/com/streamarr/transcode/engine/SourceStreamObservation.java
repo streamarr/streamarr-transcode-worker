@@ -52,6 +52,8 @@ final class SourceStreamObservation {
   // cuts it away.
   private static final int DISCARD = 0x4;
   private static final int SOURCE_STREAMS_OUTPUT = 1;
+  // How the prefix ends that FFmpeg's log writes apart from a line's message, as "[aac @ 0x...] ".
+  private static final String LOG_PREFIX_END = "] ";
   static final String MAPPING_HEADER = "Stream mapping:";
 
   private final Map<Integer, TimeBase> timeBases = new HashMap<>();
@@ -92,7 +94,7 @@ final class SourceStreamObservation {
 
     var recordMatch = RECORD.matcher(line);
     if (recordMatch.find()) {
-      readRecord(recordMatch);
+      readRecord(line, recordMatch);
       return true;
     }
 
@@ -186,7 +188,7 @@ final class SourceStreamObservation {
   // A packet without a presentation time, as a raw H.264 or HEVC stream's, counts at its decode
   // time, which lies at most the reordering delay before it. A packet flagged for discarding is
   // no source sample.
-  private void readRecord(Matcher recordMatch) {
+  private void readRecord(String line, Matcher recordMatch) {
     try {
       var flags =
           Optional.ofNullable(recordMatch.group(5))
@@ -196,7 +198,7 @@ final class SourceStreamObservation {
         return;
       }
 
-      var stream = streamOf(recordMatch);
+      var stream = streamOf(line, recordMatch);
       if (stream.isEmpty()) {
         return;
       }
@@ -218,15 +220,16 @@ final class SourceStreamObservation {
     }
   }
 
-  // A record that starts its line names its stream with all of its digits. Otherwise part of a
-  // log line precedes the record and can end in digits of its own. The index is then the last
-  // digit, as a framecrc of at most ten streams has no other. In a framecrc of more streams, the
-  // last two digits can name a stream too: a record of stream 10 after "Stream #0:" reads as a
-  // record of stream 0 does after "Stream #0:1". Such a record counts for no stream, as a count
-  // for the wrong stream could move that stream's end by minutes.
-  private OptionalInt streamOf(Matcher recordMatch) {
+  // A record that starts its line, or follows a log line's prefix, names its stream with all of
+  // its digits. Otherwise part of a log line's message precedes the record and can end in digits
+  // of its own. The index is then the last digit, as a framecrc of at most ten streams has no
+  // other. In a framecrc of more streams, the last two digits can name a stream too: a record of
+  // stream 10 after "Stream #0:" reads as a record of stream 0 does after "Stream #0:1". Such a
+  // record counts for no stream, as a count for the wrong stream could move that stream's end by
+  // minutes.
+  private OptionalInt streamOf(String line, Matcher recordMatch) {
     var digits = recordMatch.group(1);
-    if (recordMatch.start() == 0 && namesAStream(digits)) {
+    if (followsNoLogMessage(line, recordMatch.start()) && namesAStream(digits)) {
       return OptionalInt.of(Integer.parseInt(digits));
     }
 
@@ -235,6 +238,11 @@ final class SourceStreamObservation {
     }
 
     return OptionalInt.of(Character.digit(digits.charAt(digits.length() - 1), 10));
+  }
+
+  private static boolean followsNoLogMessage(String line, int recordStart) {
+    return recordStart == 0
+        || line.startsWith(LOG_PREFIX_END, recordStart - LOG_PREFIX_END.length());
   }
 
   // Whether the digits are the index of a stream that the stream mapping listed. FFmpeg writes an
