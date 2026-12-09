@@ -174,6 +174,40 @@ class AudioRenditionsTest {
         .withMessageContaining("not both");
   }
 
+  @Test
+  @DisplayName(
+      "Should refuse a rendition that encodes FLAC when it carries no sample rate of its stream")
+  void shouldRefuseARenditionThatEncodesFlacWhenItCarriesNoSampleRateOfItsStream() {
+    var withoutFacts = AudioRendition.builder().streamIndex(2).decision(flacToTwoChannels());
+    var withoutARate =
+        AudioRendition.builder()
+            .streamIndex(2)
+            .decision(flacToTwoChannels())
+            .sourceAudio(Optional.of(SourceAudio.builder().codec("aac").channels(0).build()));
+
+    assertThatIllegalArgumentException()
+        .isThrownBy(withoutFacts::build)
+        .withMessageContaining("Rendition 2 encodes FLAC");
+    assertThatIllegalArgumentException()
+        .isThrownBy(withoutARate::build)
+        .withMessageContaining("Rendition 2 encodes FLAC");
+  }
+
+  @Test
+  @DisplayName(
+      "Should accept a rendition without facts of its stream when it copies FLAC or encodes"
+          + " another codec to a channel count")
+  void shouldAcceptARenditionWithoutFactsOfItsStreamWhenItCopiesFlacOrEncodesAnotherCodec() {
+    var flacCopy = AudioDecision.builder().mode(AudioMode.COPY).codec("flac").channels(2).build();
+    var aacToTwoChannels = flacToTwoChannels().toBuilder().codec("aac").build();
+
+    var copied = AudioRendition.builder().streamIndex(2).decision(flacCopy).build();
+    var encoded = AudioRendition.builder().streamIndex(3).decision(aacToTwoChannels).build();
+
+    assertThat(copied.sourceAudio()).isEmpty();
+    assertThat(encoded.sourceAudio()).isEmpty();
+  }
+
   private static TranscodeDecision.TranscodeDecisionBuilder decision() {
     return TranscodeDecision.builder()
         .transcodeMode(TranscodeMode.REMUX)
@@ -190,6 +224,16 @@ class AudioRenditionsTest {
 
   private static AudioDecision.AudioDecisionBuilder copy() {
     return AudioDecision.builder().mode(AudioMode.COPY).codec("ac3").channels(6);
+  }
+
+  // A FLAC encode to two channels that names no layout.
+  private static AudioDecision flacToTwoChannels() {
+    return AudioDecision.builder()
+        .mode(AudioMode.TRANSCODE)
+        .codec("flac")
+        .channels(2)
+        .bitrate(128_000L)
+        .build();
   }
 
   private static AudioDecision stereoAac() {

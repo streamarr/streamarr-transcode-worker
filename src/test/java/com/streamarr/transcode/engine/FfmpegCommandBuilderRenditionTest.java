@@ -701,23 +701,6 @@ class FfmpegCommandBuilderRenditionTest {
 
   @Test
   @DisplayName(
-      "Should leave FLAC's encoder its own frames, and count the grid in them, when a rendition's"
-          + " FLAC encode names no layout and the worker read no sample rate of the track")
-  void shouldLeaveFlacsEncoderItsOwnFramesWhenTheWorkerReadNoSampleRateOfARenditionsTrack() {
-    var cmd =
-        command(
-            TranscodeMode.AUDIO_TRANSCODE, startingAt(rendition(1, flacToTwoChannels()), AT_21_MS));
-
-    assertThat(variantOutput(cmd))
-        .containsSequence("-c:a:0", "flac", "-ac:a:0", "2")
-        .doesNotContain("-frame_size:a:0");
-    assertThat(valueOf(cmd, "-filter:a:0"))
-        .as("the longest FLAC block within 105 ms, which the encoder chooses by its rate")
-        .contains("if(gte(trunc(SR*105/1000),4608),4608,");
-  }
-
-  @Test
-  @DisplayName(
       "Should leave FLAC's encoder its own frames when a job without renditions encodes its"
           + " audio to FLAC without naming a layout")
   void shouldLeaveFlacsEncoderItsOwnFramesWhenAJobWithoutRenditionsEncodesFlacWithoutALayout() {

@@ -2052,6 +2052,35 @@ class WorkerMediaSmokeTest {
         .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
   }
 
+  // The MPEG-TS source's second track starts 12 s after the source's start. Within its own read
+  // limits, ffprobe reads no packet of the track and names no sample rate for it.
+  @Test
+  @DisplayName(
+      "Should encode FLAC frames of a twentieth of a second on the rendition's grid when ffprobe"
+          + " names no sample rate for the track within its own read limits")
+  void
+      shouldEncodeFlacFramesOfATwentiethOfASecondWhenFfprobeNamesNoSampleRateWithinItsOwnReadLimits()
+          throws Exception {
+    var source = mpegTsWhoseSecondTrackStartsAfter12Seconds();
+    var ratesWithinFfprobesOwnLimits =
+        List.of("-select_streams", "2", "-show_entries", "stream=sample_rate");
+    assertThat(firstValueOf(ffprobe(ratesWithinFfprobesOwnLimits, source)))
+        .as("the sample rate that ffprobe names for stream 2 within its own read limits")
+        .isZero();
+    var job = lateTrackJob(source, encodedTo("flac")).toBuilder();
+    job.getExecutionBuilder().setTargetSegmentDurationSeconds(3).setMediaSegmentCount(6);
+
+    var uploads = execute(engine(softwareCapabilities()), root, job.build());
+
+    assertThat(renditionRateOf(uploads, 2)).isEqualTo(44_100);
+    assertThat(renditionSamplesOf(uploads, 2, 0))
+        .as("each frame of segment 0 lasts a twentieth of a second")
+        .isNotEmpty()
+        .allMatch(sample -> sample.duration() == 2_205);
+    assertEveryFrameStartsOnTheGrid(
+        uploads, 2, new FrameGrid(firstSampleOf(source, 1, 44_100), 2_205));
+  }
+
   // The stereo encode of a 5.1 track limits the downmix, and the limiter holds its first frame
   // back while it looks ahead.
   @Test
@@ -2289,6 +2318,45 @@ class WorkerMediaSmokeTest {
             .flatMap(List::stream)
             .toList();
     runFfmpeg(arguments, source);
+    return source;
+  }
+
+  // 15 s of the fixture's video, a 48 kHz tone of that length as an AAC track, and a 44.1 kHz tone
+  // as an AAC track that starts 12 s later and lasts 3 s.
+  private Path mpegTsWhoseSecondTrackStartsAfter12Seconds() throws Exception {
+    copyMedia();
+    var source = root.resolve("second-track-starts-after-12-seconds.ts");
+    runFfmpeg(
+        List.of(
+            "-stream_loop",
+            "1",
+            "-i",
+            root.resolve("movie.mkv").toString(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=15",
+            "-itsoffset",
+            "12",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=44100:duration=3",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "2:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-t",
+            "15",
+            "-f",
+            "mpegts"),
+        source);
     return source;
   }
 

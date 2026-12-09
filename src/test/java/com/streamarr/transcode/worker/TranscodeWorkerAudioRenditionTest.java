@@ -95,6 +95,22 @@ class TranscodeWorkerAudioRenditionTest {
         "sample_rate":"44100","channels":2,"channel_layout":"stereo","bits_per_raw_sample":"16"}]}
       """;
 
+  // The pinned ffprobe's description, within its own read limits, of a 44.1 kHz AAC track of an
+  // MPEG-TS source whose first packet comes 12 s after the source's start, as stream 2.
+  private static final String LATE_AAC_WITHOUT_A_RATE =
+      """
+      {"streams":[{"index":2,"codec_name":"aac","codec_type":"audio","sample_rate":"0",
+        "channels":0,"bits_per_sample":0}]}
+      """;
+
+  // The pinned ffprobe's description of the same track within the read limits of a probe.
+  private static final String LATE_AAC =
+      """
+      {"streams":[{"index":2,"codec_name":"aac","profile":"LC","codec_type":"audio",
+        "sample_fmt":"fltp","sample_rate":"44100","channels":1,"channel_layout":"mono",
+        "bits_per_sample":0}]}
+      """;
+
   private static final String SUBTITLE =
       """
       {"streams":[{"index":2,"codec_name":"subrip","codec_type":"subtitle"}]}
@@ -892,6 +908,63 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(optionOf(launcher, job, "-filter:a:1")).contains("+(0),(2205))");
   }
 
+  // ffprobe names no sample rate, within its own read limits, for a track whose first packet
+  // comes late. The read limits of a probe reach that packet.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("flacEncodesOfALateTrack")
+  @DisplayName(
+      "Should read the track again with the read limits of a probe, and encode FLAC frames of a"
+          + " twentieth of a second, when ffprobe names no sample rate for a FLAC rendition's"
+          + " track")
+  void shouldReadTheTrackAgainWithTheReadLimitsOfAProbeWhenFfprobeNamesNoSampleRateForAFlacTrack(
+      String encode, AudioDecision.Builder flac) throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionOf(flac));
+
+    var connection = start(launcher, ffprobeOfALateTrack(LATE_AAC), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(readsOfStream2())
+        .satisfiesExactly(
+            withinFfprobesOwnLimits ->
+                assertThat(withinFfprobesOwnLimits).doesNotContain("-analyzeduration"),
+            withinAProbesLimits ->
+                assertThat(withinAProbesLimits)
+                    .containsSubsequence("-analyzeduration", "200M", "-probesize", "1G")
+                    .containsSubsequence("-scan_all_pmts", "0"));
+    assertThat(launcher.command(fromProto(job.getJobAttemptId())))
+        .as("%s: a twentieth of a second at 44.1 kHz", encode)
+        .containsSequence("-frame_size:a:1", "2205");
+  }
+
+  private static Stream<Arguments> flacEncodesOfALateTrack() {
+    var inANamedLayout =
+        encoded("flac")
+            .setChannels(1)
+            .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO);
+    return Stream.of(
+        Arguments.of("to a channel count", encoded("flac")),
+        Arguments.of("in a named layout", inANamedLayout));
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt at startup and start no FFmpeg when ffprobe names no sample rate"
+          + " for a FLAC rendition's track within the read limits of a probe")
+  void shouldFailTheAttemptAtStartupWhenFfprobeNamesNoSampleRateForAFlacTrackWithinAProbesLimits()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job =
+        jobWithStream2As(
+            TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionOf(encoded("flac")));
+
+    var connection = start(launcher, ffprobeOfALateTrack(LATE_AAC_WITHOUT_A_RATE), job);
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+    assertThat(readsOfStream2()).hasSize(2);
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
   @Test
   @DisplayName(
       "Should fail the attempt at startup and start no FFmpeg when ffprobe cannot read the start"
@@ -1299,6 +1372,26 @@ class TranscodeWorkerAudioRenditionTest {
             .setScale(0, RoundingMode.HALF_UP);
     return "{\"index\":%d,\"start_pts\":%s,\"start_time\":\"%s\",\"time_base\":\"1/%d\"}"
         .formatted(start.getKey(), startPts, start.getValue(), ticksPerSecond);
+  }
+
+  // ffprobe names no sample rate for stream 2 within its own read limits, and prints the given
+  // answer within the read limits of a probe.
+  private FfprobeExecutor ffprobeOfALateTrack(String withinAProbesLimits) {
+    return ffprobeStarting(
+        command -> {
+          var widened = command.arguments().contains("-analyzeduration");
+          var stream2 = widened ? withinAProbesLimits : LATE_AAC_WITHOUT_A_RATE;
+          return answerOf(Map.of("2", stream2), command);
+        });
+  }
+
+  // The arguments of each ffprobe run that read stream 2 itself, in the order of the runs.
+  private List<List<String>> readsOfStream2() {
+    return probeCommands.stream()
+        .filter(command -> selectsAStream(command) && "2".equals(selectedStreamOf(command)))
+        .map(ProbeCommand::arguments)
+        .filter(arguments -> !arguments.contains("-read_intervals"))
+        .toList();
   }
 
   // ffprobe answers for stream 2, and the given process is its read of stream 4.
