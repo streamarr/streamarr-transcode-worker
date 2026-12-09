@@ -12,12 +12,22 @@ import lombok.NonNull;
  * @param streamEnds the end of each chosen stream whose last source sample the attempt read
  * @param endedEarly present exactly when the last media segment that holds a source sample comes
  *     before the variant's last advertised media segment
+ * @param streamsWithoutSamples each chosen stream that the attempt pads with silence and from which
+ *     the attempt read no sample at or after the start of its first media segment
  */
 public record SourceEnd(
-    @NonNull List<StreamEnd> streamEnds, @NonNull Optional<EndedEarly> endedEarly) {
+    @NonNull List<StreamEnd> streamEnds,
+    @NonNull Optional<EndedEarly> endedEarly,
+    @NonNull List<StreamWithoutSamples> streamsWithoutSamples) {
 
   public SourceEnd {
     streamEnds = List.copyOf(streamEnds);
+    streamsWithoutSamples = List.copyOf(streamsWithoutSamples);
+  }
+
+  /** Where the chosen source streams ended, in an attempt that lists no stream without samples. */
+  public SourceEnd(@NonNull List<StreamEnd> streamEnds, @NonNull Optional<EndedEarly> endedEarly) {
+    this(streamEnds, endedEarly, List.of());
   }
 
   /** Whether the source's media ends in a segment before the attempt's first one. */
@@ -35,6 +45,16 @@ public record SourceEnd(
    *     attempt's zero-based timeline
    */
   public record StreamEnd(int streamIndex, @NonNull Duration endTime) {}
+
+  /**
+   * A chosen source stream from which the attempt read no sample at or after the start of its first
+   * media segment.
+   *
+   * @param streamIndex the stream's index within the source container
+   * @param readFrom the start of the attempt's first media segment, on the attempt's zero-based
+   *     timeline
+   */
+  public record StreamWithoutSamples(int streamIndex, @NonNull Duration readFrom) {}
 
   /**
    * The source's media ends before the variant's last advertised media segment.

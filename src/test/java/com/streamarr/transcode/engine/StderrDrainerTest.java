@@ -47,7 +47,7 @@ class StderrDrainerTest {
 
     try (var drainer =
         new StderrDrainer(new ByteArrayInputStream(errorOutput.getBytes(StandardCharsets.UTF_8)))) {
-      assertThat(drainer.observedSourceStreams())
+      assertThat(drainer.chosenSourceStreams().observed())
           .containsExactly(
               ObservedSourceStream.builder()
                   .sourceIndex(3)

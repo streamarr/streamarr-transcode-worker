@@ -51,7 +51,7 @@ class SourceEndRuleTest {
     var report =
         ruleFor(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
             .reportOn(
-                List.of(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+                chosen(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report)
         .isEqualTo(new SourceEnd(BOTH_ENDS, Optional.of(new EndedEarly(10, List.of(AUDIO_INDEX)))));
@@ -73,7 +73,7 @@ class SourceEndRuleTest {
 
     var report =
         ruleFor(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
-            .reportOn(List.of(video), NOTHING_DELIVERED);
+            .reportOn(chosen(video), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(3, List.of()));
   }
@@ -89,7 +89,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(copy()).reportOn(List.of(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+        ruleFor(copy()).reportOn(chosen(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(9, List.of(AUDIO_INDEX)));
   }
@@ -116,7 +116,7 @@ class SourceEndRuleTest {
             .video(copy())
             .build();
 
-    var report = rule.reportOn(List.of(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(8, List.of(AUDIO_INDEX)));
   }
@@ -130,8 +130,7 @@ class SourceEndRuleTest {
     var report =
         ruleFor(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
             .reportOn(
-                List.of(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS),
-                OptionalInt.of(11));
+                chosen(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), OptionalInt.of(11));
 
     assertThat(report.endedEarly()).contains(new EndedEarly(11, List.of(AUDIO_INDEX)));
   }
@@ -148,7 +147,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(held()).reportOn(List.of(VIDEO_ENDING_AT_64_SECONDS, audio), OptionalInt.of(13));
+        ruleFor(held()).reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, audio), OptionalInt.of(13));
 
     assertThat(report.endedEarly()).contains(new EndedEarly(11, List.of()));
   }
@@ -161,7 +160,7 @@ class SourceEndRuleTest {
     var report =
         ruleFor(held())
             .reportOn(
-                List.of(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+                chosen(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report).isEqualTo(new SourceEnd(BOTH_ENDS, Optional.empty()));
   }
@@ -178,7 +177,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(held()).reportOn(List.of(VIDEO_ENDING_AT_64_SECONDS, audio), NOTHING_DELIVERED);
+        ruleFor(held()).reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(11, List.of()));
   }
@@ -196,7 +195,7 @@ class SourceEndRuleTest {
             .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ofMillis(5_500))))
             .build();
 
-    var report = ruleFor(held()).reportOn(List.of(video), NOTHING_DELIVERED);
+    var report = ruleFor(held()).reportOn(chosen(video), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(1, List.of()));
   }
@@ -218,7 +217,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(held()).reportOn(List.of(endingOnTheBoundary, lastingNoTime), NOTHING_DELIVERED);
+        ruleFor(held()).reportOn(chosen(endingOnTheBoundary, lastingNoTime), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
@@ -248,7 +247,7 @@ class SourceEndRuleTest {
             .copiesAudio(true)
             .build();
 
-    var report = rule.reportOn(List.of(video, audio), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
@@ -280,7 +279,7 @@ class SourceEndRuleTest {
             .copiesAudio(true)
             .build();
 
-    var report = rule.reportOn(List.of(video, audio), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(1, List.of()));
   }
@@ -304,7 +303,7 @@ class SourceEndRuleTest {
             .video(copy())
             .build();
 
-    var report = rule.reportOn(List.of(video), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(1, List.of()));
   }
@@ -332,7 +331,7 @@ class SourceEndRuleTest {
             .video(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
             .build();
 
-    var report = rule.reportOn(List.of(video, endingOnTheStart), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, endingOnTheStart), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
@@ -360,7 +359,7 @@ class SourceEndRuleTest {
             .copiesAudio(copiesAudio)
             .build();
 
-    var report = rule.reportOn(List.of(VIDEO_ENDING_AT_64_SECONDS, audio), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(10, streamsWithMediaAfter));
   }
@@ -392,7 +391,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        rule.reportOn(List.of(VIDEO_ENDING_AT_64_SECONDS, copied, encoded), NOTHING_DELIVERED);
+        rule.reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, copied, encoded), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(10, List.of(ENCODED_RENDITION_INDEX)));
   }
@@ -422,7 +421,7 @@ class SourceEndRuleTest {
             .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
             .build();
 
-    var report = rule.reportOn(List.of(video, copied), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, copied), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
@@ -463,7 +462,7 @@ class SourceEndRuleTest {
             .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
             .build();
 
-    var report = rule.reportOn(List.of(video, copied, encoded), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, copied, encoded), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly())
         .contains(new EndedEarly(0, List.of(COPIED_RENDITION_INDEX, ENCODED_RENDITION_INDEX)));
@@ -482,7 +481,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(copy()).reportOn(List.of(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+        ruleFor(copy()).reportOn(chosen(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).isEmpty();
   }
@@ -495,7 +494,7 @@ class SourceEndRuleTest {
     var video = videoEndingAt64Seconds().lastKeyframeStart(Optional.empty()).build();
 
     var report =
-        ruleFor(copy()).reportOn(List.of(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+        ruleFor(copy()).reportOn(chosen(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report).isEqualTo(new SourceEnd(BOTH_ENDS, Optional.empty()));
   }
@@ -507,7 +506,7 @@ class SourceEndRuleTest {
   void shouldReportOnlyTheAudiosEndWhenAnEncodeReadNoneOfTheVideo() {
     var report =
         ruleFor(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
-            .reportOn(List.of(AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+            .reportOn(chosen(AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report)
         .isEqualTo(
@@ -525,7 +524,7 @@ class SourceEndRuleTest {
             .end(MediaTime.of(Duration.ZERO))
             .build();
 
-    var report = ruleFor(held()).reportOn(List.of(audio), NOTHING_DELIVERED);
+    var report = ruleFor(held()).reportOn(chosen(audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).isEmpty();
   }
@@ -558,6 +557,13 @@ class SourceEndRuleTest {
         .lastStart(MediaTime.of(Duration.ofMillis(83_989)))
         .end(MediaTime.of(Duration.ofSeconds(84)))
         .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ofMillis(83_989))));
+  }
+
+  // The streams that the stream mapping chose, each with samples that the framecrc showed.
+  private static ChosenSourceStreams chosen(ObservedSourceStream... streams) {
+    var observed = List.of(streams);
+    return new ChosenSourceStreams(
+        observed.stream().map(ObservedSourceStream::sourceIndex).toList(), observed);
   }
 
   // 14 segments of 6 s: the last advertised segment, 13, runs from 78 s to 84 s.

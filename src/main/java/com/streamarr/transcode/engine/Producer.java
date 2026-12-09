@@ -94,7 +94,6 @@ public final class Producer {
   private final MonotonicClock clock;
   private final String threadName;
   private final SourceEndRule sourceEndRule;
-  private final int startSequenceNumber;
   private final CompletableFuture<AttemptOutcome> outcome = new CompletableFuture<>();
   private final Object lock = new Object();
   // The latest video or audio sample end that the reader has read, and the latest one taken.
@@ -142,7 +141,6 @@ public final class Producer {
     this.jobAttemptId = settings.jobAttemptId();
     this.threadName = "producer-" + settings.jobAttemptId();
     this.sourceEndRule = settings.sourceEndRule();
-    this.startSequenceNumber = settings.startSequenceNumber();
   }
 
   /**
@@ -177,6 +175,8 @@ public final class Producer {
    *     places whole in the segment whose interval holds their start
    * @param copiedRenditionStreamIndexes the source stream index of each rendition that the attempt
    *     copies, whose packets the producer also places whole by their start
+   * @param paddedRenditionStreamIndexes the source stream index of each rendition that the attempt
+   *     pads with silence to the advertised end
    * @param memoryBudget the worker's segment memory, which every producer of the worker shares
    * @param pauses the tally of pauses and holds that every producer of the engine keeps
    * @param clock the clock that times each media segment's production
@@ -203,6 +203,7 @@ public final class Producer {
       @Singular Map<Integer, MediaTime> copiedRenditionOrigins,
       @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes,
       @NonNull Optional<Duration> paddedAudioEnd,
+      @Singular("paddedRenditionStreamIndex") Set<Integer> paddedRenditionStreamIndexes,
       @NonNull SegmentMemoryBudget memoryBudget,
       @NonNull ProducerPauses pauses,
       @NonNull SegmentSink sink,
@@ -234,13 +235,15 @@ public final class Producer {
             .sourceEndRule(
                 SourceEndRule.builder()
                     .intervals(intervals)
+                    .startSequenceNumber(startSequenceNumber)
                     .mediaSegmentCount(mediaSegmentCount)
                     .video(videoDecision)
                     .copiesAudio(copiesAudio)
                     .renditionStreamIndexes(renditionStreamIndexes)
                     .copiedRenditionStreamIndexes(copiedRenditionStreamIndexes)
+                    .padsAudio(paddedAudioEnd.isPresent())
+                    .paddedRenditionStreamIndexes(paddedRenditionStreamIndexes)
                     .build())
-            .startSequenceNumber(startSequenceNumber)
             .build();
     var ffmpeg =
         FfmpegProcess.builder()
@@ -1186,10 +1189,11 @@ public final class Producer {
 
   // An attempt that starts after every source sample has no media segment to deliver.
   private AttemptOutcome outcomeOfCompleteOutput() {
-    var observedSourceStreams = ffmpeg.observedSourceStreams();
+    var chosenSourceStreams = ffmpeg.chosenSourceStreams();
     synchronized (lock) {
-      var sourceEnd = sourceEndRule.reportOn(observedSourceStreams, lastDeliveredMediaSegment);
-      if (lastDeliveredMediaSegment.isEmpty() && !sourceEnd.endsBefore(startSequenceNumber)) {
+      var sourceEnd = sourceEndRule.reportOn(chosenSourceStreams, lastDeliveredMediaSegment);
+      if (lastDeliveredMediaSegment.isEmpty()
+          && !sourceEnd.endsBefore(sourceEndRule.startSequenceNumber())) {
         return new Failed(
             ProducerFailure.NO_MEDIA_SEGMENT, "FFmpeg exited cleanly without a media segment");
       }
@@ -1261,6 +1265,5 @@ public final class Producer {
       Duration stallTimeout,
       boolean audioInputReadsAhead,
       MonotonicClock clock,
-      SourceEndRule sourceEndRule,
-      int startSequenceNumber) {}
+      SourceEndRule sourceEndRule) {}
 }

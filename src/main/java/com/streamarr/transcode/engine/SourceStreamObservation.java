@@ -104,6 +104,12 @@ final class SourceStreamObservation {
     return line.startsWith("#");
   }
 
+  /** The streams that the stream mapping chose for the framecrc, and what it showed of them. */
+  synchronized ChosenSourceStreams chosenStreams() {
+    var streamIndexes = new TreeMap<>(sourceIndexes).values().stream().distinct().toList();
+    return new ChosenSourceStreams(streamIndexes, streams());
+  }
+
   /**
    * Each stream whose source the output showed with its packets or its decoded samples, in the
    * order the command maps them.

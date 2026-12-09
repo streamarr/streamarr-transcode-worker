@@ -166,6 +166,24 @@ class SourceStreamObservationTest {
                 .build());
   }
 
+  @Test
+  @DisplayName(
+      "Should name each stream that the mapping chose, in its order, when the framecrc shows no"
+          + " sample of one of them")
+  void shouldNameEachStreamThatTheMappingChoseWhenTheFramecrcShowsNoSampleOfOne() {
+    readAll(
+        MAPPING
+            + HEADER
+            + """
+            0,        0,          0,       40,     1000, 0x0a1b2c3d
+            """);
+
+    var chosen = observation.chosenStreams();
+
+    assertThat(chosen.streamIndexes()).containsExactly(2, 1);
+    assertThat(chosen.observed()).extracting(ObservedSourceStream::sourceIndex).containsExactly(2);
+  }
+
   // A command that encodes the audio also decodes it to PCM as the framecrc's third stream. The
   // last Opus packet of a Matroska source lasts its whole 20 ms frame, and its DiscardPadding
   // reaches FFmpeg as side data that the decoder applies: 12 of the frame's 960 samples are the

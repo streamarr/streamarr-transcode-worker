@@ -33,13 +33,17 @@ import lombok.Singular;
 @Builder
 record SourceEndRule(
     @NonNull SegmentIntervals intervals,
+    int startSequenceNumber,
     int mediaSegmentCount,
     @NonNull VideoDecision video,
     boolean copiesAudio,
+    boolean padsAudio,
     @NonNull @Singular("renditionStreamIndex") Set<Integer> renditionStreamIndexes,
-    @NonNull @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes) {
+    @NonNull @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes,
+    @NonNull @Singular("paddedRenditionStreamIndex") Set<Integer> paddedRenditionStreamIndexes) {
 
-  SourceEnd reportOn(List<ObservedSourceStream> streams, OptionalInt lastDeliveredMediaSegment) {
+  SourceEnd reportOn(ChosenSourceStreams chosen, OptionalInt lastDeliveredMediaSegment) {
+    var streams = chosen.observed();
     var ends =
         streams.stream()
             .map(

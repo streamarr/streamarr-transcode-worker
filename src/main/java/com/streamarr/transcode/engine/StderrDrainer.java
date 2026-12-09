@@ -47,9 +47,9 @@ final class StderrDrainer implements AutoCloseable {
    * The chosen source streams that the error output's framecrc showed, once FFmpeg has exited: the
    * drain reads to the end of the error output first, waiting at most a second.
    */
-  List<ObservedSourceStream> observedSourceStreams() {
+  ChosenSourceStreams chosenSourceStreams() {
     awaitRecentOutput(EXIT_DETAIL_WAIT);
-    return sourceStreams.streams();
+    return sourceStreams.chosenStreams();
   }
 
   /**

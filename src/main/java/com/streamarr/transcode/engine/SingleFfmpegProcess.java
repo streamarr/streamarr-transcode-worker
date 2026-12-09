@@ -129,8 +129,8 @@ final class SingleFfmpegProcess implements FfmpegProcess {
   }
 
   @Override
-  public List<ObservedSourceStream> observedSourceStreams() {
-    return errorOutput.observedSourceStreams();
+  public ChosenSourceStreams chosenSourceStreams() {
+    return errorOutput.chosenSourceStreams();
   }
 
   @Override
