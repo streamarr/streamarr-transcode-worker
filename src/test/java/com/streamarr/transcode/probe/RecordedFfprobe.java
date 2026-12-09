@@ -186,11 +186,6 @@ final class RecordedFfprobe {
         this.keyframes = Optional.of(output);
         return this;
       }
-
-      private AnswersBuilder keyframes(Optional<String> output) {
-        this.keyframes = output;
-        return this;
-      }
     }
   }
 
