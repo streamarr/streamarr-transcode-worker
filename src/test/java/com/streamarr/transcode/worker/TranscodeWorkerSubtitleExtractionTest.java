@@ -8,6 +8,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfig
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.sourceBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
+import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.captionTrack;
 import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.extractionRequestBuilder;
 import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.fileTrack;
 import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.startExtraction;
@@ -29,6 +30,7 @@ import build.buf.gen.streamarr.transcode.v1.SubtitleFontFailure;
 import build.buf.gen.streamarr.transcode.v1.SubtitleTrackFailure;
 import build.buf.gen.streamarr.transcode.v1.SubtitleTrackResult;
 import build.buf.gen.streamarr.transcode.v1.SubtitleTrackResults;
+import build.buf.gen.streamarr.transcode.v1.VideoStreamCaptions;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
 import com.google.protobuf.ByteString;
 import com.streamarr.transcode.engine.ProcessLauncher;
@@ -109,6 +111,12 @@ class TranscodeWorkerSubtitleExtractionTest {
         {"index": 3, "codec_type": "attachment", "extradata_size": 1028,
          "tags": {"filename": "Fallback.otf", "mimetype": "application/vnd.ms-opentype"}}
       ]}
+      """;
+
+  private static final String CAPTIONED_STREAMS =
+      """
+      {"streams": [{"index": 0, "codec_name": "mpeg2video", "codec_type": "video"}],
+       "format": {"start_time": "0.000000"}}
       """;
 
   private static final String SUBTITLE_FILE_STREAMS =
@@ -575,6 +583,48 @@ class TranscodeWorkerSubtitleExtractionTest {
     assertThat(report.result()).isEqualTo(tracks(extracted(2)));
   }
 
+  @Test
+  @DisplayName(
+      "Should extract the captions that a video stream carries when a version 2 request names them")
+  void shouldExtractTheCaptionsThatAVideoStreamCarriesWhenAVersion2RequestNamesThem()
+      throws Exception {
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(CAPTIONED_STREAMS)
+            .captions(0, ONE_CUE)
+            .firstCaptionFrame(0, "1.000000");
+
+    var report =
+        extract(
+            tools.launcher(),
+            extractionRequestBuilder().setSubtitleExtractionVersion(2).addTracks(captionTrack(0)));
+
+    assertThat(report.documents())
+        .extracting(document -> document.header().getFormat(), Document::text)
+        .containsExactly(
+            tuple(SUBTITLE_DOCUMENT_FORMAT_WEBVTT, "WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n"));
+    assertThat(report.result()).isEqualTo(tracks(extracted(1)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should extract text tracks by version 1's rules when a version 2 request names no captions")
+  void shouldExtractTextTracksByVersion1sRulesWhenAVersion2RequestNamesNoCaptions()
+      throws Exception {
+    var tools =
+        new ScriptedSubtitleTools().probing(STREAMS).document(WEBVTT, utf8(WEBVTT_DOCUMENT));
+
+    var report =
+        extract(
+            tools.launcher(),
+            extractionRequestBuilder()
+                .setSubtitleExtractionVersion(2)
+                .addTracks(streamTrack(WEBVTT)));
+
+    assertThat(report.documents()).extracting(Document::text).containsExactly(DELIVERED_WEBVTT);
+    assertThat(report.result()).isEqualTo(tracks(extracted(1)));
+  }
+
   @ParameterizedTest(name = "{0}")
   @ValueSource(strings = {"missing.srt", "../movie.en.srt", "subtitles"})
   @DisplayName(
@@ -697,7 +747,25 @@ class TranscodeWorkerSubtitleExtractionTest {
             request ->
                 request
                     .addTracks(fileTrack("movie.en.srt"))
-                    .addTracks(fileTrack("movie.en.srt").setRightToLeft(true))));
+                    .addTracks(fileTrack("movie.en.srt").setRightToLeft(true))),
+        Named.of(
+            "a version 1 track of a video stream's captions",
+            request -> request.addTracks(captionTrack(0))),
+        Named.of(
+            "a caption track that names no video stream",
+            request ->
+                request
+                    .setSubtitleExtractionVersion(2)
+                    .addTracks(
+                        SubtitleExtractionTrack.newBuilder()
+                            .setVideoStreamCaptions(VideoStreamCaptions.getDefaultInstance()))),
+        Named.of(
+            "two tracks of one video stream's captions",
+            request ->
+                request
+                    .setSubtitleExtractionVersion(2)
+                    .addTracks(captionTrack(0))
+                    .addTracks(captionTrack(0).setLanguage("en"))));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -706,10 +774,10 @@ class TranscodeWorkerSubtitleExtractionTest {
       "Should refuse the attempt as an unsupported version, without running FFmpeg, when the"
           + " request's version is unknown")
   void shouldRefuseTheAttemptAsAnUnsupportedVersionWithoutRunningFfmpegWhenTheVersionIsUnknown(
-      Consumer<SubtitleExtractionRequest.Builder> versionTwo) throws Exception {
+      Consumer<SubtitleExtractionRequest.Builder> unknownVersion) throws Exception {
     var launcher = new ScriptedSubtitleTools().launcher();
     var request = twoTrackRequest();
-    versionTwo.accept(request);
+    unknownVersion.accept(request);
 
     var report = extract(launcher, request);
 
@@ -721,10 +789,10 @@ class TranscodeWorkerSubtitleExtractionTest {
   // A later version may change the rules of the request, so the version decides first.
   static Stream<Named<Consumer<SubtitleExtractionRequest.Builder>>> requestsOfAnUnknownVersion() {
     return Stream.of(
-        Named.of("version 2", request -> request.setSubtitleExtractionVersion(2)),
+        Named.of("version 3", request -> request.setSubtitleExtractionVersion(3)),
         Named.of(
-            "version 2 with no track",
-            request -> request.setSubtitleExtractionVersion(2).clearTracks()));
+            "version 3 with no track",
+            request -> request.setSubtitleExtractionVersion(3).clearTracks()));
   }
 
   @ParameterizedTest(name = "a limit of {0} and {1} track(s)")

@@ -367,8 +367,8 @@ public final class TranscodeWorker implements AutoCloseable {
     capabilities.addMeasurementVersions(FfprobeExecutor.MEASUREMENT_VERSION);
     capabilities.addAllBitstreamRewrites(BitstreamRewrites.declared());
     capabilities.addAllVideoCopyFeatures(PlannedCopies.declaredFeatures());
-    capabilities.addSubtitleExtractionVersions(
-        WorkerSubtitleExtractionMapper.SUBTITLE_EXTRACTION_VERSION);
+    capabilities.addAllSubtitleExtractionVersions(
+        WorkerSubtitleExtractionMapper.SUBTITLE_EXTRACTION_VERSIONS);
     engine.workerVerifiedEncoders().stream()
         .map(WorkerVideoEncoders::toProto)
         .forEach(capabilities::addVideoEncoders);

@@ -175,7 +175,7 @@ public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.Comm
   }
 
   /** The WebVTT document that FFmpeg's caption decoder writes for the video stream's captions. */
-  ScriptedSubtitleTools captions(int videoStreamIndex, String webVtt) {
+  public ScriptedSubtitleTools captions(int videoStreamIndex, String webVtt) {
     return captions(videoStreamIndex, ScriptedProcess.builder().output(utf8(webVtt)));
   }
 
@@ -189,7 +189,7 @@ public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.Comm
    * ffprobe states the time of the video stream's first frame that carries caption data, in seconds
    * on the stream's own clock.
    */
-  ScriptedSubtitleTools firstCaptionFrame(int videoStreamIndex, String ptsTime) {
+  public ScriptedSubtitleTools firstCaptionFrame(int videoStreamIndex, String ptsTime) {
     return firstCaptionFrame(
         videoStreamIndex,
         ScriptedProcess.builder()
