@@ -241,6 +241,7 @@ public class FfmpegCommandBuilder {
   private static final String AAC = "aac";
   private static final String LIBOPUS = "libopus";
   private static final String FLAC = "flac";
+  private static final String VORBIS = "vorbis";
   private static final String FRAME_SIZE = "-frame_size:a";
   private static final StreamTime MEDIA_TIME_ZERO = new StreamTime(0, 1, 1);
 
@@ -1746,8 +1747,12 @@ public class FfmpegCommandBuilder {
   // the earlier frames. It gives the first frame that a seek reads its packet's rounded time too.
   private record FramePlacement(TrackFrames frames, int sampleRate) {
 
+    // Vorbis's encoder switches between short and long blocks as the signal changes, so the
+    // frames after the worker's read can hold another length than the frames that it read.
     static Optional<FramePlacement> of(SourceAudio source) {
-      if (source.frames().isEmpty() || source.sampleRate().isEmpty()) {
+      if (source.frames().isEmpty()
+          || source.sampleRate().isEmpty()
+          || VORBIS.equals(source.codec())) {
         return Optional.empty();
       }
 
