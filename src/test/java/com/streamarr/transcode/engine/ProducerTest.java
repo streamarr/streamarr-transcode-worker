@@ -821,8 +821,9 @@ class ProducerTest {
     assertThat(process.isAlive()).isFalse();
   }
 
-  // FFmpeg writes the framecrc records that its muxer holds only as it ends on its own. After a
-  // forced end, the records that remain do not show which streams the attempt read.
+  // FFmpeg writes the framecrc records that its muxer holds as it exits, after a termination
+  // request too. A forced end loses those records, so the records that remain do not show the
+  // streams that the attempt read.
   @Test
   @DisplayName(
       "Should complete reporting nothing read from the source when FFmpeg outlives the grace period"
