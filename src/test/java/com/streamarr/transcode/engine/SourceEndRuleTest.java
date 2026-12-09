@@ -537,7 +537,7 @@ class SourceEndRuleTest {
   @DisplayName(
       "Should list each padded rendition's stream without a sample from the first segment's start"
           + " when the stream ends before that start or the framecrc shows no sample of the stream")
-  void shouldListEachPaddedRenditionsStreamWithoutASampleFromTheFirstSegmentsStart() {
+  void shouldListEachPaddedRenditionsStreamWhenItEndsBeforeTheFirstSegmentOrShowsNoSample() {
     var video =
         videoEndingAt64Seconds()
             .lastStart(MediaTime.of(Duration.ofMillis(83_958)))
@@ -618,7 +618,7 @@ class SourceEndRuleTest {
   @DisplayName(
       "Should list each stream without a sample from the first segment's start when the attempt"
           + " neither pads the stream nor holds it as its last frame")
-  void shouldListEachUnfilledStreamWithoutASampleFromTheFirstSegmentsStart() {
+  void shouldListEachStreamWithoutASampleWhenTheAttemptNeitherPadsNorHoldsIt() {
     var endingBeforeTheStart =
         audioEndingAt84Seconds()
             .lastStart(MediaTime.of(Duration.ofMillis(63_979)))
