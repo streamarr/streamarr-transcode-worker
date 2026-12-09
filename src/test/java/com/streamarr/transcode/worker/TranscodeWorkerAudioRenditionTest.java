@@ -127,6 +127,9 @@ class TranscodeWorkerAudioRenditionTest {
   // The pinned ffprobe's answer to the read of an audio stream's first packet, here at 0 in a
   // container that starts at 0.
   private static final String FIRST_PACKET_AT_ZERO = firstPacket(0, "1/48000");
+
+  // The read interval of the run that reads only a stream's first packet.
+  private static final String FIRST_PACKET_ONLY = "%+#1";
   private static final String STARTS_AT_ZERO = starts("matroska,webm", "0.000000", Map.of());
 
   @TempDir Path tempDir;
@@ -242,8 +245,9 @@ class TranscodeWorkerAudioRenditionTest {
 
   @Test
   @DisplayName(
-      "Should read each encoded rendition's stream with ffprobe before FFmpeg, and of a copied"
-          + " rendition's only the first packet, when the encoded renditions name their layouts")
+      "Should read each encoded rendition's stream and its first decoded frames in one ffprobe run"
+          + " before FFmpeg, and of a copied rendition's only the first packet, when the encoded"
+          + " renditions name their layouts")
   void shouldReadEachEncodedRenditionsStreamBeforeFfmpegWhenTheEncodedRenditionsNameTheirLayouts()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
@@ -270,16 +274,10 @@ class TranscodeWorkerAudioRenditionTest {
             firstPacketOfStream1 ->
                 assertThat(firstPacketOfStream1)
                     .containsSubsequence("-select_streams", "1", "-read_intervals", "%+#1"),
-            ffprobeOfStream2 ->
-                assertThat(ffprobeOfStream2)
-                    .containsSubsequence("-select_streams", "2")
-                    .doesNotContain("-read_intervals"),
+            ffprobeOfStream2 -> assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream2, "2"),
             levelsOfStream2 ->
                 assertThat(levelsOfStream2).containsSubsequence("-map", "0:2", "-frames:a", "1"),
-            ffprobeOfStream4 ->
-                assertThat(ffprobeOfStream4)
-                    .containsSubsequence("-select_streams", "4")
-                    .doesNotContain("-read_intervals"));
+            ffprobeOfStream4 -> assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream4, "4"));
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSubsequence("-drc_scale:2", "0", "-target_level:2", "-31", "-i")
         .containsSequence("-map", "1:1?", "-map", "1:2?", "-map", "1:4?")
@@ -780,8 +778,8 @@ class TranscodeWorkerAudioRenditionTest {
 
   @Test
   @DisplayName(
-      "Should read the source's start times once, then each encoded rendition's stream, and no"
-          + " first packet, when the job copies no rendition")
+      "Should read the source's start times once, then each encoded rendition's stream with its"
+          + " first decoded frames, and no first packet, when the job copies no rendition")
   void shouldReadTheStartTimesOnceAndNoFirstPacketWhenTheJobCopiesNoRendition() throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var stereo =
@@ -804,14 +802,14 @@ class TranscodeWorkerAudioRenditionTest {
         .satisfiesExactly(
             startTimes ->
                 assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"),
-            ffprobeOfStream2 ->
-                assertThat(ffprobeOfStream2)
-                    .containsSubsequence("-select_streams", "2")
-                    .doesNotContain("-read_intervals"),
-            ffprobeOfStream4 ->
-                assertThat(ffprobeOfStream4)
-                    .containsSubsequence("-select_streams", "4")
-                    .doesNotContain("-read_intervals"));
+            ffprobeOfStream2 -> {
+              assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream2, "2");
+              assertThat(ffprobeOfStream2).doesNotContain(FIRST_PACKET_ONLY);
+            },
+            ffprobeOfStream4 -> {
+              assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream4, "4");
+              assertThat(ffprobeOfStream4).doesNotContain(FIRST_PACKET_ONLY);
+            });
   }
 
   @Test
@@ -974,10 +972,7 @@ class TranscodeWorkerAudioRenditionTest {
             firstPacketOfStream1 ->
                 assertThat(firstPacketOfStream1)
                     .containsSubsequence("-select_streams", "1", "-read_intervals", "%+#1"),
-            ffprobeOfStream2 ->
-                assertThat(ffprobeOfStream2)
-                    .containsSubsequence("-select_streams", "2")
-                    .doesNotContain("-read_intervals"));
+            ffprobeOfStream2 -> assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream2, "2"));
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSequence("-c:a:1", "flac", "-ac:a:1", "2")
         .containsSequence("-frame_size:a:1", "2205");
@@ -1002,14 +997,16 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
     assertThat(readsOfStream2())
         .satisfiesExactly(
-            withinFfprobesOwnLimits ->
-                assertThat(withinFfprobesOwnLimits)
-                    .containsSubsequence("-select_streams", "2")
-                    .doesNotContain("-analyzeduration"),
-            withinAProbesLimits ->
-                assertThat(withinAProbesLimits)
-                    .containsSubsequence("-analyzeduration", "200M", "-probesize", "1G")
-                    .containsSubsequence("-scan_all_pmts", "0"));
+            withinFfprobesOwnLimits -> {
+              assertReadsTheStreamAndItsFirstFrames(withinFfprobesOwnLimits, "2");
+              assertThat(withinFfprobesOwnLimits).doesNotContain("-analyzeduration");
+            },
+            withinAProbesLimits -> {
+              assertReadsTheStreamAndItsFirstFrames(withinAProbesLimits, "2");
+              assertThat(withinAProbesLimits)
+                  .containsSubsequence("-analyzeduration", "200M", "-probesize", "1G")
+                  .containsSubsequence("-scan_all_pmts", "0");
+            });
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .as("%s: a twentieth of a second at 44.1 kHz", encode)
         .containsSequence("-frame_size:a:1", "2205");
@@ -1468,8 +1465,17 @@ class TranscodeWorkerAudioRenditionTest {
     return probeCommands.stream()
         .filter(command -> selectsAStream(command) && "2".equals(selectedStreamOf(command)))
         .map(ProbeCommand::arguments)
-        .filter(arguments -> !arguments.contains("-read_intervals"))
+        .filter(arguments -> !arguments.contains(FIRST_PACKET_ONLY))
         .toList();
+  }
+
+  // One ffprobe run reads the stream's facts and the stream's first eight decoded frames.
+  private static void assertReadsTheStreamAndItsFirstFrames(List<String> arguments, String stream) {
+    assertThat(arguments)
+        .contains("-show_streams")
+        .containsSubsequence("-select_streams", stream)
+        .containsSubsequence("-read_intervals", "%+#8")
+        .containsSubsequence("-show_entries", "frame=pts,nb_samples");
   }
 
   // ffprobe answers for stream 2, and the given process is its read of stream 4.
@@ -1506,7 +1512,7 @@ class TranscodeWorkerAudioRenditionTest {
       return STARTS_AT_ZERO;
     }
 
-    if (command.arguments().contains("-read_intervals")) {
+    if (command.arguments().contains(FIRST_PACKET_ONLY)) {
       return FIRST_PACKET_AT_ZERO;
     }
 
