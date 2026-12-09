@@ -87,6 +87,9 @@ class ProducerTest {
   // A scripted FFmpeg writes no framecrc of the source's streams.
   private static final SourceEnd NOTHING_READ_FROM_THE_SOURCE =
       new SourceEnd(List.of(), Optional.empty());
+  // The mp4 muxer writes a moov with no size when the AC-3 or E-AC-3 sample entry has no packet.
+  private static final byte[] UNSIZED_MOOV =
+      IsoBoxes.concat(IsoBoxes.ftyp(), IsoBoxes.header(0, "moov"));
   private static final String REPLACEMENT_COPY_RECORDING = "07-copy-seek30.fmp4";
   private static final long AUDIO_SAMPLE_AT_25_SECONDS = 1_200_000;
   private static final long AUDIO_SAMPLE_AT_30_SECONDS = 1_440_000;
@@ -3802,6 +3805,62 @@ class ProducerTest {
 
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
     assertThat(sink.acceptedNames()).isEmpty();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("unsizedMoovsThatShowNoStreamWithoutSamples")
+  @DisplayName(
+      "Should fail the attempt as malformed output and deliver nothing when FFmpeg writes a moov"
+          + " with no size and does not show a chosen stream without a sample")
+  void shouldFailAsMalformedOutputWhenFfmpegWritesAnUnsizedMoovAndShowsNoStreamWithoutSamples(
+      String description, ScriptedProcess.ScriptedProcessBuilder process) {
+    var producer =
+        producerLaunching(process.output(UNSIZED_MOOV).exitTiming(ExitTiming.AT_LAUNCH).build())
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
+    assertThat(sink.acceptedNames()).isEmpty();
+  }
+
+  static Stream<Arguments> unsizedMoovsThatShowNoStreamWithoutSamples() {
+    return Stream.of(
+        Arguments.of(
+            "FFmpeg exits with an error",
+            ScriptedProcess.builder()
+                .exitCode(1)
+                .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)),
+        Arguments.of(
+            "the framecrc shows a sample of each chosen stream",
+            ScriptedProcess.builder()
+                .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_A_RECORD_OF_EACH)),
+        Arguments.of(
+            "FFmpeg's error output stays open after FFmpeg exits",
+            ScriptedProcess.builder()
+                .errorOutputOutlivesExit(true)
+                .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as malformed output and end FFmpeg when FFmpeg writes a moov with no"
+          + " size and then outlives the grace period")
+  void shouldFailAsMalformedOutputAndEndFfmpegWhenItWritesAnUnsizedMoovAndOutlivesTheGracePeriod() {
+    var process =
+        ScriptedProcess.builder()
+            .output(UNSIZED_MOOV)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
+            .build();
+
+    var producer =
+        producerLaunching(process)
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .gracePeriod(Duration.ofMillis(200))
+            .start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
+    assertThat(process.wasDestroyedForcibly()).isTrue();
   }
 
   @Test
