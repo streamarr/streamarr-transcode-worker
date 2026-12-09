@@ -89,8 +89,8 @@ class AudioRenditionsTest {
   }
 
   @Test
-  @DisplayName("Should refuse a rendition whose decision carries no audio")
-  void shouldRefuseARenditionWhoseDecisionCarriesNoAudio() {
+  @DisplayName("Should refuse a rendition when its decision carries no audio")
+  void shouldRefuseARenditionWhenItsDecisionCarriesNoAudio() {
     var rendition =
         AudioRendition.builder()
             .streamIndex(1)
@@ -102,8 +102,8 @@ class AudioRenditionsTest {
   }
 
   @Test
-  @DisplayName("Should refuse a rendition that names a negative source stream")
-  void shouldRefuseARenditionThatNamesANegativeSourceStream() {
+  @DisplayName("Should refuse a rendition when it names a negative source stream")
+  void shouldRefuseARenditionWhenItNamesANegativeSourceStream() {
     var rendition = AudioRendition.builder().streamIndex(-1).decision(copy().build());
 
     assertThatIllegalArgumentException().isThrownBy(rendition::build).withMessageContaining("-1");
@@ -122,8 +122,8 @@ class AudioRenditionsTest {
   }
 
   @Test
-  @DisplayName("Should tell an encoded rendition from a copied one")
-  void shouldTellAnEncodedRenditionFromACopiedOne() {
+  @DisplayName("Should report that a rendition encodes only when its decision encodes")
+  void shouldReportThatARenditionEncodesOnlyWhenItsDecisionEncodes() {
     var source = SourceAudio.builder().codec("ac3").channels(6).build();
     var encoded =
         AudioRendition.builder()
@@ -157,8 +157,9 @@ class AudioRenditionsTest {
 
   @Test
   @DisplayName(
-      "Should refuse a decision that carries audio in the variant's segments and names renditions")
-  void shouldRefuseADecisionThatCarriesAudioInTheVariantsSegmentsAndNamesRenditions() {
+      "Should refuse a decision when it carries audio in the variant's segments and names"
+          + " renditions")
+  void shouldRefuseADecisionWhenItCarriesAudioInTheVariantsSegmentsAndNamesRenditions() {
     var decision = decision().audioDecision(copy().build()).audioRenditions(Optional.of(oneCopy()));
 
     assertThatIllegalArgumentException()
