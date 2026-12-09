@@ -30,8 +30,6 @@ public class FfmpegCommandBuilder {
   // outputs of a held encode's filter graph.
   private static final int AUDIO_INPUT = 1;
   private static final String HELD_VIDEO_LABEL = "[held_video]";
-  private static final String HELD_AUDIO_LABEL = "[held_audio]";
-  private static final String FILTERED_HELD_AUDIO_LABEL = "[filtered_held_audio]";
   private static final String BURNED_VIDEO_LABEL = "[burned_video]";
   private static final String FILTER_COMPLEX = "-filter_complex";
   // How long before the attempt's seek the subtitle's input starts reading: as far back as mpv
@@ -927,33 +925,48 @@ public class FfmpegCommandBuilder {
   // of the first frames would decide the channels, and an integer downmix would lower the level.
   private static void addOneFilterGraphOfBothInputs(List<String> cmd, TranscodeDecision decision) {
     var video = takeOptionValue(cmd, "-vf").orElseThrow();
-    var audio =
-        takeOptionValue(cmd, "-af").orElse("anull")
-            + encoderInputOfTheAudio(cmd, decision.audioDecision());
-    cmd.addAll(
-        List.of(
-            FILTER_COMPLEX,
-            "["
-                + AUDIO_INPUT
-                + ":"
-                + decision.audioDecision().sourceStreamSpecifier()
-                + "]"
-                + audio
-                + FILTERED_HELD_AUDIO_LABEL,
-            FILTER_COMPLEX,
-            "[0:"
-                + decision.videoDecision().streamIndex()
-                + "]"
-                + video
-                + HELD_VIDEO_LABEL
-                + ";"
-                + FILTERED_HELD_AUDIO_LABEL
-                + "anull"
-                + HELD_AUDIO_LABEL,
-            "-map",
-            HELD_VIDEO_LABEL,
-            "-map",
-            HELD_AUDIO_LABEL));
+    var heldVideo =
+        new StringBuilder(
+            "[0:" + decision.videoDecision().streamIndex() + "]" + video + HELD_VIDEO_LABEL);
+    var maps = new ArrayList<>(List.of("-map", HELD_VIDEO_LABEL));
+    for (var audio : filteredHeldAudio(cmd, decision)) {
+      cmd.addAll(
+          List.of(
+              FILTER_COMPLEX,
+              "["
+                  + AUDIO_INPUT
+                  + ":"
+                  + audio.streamSpecifier()
+                  + "]"
+                  + audio.filters()
+                  + audio.filteredLabel()));
+      heldVideo.append(';').append(audio.filteredLabel()).append("anull").append(audio.label());
+      maps.addAll(List.of("-map", audio.label()));
+    }
+
+    cmd.addAll(List.of(FILTER_COMPLEX, heldVideo.toString()));
+    cmd.addAll(maps);
+  }
+
+  private static List<FilteredHeldAudio> filteredHeldAudio(
+      List<String> cmd, TranscodeDecision decision) {
+    var audio = decision.audioDecision();
+    var filters = takeOptionValue(cmd, "-af").orElse("anull") + encoderInputOfTheAudio(cmd, audio);
+    return List.of(new FilteredHeldAudio(audio.sourceStreamSpecifier(), filters, "held_audio"));
+  }
+
+  // An audio output of the held encode: the stream that it reads from the audio's input, the
+  // filters of its graph, and the name of the graph's output, which the video's graph passes on
+  // under the name of the encode's output.
+  private record FilteredHeldAudio(String streamSpecifier, String filters, String name) {
+
+    String filteredLabel() {
+      return "[filtered_" + name + "]";
+    }
+
+    String label() {
+      return "[" + name + "]";
+    }
   }
 
   // The encoder's input as FFmpeg negotiates it: the sample formats and rates that the encoder
