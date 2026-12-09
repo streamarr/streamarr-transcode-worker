@@ -62,6 +62,11 @@ record TranscodeWorkerSettings(
                     environment,
                     PREFIX + "AUDIO_STREAM_READ_TIMEOUT",
                     TranscodeWorkerConfiguration.DEFAULT_AUDIO_STREAM_READ_TIMEOUT))
+            .subtitleExtractionCapacity(
+                positiveInteger(
+                    environment,
+                    PREFIX + "SUBTITLE_EXTRACTION_CAPACITY",
+                    TranscodeWorkerConfiguration.DEFAULT_SUBTITLE_EXTRACTION_CAPACITY))
             .build();
     return TranscodeWorkerSettings.builder()
         .controlPlaneHost(optional(environment, PREFIX + "CONTROL_PLANE_HOST", "127.0.0.1"))

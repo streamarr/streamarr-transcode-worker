@@ -140,7 +140,7 @@ read is a check-then-act race. Check and act inside one synchronized section, as
 - Use text blocks (`"""`) for multi-line strings in tests (ffprobe JSON fixtures, scripted executables)
 
 ## Architecture Rules
-- Four packages under `com.streamarr.transcode`: `engine` (FFmpeg command building, the producer that reads FFmpeg's fragmented MP4 output, capability detection), `probe` (ffprobe execution and result mapping), `protocol` (contract helpers such as `ProtoUuid` and `WorkerIdentityMetadata`), and `worker` (session, job mapping, settings, Spring Boot application, Actuator health)
+- Four packages under `com.streamarr.transcode`: `engine` (FFmpeg command building, the producer that reads FFmpeg's fragmented MP4 output, capability detection, subtitle extraction in `engine.subtitle`), `probe` (ffprobe execution and result mapping), `protocol` (contract helpers such as `ProtoUuid` and `WorkerIdentityMetadata`), and `worker` (session, job mapping, settings, Spring Boot application, Actuator health)
 - `worker` depends on `engine`, `probe`, and `protocol`; those three depend on nothing in this repository — not on `worker` and not on each other
 - `engine` must NEVER import Spring, gRPC, or the generated contract SDK (`build.buf.gen.streamarr.transcode.v1`). `WorkerVariantJobMapper` translates a contract `VariantJob` into the engine's own `TranscodeRequest`; contract types stop there
 - Spring stays in `worker` (`TranscodeWorkerApplication`, `WorkerActuatorConfiguration`, and `SessionAcceptanceTimeoutFailureAnalyzer`, which Spring Boot loads from `META-INF/spring.factories` to report a startup failure). Everything else is plain Java constructed by those beans
@@ -237,7 +237,7 @@ We follow these factors from the Twelve-Factor App methodology:
 - gRPC (`grpc-netty-shaded`) with the Buf-generated `streamarr-org_transcode_grpc_java` SDK for the worker protocol
 - Spring Boot Actuator over Spring MVC for health probes only; virtual threads for concurrency
 - FFmpeg and ffprobe through `ProcessBuilder`, shipped by the locked FFmpeg buildpack in a Paketo-built, non-root image
-- The worker probes media and runs remux and transcode jobs dispatched by the server, reading FFmpeg's fragmented MP4 from its standard output and uploading each HLS media segment back over gRPC. It sends each probe report in a report call of its own ([ADR 0062](https://github.com/streamarr/streamarr-adr/blob/main/adr/0062-a-worker-sends-each-probe-report-in-a-call-of-its-own.adoc)).
+- The worker probes media and runs remux and transcode jobs dispatched by the server, reading FFmpeg's fragmented MP4 from its standard output and uploading each HLS media segment back over gRPC. It sends each probe report in a report call of its own ([ADR 0062](https://github.com/streamarr/streamarr-adr/blob/main/adr/0062-a-worker-sends-each-probe-report-in-a-call-of-its-own.adoc)). The worker converts text subtitle tracks to WebVTT. The worker sends each subtitle extraction attempt's documents, fonts and result in one report call ([ADR 0113](https://github.com/streamarr/streamarr-adr/blob/main/adr/0113-a-worker-reports-each-subtitle-extraction-attempt-in-one-call-of-its-own.adoc)).
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence

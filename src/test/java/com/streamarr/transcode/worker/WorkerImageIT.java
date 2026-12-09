@@ -127,6 +127,21 @@ class WorkerImageIT {
     }
   }
 
+  // A SubRip track that is not UTF-8 is read in its language's code page, and the code pages
+  // 874, 932, 936, 949 and 950 are in jdk.charsets, which a trimmed Java runtime can leave out.
+  @Test
+  @DisplayName(
+      "Should hold the extended charsets in the Java runtime when the image runs the worker")
+  void shouldHoldTheExtendedCharsetsInTheJavaRuntimeWhenTheImageRunsTheWorker() throws Exception {
+    try (var image = ImageFixture.builder().media(media).build()) {
+      var modules =
+          image.worker.execInContainer("/cnb/lifecycle/launcher", "java", "--list-modules");
+
+      assertThat(modules.getExitCode()).as(modules.getStderr()).isZero();
+      assertThat(modules.getStdout().lines()).anyMatch(line -> line.startsWith("jdk.charsets@"));
+    }
+  }
+
   @Test
   @DisplayName("Should return media dimensions when the image probes a read-only fixture")
   void shouldReturnMediaDimensionsWhenTheImageProbesAReadOnlyFixture() throws Exception {

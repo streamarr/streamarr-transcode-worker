@@ -367,6 +367,8 @@ public final class TranscodeWorker implements AutoCloseable {
     capabilities.addMeasurementVersions(FfprobeExecutor.MEASUREMENT_VERSION);
     capabilities.addAllBitstreamRewrites(BitstreamRewrites.declared());
     capabilities.addAllVideoCopyFeatures(PlannedCopies.declaredFeatures());
+    capabilities.addSubtitleExtractionVersions(
+        WorkerSubtitleExtractionMapper.SUBTITLE_EXTRACTION_VERSION);
     engine.workerVerifiedEncoders().stream()
         .map(WorkerVideoEncoders::toProto)
         .forEach(capabilities::addVideoEncoders);
@@ -386,7 +388,8 @@ public final class TranscodeWorker implements AutoCloseable {
             .setBackgroundProbeCapacity(granted.backgroundProbeCapacity())
             .setPlaybackProbeCapacity(granted.playbackProbeCapacity())
             .setKeyframePacketScanCapacity(granted.keyframePacketScanCapacity())
-            .setBackgroundProbeCapacityControl(granted.backgroundProbeCapacityControl());
+            .setBackgroundProbeCapacityControl(granted.backgroundProbeCapacityControl())
+            .setSubtitleExtractionCapacity(configuration.subtitleExtractionCapacity());
     return EstablishWorkerSessionRequest.newBuilder().setRegistration(registration).build();
   }
 

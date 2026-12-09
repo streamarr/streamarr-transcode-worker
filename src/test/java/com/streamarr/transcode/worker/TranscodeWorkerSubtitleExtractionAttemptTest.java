@@ -228,6 +228,24 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
 
   @Test
   @DisplayName(
+      "Should advertise subtitle extraction version 1 and the worker's capacity when the worker"
+          + " registers")
+  void shouldAdvertiseSubtitleExtractionVersion1AndTheWorkersCapacityWhenTheWorkerRegisters()
+      throws Exception {
+    try (var worker =
+        worker(configurationBuilder().subtitleExtractionCapacity(3).build(), tools().launcher())) {
+      worker.start("localhost", 1);
+
+      var registration = runtime.connection().registration();
+
+      assertThat(registration.getCapabilities().getSubtitleExtractionVersionsList())
+          .containsExactly(1);
+      assertThat(registration.getSubtitleExtractionCapacity()).isEqualTo(3);
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should refuse an attempt as having no free capacity when every unit runs an extraction")
   void shouldRefuseAnAttemptAsHavingNoFreeCapacityWhenEveryUnitRunsAnExtraction() throws Exception {
     var running = request();

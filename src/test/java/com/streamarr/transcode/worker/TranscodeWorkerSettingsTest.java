@@ -186,6 +186,59 @@ class TranscodeWorkerSettingsTest {
   }
 
   @Test
+  @DisplayName("Should read the subtitle extraction capacity when the environment sets it")
+  void shouldReadTheSubtitleExtractionCapacityWhenTheEnvironmentSetsIt() {
+    var environment = new HashMap<>(requiredEnvironment());
+    environment.put("TRANSCODE_WORKER_SUBTITLE_EXTRACTION_CAPACITY", "3");
+
+    var settings = TranscodeWorkerSettings.fromEnvironment(environment);
+
+    assertThat(settings.workerConfiguration().subtitleExtractionCapacity()).isEqualTo(3);
+  }
+
+  @Test
+  @DisplayName(
+      "Should grant one subtitle extraction unit when the environment does not set the capacity")
+  void shouldGrantOneSubtitleExtractionUnitWhenTheEnvironmentDoesNotSetTheCapacity() {
+    var settings = TranscodeWorkerSettings.fromEnvironment(requiredEnvironment());
+
+    assertThat(settings.workerConfiguration().subtitleExtractionCapacity()).isEqualTo(1);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "0, TRANSCODE_WORKER_SUBTITLE_EXTRACTION_CAPACITY must be positive",
+    "-1, TRANSCODE_WORKER_SUBTITLE_EXTRACTION_CAPACITY must be positive",
+    "many, TRANSCODE_WORKER_SUBTITLE_EXTRACTION_CAPACITY must be an integer"
+  })
+  @DisplayName(
+      "Should refuse a subtitle extraction capacity that is not a positive integer when loading"
+          + " settings")
+  void shouldRefuseASubtitleExtractionCapacityThatIsNotAPositiveIntegerWhenLoadingSettings(
+      String capacity, String expectedMessage) {
+    assertInvalidSetting(
+        "TRANSCODE_WORKER_SUBTITLE_EXTRACTION_CAPACITY", capacity, expectedMessage);
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse a subtitle extraction capacity below 1 when building the configuration")
+  void shouldRefuseASubtitleExtractionCapacityBelow1WhenBuildingTheConfiguration() {
+    var configuration =
+        TranscodeWorkerConfiguration.builder()
+            .workerId(UUID.randomUUID())
+            .bootId(UUID.randomUUID())
+            .availableSlots(1)
+            .backgroundProbeCapacity(new BackgroundProbeCapacity.Fixed(1))
+            .sourceNamespaces(Map.of(SOURCE_NAMESPACE_ID, Path.of("/media")))
+            .subtitleExtractionCapacity(0);
+
+    assertThatThrownBy(configuration::build)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Subtitle extraction capacity must be positive");
+  }
+
+  @Test
   @DisplayName("Should keep one playback slot when only the probe capacity is configured")
   void shouldKeepOnePlaybackSlotWhenOnlyTheProbeCapacityIsConfigured() {
     var environment = new HashMap<>(requiredEnvironment());
