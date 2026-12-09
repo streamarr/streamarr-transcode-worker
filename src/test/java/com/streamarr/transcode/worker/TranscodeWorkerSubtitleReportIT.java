@@ -23,6 +23,7 @@ import io.grpc.stub.StreamObserver;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -64,7 +65,7 @@ class TranscodeWorkerSubtitleReportIT {
       throws Exception {
     Files.createFile(root.resolve("movie.mkv"));
     var cue = "00:01.000 --> 00:02.000\n" + "a".repeat(1000) + "\n";
-    var document = "WEBVTT\n\n" + (cue + "\n").repeat(300);
+    var document = "WEBVTT\n\n" + String.join("\n", Collections.nCopies(300, cue));
     var tools = new ScriptedSubtitleTools().probing(STREAMS).document(WEBVTT, utf8(document));
     var request = extractionRequestBuilder().addTracks(streamTrack(WEBVTT));
     var service = new ExtractingService(request);
@@ -81,7 +82,7 @@ class TranscodeWorkerSubtitleReportIT {
       var documents = ReceivedSubtitleReport.of(received).documents();
       assertThat(documents).hasSize(1);
       assertThat(documents.getFirst().content().size()).isGreaterThan(INBOUND_MESSAGE_LIMIT_BYTES);
-      assertThat(documents.getFirst().text()).startsWith("WEBVTT\n\n" + cue);
+      assertThat(documents.getFirst().text()).isEqualTo(document);
       assertThat(received)
           .filteredOn(ReportSubtitleExtractionAttemptRequest::hasData)
           .hasSizeGreaterThan(2)
