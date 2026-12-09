@@ -11261,9 +11261,11 @@ class WorkerMediaSmokeTest {
         decodeTimeOfTheLastKeyframePresentedBy(
             source, BigDecimal.valueOf(startSequenceNumber * 6L).subtract(new BigDecimal("0.5")));
     assertThat(stored).as("the stored keyframe").isEqualTo(keyframe.decodeTime());
+    // ffprobe prints the stored time to the microsecond, so a read from the stored keyframe itself
+    // starts within half a microsecond of it, on either side.
     assertThat(firstVideoDecodeTimeReadFrom(source, stored))
         .as("where a read from the stored position starts")
-        .isGreaterThan(stored);
+        .isGreaterThan(stored.add(new BigDecimal("0.000001")));
     var job = searchingJob(source, startSequenceNumber);
     job.getExecutionBuilder().setMediaSegmentCount(CAPTURE_SEGMENT_COUNT);
     setSeekPosition(job.getExecutionBuilder(), stored);
