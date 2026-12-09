@@ -1148,7 +1148,8 @@ class FfmpegAutomationWorkflowTest {
             "KeyframeSearchSmokeTest",
             "SubtitleExtractionSmokeTest",
             "WorkerSubtitleExtractionSmokeTest",
-            "CaptionExtractionSmokeTest");
+            "CaptionExtractionSmokeTest",
+            "RenditionFramePlacementSmokeTest");
     assertThat(run).contains("-Dsurefire.excludedGroups=");
     var image = map(jobs.get("image"));
     var targets = listOfMaps(map(map(image.get("strategy")).get("matrix")).get("include"));
