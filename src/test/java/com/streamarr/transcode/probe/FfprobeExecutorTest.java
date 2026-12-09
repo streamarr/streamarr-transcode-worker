@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -29,10 +30,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 import lombok.Builder;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -83,6 +86,47 @@ class FfprobeExecutorTest {
     assertThatNullPointerException()
         .isThrownBy(() -> FfprobeExecutor.forBinaries(ffprobe, null))
         .withMessageContaining("ffmpeg");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("chosenAudioReadsThatLackAnArgument")
+  @DisplayName(
+      "Should refuse to read the chosen audio stream when the read lacks a source, a stream"
+          + " specifier or an input start")
+  void shouldRefuseToReadTheChosenAudioStreamWhenTheReadLacksAnArgument(
+      String argument, ThrowingCallable reading) {
+    assertThatNullPointerException().isThrownBy(reading).withMessageContaining(argument);
+  }
+
+  static Stream<Arguments> chosenAudioReadsThatLackAnArgument() {
+    var executor =
+        new FfprobeExecutor(
+            new ObjectMapper(),
+            _ -> {
+              throw new AssertionError("A read that lacks an argument starts no ffprobe");
+            });
+    var start = new InputStart(BigDecimal.ZERO);
+    return Stream.of(
+        Arguments.of(
+            "source",
+            (ThrowingCallable) () -> executor.readChosenAudioAndItsFirstFrames(null, "1", start)),
+        Arguments.of(
+            "streamSpecifier",
+            (ThrowingCallable)
+                () -> executor.readChosenAudioAndItsFirstFrames(SOURCE, null, start)),
+        Arguments.of(
+            "inputStart",
+            (ThrowingCallable) () -> executor.readChosenAudioAndItsFirstFrames(SOURCE, "1", null)),
+        Arguments.of(
+            "source",
+            (ThrowingCallable) () -> executor.readChosenAudioWithItsSampleRate(null, "1", start)),
+        Arguments.of(
+            "streamSpecifier",
+            (ThrowingCallable)
+                () -> executor.readChosenAudioWithItsSampleRate(SOURCE, null, start)),
+        Arguments.of(
+            "inputStart",
+            (ThrowingCallable) () -> executor.readChosenAudioWithItsSampleRate(SOURCE, "1", null)));
   }
 
   @Test
