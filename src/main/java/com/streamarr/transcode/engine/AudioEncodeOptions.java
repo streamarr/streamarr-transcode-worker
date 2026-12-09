@@ -68,7 +68,10 @@ record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<Stri
     return withFilterChain(chain -> chain + "," + filter);
   }
 
-  /** These options with {@code filter} before the encode's own filters, in its one filter chain. */
+  /**
+   * Returns a copy of these options whose one filter chain runs {@code filter} before the encode's
+   * own filters.
+   */
   AudioEncodeOptions withLeadingFilter(String filter) {
     return withFilterChain(chain -> filter + "," + chain);
   }
