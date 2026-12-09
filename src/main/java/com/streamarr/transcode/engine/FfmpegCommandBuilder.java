@@ -32,8 +32,8 @@ public class FfmpegCommandBuilder {
   private static final String HELD_VIDEO_LABEL = "[held_video]";
   private static final String HELD_AUDIO_LABEL = "[held_audio]";
   private static final String FILTERED_HELD_AUDIO_LABEL = "[filtered_held_audio]";
-  // The video of the filter graph that draws a subtitle onto each picture.
   private static final String BURNED_VIDEO_LABEL = "[burned_video]";
+  private static final String FILTER_COMPLEX = "-filter_complex";
   // How long before the attempt's seek the subtitle's input starts reading: as far back as mpv
   // reads for a Matroska subtitle by default (demuxer-mkv-subtitle-preroll-secs-index). A line
   // that began longer before the seek stays unseen until the stream's next line.
@@ -749,7 +749,6 @@ public class FfmpegCommandBuilder {
     return Optional.empty();
   }
 
-  // An encode that burns in a subtitle maps its video from the filter graph that draws it.
   private static String encodedVideoMap(TranscodeDecision decision, String sourceVideo) {
     if (burnedInSubtitleOf(decision).isPresent()) {
       return BURNED_VIDEO_LABEL;
@@ -908,7 +907,7 @@ public class FfmpegCommandBuilder {
             + encoderInputOfTheAudio(cmd, decision.audioDecision());
     cmd.addAll(
         List.of(
-            "-filter_complex",
+            FILTER_COMPLEX,
             "["
                 + AUDIO_INPUT
                 + ":"
@@ -916,7 +915,7 @@ public class FfmpegCommandBuilder {
                 + "]"
                 + audio
                 + FILTERED_HELD_AUDIO_LABEL,
-            "-filter_complex",
+            FILTER_COMPLEX,
             "[0:"
                 + decision.videoDecision().streamIndex()
                 + "]"
@@ -1959,7 +1958,7 @@ public class FfmpegCommandBuilder {
       video = "0:" + decision.videoDecision().streamIndex();
     }
 
-    return List.of("-filter_complex", "[" + video + "]" + filters + BURNED_VIDEO_LABEL);
+    return List.of(FILTER_COMPLEX, "[" + video + "]" + filters + BURNED_VIDEO_LABEL);
   }
 
   // The filters that scale the picture to the variant's height and turn it into the format and
