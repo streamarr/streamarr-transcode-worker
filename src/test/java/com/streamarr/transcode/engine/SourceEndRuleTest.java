@@ -23,6 +23,8 @@ class SourceEndRuleTest {
   private static final OptionalInt NOTHING_DELIVERED = OptionalInt.empty();
   private static final int VIDEO_INDEX = 0;
   private static final int AUDIO_INDEX = 1;
+  private static final int COPIED_RENDITION_INDEX = 1;
+  private static final int ENCODED_RENDITION_INDEX = 2;
 
   private static final ObservedSourceStream VIDEO_ENDING_AT_64_SECONDS =
       videoEndingAt64Seconds().build();
@@ -365,6 +367,64 @@ class SourceEndRuleTest {
 
   static Stream<Arguments> audioAfterTheLastSegmentByAudioMode() {
     return Stream.of(Arguments.of(false, List.of(AUDIO_INDEX)), Arguments.of(true, List.of()));
+  }
+
+  // The last packet of each rendition's track runs from 65.9 s to 66.02 s, across the end of
+  // segment 10 at 66 s. The producer places the copied rendition's packet whole in segment 10 by
+  // its start, and an encode converts the other rendition's packet over its whole duration.
+  @Test
+  @DisplayName(
+      "Should list after the last segment the rendition that the job encodes, and not the one that"
+          + " it copies, when each rendition's last packet crosses that segment's end")
+  void shouldListAfterTheLastSegmentOnlyTheEncodedRenditionWhenEachLastPacketCrossesItsEnd() {
+    var crossing =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(65_900)))
+            .end(MediaTime.of(Duration.ofMillis(66_020)));
+    var copied = crossing.sourceIndex(COPIED_RENDITION_INDEX).build();
+    var encoded = crossing.sourceIndex(ENCODED_RENDITION_INDEX).build();
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .mediaSegmentCount(14)
+            .video(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
+            .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
+            .build();
+
+    var report =
+        rule.reportOn(List.of(VIDEO_ENDING_AT_64_SECONDS, copied, encoded), NOTHING_DELIVERED);
+
+    assertThat(report.endedEarly()).contains(new EndedEarly(10, List.of(ENCODED_RENDITION_INDEX)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should report the segment where a copied rendition's last packet starts when an encode that"
+          + " holds the last frame reads a rendition whose last packet crosses a segment boundary")
+  void shouldReportTheSegmentWhereACopiedRenditionsLastPacketStartsWhenItCrossesABoundary() {
+    var video =
+        videoEndingAt64Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(958)))
+            .end(MediaTime.of(Duration.ofSeconds(1)))
+            .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ZERO)))
+            .build();
+    var copied =
+        audioEndingAt84Seconds()
+            .sourceIndex(COPIED_RENDITION_INDEX)
+            .lastStart(MediaTime.of(Duration.ofMillis(5_994)))
+            .end(MediaTime.of(Duration.ofMillis(6_015)))
+            .build();
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .mediaSegmentCount(14)
+            .video(held())
+            .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
+            .build();
+
+    var report = rule.reportOn(List.of(video, copied), NOTHING_DELIVERED);
+
+    assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
 
   @Test

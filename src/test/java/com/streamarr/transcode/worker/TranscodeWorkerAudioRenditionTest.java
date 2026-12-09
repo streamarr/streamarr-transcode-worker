@@ -23,6 +23,8 @@ import build.buf.gen.streamarr.transcode.v1.JobAttemptFailure;
 import build.buf.gen.streamarr.transcode.v1.SegmentContentType;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata.ContentCase;
+import build.buf.gen.streamarr.transcode.v1.SourceEndedEarly;
+import build.buf.gen.streamarr.transcode.v1.SourceStreamEnd;
 import build.buf.gen.streamarr.transcode.v1.TranscodeMode;
 import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
@@ -572,6 +574,59 @@ class TranscodeWorkerAudioRenditionTest {
               assertThat(metadata.hasMediaDuration()).isTrue();
               assertThat(metadata.hasProductionTime()).isTrue();
             });
+  }
+
+  // The job advertises four segments of 1 s and FFmpeg writes two, so the variant's last segment,
+  // 1, ends at 2 s. The last packet of stream 1 and the last decoded samples of stream 2 both run
+  // from 1.99 s to 2.022 s. The producer places the copied rendition's packet whole in the segment
+  // that holds its start, and the encode converts the other rendition's samples over their whole
+  // duration.
+  @Test
+  @DisplayName(
+      "Should report each rendition's stream end, and after the last segment only the rendition"
+          + " that the job encodes, when the last sample of each track crosses that segment's end")
+  void shouldReportEachRenditionsEndAndOnlyTheEncodedOneAfterTheLastSegmentWhenBothCrossItsEnd()
+      throws Exception {
+    var job = aacEncodeOfStream2BesideTheCopiedDefaultTrack().toBuilder();
+    job.getExecutionBuilder().setMediaSegmentCount(4);
+    var launcher =
+        new ScriptedProcessLauncher(
+            _ ->
+                ScriptedProcess.builder()
+                    .output(RenditionOutputs.videoWithSoundTracks(2, 2))
+                    .stderr(
+                        """
+                        Stream mapping:
+                          Stream #0:0 -> #0:0 (copy)
+                          Stream #1:1 -> #0:1 (copy)
+                          Stream #1:2 -> #0:2 (ac3 (native) -> aac (native))
+                          Stream #0:0 -> #1:0 (copy)
+                          Stream #1:1 -> #1:1 (copy)
+                          Stream #1:2 -> #1:2 (ac3 (native) -> pcm_f32le (native))
+                        #tb 0: 1/1000
+                        #tb 1: 1/1000
+                        #tb 2: 1/48000
+                        0, 1000, 1000, 1000, 1000, 0x0a1b2c3d
+                        1, 1990, 1990, 32, 300, 0x0a1b2c3d
+                        2, 95520, 95520, 1536, 12288, 0x0a1b2c3d
+                        """)
+                    .build());
+
+    var connection = start(launcher, ffprobeAnsweringFirstPackets(Map.of()), job.build());
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    var completed = connection.events().getLast().getJobAttemptCompleted();
+    assertThat(completed.getSourceEndedEarly())
+        .isEqualTo(
+            SourceEndedEarly.newBuilder()
+                .setLastSegmentWithSourceMedia(1)
+                .addStreamIndexesWithMediaAfterLastSegment(2)
+                .build());
+    assertThat(completed.getStreamEndsList())
+        .containsExactly(
+            streamEnd(0, Duration.ofSeconds(2)),
+            streamEnd(1, Duration.ofMillis(2_022)),
+            streamEnd(2, Duration.ofMillis(2_022)));
   }
 
   // The contract: the worker opens a media segment's upload only after the server has accepted
@@ -1471,6 +1526,12 @@ class TranscodeWorkerAudioRenditionTest {
   private static String selectedStreamOf(ProbeCommand command) {
     var arguments = command.arguments();
     return arguments.get(arguments.indexOf("-select_streams") + 1);
+  }
+
+  private static SourceStreamEnd streamEnd(int streamIndex, Duration endTime) {
+    var streamEnd = SourceStreamEnd.newBuilder().setStreamIndex(streamIndex);
+    streamEnd.getEndTimeBuilder().setSeconds(endTime.getSeconds()).setNanos(endTime.getNano());
+    return streamEnd.build();
   }
 
   private static void awaitEvents(
