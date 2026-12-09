@@ -67,6 +67,15 @@ public final class FfprobeExecutor {
   private static final String SHOW_STREAMS = "-show_streams";
   private static final String SELECT_STREAMS = "-select_streams";
   private static final String SHOW_ENTRIES = "-show_entries";
+  private static final String READ_INTERVALS = "-read_intervals";
+
+  // The run decodes the stream's first packets beside reading the stream's facts.
+  private static final List<String> FIRST_FRAMES =
+      List.of(
+          READ_INTERVALS,
+          "%+#" + FirstAudioFrames.PACKETS_READ,
+          SHOW_ENTRIES,
+          "frame=pts,nb_samples");
 
   private static final List<String> LOWEST_CPU_PRIORITY = List.of("nice", "-n", "19");
 
@@ -168,46 +177,73 @@ public final class FfprobeExecutor {
    */
   public ProbeStreamInfo readChosenAudio(@NonNull Path source, @NonNull String streamSpecifier)
       throws ExecutionException, InterruptedException {
-    return readAudioStream(source, streamSpecifier, List.of());
+    return audioStreamOf(readAudioStream(source, streamSpecifier, List.of()));
   }
 
   /**
-   * The facts of the source stream that a job attempt encodes, with the stream's sample rate.
-   * Within FFmpeg's default read limits, ffprobe names no sample rate for a stream whose first
-   * packet comes late. This read then runs ffprobe again with the read limits of a probe, which
-   * reach that packet.
+   * The facts of the source stream that a job attempt encodes, as {@link #readChosenAudio} reads
+   * them, and the stream's first decoded frames on the timeline that starts at {@code inputStart}.
+   * One ffprobe run reads both.
+   *
+   * @throws ChosenAudioException when ffprobe fails
+   * @throws NotAnAudioStreamException when the specifier specifies no audio stream of the source
+   */
+  public ChosenAudioStream readChosenAudioAndItsFirstFrames(
+      @NonNull Path source, @NonNull String streamSpecifier, @NonNull InputStart inputStart)
+      throws ExecutionException, InterruptedException {
+    return readWithFirstFrames(source, streamSpecifier, List.of(), inputStart);
+  }
+
+  /**
+   * The facts of the source stream that a job attempt encodes, with the stream's sample rate, and
+   * the stream's first decoded frames on the timeline that starts at {@code inputStart}. Within
+   * FFmpeg's default read limits, ffprobe names no sample rate for a stream whose first packet
+   * comes late. This read then runs ffprobe again with the read limits of a probe, which reach that
+   * packet. Each run reads the stream's first frames as well.
    *
    * @throws ChosenAudioException when ffprobe fails, or names no sample rate within either limits
    * @throws NotAnAudioStreamException when the specifier specifies no audio stream of the source
    */
-  public ProbeStreamInfo readChosenAudioWithItsSampleRate(
-      @NonNull Path source, @NonNull String streamSpecifier)
+  public ChosenAudioStream readChosenAudioWithItsSampleRate(
+      @NonNull Path source, @NonNull String streamSpecifier, @NonNull InputStart inputStart)
       throws ExecutionException, InterruptedException {
-    var stream = readAudioStream(source, streamSpecifier, List.of());
-    if (stream.hasSampleRateHz()) {
+    var stream = readWithFirstFrames(source, streamSpecifier, List.of(), inputStart);
+    if (stream.facts().hasSampleRateHz()) {
       return stream;
     }
 
-    var late = readAudioStream(source, streamSpecifier, READ_LIMITS);
-    if (!late.hasSampleRateHz()) {
+    var late = readWithFirstFrames(source, streamSpecifier, READ_LIMITS, inputStart);
+    if (!late.facts().hasSampleRateHz()) {
       throw new ChosenAudioException("ffprobe named no sample rate for the stream");
     }
 
     return late;
   }
 
-  private ProbeStreamInfo readAudioStream(
-      Path source, String streamSpecifier, List<String> readLimits)
+  private ChosenAudioStream readWithFirstFrames(
+      Path source, String streamSpecifier, List<String> readLimits, InputStart inputStart)
+      throws ExecutionException, InterruptedException {
+    var arguments = new ArrayList<>(readLimits);
+    arguments.addAll(FIRST_FRAMES);
+    var output = readAudioStream(source, streamSpecifier, arguments);
+    return new ChosenAudioStream(audioStreamOf(output), FirstAudioFrames.read(output, inputStart));
+  }
+
+  private JsonNode readAudioStream(Path source, String streamSpecifier, List<String> options)
       throws ExecutionException, InterruptedException {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
-    arguments.addAll(readLimits);
+    arguments.addAll(options);
     arguments.addAll(List.of(SHOW_STREAMS, SELECT_STREAMS, streamSpecifier, source.toString()));
     var output = run(arguments);
     if (output.exitCode() != 0) {
       throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
     }
 
-    return ProbeMediaReader.read(objectMapper.readTree(output.stdout())).getStreamsList().stream()
+    return objectMapper.readTree(output.stdout());
+  }
+
+  private static ProbeStreamInfo audioStreamOf(JsonNode ffprobeOutput) {
+    return ProbeMediaReader.read(ffprobeOutput).getStreamsList().stream()
         .filter(stream -> "audio".equals(stream.getCodecType()))
         .findFirst()
         .orElseThrow(NotAnAudioStreamException::new);

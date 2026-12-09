@@ -68,12 +68,15 @@ import com.streamarr.transcode.engine.SourceEnd;
 import com.streamarr.transcode.engine.Speaker;
 import com.streamarr.transcode.engine.SpeakerLayout;
 import com.streamarr.transcode.engine.StreamTime;
+import com.streamarr.transcode.engine.TrackFrames;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import com.streamarr.transcode.engine.UnadvertisedCodecFamilyException;
 import com.streamarr.transcode.engine.subtitle.SubtitleExtractor;
 import com.streamarr.transcode.probe.DownmixLevels;
 import com.streamarr.transcode.probe.FfprobeExecutor;
+import com.streamarr.transcode.probe.FirstAudioFrames;
 import com.streamarr.transcode.probe.FirstSampleTime;
+import com.streamarr.transcode.probe.SourceStarts;
 import com.streamarr.transcode.protocol.ProtoUuid;
 import io.grpc.Context;
 import io.grpc.ManagedChannel;
@@ -733,11 +736,13 @@ public final class TranscodeWorker implements AutoCloseable {
   // Reads the first sample of each rendition's track, from which the renditions' grids count (ADR
   // 0043), and then, in ascending source stream index, the stream of each rendition that the job
   // encodes in a layout that it names or to FLAC. A FLAC frame holds its track's sample rate
-  // divided by 20, so the read of a FLAC rendition's stream must name that rate.
+  // divided by 20, so the read of a FLAC rendition's stream must name that rate. The read of each
+  // encoded stream takes the stream's first decoded frames as well.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
-    var firstSamples = readFirstSamples(job, source);
+    var starts = ffprobe.readSourceStarts(source, WorkerVariantJobMapper.usedStreamsOf(job));
+    var firstSamples = readFirstSamples(job, source, starts);
     var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
     var flac = WorkerVariantJobMapper.flacRenditionsOf(job);
     var streams =
@@ -745,16 +750,18 @@ public final class TranscodeWorker implements AutoCloseable {
     var facts = new TreeMap<Integer, SourceAudio>();
     for (var streamIndex : streams) {
       var specifier = String.valueOf(streamIndex);
-      var stream =
+      var read =
           flac.contains(streamIndex)
-              ? ffprobe.readChosenAudioWithItsSampleRate(source, specifier)
-              : ffprobe.readChosenAudio(source, specifier);
+              ? ffprobe.readChosenAudioWithItsSampleRate(source, specifier, starts.inputStart())
+              : ffprobe.readChosenAudioAndItsFirstFrames(source, specifier, starts.inputStart());
+      var stream = read.facts();
       var mixes =
           Optional.ofNullable(layouts.get(streamIndex))
               .filter(layout -> mixesWithLoRoLevels(stream, layout))
               .isPresent();
       var levels = downmixLevelsWhen(mixes, source, specifier);
-      facts.put(streamIndex, ChosenAudio.factsOf(stream, levels));
+      var frames = read.firstFrames().map(TranscodeWorker::trackFramesOf);
+      facts.put(streamIndex, ChosenAudio.factsOf(stream, levels, frames));
     }
 
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
@@ -763,10 +770,10 @@ public final class TranscodeWorker implements AutoCloseable {
   // A copied track's first sample is its first packet, which one more ffprobe run reads, in
   // ascending source stream index. An encoded track's is its stream's probed start, which the read
   // of the source's start times already holds.
-  private Map<Integer, StreamTime> readFirstSamples(VariantJob job, Path source)
+  private Map<Integer, StreamTime> readFirstSamples(
+      VariantJob job, Path source, SourceStarts starts)
       throws ExecutionException, InterruptedException {
     var firstSamples = new TreeMap<Integer, StreamTime>();
-    var starts = ffprobe.readSourceStarts(source, WorkerVariantJobMapper.usedStreamsOf(job));
     var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
     for (var streamIndex : WorkerVariantJobMapper.renditionStreamsOf(job)) {
       var first =
@@ -782,6 +789,11 @@ public final class TranscodeWorker implements AutoCloseable {
 
   private static StreamTime streamTimeOf(FirstSampleTime first) {
     return new StreamTime(first.ticks(), first.timeBaseNumerator(), first.timeBaseDenominator());
+  }
+
+  private static TrackFrames trackFramesOf(FirstAudioFrames frames) {
+    return new TrackFrames(
+        streamTimeOf(frames.firstFrameStart()), frames.firstFrameSamples(), frames.frameSamples());
   }
 
   private SourceAudio readStream(Path source, String specifier, SpeakerLayout output)
