@@ -3,6 +3,7 @@ package com.streamarr.transcode.engine;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
+import com.streamarr.transcode.engine.AttemptOutcome.StreamsWithoutSamples;
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import com.streamarr.transcode.engine.ReadingEnding.Abandoned;
 import com.streamarr.transcode.engine.ReadingEnding.AdvertisedEnd;
@@ -1187,13 +1188,22 @@ public final class Producer {
     memoryBudget.release(deliveredBytes);
   }
 
-  // An attempt that starts after every source sample has no media segment to deliver.
+  // An attempt that starts after every source sample completes, whether or not it delivers a
+  // media segment, and reports where the source ended.
   private AttemptOutcome outcomeOfCompleteOutput() {
     var chosenSourceStreams = ffmpeg.chosenSourceStreams();
     synchronized (lock) {
       var sourceEnd = sourceEndRule.reportOn(chosenSourceStreams, lastDeliveredMediaSegment);
-      if (lastDeliveredMediaSegment.isEmpty()
-          && !sourceEnd.endsBefore(sourceEndRule.startSequenceNumber())) {
+      if (sourceEnd.endsBefore(sourceEndRule.startSequenceNumber())) {
+        return new Completed(sourceEnd);
+      }
+
+      var unfilled = sourceEndRule.unfilledStreamsWithoutSamples(chosenSourceStreams);
+      if (!unfilled.isEmpty()) {
+        return new StreamsWithoutSamples(unfilled);
+      }
+
+      if (lastDeliveredMediaSegment.isEmpty()) {
         return new Failed(
             ProducerFailure.NO_MEDIA_SEGMENT, "FFmpeg exited cleanly without a media segment");
       }

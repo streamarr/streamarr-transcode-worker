@@ -611,6 +611,116 @@ class SourceEndRuleTest {
         .containsExactly(new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)));
   }
 
+  // The attempt starts at segment 11, at 66 s. The held video and rendition 1's stream end at 64 s,
+  // the framecrc shows no sample of the streams of renditions 2 and 3, and rendition 4's runs to
+  // 84 s. The attempt pads only rendition 3.
+  @Test
+  @DisplayName(
+      "Should list each stream without a sample from the first segment's start when the attempt"
+          + " neither pads the stream nor holds it as its last frame")
+  void shouldListEachUnfilledStreamWithoutASampleFromTheFirstSegmentsStart() {
+    var endingBeforeTheStart =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(63_979)))
+            .end(MediaTime.of(Duration.ofSeconds(64)))
+            .build();
+    var unobserved = 2;
+    var padded = 3;
+    var runningOn = 4;
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(held())
+            .renditionStreamIndex(AUDIO_INDEX)
+            .renditionStreamIndex(unobserved)
+            .renditionStreamIndex(padded)
+            .renditionStreamIndex(runningOn)
+            .paddedRenditionStreamIndex(padded)
+            .build();
+    var chosen =
+        new ChosenSourceStreams(
+            List.of(VIDEO_INDEX, AUDIO_INDEX, unobserved, padded, runningOn),
+            List.of(
+                VIDEO_ENDING_AT_64_SECONDS,
+                endingBeforeTheStart,
+                audioEndingAt84Seconds().sourceIndex(runningOn).build()));
+
+    assertThat(rule.unfilledStreamsWithoutSamples(chosen))
+        .containsExactly(
+            new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)),
+            new StreamWithoutSamples(unobserved, Duration.ofSeconds(66)));
+  }
+
+  // The attempt starts at segment 11, at 66 s, and the last sample of the variant's own audio ends
+  // at 64 s.
+  @ParameterizedTest(name = "pads the audio: {0}")
+  @MethodSource("variantsOwnAudioThatEndsBeforeTheFirstSegmentsStart")
+  @DisplayName(
+      "Should list the variant's own audio as a stream without samples that the attempt leaves"
+          + " unfilled only when the attempt does not pad that audio")
+  void shouldListTheVariantsOwnAudioAsUnfilledOnlyWhenTheAttemptDoesNotPadIt(
+      boolean padsAudio, List<StreamWithoutSamples> expected) {
+    var endingBeforeTheStart =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(63_979)))
+            .end(MediaTime.of(Duration.ofSeconds(64)))
+            .build();
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(held())
+            .padsAudio(padsAudio)
+            .build();
+
+    assertThat(
+            rule.unfilledStreamsWithoutSamples(
+                chosen(VIDEO_ENDING_AT_64_SECONDS, endingBeforeTheStart)))
+        .isEqualTo(expected);
+  }
+
+  static Stream<Arguments> variantsOwnAudioThatEndsBeforeTheFirstSegmentsStart() {
+    return Stream.of(
+        Arguments.of(true, List.of()),
+        Arguments.of(
+            false, List.of(new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)))));
+  }
+
+  // The audio's last packet starts at 65.99 s and ends at 66.022 s, across the start of the
+  // attempt's first segment at 66 s. The producer places a copied packet whole in segment 10.
+  @ParameterizedTest(name = "copies the audio: {0}")
+  @MethodSource("audioThatCrossesTheFirstSegmentsStart")
+  @DisplayName(
+      "Should list the audio without a sample from the first segment's start only when the attempt"
+          + " copies the audio's last packet, which starts before that start")
+  void shouldListTheAudioOnlyWhenTheAttemptCopiesTheLastPacketThatCrossesTheFirstSegmentsStart(
+      boolean copiesAudio, List<StreamWithoutSamples> expected) {
+    var crossing =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(65_990)))
+            .end(MediaTime.of(Duration.ofMillis(66_022)))
+            .build();
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(copy())
+            .copiesAudio(copiesAudio)
+            .build();
+
+    assertThat(rule.unfilledStreamsWithoutSamples(chosen(crossing))).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> audioThatCrossesTheFirstSegmentsStart() {
+    return Stream.of(
+        Arguments.of(true, List.of(new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)))),
+        Arguments.of(false, List.of()));
+  }
+
   @Test
   @DisplayName(
       "Should say the source ends before the attempt's first segment only when its last segment"

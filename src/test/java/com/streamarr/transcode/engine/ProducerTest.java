@@ -16,10 +16,12 @@ import static org.awaitility.Awaitility.await;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
+import com.streamarr.transcode.engine.AttemptOutcome.StreamsWithoutSamples;
 import com.streamarr.transcode.engine.FfmpegRecordings.Recording;
 import com.streamarr.transcode.engine.FfmpegRecordings.SegmentSummary;
 import com.streamarr.transcode.engine.SourceEnd.EndedEarly;
 import com.streamarr.transcode.engine.SourceEnd.StreamEnd;
+import com.streamarr.transcode.engine.SourceEnd.StreamWithoutSamples;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
@@ -86,6 +88,8 @@ class ProducerTest {
   private static final SourceEnd NOTHING_READ_FROM_THE_SOURCE =
       new SourceEnd(List.of(), Optional.empty());
   private static final String REPLACEMENT_COPY_RECORDING = "07-copy-seek30.fmp4";
+  private static final long AUDIO_SAMPLE_AT_25_SECONDS = 1_200_000;
+  private static final long AUDIO_SAMPLE_AT_30_SECONDS = 1_440_000;
   private static final String AV1_RECORDING = "09-svtav1-vfr.fmp4";
 
   private static final Duration OUTCOME_LIMIT = Duration.ofSeconds(10);
@@ -3687,7 +3691,7 @@ class ProducerTest {
     var process =
         ScriptedProcess.builder()
             .output(prerollAloneOf(recording))
-            .stderr(framecrcOfSourceStreamsWithTheLastKeyframeAt(20_000))
+            .stderr(framecrcOfSourceStreamsEndingAt(20_000, AUDIO_SAMPLE_AT_25_SECONDS))
             .build();
 
     var producer = producerFor(process, recording).mediaSegmentCount(10).start();
@@ -3713,12 +3717,35 @@ class ProducerTest {
     var process =
         ScriptedProcess.builder()
             .output(prerollAloneOf(recording))
-            .stderr(framecrcOfSourceStreamsWithTheLastKeyframeAt(30_000))
+            .stderr(framecrcOfSourceStreamsEndingAt(30_000, AUDIO_SAMPLE_AT_30_SECONDS))
             .build();
 
     var producer = producerFor(process, recording).mediaSegmentCount(10).start();
 
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.NO_MEDIA_SEGMENT);
+  }
+
+  // The video reaches the attempt's first segment, at 30 s, and the audio's last packet starts at
+  // 25 s. Every attempt from that segment reads no sample of the audio.
+  @Test
+  @DisplayName(
+      "Should fail the attempt as a stream without samples when FFmpeg exits cleanly without a"
+          + " media segment and the audio ends before the attempt's first segment")
+  void shouldFailAsAStreamWithoutSamplesWhenNoneIsDeliveredAndTheAudioEndsBeforeTheFirstSegment() {
+    var recording = recording(REPLACEMENT_COPY_RECORDING);
+    var process =
+        ScriptedProcess.builder()
+            .output(prerollAloneOf(recording))
+            .stderr(framecrcOfSourceStreamsEndingAt(30_000, AUDIO_SAMPLE_AT_25_SECONDS))
+            .build();
+
+    var producer = producerFor(process, recording).mediaSegmentCount(10).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(
+            new StreamsWithoutSamples(
+                List.of(new StreamWithoutSamples(1, Duration.ofSeconds(30)))));
   }
 
   private static byte[] prerollAloneOf(Recording recording) {
@@ -3728,9 +3755,9 @@ class ProducerTest {
     return Arrays.copyOf(bytesOf(recording.file()), Math.toIntExact(prerollEnd));
   }
 
-  // The video's keyframe at this time in milliseconds is its last packet, and the audio's last
-  // packet starts at 25 s.
-  private static String framecrcOfSourceStreamsWithTheLastKeyframeAt(long videoMillis) {
+  // The video's last packet is a keyframe at the millisecond, and the audio's last packet starts
+  // at the sample of 48 kHz.
+  private static String framecrcOfSourceStreamsEndingAt(long videoMillis, long audioSample) {
     return """
         Stream mapping:
           Stream #0:0 -> #1:0 (copy)
@@ -3743,7 +3770,11 @@ class ProducerTest {
         + ", "
         + videoMillis
         + ", 40, 1000, 0x0a1b2c3d\n"
-        + "1, 1200000, 1200000, 1024, 300, 0x0a1b2c3d\n";
+        + "1, "
+        + audioSample
+        + ", "
+        + audioSample
+        + ", 1024, 300, 0x0a1b2c3d\n";
   }
 
   @Test

@@ -2,11 +2,15 @@ package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.SourceEnd.EndedEarly;
 import com.streamarr.transcode.engine.SourceEnd.StreamEnd;
+import com.streamarr.transcode.engine.SourceEnd.StreamWithoutSamples;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.Singular;
@@ -29,6 +33,11 @@ import lombok.Singular;
  * Each audio rendition's stream counts as the variant's own audio does, copied or encoded as the
  * job decides for that rendition. A rendition's media segments are its own, so the last segment
  * stays the variant's, and a rendition has source media after it wherever its track runs on.
+ *
+ * <p>A chosen stream has no sample for the attempt when the framecrc shows no sample of the stream
+ * at or after the start of the attempt's first media segment. The rule counts a stream's media
+ * there as the rule counts media after the last segment. A copied packet that starts before the
+ * first segment's start goes whole into an earlier segment.
  */
 @Builder
 record SourceEndRule(
@@ -54,7 +63,52 @@ record SourceEndRule(
         lastSegmentWithSourceMedia(streams, lastDeliveredMediaSegment)
             .filter(segment -> segment >= 0 && segment < mediaSegmentCount - 1L)
             .map(segment -> endedEarlyIn(segment, streams));
-    return new SourceEnd(ends, endedEarly);
+    var paddedWithoutSamples =
+        streamsWithoutSamples(chosen).filter(stream -> pads(stream.streamIndex())).toList();
+    return new SourceEnd(ends, endedEarly, paddedWithoutSamples);
+  }
+
+  /**
+   * Each chosen stream that has no sample for the attempt, and that the attempt neither pads with
+   * silence nor holds as its last frame.
+   */
+  List<StreamWithoutSamples> unfilledStreamsWithoutSamples(ChosenSourceStreams chosen) {
+    return streamsWithoutSamples(chosen)
+        .filter(stream -> !pads(stream.streamIndex()))
+        .filter(stream -> !holdsTheLastFrameOf(stream.streamIndex()))
+        .toList();
+  }
+
+  private Stream<StreamWithoutSamples> streamsWithoutSamples(ChosenSourceStreams chosen) {
+    var firstSegmentStart = intervals.startTimeOf(startSequenceNumber);
+    var observed =
+        chosen.observed().stream()
+            .collect(
+                Collectors.toMap(
+                    ObservedSourceStream::sourceIndex, Function.identity(), (first, _) -> first));
+    return chosen.streamIndexes().stream()
+        .filter(
+            index ->
+                Optional.ofNullable(observed.get(index))
+                    .filter(stream -> hasSourceMediaFrom(stream, firstSegmentStart))
+                    .isEmpty())
+        .map(index -> new StreamWithoutSamples(index, firstSegmentStart.truncatedToNanoseconds()));
+  }
+
+  private boolean holdsTheLastFrameOf(int streamIndex) {
+    return streamIndex == video.streamIndex()
+        && video instanceof VideoDecision.Encode encode
+        && encode.holdsLastFrameToAdvertisedEnd();
+  }
+
+  // A job may leave its audio stream unnamed, so every chosen stream besides the video counts as
+  // the variant's own audio. A job with renditions carries no audio of its own.
+  private boolean pads(int streamIndex) {
+    if (streamIndex == video.streamIndex()) {
+      return false;
+    }
+
+    return padsAudio || paddedRenditionStreamIndexes.contains(streamIndex);
   }
 
   private Optional<Long> lastSegmentWithSourceMedia(

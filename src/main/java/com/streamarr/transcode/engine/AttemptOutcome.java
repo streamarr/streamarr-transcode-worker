@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.engine.SourceEnd.StreamWithoutSamples;
+import java.util.List;
 import lombok.NonNull;
 
 /** How a job attempt ended; the producer settles exactly one, after FFmpeg has exited. */
@@ -28,6 +30,21 @@ public sealed interface AttemptOutcome {
     /** A failure that no process's error output explains. */
     public Failed(@NonNull ProducerFailure reason, @NonNull String detail) {
       this(reason, detail, "");
+    }
+  }
+
+  /**
+   * FFmpeg exited cleanly, and the attempt has no sample of a stream that it neither pads with
+   * silence nor holds as its last frame. Every attempt that starts at the same segment reads the
+   * same samples.
+   *
+   * @param streams each such stream, in the order that FFmpeg maps the chosen streams
+   */
+  record StreamsWithoutSamples(@NonNull List<StreamWithoutSamples> streams)
+      implements AttemptOutcome {
+
+    public StreamsWithoutSamples {
+      streams = List.copyOf(streams);
     }
   }
 
