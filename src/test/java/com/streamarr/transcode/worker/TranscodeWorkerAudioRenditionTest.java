@@ -88,6 +88,13 @@ class TranscodeWorkerAudioRenditionTest {
         "sample_rate":"96000","channels":2,"channel_layout":"stereo","bits_per_raw_sample":"24"}]}
       """;
 
+  // The pinned ffprobe's description of 44.1 kHz 16-bit stereo FLAC in Matroska, as stream 2.
+  private static final String CD_FLAC =
+      """
+      {"streams":[{"index":2,"codec_name":"flac","codec_type":"audio","sample_fmt":"s16",
+        "sample_rate":"44100","channels":2,"channel_layout":"stereo","bits_per_raw_sample":"16"}]}
+      """;
+
   private static final String SUBTITLE =
       """
       {"streams":[{"index":2,"codec_name":"subrip","codec_type":"subtitle"}]}
@@ -813,20 +820,76 @@ class TranscodeWorkerAudioRenditionTest {
 
   @Test
   @DisplayName(
-      "Should encode a rendition without the grid's filters when ffprobe prints no start time for"
-          + " the rendition's stream")
-  void shouldEncodeARenditionWithoutTheGridsFiltersWhenFfprobePrintsNoStartForItsStream()
+      "Should start an encoded rendition's input at the copied default track's first packet when"
+          + " ffprobe prints no start time for the rendition's stream")
+  void shouldStartAnEncodesInputAtTheDefaultTracksFirstPacketWhenFfprobePrintsNoStartForItsStream()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = aacEncodeOfStream2BesideTheCopiedDefaultTrack();
     var starts = starts("matroska,webm", "0.000000", Map.of(1, "0.000000", 2, ""));
+    var ffprobe = ffprobeOfSource(starts, Map.of("1", firstPacket(-21, "1/1000")));
 
-    var connection = start(launcher, ffprobeOfSource(starts, Map.of()), job);
+    var connection = start(launcher, ffprobe, job);
 
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:1"))
+        .as("the copy's first packet, -21 ms after the source's start, as both times")
+        .contains("round(-21*SR/1000)-mod(mod(round(-21*SR/1000)-round(-21*SR/1000)+");
+  }
+
+  @Test
+  @DisplayName(
+      "Should count an encoded rendition's grid from media time zero when ffprobe prints no first"
+          + " packet for the copied default track's stream")
+  void shouldCountAnEncodesGridFromMediaTimeZeroWhenFfprobePrintsNoFirstPacketForTheDefaultTrack()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = aacEncodeOfStream2BesideTheCopiedDefaultTrack();
+    var starts = starts("matroska,webm", "0.000000", Map.of(1, "", 2, "0.500000"));
+    var noPacket =
+        """
+        {"packets":[],"programs":[],"stream_groups":[],
+          "streams":[{"codec_type":"audio","time_base":"1/1000"}]}
+        """;
+
+    var connection = start(launcher, ffprobeOfSource(starts, Map.of("1", noPacket)), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:1"))
+        .as("stream 2 starts 500 ms after the source's start, and the grid counts from zero")
+        .contains("round(500*SR/1000)-round(0*SR/1)+");
+  }
+
+  @Test
+  @DisplayName(
+      "Should read the track's sample rate and encode FLAC frames of a twentieth of a second when"
+          + " a rendition's FLAC encode names no layout")
+  void shouldReadTheTracksSampleRateAndEncodeFlacFramesOfATwentiethOfASecondWhenItNamesNoLayout()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job =
+        jobWithStream2As(
+            TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionOf(encoded("flac")));
+
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", CD_FLAC)), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(probeCommands)
+        .extracting(ProbeCommand::arguments)
+        .satisfiesExactly(
+            startTimes ->
+                assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"),
+            firstPacketOfStream1 ->
+                assertThat(firstPacketOfStream1)
+                    .containsSubsequence("-select_streams", "1", "-read_intervals", "%+#1"),
+            ffprobeOfStream2 ->
+                assertThat(ffprobeOfStream2)
+                    .containsSubsequence("-select_streams", "2")
+                    .doesNotContain("-read_intervals"));
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
-        .containsSequence("-c:a:1", "aac", "-ac:a:1", "2", "-b:a:1", "128k")
-        .doesNotContain("-filter:a:1");
+        .containsSequence("-c:a:1", "flac", "-ac:a:1", "2")
+        .containsSequence("-frame_size:a:1", "2205");
+    assertThat(optionOf(launcher, job, "-filter:a:1")).contains(",(2205))+(2205),(2205))");
   }
 
   @Test

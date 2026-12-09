@@ -1897,10 +1897,11 @@ class WorkerMediaSmokeTest {
   }
 
   // Stream 2's tone starts at zero and holds 44.1 kHz audio, which every encoder here keeps but
-  // libopus, whose output holds 48 kHz. A frame length counts samples of the encoder's output. A
-  // rendition drops the frames that start before zero.
+  // libopus, whose output holds 48 kHz. A frame length counts samples of the encoder's output, and
+  // a FLAC frame lasts a twentieth of a second. A rendition drops the frames that start before
+  // zero. The attempt from segment 2 seeks its audio to 3 s.
   @ParameterizedTest(name = "{0}")
-  @CsvSource({"aac, 1024", "ac3, 1536", "eac3, 1536", "flac, 4608", "alac, 4096", "libopus, 960"})
+  @CsvSource({"aac, 1024", "ac3, 1536", "eac3, 1536", "flac, 2205", "alac, 4096", "libopus, 960"})
   @DisplayName(
       "Should start every frame of an encoded rendition on the copied default track's grid when an"
           + " attempt starts at segment 0 or later")
@@ -1913,10 +1914,12 @@ class WorkerMediaSmokeTest {
             .putRenditionsByStreamIndex(1, copiedRendition("aac"))
             .putRenditionsByStreamIndex(2, renditionWith(encodedTo(codec)))
             .setDefaultTrackStreamIndex(1);
-    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, renditions);
+    var job =
+        inSegmentsOf3Seconds(
+            renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, renditions));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
-    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment1(job));
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment2(job));
 
     var rate = renditionRateOf(uploads, 2);
     var grid = new FrameGrid(firstSampleOf(source, 1, rate), frameSamples);
@@ -1927,10 +1930,10 @@ class WorkerMediaSmokeTest {
     assertThat(renditionSamplesOf(uploads, 2, 0))
         .as("each frame of segment 0 lasts the encoder's frame length")
         .allMatch(sample -> sample.duration() == frameSamples);
-    assertThat(frameStartsOf(laterUploads, 2, 1))
-        .as("the frames of segment 1 that the attempt from segment 1 writes")
+    assertThat(frameStartsOf(laterUploads, 2, 2))
+        .as("the frames of segment 2 that the attempt from segment 2 writes")
         .isNotEmpty()
-        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 1));
+        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
     assertThat(frameStartsOf(uploads, 2, 0).getFirst())
         .as("the first frame that a rendition keeps starts at the first grid point from zero on")
         .isEqualTo(grid.firstPointAtOrAfter(0));
@@ -1988,10 +1991,10 @@ class WorkerMediaSmokeTest {
         sourceWhoseSecondTrackStartsLate(
             countedAudioInput(LATE_TRACK_SAMPLES),
             List.of("-c:a:1", "flac", "-sample_fmt:a:1", "s32"));
-    var job = lateTrackJob(source, monoFlac());
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, monoFlac()));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
-    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment1(job));
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment2(job));
 
     var grid =
         new FrameGrid(
@@ -2000,7 +2003,7 @@ class WorkerMediaSmokeTest {
     var firstFrame = Math.toIntExact(grid.lastPointAtOrBefore(trackStart));
     assertThat(firstFrame).as("the grid point before the track's start").isLessThan(trackStart);
     assertEveryFrameStartsOnTheGrid(uploads, 2, grid);
-    var delivered = DeliveredAudio.of(playable(uploads.contentOf(renditionNames(2))));
+    var delivered = DeliveredAudio.of(playable(uploads.contentOf(uploadsOfRendition(uploads, 2))));
     assertThat(delivered.firstTime()).as("the first delivered sample").isEqualTo(firstFrame);
     assertThat(delivered.silentSamples(firstFrame, trackStart))
         .as("the samples from the first frame's start to the track's start")
@@ -2010,15 +2013,15 @@ class WorkerMediaSmokeTest {
         .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES, 0, 0));
     assertThat(delivered.deliveredTwice()).as("times that two delivered samples share").isZero();
 
-    assertThat(frameStartsOf(laterUploads, 2, 1))
-        .as("the frames of segment 1 that the attempt from segment 1 writes")
+    assertThat(frameStartsOf(laterUploads, 2, 2))
+        .as("the frames of segment 2 that the attempt from segment 2 writes")
         .isNotEmpty()
-        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 1));
-    var segment1 = List.of("2/init.mp4", "2/segment1.m4s");
+        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
     var laterDelivered =
-        DeliveredAudio.of(playable(laterUploads.contentOf(segment1))).startingAt(trackStart);
+        DeliveredAudio.of(playable(laterUploads.contentOf(uploadsOfRendition(laterUploads, 2))))
+            .startingAt(trackStart);
     assertThat(laterDelivered.sourceSamples(laterDelivered.firstTime(), LATE_TRACK_SAMPLES))
-        .as("the source's samples that the attempt from segment 1 delivers")
+        .as("the source's samples that the attempt from segment 2 delivers")
         .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES - laterDelivered.firstTime(), 0, 0));
   }
 
@@ -2031,10 +2034,10 @@ class WorkerMediaSmokeTest {
       shouldEncodeFlacFramesOfATwentiethOfASecondOnTheRenditionsGridWhenANamedLayoutsEncodeKeepsTheTracksRate(
           int rate, int frameSamples) throws Exception {
     var source = sourceWhoseSecondTrackStartsLate(toneInput(rate), List.of("-c:a:1", "flac"));
-    var job = lateTrackJob(source, monoFlac());
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, monoFlac()));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
-    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment1(job));
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment2(job));
 
     assertThat(renditionRateOf(uploads, 2)).isEqualTo(rate);
     assertThat(renditionSamplesOf(uploads, 2, 0))
@@ -2043,10 +2046,10 @@ class WorkerMediaSmokeTest {
         .allMatch(sample -> sample.duration() == frameSamples);
     assertEveryFrameStartsOnTheGrid(
         uploads, 2, new FrameGrid(firstSampleOf(source, 1, rate), frameSamples));
-    assertThat(frameStartsOf(laterUploads, 2, 1))
-        .as("the frames of segment 1 that the attempt from segment 1 writes")
+    assertThat(frameStartsOf(laterUploads, 2, 2))
+        .as("the frames of segment 2 that the attempt from segment 2 writes")
         .isNotEmpty()
-        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 1));
+        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
   }
 
   // The stereo encode of a 5.1 track limits the downmix, and the limiter holds its first frame
@@ -2062,10 +2065,10 @@ class WorkerMediaSmokeTest {
             toneInput(48_000), List.of("-c:a:1", "ac3", "-ac:a:1", "6"));
     var stereoAac =
         encodedTo("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
-    var job = lateTrackJob(source, stereoAac);
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, stereoAac));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
-    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment1(job));
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment2(job));
 
     assertThat(renditionOf(uploads, 2)).containsExactly("aac,audio,48000,2");
     assertEveryFrameStartsOnTheGrid(
@@ -2075,14 +2078,15 @@ class WorkerMediaSmokeTest {
         .as("the first frame starts less than two frames before the track's probed start")
         .isGreaterThan(trackStart - 2L * 1_024)
         .isLessThanOrEqualTo(trackStart);
-    assertThat(frameStartsOf(laterUploads, 2, 1))
-        .as("the frames of segment 1 that the attempt from segment 1 writes")
+    assertThat(frameStartsOf(laterUploads, 2, 2))
+        .as("the frames of segment 2 that the attempt from segment 2 writes")
         .isNotEmpty()
-        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 1));
+        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
   }
 
-  // The second track's counted samples last 3 s from 0.5 s, so the track ends before segment 1
-  // starts at 6 s, and the attempt from segment 1 reads no sample of it.
+  // The second track's counted samples last 2 s from 0.5 s, so the track ends before 3 s, where
+  // the attempt from segment 2 seeks its audio, and that attempt reads no sample of the track. The
+  // padded track and the default track reach the advertised end at 10 s, in segment 3.
   @Test
   @DisplayName(
       "Should pad an encoded rendition with silence on its grid to the advertised end when an"
@@ -2094,12 +2098,13 @@ class WorkerMediaSmokeTest {
         sourceWhoseSecondTrackStartsLate(
             countedAudioInput(SHORT_TRACK_SAMPLES),
             List.of("-c:a:1", "flac", "-sample_fmt:a:1", "s32"));
-    var job = lateTrackJob(source, monoFlac().setPadWithSilenceToAdvertisedEnd(true)).toBuilder();
+    var padded = monoFlac().setPadWithSilenceToAdvertisedEnd(true);
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, padded)).toBuilder();
     job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(FIXTURE_SECONDS);
     var uploads = execute(engine(softwareCapabilities()), root, job.build());
 
     var laterUploads =
-        execute(engine(softwareCapabilities()), root, attemptFromSegment1(job.build()));
+        execute(engine(softwareCapabilities()), root, attemptFromSegment2(job.build()));
 
     var grid =
         new FrameGrid(
@@ -2108,7 +2113,7 @@ class WorkerMediaSmokeTest {
     var trackEnd = trackStart + SHORT_TRACK_SAMPLES;
     var advertisedEnd = FIXTURE_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
     assertEveryFrameStartsOnTheGrid(uploads, 2, grid);
-    var delivered = DeliveredAudio.of(playable(uploads.contentOf(renditionNames(2))));
+    var delivered = DeliveredAudio.of(playable(uploads.contentOf(uploadsOfRendition(uploads, 2))));
     assertThat(delivered.startingAt(trackStart).sourceSamples(0, SHORT_TRACK_SAMPLES))
         .as("the source's samples, counted from the track's start")
         .isEqualTo(new SourceSamples(SHORT_TRACK_SAMPLES, 0, 0));
@@ -2116,23 +2121,25 @@ class WorkerMediaSmokeTest {
         .as("the samples from the track's end to the advertised end")
         .isEqualTo(new SilentSamples(advertisedEnd - trackEnd, 0, 0));
 
-    assertThat(frameStartsOf(laterUploads, 2, 1))
-        .as("the frames of segment 1 that the attempt from segment 1 writes")
-        .isNotEmpty()
-        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 1));
+    for (var sequenceNumber : List.of(2, 3)) {
+      assertThat(frameStartsOf(laterUploads, 2, sequenceNumber))
+          .as("the frames of segment %d that the attempt from segment 2 writes", sequenceNumber)
+          .isNotEmpty()
+          .containsExactlyElementsOf(frameStartsOf(uploads, 2, sequenceNumber));
+    }
+
     var laterDelivered =
-        DeliveredAudio.of(
-            playable(laterUploads.contentOf(List.of("2/init.mp4", "2/segment1.m4s"))));
+        DeliveredAudio.of(playable(laterUploads.contentOf(uploadsOfRendition(laterUploads, 2))));
     assertThat(laterDelivered.silentSamples(laterDelivered.firstTime(), advertisedEnd))
-        .as("the samples that the attempt from segment 1 delivers up to the advertised end")
+        .as("the samples that the attempt from segment 2 delivers up to the advertised end")
         .isEqualTo(new SilentSamples(advertisedEnd - laterDelivered.firstTime(), 0, 0));
   }
 
   private static final int FIXTURE_SECONDS = 10;
-  private static final int SHORT_TRACK_SAMPLES = 3 * COUNTED_AUDIO_SAMPLE_RATE;
+  private static final int SHORT_TRACK_SAMPLES = 2 * COUNTED_AUDIO_SAMPLE_RATE;
 
-  // The late track's 8 s end inside the fixture's 10 s.
-  private static final int LATE_TRACK_SAMPLES = 8 * COUNTED_AUDIO_SAMPLE_RATE;
+  // The late track's 9 s end at 9.5 s, inside the fixture's 10 s and inside segment 3 of 3 s.
+  private static final int LATE_TRACK_SAMPLES = 9 * COUNTED_AUDIO_SAMPLE_RATE;
 
   // An audio frame grid: the frames' length, and the origin that their starts count from, in
   // samples of the rendition's rate.
@@ -2151,9 +2158,12 @@ class WorkerMediaSmokeTest {
     }
   }
 
+  // The rendition holds frames in each media segment that the variant holds.
   private static void assertEveryFrameStartsOnTheGrid(
       MediaUploads uploads, int streamIndex, FrameGrid grid) {
-    for (var sequenceNumber = 0; sequenceNumber < FIXTURE_SEGMENT_COUNT; sequenceNumber++) {
+    var segmentCount = uploads.names().stream().filter(name -> name.startsWith("segment")).count();
+    assertThat(segmentCount).as("the variant's media segments").isPositive();
+    for (var sequenceNumber = 0; sequenceNumber < segmentCount; sequenceNumber++) {
       assertThat(frameStartsOf(uploads, streamIndex, sequenceNumber))
           .as("the starts of stream %d's frames of segment %d", streamIndex, sequenceNumber)
           .isNotEmpty()
@@ -2203,6 +2213,27 @@ class WorkerMediaSmokeTest {
     return replacement.build();
   }
 
+  // The job in four segments of 3 s, which reach past the fixture's 10 s.
+  private static VariantJob inSegmentsOf3Seconds(VariantJob job) {
+    var shorter = job.toBuilder();
+    shorter.getExecutionBuilder().setTargetSegmentDurationSeconds(3).setMediaSegmentCount(4);
+    return shorter.build();
+  }
+
+  // The replacement attempt, of a job in segments of 3 s, that starts at segment 2, at 6 s. It
+  // seeks the source one segment period earlier, to 3 s.
+  private static VariantJob attemptFromSegment2(VariantJob job) {
+    var replacement = job.toBuilder().setJobAttemptId(toProto(UUID.randomUUID()));
+    replacement.getExecutionBuilder().setStartSequenceNumber(2);
+    return replacement.build();
+  }
+
+  // The names of the rendition's uploads in upload order: its initialization segment, then its
+  // media segments.
+  private static List<String> uploadsOfRendition(MediaUploads uploads, int streamIndex) {
+    return uploads.names().stream().filter(name -> name.startsWith(streamIndex + "/")).toList();
+  }
+
   private static AudioDecision.Builder encodedTo(String codec) {
     return AudioDecision.newBuilder()
         .setMode(AudioMode.AUDIO_MODE_TRANSCODE)
@@ -2232,7 +2263,7 @@ class WorkerMediaSmokeTest {
   }
 
   private static List<String> toneInput(int rate) {
-    return List.of("-f", "lavfi", "-i", "sine=frequency=660:sample_rate=" + rate + ":duration=8");
+    return List.of("-f", "lavfi", "-i", "sine=frequency=660:sample_rate=" + rate + ":duration=9");
   }
 
   // The fixture's video, a 48 kHz tone as an AAC track whose first packet starts before zero, and
