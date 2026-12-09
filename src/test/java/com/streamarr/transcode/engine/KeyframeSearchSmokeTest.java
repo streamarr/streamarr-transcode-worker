@@ -32,7 +32,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 @DisplayName("Keyframe Search Smoke Tests")
 class KeyframeSearchSmokeTest {
 
-  private static final String PINK_NOISE = "anoisesrc=color=pink:sample_rate=48000:amplitude=0.1";
+  // anoisesrc draws a new seed on every run unless it is given one, and the noise sets the size of
+  // each AAC packet and with it the byte layout of a fixture.
+  private static final String PINK_NOISE =
+      "anoisesrc=color=pink:sample_rate=48000:amplitude=0.1:seed=0";
 
   @TempDir Path root;
 

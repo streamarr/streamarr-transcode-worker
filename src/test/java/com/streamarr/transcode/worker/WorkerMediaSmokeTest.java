@@ -436,7 +436,12 @@ class WorkerMediaSmokeTest {
   private static final byte CLUSTER_TIMESTAMP_ID = (byte) 0xE7;
   private static final byte SIMPLE_BLOCK_ID = (byte) 0xA3;
   private static final byte TRACK_2 = (byte) 0x82;
-  private static final String PINK_NOISE = "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5";
+  // anoisesrc draws a new seed on every run unless it is given one. The noise sets the size of
+  // each AAC packet, and with it where a seek into an MPEG-TS fixture starts to read: with seed 0,
+  // a seek to the stored keyframe of the capture that starts inside a GOP reads from the packet
+  // after it.
+  private static final String PINK_NOISE =
+      "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:seed=0";
 
   @TempDir static Path longSources;
 
@@ -13422,7 +13427,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=96000:amplitude=0.5:duration=10,"
+              "anoisesrc=color=pink:sample_rate=96000:amplitude=0.5:seed=0:duration=10,"
                   + "aformat=sample_fmts=s16:channel_layouts=5.1(side)",
               "-c:v",
               "libx264",
