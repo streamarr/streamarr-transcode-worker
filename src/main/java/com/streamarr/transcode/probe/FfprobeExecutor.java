@@ -290,7 +290,7 @@ public final class FfprobeExecutor {
         List.of(
             SELECT_STREAMS,
             streamSpecifier,
-            "-read_intervals",
+            READ_INTERVALS,
             "%+#1",
             SHOW_ENTRIES,
             "stream=codec_type,time_base:packet=pts",
@@ -509,7 +509,7 @@ public final class FfprobeExecutor {
             ERRORS_ONLY,
             SELECT_STREAMS,
             String.valueOf(streamIndex),
-            "-read_intervals",
+            READ_INTERVALS,
             "%+30",
             SHOW_ENTRIES,
             "packet=pts,dts,size,flags",
