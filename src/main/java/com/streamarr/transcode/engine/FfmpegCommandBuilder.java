@@ -238,6 +238,7 @@ public class FfmpegCommandBuilder {
   private static final Map<Integer, String> DEFAULT_CHANNEL_LAYOUTS =
       Map.of(1, "mono", 2, STEREO, 6, "5.1", 8, "7.1");
 
+  private static final String AAC = "aac";
   private static final String LIBOPUS = "libopus";
   private static final String FLAC = "flac";
   private static final String FRAME_SIZE = "-frame_size:a";
@@ -271,7 +272,7 @@ public class FfmpegCommandBuilder {
 
   private static final Map<String, AudioEncoderInput> AUDIO_ENCODER_INPUTS =
       Map.of(
-          "aac",
+          AAC,
           AudioEncoderInput.of(
               "fltp",
               "96000|88200|64000|48000|44100|32000|24000|22050|16000|12000|11025|8000|7350",
@@ -315,7 +316,7 @@ public class FfmpegCommandBuilder {
   // encoder frames the longest FLAC block size that lasts at most 105 ms.
   private static final Map<String, AudioFrames> AUDIO_ENCODER_FRAMES =
       Map.of(
-          "aac",
+          AAC,
           new AudioFrames("1024", "0"),
           "ac3",
           new AudioFrames("1536", "1280"),
@@ -1741,7 +1742,7 @@ public class FfmpegCommandBuilder {
                 "noise=drop='eq(st(0,ld(0)+gte(pts*tb," + seekArgument(position) + ")*key),0)'"));
     // delay_moov stops the mp4 muxer from inserting this filter itself, and a copy of the ADTS
     // AAC that MPEG-TS sources carry fails without it. Raw AAC passes through unchanged.
-    if ("aac".equals(codec)) {
+    if (AAC.equals(codec)) {
       filters.add("aac_adtstoasc");
     }
 
