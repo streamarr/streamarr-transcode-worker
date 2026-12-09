@@ -159,8 +159,8 @@ final class WorkerSubtitleExtractionSession implements AutoCloseable {
   }
 
   // Decides in one section who sends the event that answers the cancel command: the attempt's own
-  // thread once the attempt has ended, or the caller at once when no attempt runs, as when its
-  // report call has already ended.
+  // thread while the worker knows the attempt, or the caller at once when it knows none, as when
+  // the attempt's own event has already left.
   private synchronized boolean cancelAttempt(UUID attemptId) {
     var attempt = attempts.get(attemptId);
     if (attempt == null) {
@@ -338,17 +338,36 @@ final class WorkerSubtitleExtractionSession implements AutoCloseable {
       }
     }
 
-    // The attempt stays known until this section, so a cancel command either finds the attempt,
-    // whose thread then sends the event, or finds none and sends the event itself.
+    // An attempt that sends the event stays known until the event has left, so a cancel command
+    // either finds the attempt, whose thread sends the one event, or finds none and sends the event
+    // itself.
     private void end(boolean answered) {
-      boolean withoutReport;
-      synchronized (WorkerSubtitleExtractionSession.this) {
-        attempts.remove(attemptId, this);
-        withoutReport = cancelled || !answered;
+      if (forgetIfAnswered(answered)) {
+        return;
       }
 
-      if (withoutReport) {
+      try {
         endedWithoutReport.accept(attemptId);
+      } finally {
+        forget();
+      }
+    }
+
+    // Decides and forgets in one section, so no cancel finds an attempt that sends no event.
+    private boolean forgetIfAnswered(boolean answered) {
+      synchronized (WorkerSubtitleExtractionSession.this) {
+        if (cancelled || !answered) {
+          return false;
+        }
+
+        attempts.remove(attemptId, this);
+        return true;
+      }
+    }
+
+    private void forget() {
+      synchronized (WorkerSubtitleExtractionSession.this) {
+        attempts.remove(attemptId, this);
       }
     }
   }
