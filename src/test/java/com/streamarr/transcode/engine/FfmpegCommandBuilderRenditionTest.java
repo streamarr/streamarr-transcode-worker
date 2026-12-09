@@ -797,7 +797,7 @@ class FfmpegCommandBuilderRenditionTest {
   @DisplayName(
       "Should leave each decoded frame of an encoded rendition at its decoded time when the worker"
           + " read no frames or no sample rate of the track, the track's ticks last no longer than"
-          + " a sample, or its frames last no longer than two bounds")
+          + " a sample, its frames last no longer than two bounds, or the track is Vorbis")
   void shouldLeaveEachDecodedFrameAtItsDecodedTimeWhenTheWorkerCannotPlaceTheTracksFrames(
       String name, SourceAudio track) {
     var decision =
@@ -838,6 +838,10 @@ class FfmpegCommandBuilderRenditionTest {
         Arguments.of(
             "a track whose ticks of 20 ms last longer than its 576-sample MP3 frames",
             trackWithFrames("mp3", new TrackFrames(new StreamTime(25, 1, 50), 576, 576))),
+        Arguments.of(
+            "Vorbis, whose encoder changes the frames' length after the frames that the worker"
+                + " read",
+            trackWithFrames("vorbis", new TrackFrames(AT_HALF_A_SECOND, 576, 1024))),
         Arguments.of("a track without a sample rate", withoutRate.build()));
   }
 
