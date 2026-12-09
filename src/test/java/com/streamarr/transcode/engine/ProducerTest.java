@@ -891,6 +891,24 @@ class ProducerTest {
     }
   }
 
+  // A child of FFmpeg that holds FFmpeg's error output keeps that output open after FFmpeg exits.
+  // The worker may then not have read the last records of the framecrc.
+  @Test
+  @DisplayName(
+      "Should complete reporting nothing read from the source when FFmpeg's error output stays open"
+          + " after FFmpeg exits at the stop at the advertised end")
+  void shouldReportNothingReadWhenTheErrorOutputStaysOpenAfterFfmpegExitsAtTheStop() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process =
+        awaitingTheStopWithRecordsOfTheVideoAlone(recording).errorOutputOutlivesExit(true).build();
+
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+  }
+
   // FFmpeg writes the whole recording and then runs until the worker stops it. Its framecrc maps
   // the video, stream 0, and the audio, stream 1, and holds records of the video alone.
   private static ScriptedProcess.ScriptedProcessBuilder awaitingTheStopWithRecordsOfTheVideoAlone(

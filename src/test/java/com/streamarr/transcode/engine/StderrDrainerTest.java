@@ -9,8 +9,10 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -30,6 +32,17 @@ class StderrDrainerTest {
 
   // The open stream never ends, so any wait expires; a short one keeps the test fast.
   private static final Duration UNTIL_TIMEOUT = Duration.ofMillis(50);
+
+  private static final String FRAMECRC_OF_ONE_STREAM =
+      """
+      Stream mapping:
+        Stream #0:3 -> #1:0 (copy)
+      #tb 0: 1/1000
+      0,     5000,     5000,       40,     1000, 0x0a1b2c3d
+      """;
+
+  private static final ChosenSourceStreams NO_CHOSEN_SOURCE_STREAMS =
+      new ChosenSourceStreams(List.of(), List.of());
 
   @Test
   @DisplayName(
@@ -60,6 +73,41 @@ class StderrDrainerTest {
               "Stream mapping:",
               "  Stream #0:3 -> #1:0 (copy)",
               "[out#1/framecrc @ 0x7f8] video:1KiB audio:0KiB");
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should show no chosen source streams when the error output stays open past the wait for its"
+          + " end")
+  void shouldShowNoChosenSourceStreamsWhenTheErrorOutputStaysOpenPastTheWaitForItsEnd()
+      throws Exception {
+    var output = new PipedOutputStream();
+    var input = new PipedInputStream(output);
+
+    try (var drainer = new StderrDrainer(input)) {
+      output.write(FRAMECRC_OF_ONE_STREAM.getBytes(StandardCharsets.UTF_8));
+      output.flush();
+
+      assertThat(drainer.chosenSourceStreams()).isEqualTo(NO_CHOSEN_SOURCE_STREAMS);
+    }
+  }
+
+  @Test
+  @DisplayName("Should show no chosen source streams when reading the error output fails")
+  void shouldShowNoChosenSourceStreamsWhenReadingTheErrorOutputFails() {
+    var closedAfterTheFramecrc =
+        new SequenceInputStream(
+            new ByteArrayInputStream(FRAMECRC_OF_ONE_STREAM.getBytes(StandardCharsets.UTF_8)),
+            new InputStream() {
+              @Override
+              public int read() throws IOException {
+                throw new IOException("Stream closed");
+              }
+            });
+
+    try (var drainer = new StderrDrainer(closedAfterTheFramecrc)) {
+      assertThat(drainer.chosenSourceStreams()).isEqualTo(NO_CHOSEN_SOURCE_STREAMS);
     }
   }
 

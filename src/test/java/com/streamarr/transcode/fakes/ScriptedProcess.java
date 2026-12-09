@@ -36,10 +36,11 @@ import lombok.NonNull;
  * the process's standard input, output and error: a read of either output then fails with "Stream
  * closed", at once or once a read that waits for more output ends, and the close of standard input
  * waits for a write in progress. Its {@link #toHandle() handle} only signals the process. Standard
- * error stays open until the process exits, and standard input holds at most the capacity the test
- * gives it, as a pipe to a process that reads nothing does. The output can wait until the error
- * output has been read whole, as FFmpeg writes the packets that it copies to its error output
- * before the picture that they decode to on its output.
+ * error stays open until the process exits, or, when the test says so, past the exit until
+ * something closes the stream, as when a child of FFmpeg holds FFmpeg's error output. Standard
+ * input holds at most the capacity the test gives it, as a pipe to a process that reads nothing
+ * does. The output can wait until the error output has been read whole, as FFmpeg writes the
+ * packets that it copies to its error output before the picture that they decode to on its output.
  */
 public final class ScriptedProcess extends Process {
 
@@ -96,6 +97,7 @@ public final class ScriptedProcess extends Process {
   private final OptionalInt stdinCapacity;
   private final byte[] stderr;
   private final boolean hasNoHandle;
+  private final boolean errorOutputOutlivesExit;
   private final ByteArrayOutputStream stdin = new ByteArrayOutputStream();
   private final CompletableFuture<Integer> exit = new CompletableFuture<>();
   private final CompletableFuture<Void> pauseReached = new CompletableFuture<>();
@@ -149,7 +151,8 @@ public final class ScriptedProcess extends Process {
       boolean outputAwaitsErrorOutput,
       Integer stdinCapacity,
       String stderr,
-      boolean hasNoHandle) {
+      boolean hasNoHandle,
+      boolean errorOutputOutlivesExit) {
     this.output = output.clone();
     this.exitCode = exitCode;
     this.exitTiming = Objects.requireNonNullElse(exitTiming, ExitTiming.AT_END_OF_OUTPUT);
@@ -167,6 +170,7 @@ public final class ScriptedProcess extends Process {
     this.stdinCapacity = optionalOffset(stdinCapacity);
     this.stderr = Objects.requireNonNullElse(stderr, "").getBytes(StandardCharsets.UTF_8);
     this.hasNoHandle = hasNoHandle;
+    this.errorOutputOutlivesExit = errorOutputOutlivesExit;
     this.endOffset = this.output.length;
     if (this.exitTiming == ExitTiming.AT_LAUNCH) {
       exit.complete(exitCode);
@@ -702,7 +706,9 @@ public final class ScriptedProcess extends Process {
 
   private synchronized int readErrorOutput(byte[] buffer, int offset, int length)
       throws IOException {
-    while (!errorOutputClosed && errorPosition >= stderr.length && !exit.isDone()) {
+    while (!errorOutputClosed
+        && errorPosition >= stderr.length
+        && (errorOutputOutlivesExit || !exit.isDone())) {
       awaitChange("interrupted while reading the scripted error output");
     }
 
