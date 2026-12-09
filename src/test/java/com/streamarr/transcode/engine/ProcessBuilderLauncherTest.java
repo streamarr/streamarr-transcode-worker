@@ -16,8 +16,10 @@ import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fixtures.RecordingFixtures;
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -34,6 +36,7 @@ import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -391,6 +394,78 @@ class ProcessBuilderLauncherTest {
         .isEqualTo(ProducerFailure.ENCODER_STALLED);
   }
 
+  // FFmpeg writes the framecrc records that its muxer still holds as it ends on SIGTERM. The script
+  // writes its record only from its trap, once the signal has arrived.
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS)
+  @DisplayName(
+      "Should read the framecrc record that FFmpeg writes after the termination request once"
+          + " FFmpeg exits")
+  void shouldReadTheFramecrcRecordThatFfmpegWritesAfterTheTerminationRequestOnceItExits()
+      throws IOException {
+    var ffmpeg =
+        ffmpegRunning(
+                """
+                trap 'printf "0, 1000, 1000, 40, 100, 0x0a1b2c3d\\n" >&2; exit 0' TERM
+                printf 'Stream mapping:\\n  Stream #0:0 -> #1:0 (copy)\\n#tb 0: 1/1000\\n' >&2
+                echo trapped
+                while :; do sleep 0.05; done
+                """)
+            .gracePeriod(Duration.ofSeconds(5))
+            .start();
+    try {
+      awaitTheTrap(ffmpeg);
+
+      ffmpeg.requestTermination();
+
+      assertThat(ffmpeg.tryAwaitExitWithinGracePeriod()).isTrue();
+      assertThat(ffmpeg.observedSourceStreams())
+          .singleElement()
+          .extracting(ObservedSourceStream::end)
+          .isEqualTo(MediaTime.of(Duration.ofMillis(1_040)));
+    } finally {
+      ffmpeg.endForcibly();
+      ffmpeg.stopDrainingErrorOutput();
+    }
+  }
+
+  // The script answers SIGTERM with a line on its error output and runs on, as a hung FFmpeg
+  // does, so only the forced end after the grace period ends it.
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS)
+  @DisplayName(
+      "Should end FFmpeg and report its error output up to the forced end when FFmpeg outlives the"
+          + " grace period after the termination request")
+  void shouldEndFfmpegAndReportItsErrorOutputWhenItOutlivesTheGracePeriodAfterTermination()
+      throws IOException {
+    var ffmpeg =
+        ffmpegRunning(
+                """
+                trap 'echo "Received the termination request" >&2' TERM
+                echo trapped
+                while :; do sleep 0.05; done
+                """)
+            .gracePeriod(Duration.ofMillis(300))
+            .start();
+    try {
+      awaitTheTrap(ffmpeg);
+
+      ffmpeg.requestTermination();
+
+      assertThat(ffmpeg.tryAwaitExitWithinGracePeriod()).isFalse();
+      ffmpeg.endForcibly();
+      assertThat(ffmpeg.failureAtExit())
+          .get()
+          .extracting(Failed::detail)
+          .asString()
+          .startsWith("FFmpeg exited with exit code 137")
+          .endsWith("Received the termination request");
+    } finally {
+      ffmpeg.endForcibly();
+      ffmpeg.stopDrainingErrorOutput();
+    }
+  }
+
   @Test
   @DisplayName("Should refuse to start the attempt when the process cannot be launched")
   void shouldRefuseToStartTheAttemptWhenTheProcessCannotBeLaunched() {
@@ -603,6 +678,20 @@ class ProcessBuilderLauncherTest {
     public void destroy() {
       // The test never destroys a process that it did not start.
     }
+  }
+
+  // An FFmpeg that is this bash script, to give its grace period and start.
+  private FfmpegProcess.FfmpegProcessBuilder ffmpegRunning(String script) {
+    return FfmpegProcess.builder()
+        .launcher(launcher)
+        .pipeline(new FfmpegPipeline.SingleProcess(List.of("bash", "-c", script)))
+        .jobAttemptId(UUID.randomUUID());
+  }
+
+  // The script writes its first line to its output once its trap is set.
+  private static void awaitTheTrap(FfmpegProcess ffmpeg) throws IOException {
+    var output = new BufferedReader(new InputStreamReader(ffmpeg.output(), StandardCharsets.UTF_8));
+    assertThat(output.readLine()).isEqualTo("trapped");
   }
 
   // A producer whose FFmpeg is this bash script, with $0 bound to the argument.
