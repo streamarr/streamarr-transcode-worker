@@ -1319,8 +1319,10 @@ public class FfmpegCommandBuilder {
         .orElse(MEDIA_TIME_ZERO);
   }
 
+  // A track for which the worker read no first sample starts at the grid's origin: an attempt from
+  // the start then encodes from there, and writes silence up to the track's first decoded sample.
   private static AudioFrameGrid gridOf(AudioRendition rendition, StreamTime origin) {
-    return new AudioFrameGrid(origin, rendition.firstSample());
+    return AudioFrameGrid.of(origin, rendition.firstSample().orElse(origin));
   }
 
   private static List<String> namingAudioStream(int position, List<String> args) {
@@ -1722,19 +1724,11 @@ public class FfmpegCommandBuilder {
   }
 
   // A rendition's audio frame grid (ADR 0043): its origin, the default track's first sample, and
-  // the first sample that the worker read of the rendition's own track.
-  private record AudioFrameGrid(StreamTime originSample, Optional<StreamTime> trackFirstSample) {
+  // the first sample of the rendition's own track, each in samples as an expression of SR.
+  private record AudioFrameGrid(String origin, String trackStart) {
 
-    // The origin in samples, as an expression of SR.
-    String origin() {
-      return samplesOf(originSample);
-    }
-
-    // The track's first sample in samples, as an expression of SR. A track for which the worker
-    // read no first sample starts at the grid's origin: an attempt from the start then encodes from
-    // there, and writes silence up to the track's first decoded sample.
-    String trackStart() {
-      return samplesOf(trackFirstSample.orElse(originSample));
+    static AudioFrameGrid of(StreamTime origin, StreamTime trackStart) {
+      return new AudioFrameGrid(samplesOf(origin), samplesOf(trackStart));
     }
 
     private static String samplesOf(StreamTime time) {
