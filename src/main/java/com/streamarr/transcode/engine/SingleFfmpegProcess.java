@@ -68,9 +68,10 @@ final class SingleFfmpegProcess implements FfmpegProcess {
   // loses what FFmpeg writes there as it ends: the framecrc records that its muxer still holds,
   // and its last diagnostics. The handle only sends the signal. Closing FFmpeg's input and output,
   // as Process.destroy does, still ends a write of FFmpeg's that waits for the reader.
+  // Process.destroy alone signals a process that has no handle.
   @Override
   public void requestTermination() {
-    process.toHandle().destroy();
+    ProcessHandles.handleOf(process).ifPresentOrElse(ProcessHandle::destroy, process::destroy);
     closeQuietly(process.getOutputStream());
     closeQuietly(process.getInputStream());
   }
