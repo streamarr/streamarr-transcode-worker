@@ -336,6 +336,30 @@ class SubtitleExtractorCaptionTest {
   }
 
   @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"No such file or directory", "Permission denied"})
+  @DisplayName("Should fail a caption track as unavailable when FFmpeg cannot open the media file")
+  void shouldFailACaptionTrackAsUnavailableWhenFfmpegCannotOpenTheMediaFile(String error)
+      throws InterruptedException {
+    var tools =
+        captionTools(FAR_FROM_ZERO)
+            .captions(
+                VIDEO,
+                ScriptedProcess.builder()
+                    .output(new byte[0])
+                    .exitCode(254)
+                    .stderr(
+                        """
+                        [Parsed_movie_0 @ 0x5581] Failed to avformat_open_input '/media/video.ts'
+                        [in#0 @ 0x5582] Error opening input: %s
+                        Error opening input files: %s"""
+                            .formatted(error, error)));
+
+    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
+
+    assertThat(outcomes(extraction)).containsExactly("SOURCE_UNAVAILABLE");
+  }
+
+  @ParameterizedTest(name = "{0}")
   @MethodSource("readsThatFindNoFirstCaptionFrame")
   @DisplayName(
       "Should fail a caption track when ffprobe finds no first frame that carries caption data")

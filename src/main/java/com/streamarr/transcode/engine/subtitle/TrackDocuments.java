@@ -70,7 +70,7 @@ final class TrackDocuments {
   SubtitleTrackResult deliverCaptions(@NonNull CaptionRead read, boolean rightToLeft)
       throws InterruptedException {
     var run = run(commands.captions(read.media(), read.videoStreamIndex()), ByteBuffer.allocate(0));
-    var failure = failure(run);
+    var failure = failure(run, run.mediaFailureReason());
     if (failure.isPresent()) {
       return failure.get();
     }
@@ -161,6 +161,11 @@ final class TrackDocuments {
   }
 
   private Optional<FailedSubtitleTrack> failure(ProcessOutcome run) {
+    return failure(run, SubtitleTrackFailureReason.EXTRACTION_FAILED);
+  }
+
+  private Optional<FailedSubtitleTrack> failure(
+      ProcessOutcome run, SubtitleTrackFailureReason exitReason) {
     if (run.outputExceeded()) {
       return Optional.of(
           new FailedSubtitleTrack(
@@ -169,8 +174,7 @@ final class TrackDocuments {
     }
 
     if (run.exitCode() != 0) {
-      return Optional.of(
-          new FailedSubtitleTrack(SubtitleTrackFailureReason.EXTRACTION_FAILED, run.diagnostic()));
+      return Optional.of(new FailedSubtitleTrack(exitReason, run.diagnostic()));
     }
 
     return Optional.empty();
