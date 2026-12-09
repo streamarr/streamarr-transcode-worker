@@ -43,7 +43,7 @@ final class SourceStreamObservation {
   private static final Pattern RECORD =
       Pattern.compile(
           "(\\d+), *(-?\\d+), *(-?\\d+), *(-?\\d+), *\\d+, 0x[0-9a-f]{8}"
-              + "(?:, F=0x([0-9A-F]{1,8}))?(?:, S=.*)?$");
+              + "(?:, F=0x([0-9A-F]{1,8}))?(?:, S=|$)");
   // What framecrc prints for a time the packet does not carry: FFmpeg's AV_NOPTS_VALUE.
   private static final long NO_TIME = Long.MIN_VALUE;
   // The digits of the longest stream index that the stream mapping lists.
