@@ -4598,6 +4598,43 @@ class ProducerTest {
 
   @Test
   @DisplayName(
+      "Should complete the attempt and terminate FFmpeg at the advertised end when FFmpeg's process"
+          + " has no handle")
+  void shouldCompleteAndTerminateFfmpegAtTheAdvertisedEndWhenItsProcessHasNoHandle() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var bytes = bytesOf(recording.file());
+    var process =
+        ScriptedProcess.builder().output(bytes).pauseAfter(bytes.length).hasNoHandle(true).build();
+
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    assertThat(process.wasTerminated()).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as an encoder stall and terminate FFmpeg when FFmpeg's process has no"
+          + " handle")
+  void shouldFailAsAnEncoderStallAndTerminateFfmpegWhenItsProcessHasNoHandle() {
+    var recording = recording(ENCODED_RECORDING);
+    var process =
+        ScriptedProcess.builder()
+            .output(bytesOf(ENCODED_RECORDING))
+            .pauseAfter(insideThirdMediaSegment(recording))
+            .hasNoHandle(true)
+            .build();
+
+    var producer = producerFor(process, recording).stallTimeout(Duration.ofMillis(200)).start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
+    assertThat(process.wasTerminated()).isTrue();
+  }
+
+  @Test
+  @DisplayName(
       "Should give the bytes that FFmpeg has read once they have grown, and nothing once FFmpeg"
           + " has stopped reading, when its audio's input reads ahead")
   void shouldGiveTheBytesThatFfmpegHasReadOnceTheyHaveGrownWhenItsAudiosInputReadsAhead() {
