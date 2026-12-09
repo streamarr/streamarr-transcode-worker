@@ -14,4 +14,7 @@ public interface WorkerRuntime {
 
   /** The executor whose threads send one worker session's probe reports. */
   ExecutorService newProbeReportScope();
+
+  /** The executor whose threads run one worker session's subtitle extraction attempts. */
+  ExecutorService newSubtitleExtractionScope();
 }

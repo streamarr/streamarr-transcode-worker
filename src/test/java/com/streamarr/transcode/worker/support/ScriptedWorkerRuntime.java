@@ -131,6 +131,11 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     return probes;
   }
 
+  @Override
+  public ExecutorService newSubtitleExtractionScope() {
+    return connection().subtitleAttemptThreads;
+  }
+
   public Connection connection() {
     assertThat(connection).as("the worker has opened its control connection").isNotNull();
     return connection;
@@ -173,6 +178,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     private final UploadReadiness reportReadiness = new UploadReadiness();
     private final OpenUploads openReportCalls = new OpenUploads();
     private final ReportThreads reportThreads = new ReportThreads();
+    private final ReportThreads subtitleAttemptThreads = new ReportThreads();
     private final List<SubtitleReportCall> subtitleReportCalls = new ArrayList<>();
     private final UploadReadiness subtitleReportReadiness = new UploadReadiness();
     private final OpenUploads openSubtitleReportCalls = new OpenUploads();
@@ -864,8 +870,9 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   private record EventAnswer(
       Predicate<EstablishWorkerSessionRequest> event, EstablishWorkerSessionResponse command) {}
 
-  // The threads that send the worker's probe reports: one virtual thread for each task, counted so
-  // that a test can wait until the worker has nothing left to send.
+  // The threads that send the worker's probe reports, or that run its subtitle extraction attempts
+  // and send their reports: one virtual thread for each task, counted so that a test can wait until
+  // the worker has nothing left to send.
   private static final class ReportThreads extends AbstractExecutorService {
 
     private final ExecutorService running = Executors.newVirtualThreadPerTaskExecutor();
@@ -939,7 +946,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
         }
       } catch (InterruptedException _) {
         Thread.currentThread().interrupt();
-        throw new AssertionError("Interrupted while a probe report was still being sent");
+        throw new AssertionError("Interrupted while a report was still being sent");
       }
     }
 

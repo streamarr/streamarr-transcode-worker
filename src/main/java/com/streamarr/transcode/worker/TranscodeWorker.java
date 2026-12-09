@@ -285,7 +285,7 @@ public final class TranscodeWorker implements AutoCloseable {
             .mapper(subtitleMapper)
             .opener(
                 (metadata, context) -> openSubtitleReport(sessionRequests.get(), metadata, context))
-            .executor(Executors.newVirtualThreadPerTaskExecutor())
+            .executor(runtime.newSubtitleExtractionScope())
             .build();
     sessionTimers =
         Executors.newSingleThreadScheduledExecutor(
