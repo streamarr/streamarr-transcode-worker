@@ -13,11 +13,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -29,6 +31,7 @@ import org.junit.jupiter.params.provider.MethodSource;
  */
 @Tag("UnitTest")
 @DisplayName("Transcode Capability Service Subtitle Burn-In Tests")
+@Timeout(value = 30, unit = TimeUnit.SECONDS)
 class TranscodeCapabilityServiceSubtitleBurnInTest {
 
   private static final String EVERY_DECODER =
@@ -185,22 +188,71 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
   }
 
   @Test
-  @DisplayName("Should list no format when FFmpeg cannot list its decoders")
-  void shouldListNoFormatWhenFfmpegCannotListItsDecoders() {
-    var service =
-        new TranscodeCapabilityService(
-            "ffmpeg",
-            command -> {
-              if (command.command().contains("-decoders")) {
-                return new FakeProcess(EVERY_DECODER, FAILED_EXIT_CODE);
-              }
+  @DisplayName("Should list no format when FFmpeg's decoder list exits with an error")
+  void shouldListNoFormatWhenFfmpegsDecoderListExitsWithAnError() {
+    var service = serviceWhoseDecoderListIs(() -> new FakeProcess(EVERY_DECODER, FAILED_EXIT_CODE));
 
-              return resolve(command, EVERY_DECODER, BurnInTest::faithful);
+    service.detectCapabilities();
+
+    assertThat(service.burnInSubtitleFormats()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Should list no format when FFmpeg's decoder list cannot start")
+  void shouldListNoFormatWhenFfmpegsDecoderListCannotStart() {
+    var service =
+        serviceWhoseDecoderListIs(
+            () -> {
+              throw new IOException("Cannot run program");
             });
 
     service.detectCapabilities();
 
     assertThat(service.burnInSubtitleFormats()).isEmpty();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("decoderListsThatNeverEnd")
+  @DisplayName(
+      "Should list no format, stop FFmpeg and keep its encoders when FFmpeg's decoder list never"
+          + " ends")
+  void shouldListNoFormatStopFfmpegAndKeepItsEncodersWhenFfmpegsDecoderListNeverEnds(
+      String listing, HungFfmpegRun decoderList) {
+    var service = serviceWhoseDecoderListIs(() -> decoderList);
+
+    service.detectCapabilities();
+
+    assertThat(service.burnInSubtitleFormats()).isEmpty();
+    assertThat(decoderList.isAlive()).isFalse();
+    assertThat(service.softwareEncoders())
+        .extracting(encoder -> encoder.backend().encoder())
+        .containsExactlyInAnyOrder("libx264", "libx265", "libsvtav1");
+  }
+
+  static Stream<Arguments> decoderListsThatNeverEnd() {
+    return Stream.of(
+        Arguments.of("a list that keeps its output open", HungFfmpegRun.thatNeverExits()),
+        Arguments.of(
+            "a list whose output cannot be read", HungFfmpegRun.whoseOutputCannotBeRead()));
+  }
+
+  @Test
+  @DisplayName(
+      "Should list no format, stop FFmpeg and restore the interrupt when detection is interrupted"
+          + " during FFmpeg's decoder list")
+  void shouldListNoFormatStopFfmpegAndRestoreTheInterruptWhenInterruptedDuringTheDecoderList() {
+    var decoderList = HungFfmpegRun.whoseWaitIsInterrupted();
+    var service = serviceWhoseDecoderListIs(() -> decoderList);
+
+    try {
+      service.detectCapabilities();
+
+      assertThat(service.burnInSubtitleFormats()).isEmpty();
+      assertThat(decoderList.isAlive()).isFalse();
+      assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    } finally {
+      Thread.interrupted();
+    }
   }
 
   @Test
@@ -241,6 +293,23 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
         EVERY_DECODER.lines().filter(line -> !line.contains(" " + decoder + " ")).toList();
     assertThat(listing).hasSize((int) EVERY_DECODER.lines().count() - 1);
     return String.join("\n", listing);
+  }
+
+  private static TranscodeCapabilityService serviceWhoseDecoderListIs(DecoderList decoderList) {
+    return new TranscodeCapabilityService(
+        "ffmpeg",
+        command -> {
+          if (command.command().contains("-decoders")) {
+            return decoderList.start();
+          }
+
+          return resolve(command, EVERY_DECODER, BurnInTest::faithful);
+        });
+  }
+
+  @FunctionalInterface
+  private interface DecoderList {
+    Process start() throws IOException;
   }
 
   private static TranscodeCapabilityService serviceWhoseBurnInTestsRun(

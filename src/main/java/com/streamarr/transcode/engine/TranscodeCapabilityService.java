@@ -745,29 +745,23 @@ public class TranscodeCapabilityService {
                     == TestEncodeOutcome.PASSED);
   }
 
-  // The names in FFmpeg's decoder list whose flags start with S, for a subtitle decoder.
   private Set<String> listedSubtitleDecoders() {
-    try {
-      var process = processFactory.start(ffmpegReadingStandardOutput("-hide_banner", "-decoders"));
-      var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      if (process.waitFor() != 0) {
-        return Set.of();
-      }
+    var listing =
+        new FfmpegRun<Set<String>>(
+            "Subtitle decoder listing",
+            List.of("-hide_banner", "-decoders"),
+            TranscodeCapabilityService::subtitleDecodersIn);
+    return resultOf(listing, VALIDATION_DEADLINE).reading().orElse(Set.of());
+  }
 
-      return output
-          .lines()
-          .map(SUBTITLE_DECODER_PATTERN::matcher)
-          .filter(Matcher::find)
-          .map(matcher -> matcher.group(1))
-          .collect(Collectors.toUnmodifiableSet());
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      log.debug("Subtitle decoder detection interrupted", e);
-      return Set.of();
-    } catch (Exception e) {
-      log.debug("Subtitle decoder detection failed", e);
-      return Set.of();
-    }
+  // The names in FFmpeg's decoder list whose flags start with S, for a subtitle decoder.
+  private static Set<String> subtitleDecodersIn(byte[] listing) {
+    return new String(listing, StandardCharsets.UTF_8)
+        .lines()
+        .map(SUBTITLE_DECODER_PATTERN::matcher)
+        .filter(Matcher::find)
+        .map(matcher -> matcher.group(1))
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   private static void readFully(Process process, CompletableFuture<byte[]> output) {
