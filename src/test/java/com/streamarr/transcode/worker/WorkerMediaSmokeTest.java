@@ -2011,6 +2011,54 @@ class WorkerMediaSmokeTest {
         .containsExactlyElementsOf(uploadNames(SEGMENTS_BEFORE_THE_STOP));
   }
 
+  // The audio ends at 10 s and the video at 90 s. The attempt starts at segment 5, at 30 s, where a
+  // copy seeks, and the worker stops FFmpeg at the advertised end, at 42 s. The audio's last packet
+  // lies before 30 s.
+  @Test
+  @DisplayName(
+      "Should fail the attempt as a stream without samples when the worker stops FFmpeg at the"
+          + " advertised end and the attempt read no sample of its unpadded audio from its first"
+          + " segment's start")
+  void shouldFailAsAStreamWithoutSamplesWhenTheWorkerStopsFfmpegWithoutASampleOfUnpaddedAudio()
+      throws Exception {
+    var source = audioEndsLongBeforeVideoSource();
+    var job = stoppedAtTheAdvertisedEnd(source, TranscodeMode.TRANSCODE_MODE_REMUX);
+    job.getExecutionBuilder().setStartSequenceNumber(AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER);
+
+    var failed =
+        executeProbedJobExpectingFailure(
+            engine(softwareCapabilities()), source.getParent(), job.build());
+
+    assertThat(failed.failure().getFailure())
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failed.failure().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(30)));
+  }
+
+  // The attempt starts at segment 2, at 12 s. Its encode reads the audio from one 6 s period
+  // earlier, decodes the audio's last 4 s, and pads the audio with silence to the advertised end,
+  // at 42 s, where the worker stops FFmpeg.
+  @Test
+  @DisplayName(
+      "Should complete and list the audio's stream when the worker stops FFmpeg at the advertised"
+          + " end and the attempt read no sample of its padded audio from its first segment's"
+          + " start")
+  void shouldCompleteAndListThePaddedAudioWhenTheWorkerStopsFfmpegWithoutASampleOfIt()
+      throws Exception {
+    var source = audioEndsLongBeforeVideoSource();
+    var job = stoppedAtTheAdvertisedEnd(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
+    job.getExecutionBuilder().setStartSequenceNumber(2);
+    job.getDecisionBuilder().getAudioBuilder().setPadWithSilenceToAdvertisedEnd(true);
+
+    var completion =
+        executeToCompletion(engine(softwareCapabilities()), source.getParent(), job.build());
+
+    assertThat(completion.report().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(12)));
+    assertThat(completion.report().getStreamEndsList()).isEmpty();
+    assertThat(completion.uploads().names()).contains("segment6.m4s");
+  }
+
   // A job of the two-track source that names the first track in a rendition, and copies the second
   // as the default track. Its attempt starts at segment 1, of two advertised segments of 6 s.
   private static VariantJob fromSegment1(

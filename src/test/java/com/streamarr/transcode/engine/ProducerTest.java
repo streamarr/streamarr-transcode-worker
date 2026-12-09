@@ -846,6 +846,51 @@ class ProducerTest {
     }
   }
 
+  @Test
+  @DisplayName(
+      "Should fail the attempt as a stream without samples when FFmpeg exits at the stop at the"
+          + " advertised end without a sample of the audio from the first segment's start")
+  void shouldFailAsAStreamWithoutSamplesWhenFfmpegExitsAtTheStopWithoutAnAudioSample() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process = awaitingTheStopWithRecordsOfTheVideoAlone(recording).build();
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(
+              new StreamsWithoutSamples(List.of(new StreamWithoutSamples(1, Duration.ZERO))));
+    } finally {
+      producer.stop();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should complete and list the padded audio when FFmpeg exits at the stop at the advertised"
+          + " end without a sample of the audio from the first segment's start")
+  void shouldCompleteAndListThePaddedAudioWhenFfmpegExitsAtTheStopWithoutAnAudioSample() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process = awaitingTheStopWithRecordsOfTheVideoAlone(recording).build();
+    var producer =
+        producerEndingAtTwelveSeconds(process, recording)
+            .paddedAudioEnd(Optional.of(Duration.ofSeconds(12)))
+            .start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(
+              new Completed(
+                  new SourceEnd(
+                      List.of(),
+                      Optional.empty(),
+                      List.of(new StreamWithoutSamples(1, Duration.ZERO)))));
+    } finally {
+      producer.stop();
+    }
+  }
+
   // FFmpeg writes the whole recording and then runs until the worker stops it. Its framecrc maps
   // the video, stream 0, and the audio, stream 1, and holds records of the video alone.
   private static ScriptedProcess.ScriptedProcessBuilder awaitingTheStopWithRecordsOfTheVideoAlone(
