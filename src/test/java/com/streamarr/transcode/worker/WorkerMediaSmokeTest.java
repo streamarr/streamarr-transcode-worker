@@ -56,6 +56,7 @@ import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptResponse;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.SourceEndedEarly;
 import build.buf.gen.streamarr.transcode.v1.SourceStreamEnd;
+import build.buf.gen.streamarr.transcode.v1.SourceStreamWithoutSamples;
 import build.buf.gen.streamarr.transcode.v1.StartVariantCommand;
 import build.buf.gen.streamarr.transcode.v1.StreamMeasurementSource;
 import build.buf.gen.streamarr.transcode.v1.SubtitleMode;
@@ -1901,6 +1902,105 @@ class WorkerMediaSmokeTest {
         .as("each rendition's media segments end with its own track")
         .contains("1/segment0.m4s", "2/segment3.m4s")
         .doesNotContain("1/segment1.m4s", "segment2.m4s");
+  }
+
+  // The first track's tone ends at 4 s, inside segment 0, and the second's at 10 s, with the video.
+  // The attempt starts at segment 1, at 6 s. A copy reads the source from 6 s, and an encode of the
+  // audio reads it from one 6 s period earlier. Neither delivers a sample of the first track from
+  // 6 s on.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("unpaddedRenditionsOfAShortTrack")
+  @DisplayName(
+      "Should fail the attempt as a stream without samples, naming the rendition's stream and the"
+          + " first segment's start, when an attempt starts after the end of a track that its"
+          + " rendition does not pad")
+  void shouldFailAsAStreamWithoutSamplesWhenAnAttemptStartsAfterAnUnpaddedRenditionsTrackEnds(
+      String name, TranscodeMode mode, AudioRendition first) throws Exception {
+    var source = sourceWithAacTracksLasting(4, 10);
+
+    var failed =
+        executeProbedJobExpectingFailure(
+            engine(softwareCapabilities()), root, fromSegment1(mode, source, first));
+
+    assertThat(failed.failure().getFailure())
+        .as(name)
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failed.failure().getStreamsWithoutSamplesList())
+        .as(name)
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(6)));
+  }
+
+  static Stream<Arguments> unpaddedRenditionsOfAShortTrack() {
+    return Stream.of(
+        Arguments.of(
+            "a copied rendition", TranscodeMode.TRANSCODE_MODE_REMUX, copiedRendition("aac")),
+        Arguments.of(
+            "an AAC rendition that reads the source from one period earlier",
+            TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE,
+            renditionWith(encodedTo("aac"))));
+  }
+
+  @Test
+  @DisplayName(
+      "Should complete and list the rendition's stream without samples from the first segment's"
+          + " start when an attempt starts after the end of a track that its rendition pads")
+  void shouldCompleteAndListTheRenditionsStreamWhenAnAttemptStartsAfterAPaddedRenditionsTrackEnds()
+      throws Exception {
+    var source = sourceWithAacTracksLasting(4, 10);
+    var padded = renditionWith(encodedTo("aac").setPadWithSilenceToAdvertisedEnd(true));
+    var job = fromSegment1(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, padded);
+
+    var completion = executeToCompletion(engine(softwareCapabilities()), root, job);
+
+    assertThat(completion.report().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(6)));
+    assertThat(completion.uploads().names())
+        .as("the padded rendition's silence in the attempt's segment")
+        .contains("1/segment1.m4s");
+  }
+
+  // The audio ends at 10 s and the video at 90 s. The attempt starts at segment 5, at 30 s, where
+  // an attempt that copies the video seeks. The audio's last packet lies before 30 s.
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = TranscodeMode.class,
+      names = {"TRANSCODE_MODE_REMUX", "TRANSCODE_MODE_AUDIO_TRANSCODE"})
+  @DisplayName(
+      "Should fail the attempt as a stream without samples, naming the audio's stream and the"
+          + " first segment's start, when an attempt starts after the end of a variant's own audio"
+          + " that the job does not pad")
+  void shouldFailAsAStreamWithoutSamplesWhenAnAttemptStartsAfterTheVariantsUnpaddedAudioEnds(
+      TranscodeMode mode) throws Exception {
+    var source = audioEndsLongBeforeVideoSource();
+    var job = seekableSourceJob(source, mode);
+    job.getExecutionBuilder()
+        .setMediaSegmentCount(AUDIO_ENDS_LONG_BEFORE_VIDEO_SEGMENT_COUNT)
+        .setStartSequenceNumber(AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER);
+    job.getDecisionBuilder().getAudioBuilder().setStreamIndex(1);
+
+    var failed =
+        executeProbedJobExpectingFailure(
+            engine(softwareCapabilities()), source.getParent(), job.build());
+
+    assertThat(failed.failure().getFailure())
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failed.failure().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(30)));
+  }
+
+  // A job of the two-track source that names the first track in a rendition, and copies the second
+  // as the default track. Its attempt starts at segment 1, of two advertised segments of 6 s.
+  private static VariantJob fromSegment1(
+      TranscodeMode mode, Path source, AudioRendition firstTrack) {
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, firstTrack)
+            .putRenditionsByStreamIndex(2, copiedRendition("aac"))
+            .setDefaultTrackStreamIndex(2);
+    var job = renditionJob(mode, source, renditions).toBuilder();
+    job.getExecutionBuilder().setStartSequenceNumber(1);
+    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(12);
+    return job.build();
   }
 
   static Stream<Arguments> renditionsOfATrackThatOutlastsTheVideo() {
@@ -13628,6 +13728,13 @@ class WorkerMediaSmokeTest {
       var end = report.getOutputEnd();
       return Duration.ofSeconds(end.getSeconds(), end.getNanos());
     }
+  }
+
+  private static SourceStreamWithoutSamples streamWithoutSamples(
+      int streamIndex, Duration readFrom) {
+    var stream = SourceStreamWithoutSamples.newBuilder().setStreamIndex(streamIndex);
+    stream.getReadFromBuilder().setSeconds(readFrom.getSeconds()).setNanos(readFrom.getNano());
+    return stream.build();
   }
 
   private static SourceStreamEnd streamEnd(int streamIndex, Duration endTime) {
