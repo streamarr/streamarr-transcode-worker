@@ -4,16 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 @Tag("UnitTest")
 @DisplayName("FFmpeg Command Builder Rendition Tests")
@@ -316,6 +320,53 @@ class FfmpegCommandBuilderRenditionTest {
         .containsSequence("-map", "0:0", "-map", "0:1?", "-map", "0:2?")
         .containsSequence("-c:a:0", "copy")
         .containsSequence("-c:a:1", "copy");
+  }
+
+  // ADR 0037 (seek): a check's times lie on the attempt's zero-based timeline only when the check
+  // reads the streams that the attempt reads, since the timeline's zero is the earliest start among
+  // them.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("sourceChecks")
+  @DisplayName(
+      "Should read every rendition's stream beside the video, as the attempt's own command does,"
+          + " when a check of the source runs for a job that names renditions")
+  void shouldReadEveryRenditionsStreamBesideTheVideoWhenACheckOfTheSourceRunsForARenditionJob(
+      SourceCheck check) {
+    var decision = decisionOf(TranscodeMode.VIDEO_TRANSCODE, copy(3, "ac3"), copy(1, "aac"));
+
+    var cmd = check.command().apply(builder, decision);
+
+    var chosenStreams = new ArrayList<>(List.of("-map", "0:0", "-map", "0:1?", "-map", "0:3?"));
+    chosenStreams.addAll(NOT_AUDIO_OF_INPUT_0);
+    assertThat(cmd).containsSequence(chosenStreams);
+  }
+
+  static Stream<SourceCheck> sourceChecks() {
+    var source = Path.of(SOURCE);
+    var position = Duration.ofSeconds(30);
+    return Stream.of(
+        new SourceCheck(
+            "the seek landing check",
+            (builder, decision) -> builder.buildSeekLandingCommand(source, decision, position)),
+        new SourceCheck(
+            "the first picture check",
+            (builder, decision) -> builder.buildFirstPictureCommand(source, decision, position)),
+        new SourceCheck(
+            "the keyframe scan",
+            (builder, decision) ->
+                builder.buildKeyframeScanCommand(
+                    source, decision, position, Duration.ofSeconds(10))));
+  }
+
+  /** A command that reads the source before the attempt's own command, for a decision. */
+  private record SourceCheck(
+      String description,
+      BiFunction<FfmpegCommandBuilder, TranscodeDecision, List<String>> command) {
+
+    @Override
+    public String toString() {
+      return description;
+    }
   }
 
   @Test
