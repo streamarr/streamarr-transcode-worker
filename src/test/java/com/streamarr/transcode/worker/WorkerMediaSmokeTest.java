@@ -1867,6 +1867,100 @@ class WorkerMediaSmokeTest {
         .allMatch(sample -> Math.floorMod(sample.decodeTime() - firstAc3Sample, 1_536) == 0);
   }
 
+  // FFmpeg starts an MPEG-TS input's timeline at the earliest start among the streams that its
+  // command uses, not at the container's start time. The job uses the video and stream 1.
+  @Test
+  @DisplayName(
+      "Should leave a copied rendition's samples where FFmpeg writes them when an unused stream of"
+          + " an MPEG-TS source starts before the streams that the job uses")
+  void shouldLeaveACopiedRenditionsSamplesWhereFfmpegWritesThemWhenAnUnusedStreamStartsFirst()
+      throws Exception {
+    var source = mpegTsWhoseUnusedAudioStartsFirst();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, source, renditions);
+
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var written = firstAudioSampleThatFfmpegWrites(source);
+    var fromTheContainersStart =
+        firstSampleOf(source, 1, 48_000) - containerStartOf(source, 48_000);
+    assertThat(Math.floorMod(written - fromTheContainersStart, 1_024))
+        .as("the first packet's time from the container's start lies off the samples FFmpeg writes")
+        .isNotZero();
+    assertThat(renditionSamplesOf(uploads, 1, 0))
+        .as("the samples count whole frames of 1,024 samples from the first sample FFmpeg writes")
+        .isNotEmpty()
+        .allMatch(sample -> Math.floorMod(sample.decodeTime() - written, 1_024) == 0);
+  }
+
+  // The fixture's video and audio 120 ms late, as streams 0 and 1, then its audio on time, as
+  // stream 2: stream 2 starts first, at the container's start time.
+  private Path mpegTsWhoseUnusedAudioStartsFirst() throws Exception {
+    copyMedia();
+    var movie = root.resolve("movie.mkv").toString();
+    var source = root.resolve("unused-audio-first.ts");
+    runFfmpeg(
+        List.of(
+            "-i",
+            movie,
+            "-itsoffset",
+            "0.12",
+            "-i",
+            movie,
+            "-map",
+            "1:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "0:a:0",
+            "-c",
+            "copy",
+            "-f",
+            "mpegts"),
+        source);
+    return source;
+  }
+
+  // The decode time that FFmpeg's own copy of the video and stream 1 gives stream 1's first
+  // sample, under the worker's timestamp options, in samples of 48 kHz.
+  private long firstAudioSampleThatFfmpegWrites(Path source) throws Exception {
+    var copy = root.resolve("ffmpegs-own-copy.mp4");
+    runFfmpeg(
+        List.of(
+            "-copyts",
+            "-start_at_zero",
+            "-i",
+            source.toString(),
+            "-map",
+            "0:0",
+            "-map",
+            "0:1",
+            "-c",
+            "copy",
+            "-bsf:a",
+            "aac_adtstoasc",
+            "-avoid_negative_ts",
+            "disabled",
+            "-movflags",
+            "frag_keyframe+empty_moov"),
+        copy);
+    var firstPacket =
+        List.of("-select_streams", "1", "-read_intervals", "%+#1", "-show_entries", "packet=pts");
+    return Long.parseLong(
+        ffprobe(firstPacket, copy).lines().findFirst().orElseThrow().split(",")[0]);
+  }
+
+  private static long containerStartOf(Path source, int sampleRate) throws Exception {
+    var seconds = ffprobe(List.of("-show_entries", "format=start_time"), source);
+    return new BigDecimal(seconds.lines().findFirst().orElseThrow().split(",")[0])
+        .multiply(BigDecimal.valueOf(sampleRate))
+        .setScale(0, RoundingMode.HALF_UP)
+        .longValueExact();
+  }
+
   // The fixture's video, then a 48 kHz tone as an AAC track and a 44.1 kHz tone as an AC-3 track.
   // Each encoder's first packet starts before zero, and Matroska writes a packet's time in whole
   // milliseconds, so the packets' times lie off the samples that count from zero.
