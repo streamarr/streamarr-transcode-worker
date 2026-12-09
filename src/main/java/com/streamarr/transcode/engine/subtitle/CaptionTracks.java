@@ -25,8 +25,8 @@ final class CaptionTracks {
       throws InterruptedException {
     for (var requestIndex = 0; requestIndex < tracks.size(); requestIndex++) {
       var track = tracks.get(requestIndex);
-      if (track.source() instanceof VideoStreamCaptions captions) {
-        results.settle(requestIndex, delivered(captions.videoStreamIndex(), track));
+      if (track.source() instanceof VideoStreamCaptions(var videoStreamIndex)) {
+        results.settle(requestIndex, delivered(videoStreamIndex, track));
       }
     }
   }
