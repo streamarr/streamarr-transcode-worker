@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import lombok.Builder;
@@ -216,6 +217,14 @@ public class FfmpegCommandBuilder {
   // padded audio sample that starts at or after the advertised end.
   private static final Duration PADDED_AUDIO_RUN_PAST_ADVERTISED_END = Duration.ofSeconds(1);
 
+  // libswresample starts its output at first_pts, here time zero: it writes silence up to a first
+  // frame that starts later and drops the samples of one that starts earlier (async=1), to the
+  // sample (min_comp=0). From there it counts its output's times itself, and fills with silence
+  // a gap in its input's times of 10 ms or more (min_hard_comp), which is less than a frame of
+  // any codec the worker decodes lasts, and more than the rounding of any time lasts.
+  private static final String PADDED_OR_TRIMMED_TO_ZERO =
+      "aresample=async=1:min_comp=0:min_hard_comp=0.01:first_pts=0";
+
   private static final String STEREO = "stereo";
 
   // The input each audio encoder takes, as FFmpeg 8 negotiates it: the sample formats and rates
@@ -228,20 +237,32 @@ public class FfmpegCommandBuilder {
       Map.of(1, "mono", 2, STEREO, 6, "5.1", 8, "7.1");
 
   private static final String LIBOPUS = "libopus";
+  private static final String FLAC = "flac";
+  private static final String FRAME_SIZE = "-frame_size:a";
+  private static final StreamTime MEDIA_TIME_ZERO = new StreamTime(0, 1, 1);
 
   // Each audio option that a job's audio takes, and the form that names one audio stream of the
   // output once that stream's position among the output's audio streams follows it.
   private static final Map<String, String> PER_STREAM_AUDIO_OPTIONS =
       Map.of(
-          "-c:a", "-c:a:",
-          "-af", "-filter:a:",
-          "-b:a", "-b:a:",
-          "-ac", "-ac:a:",
-          "-ch_layout", "-ch_layout:a:",
-          "-frame_size:a", "-frame_size:a:",
-          "-bsf:a", "-bsf:a:",
-          "-vbr", "-vbr:a:",
-          "-mapping_family", "-mapping_family:a:");
+          "-c:a",
+          "-c:a:",
+          "-af",
+          "-filter:a:",
+          "-b:a",
+          "-b:a:",
+          "-ac",
+          "-ac:a:",
+          "-ch_layout",
+          "-ch_layout:a:",
+          FRAME_SIZE,
+          "-frame_size:a:",
+          "-bsf:a",
+          "-bsf:a:",
+          "-vbr",
+          "-vbr:a:",
+          "-mapping_family",
+          "-mapping_family:a:");
 
   private static final Map<Integer, String> AC3_CHANNEL_LAYOUTS =
       Map.of(1, "mono", 2, STEREO, 3, "3.0(back)", 4, "quad(side)", 5, "5.0(side)", 6, "5.1(side)");
@@ -261,7 +282,7 @@ public class FfmpegCommandBuilder {
           AudioEncoderInput.of("fltp", "48000", Map.of(1, "mono", 2, STEREO)),
           LIBOPUS,
           AudioEncoderInput.of("s16|flt", "48000|24000|16000|12000|8000", DEFAULT_CHANNEL_LAYOUTS),
-          "flac",
+          FLAC,
           new AudioEncoderInput("s16|s32", Optional.empty(), DEFAULT_CHANNEL_LAYOUTS),
           "alac",
           new AudioEncoderInput(
@@ -304,7 +325,7 @@ public class FfmpegCommandBuilder {
           new AudioFrames("SR/50", "SR*27/2000"),
           "alac",
           new AudioFrames("4096", "0"),
-          "flac",
+          FLAC,
           new AudioFrames(longestBlockWithin105Milliseconds(), "0"));
 
   // How long after its keyframe seek position an encoded replacement attempt's audio starts at the
@@ -685,10 +706,10 @@ public class FfmpegCommandBuilder {
   private void addSourceInput(List<String> cmd, TranscodeRequest request) {
     addSeekArgs(cmd, request);
     var decision = request.transcodeDecision();
-    encodeInNamedLayout(decision.audioDecision(), request.sourceAudio())
+    encodeInNamedLayout(new OutputAudio(decision.audioDecision(), request.sourceAudio()))
         .ifPresent(options -> cmd.addAll(options.inputOptions()));
     for (var rendition : decision.renditions()) {
-      encodeInNamedLayout(rendition.decision(), rendition.sourceAudio())
+      encodeInNamedLayout(new OutputAudio(rendition.decision(), rendition.sourceAudio()))
           .ifPresent(options -> cmd.addAll(options.inputOptions()));
     }
 
@@ -1223,7 +1244,7 @@ public class FfmpegCommandBuilder {
   }
 
   private void addAudioArgs(List<String> cmd, AudioDecision audio, TranscodeRequest request) {
-    cmd.addAll(audioArgs(audio, request.sourceAudio(), request));
+    cmd.addAll(audioArgs(new OutputAudio(audio, request.sourceAudio()), request));
   }
 
   // FFmpeg applies an audio option that names no stream to every audio stream of the output, so
@@ -1233,12 +1254,41 @@ public class FfmpegCommandBuilder {
   private static void addRenditionArgs(
       List<String> cmd, TranscodeRequest request, EncoderInput input) {
     var renditions = request.transcodeDecision().renditions();
+    var origin = gridOrigin(request.transcodeDecision());
     for (var position = 0; position < renditions.size(); position++) {
       var rendition = renditions.get(position);
-      var audio = encodedAudio(rendition.decision(), input);
-      cmd.addAll(namingAudioStream(position, audioArgs(audio, rendition.sourceAudio(), request)));
+      var audio =
+          new OutputAudio(
+              encodedAudio(rendition.decision(), input),
+              rendition.sourceAudio(),
+              Optional.of(gridOf(rendition, origin)));
+      cmd.addAll(namingAudioStream(position, audioArgs(audio, request)));
       cmd.addAll(List.of("-metadata:s:a:" + position, "language=und"));
     }
+  }
+
+  // The audio frame grids of a job's renditions count from the default track's first sample (ADR
+  // 0043). A default track for which the worker read none, as for a stream without a timed packet,
+  // gives the grids no origin. They then count from media time zero, so that every attempt of
+  // every variant still counts the same grid.
+  private static StreamTime gridOrigin(TranscodeDecision decision) {
+    return decision
+        .audioRenditions()
+        .flatMap(
+            renditions ->
+                renditions.renditions().stream()
+                    .filter(
+                        rendition ->
+                            rendition.streamIndex() == renditions.defaultTrackStreamIndex())
+                    .findFirst()
+                    .flatMap(AudioRendition::firstSample))
+        .orElse(MEDIA_TIME_ZERO);
+  }
+
+  // A track for which the worker read no first sample starts at the grid's origin: an attempt from
+  // the start then encodes from there, and writes silence up to the track's first decoded sample.
+  private static AudioFrameGrid gridOf(AudioRendition rendition, StreamTime origin) {
+    return AudioFrameGrid.of(origin, rendition.firstSample().orElse(origin));
   }
 
   private static List<String> namingAudioStream(int position, List<String> args) {
@@ -1258,8 +1308,8 @@ public class FfmpegCommandBuilder {
 
   // The options of one audio stream, as pairs of an option and its value, in the form that
   // applies to every audio stream of the output.
-  private static List<String> audioArgs(
-      AudioDecision audio, Optional<SourceAudio> sourceAudio, TranscodeRequest request) {
+  private static List<String> audioArgs(OutputAudio output, TranscodeRequest request) {
+    var audio = output.decision();
     if (audio.mode() == AudioMode.NONE) {
       return List.of();
     }
@@ -1268,43 +1318,60 @@ public class FfmpegCommandBuilder {
       return copiedAudioArgs(audio.codec(), copiedAudioStart(request));
     }
 
-    var namedLayout = encodeInNamedLayout(audio, sourceAudio);
+    var namedLayout = encodeInNamedLayout(output);
     if (namedLayout.isPresent()) {
       var options = namedLayout.orElseThrow();
-      return timingFilter(audio, request, framesOf(options))
+      return timingFilter(output, request, framesOf(options))
           .map(options::withTrailingFilter)
           .orElse(options)
           .outputOptions();
     }
 
+    var frameSize = flacFrameSizeOnAGrid(output);
+    var frames = framesOf(audio.codec(), frameSize);
     var args = new ArrayList<String>();
-    audioFilter(audio, request).ifPresent(filter -> args.addAll(List.of("-af", filter)));
+    audioFilter(output, request, frames).ifPresent(filter -> args.addAll(List.of("-af", filter)));
     args.addAll(List.of("-c:a", audio.codec()));
     args.addAll(List.of("-ac", String.valueOf(audio.channels())));
     args.addAll(List.of("-b:a", audio.bitrate() / 1000 + "k"));
+    frameSize.ifPresent(size -> args.addAll(List.of(FRAME_SIZE, String.valueOf(size))));
     return List.copyOf(args);
   }
 
+  // ADR 0043: a rendition's FLAC frames hold its sample rate divided by 20, rounded down. An encode
+  // to a channel count keeps the track's rate, which a rendition that encodes FLAC carries
+  // (AudioRendition). In a job without renditions, FLAC's encoder keeps its own frames.
+  private static OptionalInt flacFrameSizeOnAGrid(OutputAudio output) {
+    if (output.grid().isEmpty() || !FLAC.equals(output.decision().codec())) {
+      return OptionalInt.empty();
+    }
+
+    var rate = output.source().orElseThrow().sampleRate().orElseThrow();
+    return OptionalInt.of(AudioEncodeOptions.flacFrameSamples(rate));
+  }
+
   // A job that names its output layout encodes in it (ADR 0050); any other keeps -ac.
-  private static Optional<AudioEncodeOptions> encodeInNamedLayout(
-      AudioDecision audio, Optional<SourceAudio> sourceAudio) {
+  private static Optional<AudioEncodeOptions> encodeInNamedLayout(OutputAudio output) {
+    var audio = output.decision();
     if (audio.mode() != AudioMode.TRANSCODE || audio.channelLayout().isEmpty()) {
       return Optional.empty();
     }
 
-    return Optional.of(AudioEncodeOptions.of(audio, sourceAudio.orElseThrow()));
+    return Optional.of(AudioEncodeOptions.of(audio, output.source().orElseThrow()));
   }
 
-  // The padding and the frame-aligned shift read the sample rate that the encoder takes, so the
-  // conversion to the encoder's input runs before them.
-  private static Optional<String> audioFilter(AudioDecision audio, TranscodeRequest request) {
-    var frames = framesOf(audio.codec());
-    var timing = timingFilter(audio, request, frames);
+  // The padding, the frame-aligned shift and the filters that start the input on a grid read the
+  // sample rate that the encoder takes, so the conversion to the encoder's input runs before them.
+  private static Optional<String> audioFilter(
+      OutputAudio output, TranscodeRequest request, Optional<AudioFrames> frames) {
+    var audio = output.decision();
+    var timing = timingFilter(output, request, frames);
     var shifts =
         firstSegmentStartOfALaterAttempt(request)
             .flatMap(_ -> frameAlignedShift(frames, request))
             .isPresent();
-    if (!audio.padsWithSilenceToAdvertisedEnd() && !shifts) {
+    var startsOnAGrid = output.grid().isPresent() && frames.isPresent();
+    if (!audio.padsWithSilenceToAdvertisedEnd() && !shifts && !startsOnAGrid) {
       return timing;
     }
 
@@ -1321,7 +1388,12 @@ public class FfmpegCommandBuilder {
   // the end of the source instead of silence, its dither never reaches the silence, and no
   // conversion replaces its layout with FFmpeg's default for the channel count.
   private static Optional<String> timingFilter(
-      AudioDecision audio, TranscodeRequest request, Optional<AudioFrames> frames) {
+      OutputAudio output, TranscodeRequest request, Optional<AudioFrames> frames) {
+    if (output.grid().isPresent() && frames.isPresent()) {
+      return Optional.of(gridFilter(output, request, frames.orElseThrow()));
+    }
+
+    var audio = output.decision();
     var trimStart = audioTrimStart(frames, request);
     var shift =
         firstSegmentStartOfALaterAttempt(request).flatMap(_ -> frameAlignedShift(frames, request));
@@ -1346,6 +1418,84 @@ public class FfmpegCommandBuilder {
     }
 
     return trimStart.map(_ -> shiftForward + "atrim=start=" + start + shiftBack);
+  }
+
+  // An encoder's frames lie on its rendition's audio frame grid (ADR 0043) when its input starts
+  // at a sample that the grid allows and runs on without a break. The first asetpts moves that
+  // sample to time zero, where libswresample starts its output: it writes the silence before a
+  // track that starts later, as an attempt from the start reads it, and drops the samples before
+  // zero, which an attempt from a later segment decodes so that the encoder's first frames match.
+  // It changes no sample, as the rate and the format stay. The second asetpts moves the times
+  // back. FFmpeg's adelay cannot write that silence: a filter that holds back the first frame, as
+  // the downmix's limiter does, makes adelay stamp its silence before it knows any time. A padded
+  // rendition's silence follows the track's last sample and ends past the advertised end, on the
+  // attempt's own times; silence that follows no sample carries no time, and starts at zero.
+  private static String gridFilter(
+      OutputAudio output, TranscodeRequest request, AudioFrames frames) {
+    var start =
+        "round((" + encoderInputStart(output.grid().orElseThrow(), frames, request) + ")/SR/TB)";
+    var toZero = "asetpts='PTS-" + start + "',";
+    var back = ",asetpts='PTS+" + start + "'";
+    if (!output.decision().padsWithSilenceToAdvertisedEnd()) {
+      return toZero + PADDED_OR_TRIMMED_TO_ZERO + back;
+    }
+
+    var end =
+        seekArgument(
+            request.advertisedEnd().orElseThrow().plus(PADDED_AUDIO_RUN_PAST_ADVERTISED_END));
+    return toZero
+        + "apad,asetpts='if(isnan(PTS),N/SR/TB,PTS)',"
+        + PADDED_OR_TRIMMED_TO_ZERO
+        + back
+        + ",atrim=end="
+        + end;
+  }
+
+  // The sample at which an encoder's input starts, as an expression of SR. The encoder starts its
+  // first frame without priming the lead after its input's start, so its frames lie on the grid
+  // when the input starts the lead before a grid point. An attempt from the start takes the last
+  // such sample at or before the track's first sample: the default track's encode then starts its
+  // lead before the track. An attempt from a later segment takes the one whole frames before the
+  // first grid point at or after its first segment's start, as far back as its audio reaches.
+  private static String encoderInputStart(
+      AudioFrameGrid grid, AudioFrames frames, TranscodeRequest request) {
+    if (firstSegmentStartOfALaterAttempt(request).isEmpty()) {
+      var pastTheGridPoint = grid.trackStart() + "-" + grid.origin() + "+(" + frames.lead() + ")";
+      return grid.trackStart() + "-" + remainderOfAFrame(pastTheGridPoint, frames);
+    }
+
+    var segmentStart = firstSampleOfTheFirstSegment(request);
+    return segmentStart
+        + "+"
+        + remainderOfAFrame(grid.origin() + "-" + segmentStart, frames)
+        + "-("
+        + frames.lead()
+        + ")-"
+        + wholeFramesWithin(seekArgument(audioReach(request)), frames)
+        + "*("
+        + frames.samples()
+        + ")";
+  }
+
+  // FFmpeg's mod rounds its quotient down, so the remainder of a negative count is not negative.
+  private static String remainderOfAFrame(String samples, AudioFrames frames) {
+    return "mod(" + samples + ",(" + frames.samples() + "))";
+  }
+
+  // The first sample at or after the first segment's exact start.
+  private static String firstSampleOfTheFirstSegment(TranscodeRequest request) {
+    var start = exactFirstSegmentStart(request);
+    if (start.remainder() == 0) {
+      return start.seconds() + "*SR";
+    }
+
+    return "("
+        + start.seconds()
+        + "*SR+ceil("
+        + start.remainder()
+        + "*SR/"
+        + start.denominator()
+        + "))";
   }
 
   // Where an attempt from a later segment trims its encoded audio: at the first segment's start,
@@ -1433,8 +1583,12 @@ public class FfmpegCommandBuilder {
 
   // A named layout's encode runs libopus for Opus, and FLAC frames of the size its options set.
   private static Optional<AudioFrames> framesOf(AudioEncodeOptions options) {
-    var frames = framesOf(options.encoder());
-    var frameSize = options.frameSize();
+    return framesOf(options.encoder(), options.frameSize());
+  }
+
+  // The encoder's frames, of the size that the encode's options set when they set one.
+  private static Optional<AudioFrames> framesOf(String encoder, OptionalInt frameSize) {
+    var frames = framesOf(encoder);
     if (frameSize.isEmpty()) {
       return frames;
     }
@@ -1504,6 +1658,33 @@ public class FfmpegCommandBuilder {
 
   // FFmpeg expressions of the sample rate SR.
   private record AudioFrames(String samples, String lead) {}
+
+  // One audio stream of the output: how the job copies or encodes it, what the worker read of
+  // its source stream, and the audio frame grid of a rendition whose grid the worker knows.
+  private record OutputAudio(
+      AudioDecision decision, Optional<SourceAudio> source, Optional<AudioFrameGrid> grid) {
+
+    OutputAudio(AudioDecision decision, Optional<SourceAudio> source) {
+      this(decision, source, Optional.empty());
+    }
+  }
+
+  // A rendition's audio frame grid (ADR 0043): its origin, the default track's first sample, and
+  // the first sample of the rendition's own track, each in samples as an expression of SR.
+  private record AudioFrameGrid(String origin, String trackStart) {
+
+    static AudioFrameGrid of(StreamTime origin, StreamTime trackStart) {
+      return new AudioFrameGrid(samplesOf(origin), samplesOf(trackStart));
+    }
+
+    private static String samplesOf(StreamTime time) {
+      return "round("
+          + Math.multiplyExact(time.ticks(), time.timeBaseNumerator())
+          + "*SR/"
+          + time.timeBaseDenominator()
+          + ")";
+    }
+  }
 
   private static List<String> copiedAudioArgs(String codec, Optional<Duration> start) {
     var args = new ArrayList<>(List.of("-c:a", "copy"));

@@ -10,8 +10,11 @@ import lombok.NonNull;
  * that stream. The decision always names the rendition's own stream, whatever stream it was built
  * with.
  *
- * @param sourceAudio what the worker read of the stream, which an encode in a named layout requires
- * @param firstSample the time of the track's first sample, as the worker read it from the source
+ * @param sourceAudio what the worker read of the stream, which an encode in a named layout
+ *     requires. An encode to FLAC requires the stream's sample rate, as a FLAC frame holds that
+ *     rate divided by 20 (ADR 0043)
+ * @param firstSample the time of the track's first sample, as the worker read it from the source:
+ *     the first packet of a track that the job copies, and the probed start of one that it encodes
  */
 @Builder
 public record AudioRendition(
@@ -41,7 +44,20 @@ public record AudioRendition(
               + " facts");
     }
 
+    if (encodesFlac(decision) && sampleRateOf(sourceAudio).isEmpty()) {
+      throw new IllegalArgumentException(
+          "Rendition " + streamIndex + " encodes FLAC, which requires its stream's sample rate");
+    }
+
     decision = decision.toBuilder().streamIndex(OptionalInt.of(streamIndex)).build();
+  }
+
+  private static boolean encodesFlac(AudioDecision decision) {
+    return decision.mode() == AudioMode.TRANSCODE && "flac".equals(decision.codec());
+  }
+
+  private static OptionalInt sampleRateOf(Optional<SourceAudio> sourceAudio) {
+    return sourceAudio.map(SourceAudio::sampleRate).orElse(OptionalInt.empty());
   }
 
   public static AudioRenditionBuilder builder() {

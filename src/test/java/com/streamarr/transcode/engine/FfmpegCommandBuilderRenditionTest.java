@@ -16,6 +16,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 @Tag("UnitTest")
@@ -26,6 +27,20 @@ class FfmpegCommandBuilderRenditionTest {
   private static final Duration ADVERTISED_END = Duration.ofSeconds(60);
   private static final List<String> NOT_AUDIO_OF_INPUT_0 =
       List.of("-map", "-0:s", "-map", "-0:d", "-map", "-0:t", "-map", "-0:disp:attached_pic");
+
+  // libswresample starts its output at first_pts: it writes silence up to a first frame that
+  // starts later, and drops the samples of one that starts earlier.
+  private static final String PADDED_OR_TRIMMED_TO_ZERO =
+      "aresample=async=1:min_comp=0:min_hard_comp=0.01:first_pts=0";
+  private static final String AAC_STEREO_INPUT =
+      "aformat=sample_fmts=fltp:sample_rates=96000|88200|64000|48000|44100|32000|24000|22050"
+          + "|16000|12000|11025|8000|7350:channel_layouts=stereo,";
+  private static final StreamTime MINUS_21_MS = new StreamTime(-21, 1, 1000);
+  private static final StreamTime AT_21_MS = new StreamTime(21, 1, 1000);
+  private static final StreamTime AT_HALF_A_SECOND = new StreamTime(500, 1, 1000);
+  // The first grid point at or after 60 s, counted from -21 ms in AAC frames, as samples.
+  private static final String AAC_GRID_POINT_FROM_60_S =
+      "60*SR+mod(round(-21*SR/1000)-60*SR,(1024))";
 
   private final FfmpegCommandBuilder builder =
       new FfmpegCommandBuilder("ffmpeg", Duration.ofSeconds(1));
@@ -77,9 +92,12 @@ class FfmpegCommandBuilderRenditionTest {
 
     assertThat(variantOutput(cmd))
         .containsSequence("-c:a:0", "copy", "-b:a:0", "0")
-        .containsSequence("-c:a:1", "aac", "-filter:a:1", valueOf(variantsAudio, "-af"))
+        .containsSequence("-c:a:1", "aac", "-filter:a:1")
         .containsSequence("-ch_layout:a:1", "stereo", "-b:a:1", "192k")
         .doesNotContain("-c:a", "-af", "-ch_layout", "-b:a");
+    assertThat(valueOf(cmd, "-filter:a:1"))
+        .as("the variant's filters, before the filters that start the input on the grid")
+        .startsWith(valueOf(variantsAudio, "-af") + ",asetpts=");
   }
 
   @Test
@@ -99,7 +117,7 @@ class FfmpegCommandBuilderRenditionTest {
 
     assertThat(variantOutput(cmd))
         .containsSequence("-c:a:1", "aac", "-ac:a:1", "2", "-b:a:1", "128k")
-        .doesNotContain("-ac", "-filter:a:1");
+        .doesNotContain("-ac", "-af");
   }
 
   @Test
@@ -228,7 +246,7 @@ class FfmpegCommandBuilderRenditionTest {
 
     var cmd = command(request(decision).advertisedEnd(Optional.of(ADVERTISED_END)).build());
 
-    assertThat(valueOf(cmd, "-filter:a:0")).contains(",apad,").endsWith(":end=61");
+    assertThat(valueOf(cmd, "-filter:a:0")).contains(",apad,").endsWith(",atrim=end=61");
     assertThat(valueOf(cmd, "-filter:a:1")).doesNotContain("apad", "atrim");
   }
 
@@ -289,29 +307,6 @@ class FfmpegCommandBuilderRenditionTest {
     assertThat(variantOutput(cmd))
         .containsSequence("-bsf:a:0", drop + ",aac_adtstoasc")
         .containsSequence("-bsf:a:1", drop);
-  }
-
-  @Test
-  @DisplayName(
-      "Should trim each encoded rendition at the first segment's start when an attempt from a later"
-          + " segment encodes two renditions")
-  void shouldTrimEachEncodedRenditionAtTheFirstSegmentsStartWhenALaterAttemptEncodesTwo() {
-    var stereo = encode("aac", "stereo").build();
-    var decision =
-        decisionOf(
-            TranscodeMode.FULL_TRANSCODE,
-            rendition(1, stereo, source("ac3", "5.1(side)")),
-            rendition(2, stereo, source("aac", "stereo")));
-
-    var cmd =
-        command(
-            request(decision)
-                .startSequenceNumber(10)
-                .seekPosition(Optional.of(Duration.ofSeconds(57)))
-                .build());
-
-    assertThat(valueOf(cmd, "-filter:a:0")).contains("atrim=start=60");
-    assertThat(valueOf(cmd, "-filter:a:1")).contains("atrim=start=60");
   }
 
   @Test
@@ -404,6 +399,345 @@ class FfmpegCommandBuilderRenditionTest {
         .doesNotContain("-c:a:0", "-metadata:s:a:0");
   }
 
+  @Test
+  @DisplayName(
+      "Should start an encoded rendition's input on the last point at or before its track's first"
+          + " sample that puts the encoder's frames on the grid from the copied default track's"
+          + " first sample when the attempt encodes from the start")
+  void shouldStartAnEncodesInputOnTheGridFromTheCopiedDefaultTracksFirstSampleWhenFromTheStart() {
+    var cmd =
+        command(
+            TranscodeMode.AUDIO_TRANSCODE,
+            startingAt(copy(1, "aac"), MINUS_21_MS),
+            startingAt(
+                rendition(2, encode("aac", "stereo").build(), source("ac3", "stereo")),
+                AT_HALF_A_SECOND));
+
+    assertThat(valueOf(cmd, "-filter:a:1"))
+        .endsWith(
+            ","
+                + startingTheInputAt(
+                    "round(500*SR/1000)-mod(round(500*SR/1000)-round(-21*SR/1000)+(0),(1024))"));
+    assertThat(variantOutput(cmd)).doesNotContain("-filter:a:0");
+  }
+
+  // FFmpeg starts an encoder's first frame its delay before the input: a whole frame for AAC, 256
+  // samples for AC-3 and E-AC-3, 6.5 ms for libopus, and nothing for FLAC and ALAC. The input of
+  // the default track's encode therefore starts the rest of a frame, the encoder's lead, before
+  // the track's probed start, which is the grid's own first point.
+  @ParameterizedTest(name = "{0} leads by {1} of a frame of {2} samples")
+  @CsvSource(
+      delimiter = ';',
+      value = {
+        "aac; 0; 1024",
+        "ac3; 1280; 1536",
+        "eac3; 1280; 1536",
+        "opus; SR*27/2000; SR/50",
+        "flac; 0; 2400",
+        "alac; 0; 4096"
+      })
+  @DisplayName(
+      "Should start the input of the default track's encode the encoder's lead before the track's"
+          + " probed start when the attempt encodes the default track from the start")
+  void shouldStartTheDefaultTracksEncodeItsLeadBeforeTheTracksProbedStartWhenFromTheStart(
+      String codec, String lead, String frame) {
+    var cmd =
+        command(
+            TranscodeMode.AUDIO_TRANSCODE,
+            startingAt(
+                rendition(1, encode(codec, "stereo").build(), source("truehd", "stereo")),
+                AT_21_MS));
+
+    assertThat(valueOf(cmd, "-filter:a:0"))
+        .endsWith(
+            ","
+                + startingTheInputAt(
+                    "round(21*SR/1000)-mod(round(21*SR/1000)-round(21*SR/1000)+(%s),(%s))"
+                        .formatted(lead, frame)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should start an encoded rendition's input whole frames and the encoder's lead before the"
+          + " first grid point at or after the first segment's start when an attempt starts at a"
+          + " later segment")
+  void shouldStartAnEncodesInputWholeFramesBeforeTheFirstGridPointWhenAnAttemptStartsLater() {
+    var decision =
+        decisionOf(
+            TranscodeMode.FULL_TRANSCODE,
+            startingAt(copy(1, "aac"), MINUS_21_MS),
+            startingAt(
+                rendition(2, encode("aac", "stereo").build(), source("ac3", "stereo")),
+                AT_HALF_A_SECOND),
+            startingAt(
+                rendition(3, encode("ac3", "stereo").build(), source("aac", "stereo")),
+                AT_HALF_A_SECOND));
+
+    var cmd =
+        command(
+            request(decision)
+                .startSequenceNumber(10)
+                .seekPosition(Optional.of(Duration.ofSeconds(57)))
+                .build());
+
+    assertThat(valueOf(cmd, "-filter:a:1"))
+        .as("AAC: no lead, and the whole frames within the 2 s from 1 s after the seek")
+        .endsWith(
+            "," + startingTheInputAt(AAC_GRID_POINT_FROM_60_S + "-(0)-floor(2*SR/(1024))*(1024)"))
+        .doesNotContain("atrim");
+    assertThat(valueOf(cmd, "-filter:a:2"))
+        .as("AC-3: a lead of 1,280 samples before frames of 1,536")
+        .endsWith(
+            ","
+                + startingTheInputAt(
+                    "60*SR+mod(round(-21*SR/1000)-60*SR,(1536))"
+                        + "-(1280)-max(0,floor((2*SR-(1280))/(1536)))*(1536)"));
+  }
+
+  // The first segment's start, 852,852 ticks of 90 kHz, lies 42,852 ticks past 9 s.
+  @Test
+  @DisplayName(
+      "Should count the first grid point from the first sample at or after the first segment's"
+          + " exact start when that start falls between two samples")
+  void shouldCountTheFirstGridPointFromTheFirstSampleAtOrAfterAnExactStartBetweenTwoSamples() {
+    var decision =
+        decisionOf(
+            TranscodeMode.FULL_TRANSCODE,
+            startingAt(
+                rendition(1, encode("aac", "stereo").build(), source("ac3", "stereo")), AT_21_MS));
+
+    var cmd =
+        command(
+            request(decision)
+                .exactSegmentStarts(
+                    Optional.of(new ExactSegmentStarts(List.of(0L, 312_312L, 852_852L), 1, 90_000)))
+                .mediaSegmentCount(3)
+                .startSequenceNumber(2)
+                .seekPosition(Optional.of(Duration.ZERO))
+                .build());
+
+    var start = "(9*SR+ceil(42852*SR/90000))";
+    assertThat(valueOf(cmd, "-filter:a:0"))
+        .endsWith(
+            ","
+                + startingTheInputAt(
+                    start
+                        + "+mod(round(21*SR/1000)-"
+                        + start
+                        + ",(1024))-(0)-floor(6*SR/(1024))*(1024)"));
+  }
+
+  @Test
+  @DisplayName(
+      "Should pad an encoded rendition on its grid with silence up to one second past the"
+          + " advertised end when the job pads the rendition")
+  void shouldPadAnEncodedRenditionOnItsGridToPastTheAdvertisedEndWhenTheJobPadsIt() {
+    var padded = encode("aac", "stereo").padsWithSilenceToAdvertisedEnd(true).build();
+    var decision =
+        decisionOf(
+            TranscodeMode.FULL_TRANSCODE,
+            startingAt(rendition(1, padded, source("ac3", "stereo")), AT_21_MS));
+    var fromTheStart = request(decision).advertisedEnd(Optional.of(ADVERTISED_END));
+    var fromSegment9 =
+        request(decision)
+            .advertisedEnd(Optional.of(ADVERTISED_END))
+            .startSequenceNumber(9)
+            .seekPosition(Optional.of(Duration.ofSeconds(51)));
+
+    var first = valueOf(command(fromTheStart.build()), "-filter:a:0");
+    var later = valueOf(command(fromSegment9.build()), "-filter:a:0");
+
+    // Silence that follows no sample carries no time, and starts where the input starts.
+    var silence = "apad,asetpts='if(isnan(PTS),N/SR/TB,PTS)',";
+    var theStart = "round(21*SR/1000)-mod(round(21*SR/1000)-round(21*SR/1000)+(0),(1024))";
+    assertThat(first)
+        .endsWith(
+            ",asetpts='PTS-round(("
+                + theStart
+                + ")/SR/TB)',"
+                + silence
+                + PADDED_OR_TRIMMED_TO_ZERO
+                + ",asetpts='PTS+round(("
+                + theStart
+                + ")/SR/TB)',atrim=end=61");
+    assertThat(later)
+        .contains("'," + silence + PADDED_OR_TRIMMED_TO_ZERO + ",asetpts='PTS+round((54*SR+")
+        .endsWith(",atrim=end=61")
+        .doesNotContain("atrim=start");
+  }
+
+  @Test
+  @DisplayName(
+      "Should convert an encoded rendition to its encoder's input before the filters that start"
+          + " it on the grid when its decision names no layout")
+  void shouldConvertToTheEncodersInputBeforeTheGridsFiltersWhenTheDecisionNamesNoLayout() {
+    var toStereo =
+        AudioDecision.builder()
+            .mode(AudioMode.TRANSCODE)
+            .codec("aac")
+            .channels(2)
+            .bitrate(128_000L)
+            .build();
+
+    var cmd =
+        command(
+            TranscodeMode.AUDIO_TRANSCODE, startingAt(rendition(1, toStereo), AT_HALF_A_SECOND));
+
+    assertThat(valueOf(cmd, "-filter:a:0"))
+        .isEqualTo(
+            AAC_STEREO_INPUT
+                + startingTheInputAt(
+                    "round(500*SR/1000)-mod(round(500*SR/1000)-round(500*SR/1000)+(0),(1024))"));
+  }
+
+  // The grid then counts from media time zero, which every attempt of every variant shares.
+  @Test
+  @DisplayName(
+      "Should count each encoded rendition's grid from media time zero when the worker read no"
+          + " first sample of the default track")
+  void shouldCountEachEncodedRenditionsGridFromMediaTimeZeroWhenTheDefaultTrackHasNoFirstSample() {
+    var decision =
+        decisionOf(
+            TranscodeMode.FULL_TRANSCODE,
+            copy(1, "aac"),
+            startingAt(
+                rendition(2, encode("aac", "stereo").build(), source("ac3", "stereo")),
+                AT_HALF_A_SECOND),
+            rendition(3, encode("ac3", "stereo").build(), source("aac", "stereo")));
+
+    var fromTheStart = command(request(decision).build());
+    var fromSegment10 =
+        command(
+            request(decision)
+                .startSequenceNumber(10)
+                .seekPosition(Optional.of(Duration.ofSeconds(57)))
+                .build());
+
+    assertThat(valueOf(fromTheStart, "-filter:a:1"))
+        .as("a track that starts at 500 ms, from the start")
+        .endsWith(
+            ","
+                + startingTheInputAt(
+                    "round(500*SR/1000)-mod(round(500*SR/1000)-round(0*SR/1)+(0),(1024))"));
+    assertThat(valueOf(fromTheStart, "-filter:a:2"))
+        .as("a track without a first sample of its own, from the start")
+        .endsWith(
+            ","
+                + startingTheInputAt(
+                    "round(0*SR/1)-mod(round(0*SR/1)-round(0*SR/1)+(1280),(1536))"));
+    assertThat(valueOf(fromSegment10, "-filter:a:1"))
+        .as("the first grid point at or after 60 s, from segment 10")
+        .endsWith(
+            ","
+                + startingTheInputAt(
+                    "60*SR+mod(round(0*SR/1)-60*SR,(1024))-(0)-floor(2*SR/(1024))*(1024)"))
+        .doesNotContain("atrim");
+    assertThat(valueOf(fromSegment10, "-filter:a:2"))
+        .contains("60*SR+mod(round(0*SR/1)-60*SR,(1536))")
+        .doesNotContain("atrim");
+  }
+
+  // The encode then writes silence from the grid's origin up to the track's first decoded sample.
+  @Test
+  @DisplayName(
+      "Should start an encoded rendition's input at the default track's first sample when the"
+          + " worker read no first sample of the rendition's own track")
+  void shouldStartAnEncodesInputAtTheDefaultTracksFirstSampleWhenItsOwnTrackHasNoFirstSample() {
+    var decision =
+        decisionOf(
+            TranscodeMode.FULL_TRANSCODE,
+            startingAt(copy(1, "aac"), MINUS_21_MS),
+            rendition(2, encode("aac", "stereo").build(), source("ac3", "stereo")));
+
+    var fromTheStart = command(request(decision).build());
+    var fromSegment10 =
+        command(
+            request(decision)
+                .startSequenceNumber(10)
+                .seekPosition(Optional.of(Duration.ofSeconds(57)))
+                .build());
+
+    assertThat(valueOf(fromTheStart, "-filter:a:1"))
+        .endsWith(
+            ","
+                + startingTheInputAt(
+                    "round(-21*SR/1000)-mod(round(-21*SR/1000)-round(-21*SR/1000)+(0),(1024))"));
+    assertThat(valueOf(fromSegment10, "-filter:a:1"))
+        .as("the grid of the attempt from the start")
+        .endsWith(
+            "," + startingTheInputAt(AAC_GRID_POINT_FROM_60_S + "-(0)-floor(2*SR/(1024))*(1024)"));
+  }
+
+  @ParameterizedTest(name = "{0} Hz")
+  @CsvSource({"44100, 2205", "48000, 2400", "96000, 4800"})
+  @DisplayName(
+      "Should encode FLAC frames of a twentieth of a second on the rendition's grid when a"
+          + " rendition's FLAC encode names no layout and the worker read the track's sample rate")
+  void shouldEncodeFlacFramesOfATwentiethOfASecondWhenARenditionsFlacEncodeNamesNoLayout(
+      int sampleRate, String frame) {
+    var track =
+        SourceAudio.builder()
+            .codec("truehd")
+            .channels(2)
+            .sampleRate(OptionalInt.of(sampleRate))
+            .build();
+
+    var cmd =
+        command(
+            TranscodeMode.AUDIO_TRANSCODE,
+            startingAt(rendition(1, flacToTwoChannels(), track), AT_21_MS));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-c:a:0", "flac", "-ac:a:0", "2")
+        .containsSequence("-frame_size:a:0", frame)
+        .doesNotContain("-frame_size:a", "-ch_layout:a:0");
+    assertThat(valueOf(cmd, "-filter:a:0"))
+        .endsWith(
+            ","
+                + startingTheInputAt(
+                    "round(21*SR/1000)-mod(round(21*SR/1000)-round(21*SR/1000)+(0),(%s))"
+                        .formatted(frame)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should leave FLAC's encoder its own frames when a job without renditions encodes its"
+          + " audio to FLAC without naming a layout")
+  void shouldLeaveFlacsEncoderItsOwnFramesWhenAJobWithoutRenditionsEncodesFlacWithoutALayout() {
+    var track =
+        SourceAudio.builder().codec("truehd").channels(2).sampleRate(OptionalInt.of(48_000));
+
+    var cmd =
+        command(
+            decision(TranscodeMode.AUDIO_TRANSCODE).audioDecision(flacToTwoChannels()).build(),
+            Optional.of(track.build()));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-c:a", "flac", "-ac", "2")
+        .doesNotContain("-frame_size:a");
+  }
+
+  @Test
+  @DisplayName(
+      "Should add no filter to an encoded rendition from the start when the worker does not know"
+          + " the frames of the rendition's encoder")
+  void shouldAddNoFilterToAnEncodeFromTheStartWhenTheWorkerDoesNotKnowTheEncodersFrames() {
+    var toMp3 =
+        AudioDecision.builder()
+            .mode(AudioMode.TRANSCODE)
+            .codec("libmp3lame")
+            .channels(2)
+            .bitrate(128_000L)
+            .build();
+
+    var cmd =
+        command(TranscodeMode.AUDIO_TRANSCODE, startingAt(rendition(1, toMp3), AT_HALF_A_SECOND));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-c:a:0", "libmp3lame")
+        .doesNotContain("-filter:a:0");
+  }
+
   private List<String> command(TranscodeMode mode, AudioRendition... renditions) {
     return command(request(decisionOf(mode, renditions)).build());
   }
@@ -486,6 +820,27 @@ class FfmpegCommandBuilderRenditionTest {
         .build();
   }
 
+  // The rendition with the first sample that the worker read of its track.
+  private static AudioRendition startingAt(AudioRendition rendition, StreamTime firstSample) {
+    return AudioRendition.builder()
+        .streamIndex(rendition.streamIndex())
+        .decision(rendition.decision())
+        .sourceAudio(rendition.sourceAudio())
+        .firstSample(Optional.of(firstSample))
+        .build();
+  }
+
+  // The filters that start an encoder's input at the sample that the expression of SR gives.
+  private static String startingTheInputAt(String sample) {
+    return "asetpts='PTS-round(("
+        + sample
+        + ")/SR/TB)',"
+        + PADDED_OR_TRIMMED_TO_ZERO
+        + ",asetpts='PTS+round(("
+        + sample
+        + ")/SR/TB)'";
+  }
+
   private static AudioDecision.AudioDecisionBuilder encode(String codec, String layout) {
     var named = SpeakerLayout.named(layout);
     return AudioDecision.builder()
@@ -494,6 +849,16 @@ class FfmpegCommandBuilderRenditionTest {
         .channels(named.channelCount())
         .bitrate(448_000)
         .channelLayout(Optional.of(named));
+  }
+
+  // A FLAC encode to two channels that names no layout.
+  private static AudioDecision flacToTwoChannels() {
+    return AudioDecision.builder()
+        .mode(AudioMode.TRANSCODE)
+        .codec("flac")
+        .channels(2)
+        .bitrate(128_000L)
+        .build();
   }
 
   private static SourceAudio source(String codec, String layout) {

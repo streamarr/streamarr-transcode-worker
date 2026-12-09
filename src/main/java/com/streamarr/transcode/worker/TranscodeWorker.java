@@ -730,35 +730,51 @@ public final class TranscodeWorker implements AutoCloseable {
     return new ChosenAudio.Read(readStream(source, specifier, output));
   }
 
-  // Reads, in ascending source stream index, the first sample of each rendition that the job
-  // copies, from which the copy's grid counts (ADR 0043), and the stream of each rendition that the
-  // job encodes in a layout that it names.
+  // Reads the first sample of each rendition's track, from which the renditions' grids count (ADR
+  // 0043), and then, in ascending source stream index, the stream of each rendition that the job
+  // encodes in a layout that it names or to FLAC. A FLAC frame holds its track's sample rate
+  // divided by 20, so the read of a FLAC rendition's stream must name that rate.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
     var firstSamples = readFirstSamples(job, source);
+    var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
+    var flac = WorkerVariantJobMapper.flacRenditionsOf(job);
+    var streams =
+        Stream.concat(layouts.keySet().stream(), flac.stream()).sorted().distinct().toList();
     var facts = new TreeMap<Integer, SourceAudio>();
-    for (var layout : WorkerVariantJobMapper.renditionLayoutsOf(job).entrySet()) {
-      var streamIndex = layout.getKey();
-      facts.put(streamIndex, readStream(source, String.valueOf(streamIndex), layout.getValue()));
+    for (var streamIndex : streams) {
+      var specifier = String.valueOf(streamIndex);
+      var stream =
+          flac.contains(streamIndex)
+              ? ffprobe.readChosenAudioWithItsSampleRate(source, specifier)
+              : ffprobe.readChosenAudio(source, specifier);
+      var mixes =
+          Optional.ofNullable(layouts.get(streamIndex))
+              .filter(layout -> mixesWithLoRoLevels(stream, layout))
+              .isPresent();
+      var levels = downmixLevelsWhen(mixes, source, specifier);
+      facts.put(streamIndex, ChosenAudio.factsOf(stream, levels));
     }
 
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
   }
 
+  // A copied track's first sample is its first packet, which one more ffprobe run reads, in
+  // ascending source stream index. An encoded track's is its stream's probed start, which the read
+  // of the source's start times already holds.
   private Map<Integer, StreamTime> readFirstSamples(VariantJob job, Path source)
       throws ExecutionException, InterruptedException {
     var firstSamples = new TreeMap<Integer, StreamTime>();
+    var starts = ffprobe.readSourceStarts(source, WorkerVariantJobMapper.usedStreamsOf(job));
     var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
-    if (copies.isEmpty()) {
-      return firstSamples;
-    }
-
-    var inputStart = ffprobe.readInputStart(source, WorkerVariantJobMapper.usedStreamsOf(job));
-    for (var streamIndex : copies) {
-      ffprobe
-          .readFirstSampleTime(source, String.valueOf(streamIndex), inputStart)
-          .ifPresent(first -> firstSamples.put(streamIndex, streamTimeOf(first)));
+    for (var streamIndex : WorkerVariantJobMapper.renditionStreamsOf(job)) {
+      var first =
+          copies.contains(streamIndex)
+              ? ffprobe.readFirstSampleTime(
+                  source, String.valueOf(streamIndex), starts.inputStart())
+              : starts.probedStartOf(streamIndex);
+      first.ifPresent(time -> firstSamples.put(streamIndex, streamTimeOf(time)));
     }
 
     return firstSamples;
@@ -771,11 +787,19 @@ public final class TranscodeWorker implements AutoCloseable {
   private SourceAudio readStream(Path source, String specifier, SpeakerLayout output)
       throws ExecutionException, InterruptedException {
     var stream = ffprobe.readChosenAudio(source, specifier);
-    var levels =
-        mixesWithLoRoLevels(stream, output)
-            ? Optional.of(ffprobe.readDownmixLevels(source, specifier))
-            : Optional.<DownmixLevels>empty();
+    var levels = downmixLevelsWhen(mixesWithLoRoLevels(stream, output), source, specifier);
     return ChosenAudio.factsOf(stream, levels);
+  }
+
+  // The levels of the stream's downmix, which one more ffprobe run reads when the encode mixes with
+  // them.
+  private Optional<DownmixLevels> downmixLevelsWhen(boolean mixes, Path source, String specifier)
+      throws ExecutionException, InterruptedException {
+    if (!mixes) {
+      return Optional.empty();
+    }
+
+    return Optional.of(ffprobe.readDownmixLevels(source, specifier));
   }
 
   // ADR 0050: a stereo or mono downmix of AC-3 or E-AC-3 mixes its centre and surrounds at the

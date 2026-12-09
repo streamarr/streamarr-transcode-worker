@@ -18,8 +18,7 @@ sealed interface ChosenAudio {
 
   /**
    * The facts of each audio rendition that the job encodes in a layout that it names, and the time
-   * of the first sample of each rendition that the job copies, by the rendition's source stream
-   * index.
+   * of the first sample of each rendition's track, by the rendition's source stream index.
    */
   record RenditionsRead(
       Map<Integer, SourceAudio> factsByStreamIndex,

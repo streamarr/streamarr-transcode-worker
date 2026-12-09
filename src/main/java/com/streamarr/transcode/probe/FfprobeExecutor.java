@@ -168,7 +168,39 @@ public final class FfprobeExecutor {
    */
   public ProbeStreamInfo readChosenAudio(@NonNull Path source, @NonNull String streamSpecifier)
       throws ExecutionException, InterruptedException {
+    return readAudioStream(source, streamSpecifier, List.of());
+  }
+
+  /**
+   * The facts of the source stream that a job attempt encodes, with the stream's sample rate.
+   * Within FFmpeg's default read limits, ffprobe names no sample rate for a stream whose first
+   * packet comes late. This read then runs ffprobe again with the read limits of a probe, which
+   * reach that packet.
+   *
+   * @throws ChosenAudioException when ffprobe fails, or names no sample rate within either limits
+   * @throws NotAnAudioStreamException when the specifier specifies no audio stream of the source
+   */
+  public ProbeStreamInfo readChosenAudioWithItsSampleRate(
+      @NonNull Path source, @NonNull String streamSpecifier)
+      throws ExecutionException, InterruptedException {
+    var stream = readAudioStream(source, streamSpecifier, List.of());
+    if (stream.hasSampleRateHz()) {
+      return stream;
+    }
+
+    var late = readAudioStream(source, streamSpecifier, READ_LIMITS);
+    if (!late.hasSampleRateHz()) {
+      throw new ChosenAudioException("ffprobe named no sample rate for the stream");
+    }
+
+    return late;
+  }
+
+  private ProbeStreamInfo readAudioStream(
+      Path source, String streamSpecifier, List<String> readLimits)
+      throws ExecutionException, InterruptedException {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
+    arguments.addAll(readLimits);
     arguments.addAll(List.of(SHOW_STREAMS, SELECT_STREAMS, streamSpecifier, source.toString()));
     var output = run(arguments);
     if (output.exitCode() != 0) {
@@ -183,25 +215,25 @@ public final class FfprobeExecutor {
 
   /**
    * Where FFmpeg starts the timeline of the source for a command that uses the streams with the
-   * indexes {@code usedStreams}, as one ffprobe run reads the start time of the container and of
-   * each stream.
+   * indexes {@code usedStreams}, and each stream's probed start on that timeline, as one ffprobe
+   * run reads the start of the container and of each stream.
    *
    * @throws ChosenAudioException when ffprobe fails
    */
-  public InputStart readInputStart(@NonNull Path source, @NonNull Set<Integer> usedStreams)
+  public SourceStarts readSourceStarts(@NonNull Path source, @NonNull Set<Integer> usedStreams)
       throws ExecutionException, InterruptedException {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
     arguments.addAll(
         List.of(
             SHOW_ENTRIES,
-            "format=format_name,start_time:stream=index,start_time",
+            "format=format_name,start_time:stream=index,start_time,start_pts,time_base",
             source.toString()));
     var output = run(arguments);
     if (output.exitCode() != 0) {
       throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
     }
 
-    return InputStart.read(objectMapper.readTree(output.stdout()), usedStreams);
+    return SourceStarts.read(objectMapper.readTree(output.stdout()), usedStreams);
   }
 
   /**
