@@ -5,8 +5,8 @@ import java.util.Optional;
 import tools.jackson.databind.JsonNode;
 
 /**
- * The time of an audio stream's first sample in media time: its first packet's presentation time
- * minus the container's start time, as FFmpeg's -copyts -start_at_zero writes it, in ticks of the
+ * The time at which FFmpeg's -copyts -start_at_zero writes an audio stream's first sample: its
+ * first packet's presentation time minus the start of the source's timeline, in ticks of the
  * stream's time base, whose ticks each last {@code timeBaseNumerator / timeBaseDenominator}
  * seconds.
  */
@@ -18,7 +18,7 @@ public record FirstSampleTime(long ticks, long timeBaseNumerator, long timeBaseD
    *
    * @throws NotAnAudioStreamException when ffprobe printed no audio stream
    */
-  static Optional<FirstSampleTime> read(JsonNode ffprobeOutput) {
+  static Optional<FirstSampleTime> read(JsonNode ffprobeOutput, InputStart inputStart) {
     var stream =
         ffprobeOutput
             .path("streams")
@@ -33,10 +33,9 @@ public record FirstSampleTime(long ticks, long timeBaseNumerator, long timeBaseD
     }
 
     var ticksPerSecond = timeBase.orElseThrow();
-    var containerStart = KeyframePositionsReport.containerStart(ffprobeOutput, ticksPerSecond);
     return Optional.of(
         new FirstSampleTime(
-            presentationTime.orElseThrow().longValueExact() - containerStart,
+            presentationTime.orElseThrow().longValueExact() - inputStart.ticks(ticksPerSecond),
             ticksPerSecond.numerator(),
             ticksPerSecond.denominator()));
   }

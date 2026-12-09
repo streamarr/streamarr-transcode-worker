@@ -622,6 +622,19 @@ final class WorkerVariantJobMapper {
     return copies;
   }
 
+  /**
+   * The index of each source stream that the FFmpeg command of a job with audio renditions uses:
+   * the video stream and every rendition's stream.
+   *
+   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
+   */
+  static Set<Integer> usedStreamsOf(VariantJob job) {
+    var decision = job.getDecision();
+    var streams = new TreeSet<>(renditionDecisions(decision).keySet());
+    streams.add(decision.getVideo().getStreamIndex());
+    return streams;
+  }
+
   // The contract refuses a layout on a job that does not encode audio, a value that it does not
   // define, a channel count other than the layout's, and an AAC layout of more than 6 channels.
   @SuppressWarnings("checkstyle:fullyQualifiedName")

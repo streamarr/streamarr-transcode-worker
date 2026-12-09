@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -179,16 +180,40 @@ public final class FfprobeExecutor {
   }
 
   /**
-   * The time of the first sample of the audio stream that {@code streamSpecifier} specifies, as one
-   * ffprobe run reads it: the run reads the source up to the stream's first packet. Every job
-   * attempt of a stream session reads the same packet, whatever segment the attempt starts at.
-   * Empty when the stream holds no packet with a presentation time.
+   * Where FFmpeg starts the timeline of the source for a command that uses the streams with the
+   * indexes {@code usedStreams}, as one ffprobe run reads the start time of the container and of
+   * each stream.
+   *
+   * @throws ChosenAudioException when ffprobe fails
+   */
+  public InputStart readInputStart(@NonNull Path source, @NonNull Set<Integer> usedStreams)
+      throws ExecutionException, InterruptedException {
+    var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
+    arguments.addAll(
+        List.of(
+            "-show_entries",
+            "format=format_name,start_time:stream=index,start_time",
+            source.toString()));
+    var output = run(arguments);
+    if (output.exitCode() != 0) {
+      throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
+    }
+
+    return InputStart.read(objectMapper.readTree(output.stdout()), usedStreams);
+  }
+
+  /**
+   * The time of the first sample of the audio stream that {@code streamSpecifier} specifies, on the
+   * timeline that starts at {@code inputStart}, as one ffprobe run reads it: the run reads the
+   * source up to the stream's first packet. Every job attempt of a stream session reads the same
+   * packet, whatever segment the attempt starts at. Empty when the stream holds no packet with a
+   * presentation time.
    *
    * @throws ChosenAudioException when ffprobe fails
    * @throws NotAnAudioStreamException when the specifier specifies no audio stream of the source
    */
   public Optional<FirstSampleTime> readFirstSampleTime(
-      @NonNull Path source, @NonNull String streamSpecifier)
+      @NonNull Path source, @NonNull String streamSpecifier, @NonNull InputStart inputStart)
       throws ExecutionException, InterruptedException {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
     arguments.addAll(
@@ -198,14 +223,14 @@ public final class FfprobeExecutor {
             "-read_intervals",
             "%+#1",
             "-show_entries",
-            "format=start_time:stream=codec_type,time_base:packet=pts",
+            "stream=codec_type,time_base:packet=pts",
             source.toString()));
     var output = run(arguments);
     if (output.exitCode() != 0) {
       throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
     }
 
-    return FirstSampleTime.read(objectMapper.readTree(output.stdout()));
+    return FirstSampleTime.read(objectMapper.readTree(output.stdout()), inputStart);
   }
 
   /**

@@ -91,7 +91,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -736,26 +735,33 @@ public final class TranscodeWorker implements AutoCloseable {
   // job encodes in a layout that it names.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
-    var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
-    var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
     var source = sources.resolve(job.getSource());
+    var firstSamples = readFirstSamples(job, source);
     var facts = new TreeMap<Integer, SourceAudio>();
-    var firstSamples = new TreeMap<Integer, StreamTime>();
-    var streams = new TreeSet<>(copies);
-    streams.addAll(layouts.keySet());
-    for (var streamIndex : streams) {
-      var specifier = String.valueOf(streamIndex);
-      if (copies.contains(streamIndex)) {
-        ffprobe
-            .readFirstSampleTime(source, specifier)
-            .ifPresent(first -> firstSamples.put(streamIndex, streamTimeOf(first)));
-        continue;
-      }
-
-      facts.put(streamIndex, readStream(source, specifier, layouts.get(streamIndex)));
+    for (var layout : WorkerVariantJobMapper.renditionLayoutsOf(job).entrySet()) {
+      var streamIndex = layout.getKey();
+      facts.put(streamIndex, readStream(source, String.valueOf(streamIndex), layout.getValue()));
     }
 
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
+  }
+
+  private Map<Integer, StreamTime> readFirstSamples(VariantJob job, Path source)
+      throws ExecutionException, InterruptedException {
+    var firstSamples = new TreeMap<Integer, StreamTime>();
+    var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
+    if (copies.isEmpty()) {
+      return firstSamples;
+    }
+
+    var inputStart = ffprobe.readInputStart(source, WorkerVariantJobMapper.usedStreamsOf(job));
+    for (var streamIndex : copies) {
+      ffprobe
+          .readFirstSampleTime(source, String.valueOf(streamIndex), inputStart)
+          .ifPresent(first -> firstSamples.put(streamIndex, streamTimeOf(first)));
+    }
+
+    return firstSamples;
   }
 
   private static StreamTime streamTimeOf(FirstSampleTime first) {
