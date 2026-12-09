@@ -66,6 +66,7 @@ public final class FfprobeExecutor {
 
   private static final String SHOW_STREAMS = "-show_streams";
   private static final String SELECT_STREAMS = "-select_streams";
+  private static final String SHOW_ENTRIES = "-show_entries";
 
   private static final List<String> LOWEST_CPU_PRIORITY = List.of("nice", "-n", "19");
 
@@ -192,7 +193,7 @@ public final class FfprobeExecutor {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
     arguments.addAll(
         List.of(
-            "-show_entries",
+            SHOW_ENTRIES,
             "format=format_name,start_time:stream=index,start_time",
             source.toString()));
     var output = run(arguments);
@@ -223,7 +224,7 @@ public final class FfprobeExecutor {
             streamSpecifier,
             "-read_intervals",
             "%+#1",
-            "-show_entries",
+            SHOW_ENTRIES,
             "stream=codec_type,time_base:packet=pts",
             source.toString()));
     var output = run(arguments);
@@ -442,7 +443,7 @@ public final class FfprobeExecutor {
             String.valueOf(streamIndex),
             "-read_intervals",
             "%+30",
-            "-show_entries",
+            SHOW_ENTRIES,
             "packet=pts,dts,size,flags",
             "-of",
             "csv=p=0",
