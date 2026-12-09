@@ -148,14 +148,8 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
   void shouldStartNoExtractionWhenAStartCommandArrivesAfterItsWorkerSessionEnded(SessionEnd end)
       throws Exception {
     var launches = new AtomicInteger();
-    var scripted = tools().launcher();
-    ProcessLauncher counting =
-        (command, attemptId) -> {
-          launches.incrementAndGet();
-          return scripted.launch(command, attemptId);
-        };
 
-    try (var worker = worker(counting)) {
+    try (var worker = worker(counting(launches))) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       end.end(connection, worker);
@@ -187,6 +181,14 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
   // An ffprobe that lists the media file's streams once the test finishes it.
   private static ControlledProbeProcess parkedFfprobe() {
     return ControlledProbeProcess.builder().stdout(STREAMS).running(true).build();
+  }
+
+  private static ProcessLauncher counting(AtomicInteger launches) {
+    var scripted = tools().launcher();
+    return (command, attemptId) -> {
+      launches.incrementAndGet();
+      return scripted.launch(command, attemptId);
+    };
   }
 
   // The attempt's first ffprobe is the parked process; every other run is scripted.
