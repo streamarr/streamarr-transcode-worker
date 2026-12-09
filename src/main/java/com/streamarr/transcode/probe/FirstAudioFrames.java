@@ -6,26 +6,26 @@ import lombok.NonNull;
 import tools.jackson.databind.JsonNode;
 
 /**
- * The first frames that decoding an audio stream gives, as the ffprobe run that reads the stream's
- * facts reads them. The first frame starts at {@code firstFrameStart}, on the timeline that
- * FFmpeg's -copyts -start_at_zero writes, and holds {@code firstFrameSamples} samples. A codec's
- * delay can make the first frame shorter than the later frames. Each later frame holds {@code
- * frameSamples} samples.
+ * The ffprobe run that reads an audio stream's facts also decodes the stream's first packets. This
+ * record describes the frames that those packets give. The first frame starts at {@code
+ * firstFrameStart}, on the timeline that FFmpeg's -copyts -start_at_zero writes, and holds {@code
+ * firstFrameSamples} samples. A codec's delay can make the first frame shorter than the later
+ * frames. Each later frame holds {@code frameSamples} samples.
  */
 public record FirstAudioFrames(
     @NonNull FirstSampleTime firstFrameStart, int firstFrameSamples, int frameSamples) {
 
   /**
-   * The packets that the run reads. A decoder can drop up to two whole packets of a codec's delay,
-   * as an AAC decoder does for the 2,112 samples that an MP4 edit list skips. Eight packets then
-   * still give the first frame and five later frames.
+   * The run reads this many packets of the stream. A decoder can drop up to two whole packets of a
+   * codec's delay, as an AAC decoder does for the 2,112 samples that an MP4 edit list skips. Eight
+   * packets then still give the first frame and five later frames.
    */
   static final int PACKETS_READ = 8;
 
   /**
-   * The first frames that ffprobe printed for the audio stream that it printed. Empty when ffprobe
-   * printed fewer than three frames, a first frame without a time, a frame without samples, or
-   * later frames of different lengths.
+   * Returns the first frames that ffprobe printed for the one audio stream in its output. The
+   * result is empty when ffprobe printed fewer than three frames, a first frame without a time, a
+   * frame without samples, or later frames of different lengths.
    */
   static Optional<FirstAudioFrames> read(JsonNode ffprobeOutput, InputStart inputStart) {
     var frames = ffprobeOutput.path("frames").valueStream().toList();

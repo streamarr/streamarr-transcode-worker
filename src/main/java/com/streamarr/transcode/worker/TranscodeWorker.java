@@ -737,7 +737,7 @@ public final class TranscodeWorker implements AutoCloseable {
   // 0043), and then, in ascending source stream index, the stream of each rendition that the job
   // encodes in a layout that it names or to FLAC. A FLAC frame holds its track's sample rate
   // divided by 20, so the read of a FLAC rendition's stream must name that rate. The read of each
-  // encoded stream takes the stream's first decoded frames as well.
+  // encoded stream also decodes the stream's first packets.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());

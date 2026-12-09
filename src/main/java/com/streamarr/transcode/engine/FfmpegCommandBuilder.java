@@ -1741,14 +1741,15 @@ public class FfmpegCommandBuilder {
     }
   }
 
-  // A track whose ticks last longer than a sample, as Matroska's milliseconds do at 48 kHz, and the
-  // frames that the worker read of the track. FFmpeg's decoder gives a frame its packet's rounded
-  // time when that time lies more than about a tick and a half off the time that it counts on from
-  // the earlier frames. It gives the first frame that a seek reads its packet's rounded time too.
+  // A placement holds the frames that the worker read of a track whose ticks last longer than a
+  // sample, as Matroska's milliseconds do at 48 kHz. FFmpeg's decoder gives a frame its packet's
+  // rounded time when that time lies more than about a tick and a half off the time that the
+  // decoder counts on from the earlier frames. The decoder also gives the first frame that a seek
+  // reads its packet's rounded time.
   private record FramePlacement(TrackFrames frames, int sampleRate) {
 
-    // Vorbis's encoder switches between short and long blocks as the signal changes, so the
-    // frames after the worker's read can hold another length than the frames that it read.
+    // Vorbis's encoder switches between short and long blocks as the signal changes. The frames
+    // after the worker's read can then hold another length than the frames that the worker read.
     static Optional<FramePlacement> of(SourceAudio source) {
       if (source.frames().isEmpty()
           || source.sampleRate().isEmpty()

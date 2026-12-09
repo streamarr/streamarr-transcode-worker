@@ -137,7 +137,6 @@ class TranscodeWorkerAudioRenditionTest {
         {"pts":554,"nb_samples":960},{"pts":574,"nb_samples":960},{"pts":594,"nb_samples":960},
         {"pts":614,"nb_samples":960},{"pts":634,"nb_samples":960}]""";
 
-  // The read interval of the run that reads only a stream's first packet.
   private static final String FIRST_PACKET_ONLY = "%+#1";
   private static final String STARTS_AT_ZERO = starts("matroska,webm", "0.000000", Map.of());
 
@@ -1564,7 +1563,7 @@ class TranscodeWorkerAudioRenditionTest {
         .toList();
   }
 
-  // One ffprobe run reads the stream's facts and the stream's first eight decoded frames.
+  // One ffprobe run reads the stream's facts and decodes the stream's first eight packets.
   private static void assertReadsTheStreamAndItsFirstFrames(List<String> arguments, String stream) {
     assertThat(arguments)
         .contains("-show_streams")
