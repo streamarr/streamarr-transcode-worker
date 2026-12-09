@@ -400,6 +400,27 @@ class SourceStreamObservationTest {
             tuple(6, new MediaTime(2_048, SAMPLES_AT_48_KHZ)));
   }
 
+  // FFmpeg's log writes a line's prefix apart from its message, so a record can follow the prefix.
+  @Test
+  @DisplayName(
+      "Should read every digit of a record's stream index when the record follows the prefix of a"
+          + " log line")
+  void shouldReadEveryDigitOfARecordsStreamIndexWhenTheRecordFollowsThePrefixOfALogLine() {
+    readAll(TWELVE_STREAM_MAPPING + TWELVE_STREAM_HEADER + TWELVE_STREAM_RECORDS);
+    observation.tryRead("6,         64,         64,       64,      163, 0x0a1b2c3d");
+
+    var diverted =
+        observation.tryRead(
+            "[aac @ 0x55d0c1a2b3c0] 10,       2048,       2048,     1024,     4096, 0x0a1b2c3d");
+
+    assertThat(diverted).isTrue();
+    assertThat(observation.streams())
+        .extracting(ObservedSourceStream::sourceIndex, ObservedSourceStream::end)
+        .containsExactly(
+            tuple(0, MediaTime.of(Duration.ofMillis(40))),
+            tuple(6, new MediaTime(3_072, SAMPLES_AT_48_KHZ)));
+  }
+
   // FFmpeg's own log prints "Stream #0:1" as one part of a line. A record of stream 0 that follows
   // it reads as the record of stream 10 does after a part that ends in a colon.
   @Test
