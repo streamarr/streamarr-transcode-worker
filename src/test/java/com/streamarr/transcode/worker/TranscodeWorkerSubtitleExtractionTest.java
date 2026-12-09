@@ -36,6 +36,9 @@ import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools;
 import com.streamarr.transcode.worker.support.ReceivedSubtitleReport;
 import com.streamarr.transcode.worker.support.ReceivedSubtitleReport.Document;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
@@ -169,10 +172,13 @@ class TranscodeWorkerSubtitleExtractionTest {
   @TempDir Path root;
 
   private final ScriptedWorkerRuntime runtime = ScriptedWorkerRuntime.accepting(subtitleLimits());
+  private final SubtitleLostLines lostLines = new SubtitleLostLines();
+  private final MeterRegistry meters = new SimpleMeterRegistry();
 
   @BeforeEach
-  void createMediaFile() throws IOException {
+  void setUp() throws IOException {
     Files.createFile(root.resolve("movie.mkv"));
+    lostLines.bindTo(meters);
   }
 
   @Test
@@ -267,8 +273,9 @@ class TranscodeWorkerSubtitleExtractionTest {
 
   @Test
   @DisplayName(
-      "Should report each track's lost lines under their reason when the extraction loses lines")
-  void shouldReportEachTracksLostLinesUnderTheirReasonWhenTheExtractionLosesLines()
+      "Should report and count each track's lost lines under their reason when the extraction loses"
+          + " lines")
+  void shouldReportAndCountEachTracksLostLinesUnderTheirReasonWhenTheExtractionLosesLines()
       throws Exception {
     // FFmpeg names the mov_text stream by its index in the media file.
     var decodingError =
@@ -301,6 +308,10 @@ class TranscodeWorkerSubtitleExtractionTest {
                 lost(lines -> lines.setCueCount(1).setLostNotUtf8LineCount(3)),
                 lost(lines -> lines.setCueCount(1).setLostAssDrawingLineCount(1)),
                 lost(lines -> lines.setCueCount(1).setLostOtherLineCount(2))));
+    assertThat(meters.get("streamarr.worker.subtitle_lost_lines").functionCounters())
+        .extracting(counter -> counter.getId().getTag("reason"), FunctionCounter::count)
+        .containsExactlyInAnyOrder(
+            tuple("not_utf8", 3.0), tuple("ass_drawing", 1.0), tuple("other", 2.0));
   }
 
   @Test
@@ -814,6 +825,7 @@ class TranscodeWorkerSubtitleExtractionTest {
   private TranscodeWorker worker(ProcessLauncher launcher, ScriptedWorkerRuntime sessionRuntime) {
     return workerBuilder(root)
         .subtitleExtractor(subtitleExtractor(launcher))
+        .subtitleLostLines(lostLines)
         .runtime(sessionRuntime)
         .build();
   }

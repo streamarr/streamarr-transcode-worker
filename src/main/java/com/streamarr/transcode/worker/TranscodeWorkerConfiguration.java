@@ -17,7 +17,8 @@ public record TranscodeWorkerConfiguration(
     Duration uploadDeadline,
     Duration sessionAcceptanceTimeout,
     Duration audioStreamReadTimeout,
-    Duration hardwareEncoderRecheckInterval) {
+    Duration hardwareEncoderRecheckInterval,
+    Integer subtitleExtractionCapacity) {
 
   static final Duration DEFAULT_UPLOAD_DEADLINE = Duration.ofSeconds(60);
   // Covers a server cold start, database migrations included, when both start together.
@@ -26,6 +27,8 @@ public record TranscodeWorkerConfiguration(
   static final Duration DEFAULT_AUDIO_STREAM_READ_TIMEOUT = Duration.ofSeconds(30);
   // A withdrawn hardware encoder's test encode takes under a second.
   static final Duration DEFAULT_HARDWARE_ENCODER_RECHECK_INTERVAL = Duration.ofMinutes(1);
+  // An extraction reads the whole media file, as a keyframe packet scan does.
+  static final int DEFAULT_SUBTITLE_EXTRACTION_CAPACITY = 1;
 
   public TranscodeWorkerConfiguration {
     if (availableSlots < 1) {
@@ -47,6 +50,10 @@ public record TranscodeWorkerConfiguration(
 
     if (hardwareEncoderRecheckInterval == null) {
       hardwareEncoderRecheckInterval = DEFAULT_HARDWARE_ENCODER_RECHECK_INTERVAL;
+    }
+
+    if (subtitleExtractionCapacity == null) {
+      subtitleExtractionCapacity = DEFAULT_SUBTITLE_EXTRACTION_CAPACITY;
     }
   }
 }

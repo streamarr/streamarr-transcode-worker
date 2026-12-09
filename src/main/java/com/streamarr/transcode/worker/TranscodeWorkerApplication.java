@@ -83,10 +83,13 @@ public class TranscodeWorkerApplication {
     ProducerPauseMeters.bind(meterRegistry, engine.producerPauses());
     var ignoredCommands = new IgnoredCommands();
     ignoredCommands.bindTo(meterRegistry);
+    var subtitleLostLines = new SubtitleLostLines();
+    subtitleLostLines.bindTo(meterRegistry);
     return TranscodeWorker.builder()
         .configuration(settings.workerConfiguration())
         .engine(engine)
         .ignoredCommands(ignoredCommands)
+        .subtitleLostLines(subtitleLostLines)
         .ffprobe(
             FfprobeExecutor.forBinaries(
                 Path.of(settings.ffprobePath()), Path.of(settings.ffmpegPath())))

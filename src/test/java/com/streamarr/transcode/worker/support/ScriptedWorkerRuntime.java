@@ -196,6 +196,8 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     private volatile boolean uploadsFailAfterTheirAnswers;
     private volatile boolean reportCallsFailAfterTheirAnswers;
     private volatile boolean subtitleReportAnswersWithheld;
+    private volatile boolean subtitleReportCallsFailAfterTheirAnswers;
+    private volatile Optional<Status> nextSubtitleReportRefusal = Optional.empty();
     private boolean shutdown;
 
     // The worker's upload calls and report calls run on gRPC's in-process transport, against a
@@ -287,6 +289,36 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
           .filter(EstablishWorkerSessionRequest::hasProbeAttemptEndedWithoutReport)
           .map(event -> event.getProbeAttemptEndedWithoutReport().getProbeAttemptId())
           .toList();
+    }
+
+    /**
+     * The subtitle extraction attempt that each {@code SubtitleExtractionAttemptEndedWithoutReport}
+     * event of the worker names, in the order in which the worker sent the events.
+     */
+    public List<Uuid> subtitleAttemptsEndedWithoutReport() {
+      return call.events.stream()
+          .filter(EstablishWorkerSessionRequest::hasSubtitleExtractionAttemptEndedWithoutReport)
+          .map(
+              event ->
+                  event
+                      .getSubtitleExtractionAttemptEndedWithoutReport()
+                      .getSubtitleExtractionAttemptId())
+          .toList();
+    }
+
+    /**
+     * Waits until the worker has sent this many {@code SubtitleExtractionAttemptEndedWithoutReport}
+     * events, and returns the attempts that they name, in order.
+     */
+    public List<Uuid> awaitSubtitleAttemptsEndedWithoutReport(int count)
+        throws InterruptedException {
+      synchronized (call.events) {
+        while (subtitleAttemptsEndedWithoutReport().size() < count) {
+          call.events.wait();
+        }
+      }
+
+      return subtitleAttemptsEndedWithoutReport();
     }
 
     /**
@@ -486,6 +518,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     }
 
     /**
+     * Waits until every subtitle extraction attempt that the worker has started has ended, together
+     * with any event that its end sends.
+     */
+    public void awaitSubtitleAttemptThreads() {
+      subtitleAttemptThreads.awaitIdle();
+    }
+
+    /**
      * Waits until every report that the worker has begun to send has ended or awaits its answer,
      * and returns the report calls that await their answers, in the order the worker opened them.
      * While the test withholds the answers, these are the report calls that the worker keeps open.
@@ -571,6 +611,28 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       subtitleReportAnswersWithheld = true;
     }
 
+    /** Stops withholding answers and answers every subtitle report call that awaits one. */
+    public void releaseSubtitleReportAnswers() {
+      subtitleReportAnswersWithheld = false;
+      subtitleReportCalls().forEach(SubtitleReportCall::acknowledgeWhenAwaited);
+    }
+
+    /**
+     * Fails each later subtitle report call as a broken transport does once the server has answered
+     * it.
+     */
+    public void failSubtitleReportCallsAfterTheirAnswers() {
+      subtitleReportCallsFailAfterTheirAnswers = true;
+    }
+
+    /**
+     * Ends the next subtitle report call that the worker opens with this status once its first
+     * message arrives, as a server that rejects the call's messages does.
+     */
+    public void refuseNextSubtitleReport(Status status) {
+      nextSubtitleReportRefusal = Optional.of(status);
+    }
+
     /** The next report call that the worker opens is refused once its first message arrives. */
     public void refuseNextReport() {
       refusingNextReport = true;
@@ -649,8 +711,19 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     }
 
     private SubtitleReportCall newSubtitleReportCall() {
-      return new SubtitleReportCall(
-          subtitleReportReadiness, openSubtitleReportCalls, () -> subtitleReportAnswersWithheld);
+      var report =
+          new SubtitleReportCall(
+              subtitleReportReadiness,
+              openSubtitleReportCalls,
+              () -> subtitleReportAnswersWithheld);
+      if (subtitleReportCallsFailAfterTheirAnswers) {
+        report.failAfterItsAnswer();
+      }
+
+      nextSubtitleReportRefusal.ifPresent(
+          status -> report.refuseOnTheFirstMessage(status.asRuntimeException()));
+      nextSubtitleReportRefusal = Optional.empty();
+      return report;
     }
 
     private void recordSubtitleReportCall(SubtitleReportCall report) {
@@ -836,6 +909,10 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       }
 
       events.add(message);
+      synchronized (events) {
+        events.notifyAll();
+      }
+
       if (message.hasRegistration()) {
         registration.complete(message.getRegistration());
         var accepted = limits.toBuilder().setWorkerSessionId(toProto(UUID.randomUUID())).build();
@@ -1511,6 +1588,16 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     /** The report as the server reads it from the call's messages. */
     public ReceivedSubtitleReport report() {
       return ReceivedSubtitleReport.of(messages());
+    }
+
+    /** Answers the call, which awaits its answer, with this accepted length. */
+    public void answerWithAcceptedLength(long acceptedLengthBytes) {
+      answer(acknowledgementOf(acceptedLengthBytes));
+    }
+
+    /** Ends the open call with this status and without an answer. */
+    public void failWith(Status status) {
+      failNow(status);
     }
 
     @Override

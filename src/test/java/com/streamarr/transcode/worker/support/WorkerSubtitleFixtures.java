@@ -3,10 +3,12 @@ package com.streamarr.transcode.worker.support;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.sourceBuilder;
 
+import build.buf.gen.streamarr.transcode.v1.CancelSubtitleExtractionCommand;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.StartSubtitleExtractionCommand;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionRequest;
 import build.buf.gen.streamarr.transcode.v1.SubtitleExtractionTrack;
+import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
 import build.buf.gen.streamarr.transcode.v1.WorkerSessionAccepted;
 import com.streamarr.transcode.engine.ProcessLauncher;
@@ -55,6 +57,16 @@ public final class WorkerSubtitleFixtures {
     return EstablishWorkerSessionResponse.newBuilder()
         .setStartSubtitleExtraction(
             StartSubtitleExtractionCommand.newBuilder().setTarget(target).setRequest(request))
+        .build();
+  }
+
+  public static EstablishWorkerSessionResponse cancelExtraction(
+      WorkerIdentity target, Uuid attemptId) {
+    return EstablishWorkerSessionResponse.newBuilder()
+        .setCancelSubtitleExtraction(
+            CancelSubtitleExtractionCommand.newBuilder()
+                .setTarget(target)
+                .setSubtitleExtractionAttemptId(attemptId))
         .build();
   }
 
