@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -572,7 +573,8 @@ class SourceEndRuleTest {
             List.of(
                 video,
                 endingBeforeTheStart,
-                audioEndingAt84Seconds().sourceIndex(runningOn).build()));
+                audioEndingAt84Seconds().sourceIndex(runningOn).build()),
+            Set.of());
 
     var report = rule.reportOn(chosen, OptionalInt.of(13));
 
@@ -645,7 +647,8 @@ class SourceEndRuleTest {
             List.of(
                 VIDEO_ENDING_AT_64_SECONDS,
                 endingBeforeTheStart,
-                audioEndingAt84Seconds().sourceIndex(runningOn).build()));
+                audioEndingAt84Seconds().sourceIndex(runningOn).build()),
+            Set.of());
 
     assertThat(rule.unfilledStreamsWithoutSamples(chosen))
         .containsExactly(
@@ -774,7 +777,7 @@ class SourceEndRuleTest {
   private static ChosenSourceStreams chosen(ObservedSourceStream... streams) {
     var observed = List.of(streams);
     return new ChosenSourceStreams(
-        observed.stream().map(ObservedSourceStream::sourceIndex).toList(), observed);
+        observed.stream().map(ObservedSourceStream::sourceIndex).toList(), observed, Set.of());
   }
 
   // 14 segments of 6 s: the last advertised segment, 13, runs from 78 s to 84 s.

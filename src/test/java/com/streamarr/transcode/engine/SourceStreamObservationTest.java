@@ -461,6 +461,32 @@ class SourceStreamObservationTest {
             tuple(6, new MediaTime(2_048, SAMPLES_AT_48_KHZ)));
   }
 
+  // The record's digits name output stream 10, which decodes source stream 6, and output stream 0.
+  @Test
+  @DisplayName(
+      "Should show the source stream of each stream that a record names as possibly shown when a"
+          + " log line runs into the record and its digits name more than one stream")
+  void shouldShowEachStreamThatARecordNamesAsPossiblyShownWhenALogLineLeavesItsStreamUnclear() {
+    readAll(TWELVE_STREAM_MAPPING + TWELVE_STREAM_HEADER + TWELVE_STREAM_RECORDS);
+
+    observation.tryRead("  Stream #0:10,     5000,       5000,       40,     1000, 0x0a1b2c3d");
+
+    assertThat(observation.chosenStreams().possiblyShown()).containsExactlyInAnyOrder(0, 6);
+  }
+
+  @Test
+  @DisplayName(
+      "Should show no stream as possibly shown when a stream mapping follows a record whose stream"
+          + " a log line leaves unclear")
+  void shouldShowNoStreamAsPossiblyShownWhenAStreamMappingFollowsAnUnclearRecord() {
+    readAll(TWELVE_STREAM_MAPPING + TWELVE_STREAM_HEADER + TWELVE_STREAM_RECORDS);
+    observation.tryRead("  Stream #0:10,     5000,       5000,       40,     1000, 0x0a1b2c3d");
+
+    readAll(TWELVE_STREAM_MAPPING);
+
+    assertThat(observation.chosenStreams().possiblyShown()).isEmpty();
+  }
+
   @Test
   @DisplayName(
       "Should read a record's stream index of three digits when the framecrc holds more than a"

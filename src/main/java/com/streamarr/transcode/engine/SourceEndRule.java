@@ -35,9 +35,9 @@ import lombok.Singular;
  * stays the variant's, and a rendition has source media after it wherever its track runs on.
  *
  * <p>A chosen stream has no sample for the attempt when the framecrc shows no sample of the stream
- * at or after the start of the attempt's first media segment. The rule counts a stream's media
- * there as the rule counts media after the last segment. A copied packet that starts before the
- * first segment's start goes whole into an earlier segment.
+ * at or after the start of the attempt's first media segment, and no record that may show the
+ * stream. The rule counts a stream's media there as the rule counts media after the last segment. A
+ * copied packet that starts before the first segment's start goes whole into an earlier segment.
  */
 @Builder
 record SourceEndRule(
@@ -98,6 +98,7 @@ record SourceEndRule(
                 Collectors.toMap(
                     ObservedSourceStream::sourceIndex, Function.identity(), (first, _) -> first));
     return chosen.streamIndexes().stream()
+        .filter(index -> !chosen.possiblyShown().contains(index))
         .filter(
             index ->
                 Optional.ofNullable(observed.get(index))
