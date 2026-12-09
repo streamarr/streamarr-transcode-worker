@@ -653,6 +653,25 @@ class SourceEndRuleTest {
             new StreamWithoutSamples(unobserved, Duration.ofSeconds(66)));
   }
 
+  // The parser counts the one record of stream 10 for no stream, so the record may still show a
+  // sample of stream 10.
+  @Test
+  @DisplayName(
+      "Should list no stream without a sample when a log line runs into the stream's one framecrc"
+          + " record and the record's digits also name another stream")
+  void shouldListNoStreamWithoutASampleWhenALogLineRunsIntoItsOneRecordAndLeavesItsStreamUnclear() {
+    var observation = new SourceStreamObservation();
+    (FramecrcFixtures.ELEVEN_STREAMS_WITHOUT_A_RECORD_OF_STREAM_10
+            + FramecrcFixtures.RECORD_OF_STREAM_10_AFTER_A_LOG_LINE)
+        .lines()
+        .forEach(observation::tryRead);
+
+    var chosen = observation.chosenStreams();
+
+    assertThat(chosen.observed()).hasSize(10);
+    assertThat(ruleFor(copy()).unfilledStreamsWithoutSamples(chosen)).isEmpty();
+  }
+
   // The attempt starts at segment 11, at 66 s, and the last sample of the variant's own audio ends
   // at 64 s.
   @ParameterizedTest(name = "pads the audio: {0}")

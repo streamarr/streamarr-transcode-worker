@@ -935,6 +935,36 @@ class ProducerTest {
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
   }
 
+  // FFmpeg's log runs into the framecrc's one record of audio stream 10, so the record's digits
+  // also
+  // name stream 0. The worker cannot tell that stream 10 lacks a sample.
+  @Test
+  @DisplayName(
+      "Should complete reporting nothing read from the source when FFmpeg exits at the stop at the"
+          + " advertised end and a log line runs into a stream's one framecrc record")
+  void shouldReportNothingReadWhenFfmpegExitsAtTheStopAndALogLineRunsIntoAStreamsOneRecord() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var bytes = bytesOf(recording.file());
+    var process =
+        ScriptedProcess.builder()
+            .output(bytes)
+            .pauseAfter(bytes.length)
+            .stderr(
+                FramecrcFixtures.ELEVEN_STREAMS_WITHOUT_A_RECORD_OF_STREAM_10
+                    + FramecrcFixtures.RECORD_OF_STREAM_10_AFTER_A_LOG_LINE)
+            .build();
+
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    } finally {
+      producer.stop();
+    }
+  }
+
   // FFmpeg ignores the termination request, so the reader waits for FFmpeg's exit when the stop
   // arrives. The framecrc shows no audio sample, so the attempt would otherwise fail.
   @Test
