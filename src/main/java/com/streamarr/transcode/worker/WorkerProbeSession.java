@@ -221,8 +221,8 @@ final class WorkerProbeSession implements AutoCloseable {
     private ProbeAttemptReport probe() {
       try {
         return ffprobe.probe(sources.resolve(request.getSource()), request);
-      } catch (CancellationException cancelled) {
-        throw cancelled;
+      } catch (CancellationException cancellation) {
+        throw cancellation;
       } catch (WorkerJobException exception) {
         log.warn(
             "Probe {} cannot resolve source namespace {} key {}",

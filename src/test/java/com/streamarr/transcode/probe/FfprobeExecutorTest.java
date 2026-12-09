@@ -125,9 +125,10 @@ class FfprobeExecutorTest {
             _ -> {
               throw new AssertionError("Cancelled attempts must not launch ffprobe");
             });
+    var request = request();
     Thread.currentThread().interrupt();
     try {
-      assertThatThrownBy(() -> executor.probe(SOURCE, request()))
+      assertThatThrownBy(() -> executor.probe(SOURCE, request))
           .isInstanceOf(CancellationException.class);
       assertThat(Thread.currentThread().isInterrupted()).isTrue();
     } finally {

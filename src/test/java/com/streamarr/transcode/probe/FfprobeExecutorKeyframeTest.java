@@ -747,8 +747,9 @@ class FfprobeExecutorKeyframeTest {
     try {
       var executor = ffprobe.executor();
       var source = fixture(fixture);
+      var request = keyframeRequest();
 
-      assertThatThrownBy(() -> executor.probe(source, keyframeRequest()))
+      assertThatThrownBy(() -> executor.probe(source, request))
           .isInstanceOf(CancellationException.class);
       assertThat(Thread.currentThread().isInterrupted()).isTrue();
     } finally {
