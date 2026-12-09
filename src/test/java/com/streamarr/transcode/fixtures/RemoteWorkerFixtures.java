@@ -106,7 +106,7 @@ public final class RemoteWorkerFixtures {
     }
 
     return SubtitleBurnInTestFrames.pictureOf(arguments)
-        .map(SubtitleBurnInTestFrames::fitted)
+        .map(picture -> SubtitleBurnInTestFrames.burnedIn(picture).build().bytes())
         .orElseGet(() -> new byte[0]);
   }
 

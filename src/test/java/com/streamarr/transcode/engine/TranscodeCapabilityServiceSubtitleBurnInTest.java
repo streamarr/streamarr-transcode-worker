@@ -4,9 +4,11 @@ import static com.streamarr.transcode.engine.ImageSubtitleFormat.DVB;
 import static com.streamarr.transcode.engine.ImageSubtitleFormat.PGS;
 import static com.streamarr.transcode.engine.ImageSubtitleFormat.VOBSUB;
 import static com.streamarr.transcode.fixtures.FfmpegMuxerHelpFixtures.FRAGMENTED_MP4_MUXER_HELP;
+import static com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames.burnedIn;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames;
+import com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames.Frame;
 import com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames.Picture;
 import java.io.IOException;
 import java.util.Arrays;
@@ -119,33 +121,52 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
         failed(
             "the PQ test draws white at the transfer's peak",
             Picture.PQ,
-            picture -> writing(SubtitleBurnInTestFrames.fittedWithWhite(picture, 940))),
+            picture -> writing(burnedIn(picture).white(940))),
         failed(
             "the HLG test draws white at the transfer's peak",
             Picture.HLG,
-            picture -> writing(SubtitleBurnInTestFrames.fittedWithWhite(picture, 940))),
+            picture -> writing(burnedIn(picture).white(940))),
         failed(
             "the 8-bit test stretches the canvas over the picture",
             Picture.SDR_8_BIT,
-            picture -> writing(SubtitleBurnInTestFrames.stretched(picture))),
+            picture -> writing(burnedIn(picture).left(0).right(64))),
+        failed(
+            "the 8-bit test draws the canvas a sample to the right",
+            Picture.SDR_8_BIT,
+            picture -> writing(burnedIn(picture).left(9).right(57))),
+        failed(
+            "the 10-bit test draws a canvas two samples wide",
+            Picture.SDR_10_BIT,
+            picture -> writing(burnedIn(picture).left(31).right(33))),
         failed(
             "the 10-bit test draws no canvas",
             Picture.SDR_10_BIT,
-            picture -> writing(SubtitleBurnInTestFrames.withoutACanvas(picture))),
+            picture -> writing(burnedIn(picture).left(0).right(0))),
+        failed(
+            "the PQ test draws the canvas's transparent half too",
+            Picture.PQ,
+            picture -> writing(burnedIn(picture).top(0))),
+        failed(
+            "the HLG test tints the whole picture",
+            Picture.HLG,
+            picture -> writing(burnedIn(picture).chroma(0))),
         failed(
             "the 10-bit test writes an 8-bit frame",
             Picture.SDR_10_BIT,
-            _ -> writing(SubtitleBurnInTestFrames.fitted(Picture.SDR_8_BIT))),
+            _ -> writing(burnedIn(Picture.SDR_8_BIT))),
         failed(
             "the 8-bit test writes half a frame",
             Picture.SDR_8_BIT,
-            picture -> writing(halfOf(SubtitleBurnInTestFrames.fitted(picture)))),
+            picture -> writing(halfOf(burnedIn(picture).build().bytes()))),
         failed("the 8-bit test writes nothing", Picture.SDR_8_BIT, _ -> writing(new byte[0])),
         failed(
             "the HLG test exits with an error",
             Picture.HLG,
-            picture -> new FakeProcess(SubtitleBurnInTestFrames.fitted(picture), FAILED_EXIT_CODE)),
-        failed("the PQ test still runs at its deadline", Picture.PQ, _ -> HungFfmpegRun.thatNeverExits()));
+            picture -> new FakeProcess(burnedIn(picture).build().bytes(), FAILED_EXIT_CODE)),
+        failed(
+            "the PQ test still runs at its deadline",
+            Picture.PQ,
+            _ -> HungFfmpegRun.thatNeverExits()));
   }
 
   @Test
@@ -280,6 +301,10 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
     return Arguments.of(failure, picture, process);
   }
 
+  private static Process writing(Frame.FrameBuilder frame) {
+    return writing(frame.build().bytes());
+  }
+
   private static Process writing(byte[] frame) {
     return new FakeProcess(frame, 0);
   }
@@ -343,7 +368,7 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
     }
 
     private Process faithful() {
-      return writing(SubtitleBurnInTestFrames.fitted(picture));
+      return writing(burnedIn(picture));
     }
   }
 }
