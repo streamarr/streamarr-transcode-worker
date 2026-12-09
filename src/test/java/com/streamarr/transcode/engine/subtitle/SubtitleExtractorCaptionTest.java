@@ -27,6 +27,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -128,34 +129,71 @@ class SubtitleExtractorCaptionTest {
             """);
   }
 
-  @Test
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("captionCueTexts")
   @DisplayName(
-      "Should keep a caption line that reads like a timing line as text when it follows a cue's"
-          + " timing line")
-  void shouldKeepACaptionLineThatReadsLikeATimingLineAsTextWhenItFollowsACuesTimingLine()
-      throws InterruptedException {
+      "Should deliver each caption cue's text as WebVTT on media time when FFmpeg writes the cue")
+  void shouldDeliverEachCaptionCuesTextAsWebVttOnMediaTimeWhenFfmpegWritesTheCue(
+      String captions, String delivered) throws InterruptedException {
     var tools =
         captionTools(FAR_FROM_ZERO)
-            .captions(
-                VIDEO,
+            .captions(VIDEO, captions)
+            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
+
+    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
+
+    assertThat(extracted(extraction, 0).webVttDocument()).isEqualTo(delivered);
+  }
+
+  static Stream<Arguments> captionCueTexts() {
+    return Stream.of(
+        Arguments.of(
+            Named.of(
+                "a caption line that reads like a timing line",
                 """
                 WEBVTT
 
                 01:00:03.400 --> 01:00:04.400
                 01:00:20.000 --> 01:00:21.000
-                """)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
-
-    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
-
-    assertThat(extracted(extraction, 0).webVttDocument())
-        .isEqualTo(
+                """),
             """
             WEBVTT
 
             00:02.000 --> 00:03.000
             01:00:20.000 --&gt; 01:00:21.000
-            """);
+            """),
+        Arguments.of(
+            Named.of(
+                "hard spaces around a caption line",
+                """
+                WEBVTT
+
+                01:00:03.400 --> 01:00:04.400
+                \\h\\h\\h\\hHELLO
+                WORLD \\h
+                """),
+            """
+            WEBVTT
+
+            00:02.000 --> 00:03.000
+            \u00A0\u00A0\u00A0\u00A0HELLO
+            WORLD \u00A0
+            """),
+        Arguments.of(
+            Named.of(
+                "a cue an hour or more into the file",
+                """
+                WEBVTT
+
+                02:00:03.400 --> 02:00:04.400
+                LATE
+                """),
+            """
+            WEBVTT
+
+            01:00:02.000 --> 01:00:03.000
+            LATE
+            """));
   }
 
   @Test
@@ -227,36 +265,6 @@ class SubtitleExtractorCaptionTest {
             """);
   }
 
-  @Test
-  @DisplayName("Should write each hard space as a no-break space when a caption line is indented")
-  void shouldWriteEachHardSpaceAsANoBreakSpaceWhenACaptionLineIsIndented()
-      throws InterruptedException {
-    var tools =
-        captionTools(FAR_FROM_ZERO)
-            .captions(
-                VIDEO,
-                """
-                WEBVTT
-
-                01:00:03.400 --> 01:00:04.400
-                \\h\\h\\h\\hHELLO
-                WORLD \\h
-                """)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
-
-    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
-
-    assertThat(extracted(extraction, 0).webVttDocument())
-        .isEqualTo(
-            """
-            WEBVTT
-
-            00:02.000 --> 00:03.000
-            \u00A0\u00A0\u00A0\u00A0HELLO
-            WORLD \u00A0
-            """);
-  }
-
   @ParameterizedTest(name = "{0}")
   @ValueSource(
       strings = {
@@ -289,34 +297,6 @@ class SubtitleExtractorCaptionTest {
 
             00:03.400 --> 00:04.400
             HELLO
-            """);
-  }
-
-  @Test
-  @DisplayName("Should write the hours of a cue when the cue starts an hour or more into the file")
-  void shouldWriteTheHoursOfACueWhenTheCueStartsAnHourOrMoreIntoTheFile()
-      throws InterruptedException {
-    var tools =
-        captionTools(FAR_FROM_ZERO)
-            .captions(
-                VIDEO,
-                """
-                WEBVTT
-
-                02:00:03.400 --> 02:00:04.400
-                LATE
-                """)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
-
-    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
-
-    assertThat(extracted(extraction, 0).webVttDocument())
-        .isEqualTo(
-            """
-            WEBVTT
-
-            01:00:02.000 --> 01:00:03.000
-            LATE
             """);
   }
 
