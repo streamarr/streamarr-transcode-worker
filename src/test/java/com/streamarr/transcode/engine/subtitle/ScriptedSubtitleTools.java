@@ -25,11 +25,9 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * Stands in for ffprobe and FFmpeg in a subtitle extraction by the kind of command each launch has:
- * a probe, a pass, a track's document from the carrier or from a subtitle file, its conversion to
- * WebVTT, a font's dump, a video stream's captions, or the read of the first frame that carries
- * them. A track's document and conversion are scripted by the track's source: a media stream, a
- * subtitle file or a video stream's captions.
+ * Stands in for ffprobe and FFmpeg in a subtitle extraction by each launch's kind of command: a
+ * probe, a pass, a document from the carrier or a subtitle file, its conversion to WebVTT, a font's
+ * dump or a video stream's captions. Documents and conversions are scripted by the track's source.
  */
 public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.CommandScript {
 
@@ -53,13 +51,10 @@ public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.Comm
   private final Map<SubtitleSource, ScriptedProcess.ScriptedProcessBuilder> conversions =
       new HashMap<>();
   private final Map<Integer, ScriptedProcess.ScriptedProcessBuilder> fonts = new HashMap<>();
-  private final Map<Integer, ScriptedProcess.ScriptedProcessBuilder> captionFrames =
-      new HashMap<>();
   private final List<ScriptedProcess> passProcesses = new ArrayList<>();
   private final Map<SubtitleSource, ScriptedProcess> documentProcesses = new HashMap<>();
   private final Map<SubtitleSource, ScriptedProcess> conversionProcesses = new HashMap<>();
   private final Map<Integer, ScriptedProcess> fontProcesses = new HashMap<>();
-  private final Map<Integer, ScriptedProcess> captionFrameProcesses = new HashMap<>();
   private final List<EndlessOutputProcess> endlessProcesses = new ArrayList<>();
   private List<Integer> carrierStreams = List.of();
   private Optional<SubtitleSource> lastDocumentSource = Optional.empty();
@@ -185,34 +180,6 @@ public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.Comm
     return this;
   }
 
-  /**
-   * ffprobe states the time of the video stream's first frame that carries caption data, in seconds
-   * on the stream's own clock.
-   */
-  public ScriptedSubtitleTools firstCaptionFrame(int videoStreamIndex, String ptsTime) {
-    return firstCaptionFrame(
-        videoStreamIndex,
-        ScriptedProcess.builder()
-            .output(
-                utf8(
-                    """
-                    {
-                        "packets": [
-                            {
-                                "pts_time": "%s"
-                            }
-                        ]
-                    }
-                    """
-                        .formatted(ptsTime))));
-  }
-
-  ScriptedSubtitleTools firstCaptionFrame(
-      int videoStreamIndex, ScriptedProcess.ScriptedProcessBuilder process) {
-    captionFrames.put(videoStreamIndex, process);
-    return this;
-  }
-
   public ScriptedProcessLauncher launcher() {
     return ScriptedProcessLauncher.forCommands(this);
   }
@@ -271,13 +238,6 @@ public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.Comm
     return launched(documentProcesses, new VideoStreamCaptions(videoStreamIndex), "captions");
   }
 
-  ScriptedProcess captionFrameProcess(int videoStreamIndex) {
-    assertThat(captionFrameProcesses)
-        .as("first caption frame reads by video stream")
-        .containsKey(videoStreamIndex);
-    return captionFrameProcesses.get(videoStreamIndex);
-  }
-
   ScriptedProcess fontProcess(int attachmentIndex) {
     assertThat(fontProcesses).as("font dumps by attachment stream").containsKey(attachmentIndex);
     return fontProcesses.get(attachmentIndex);
@@ -295,7 +255,6 @@ public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.Comm
       case FILE_DOCUMENT ->
           launchDocument(fileSource(Path.of(command.get(command.indexOf("-i") + 1))));
       case CAPTIONS -> launchDocument(new VideoStreamCaptions(captionedStream(command)));
-      case CAPTION_FRAME -> launchCaptionFrame(captionedStream(command));
     };
   }
 
@@ -327,15 +286,6 @@ public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.Comm
     var outputs = mappedStreams(command, "0:");
     assertThat(outputs).as("carrier streams mapped by %s", command).hasSize(1);
     return launchDocument(new MediaStream(carrierStreams.get(outputs.getFirst())));
-  }
-
-  private ScriptedProcess launchCaptionFrame(int videoStreamIndex) {
-    assertThat(captionFrames)
-        .as("first caption frame scripts by video stream")
-        .containsKey(videoStreamIndex);
-    var process = captionFrames.get(videoStreamIndex).build();
-    captionFrameProcesses.put(videoStreamIndex, process);
-    return process;
   }
 
   // The video stream whose captions the filter graph of the command's lavfi input reads.
@@ -407,8 +357,7 @@ public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.Comm
     DOCUMENT,
     CONVERSION,
     FILE_DOCUMENT,
-    CAPTIONS,
-    CAPTION_FRAME;
+    CAPTIONS;
 
     static Run of(List<String> command) {
       if (command.contains(FFPROBE)) {
@@ -443,10 +392,6 @@ public final class ScriptedSubtitleTools implements ScriptedProcessLauncher.Comm
     }
 
     private static Run probeOf(List<String> command) {
-      if (command.contains(LAVFI)) {
-        return CAPTION_FRAME;
-      }
-
       return command.contains("-select_streams") ? ATTACHMENT_PROBE : PROBE;
     }
   }

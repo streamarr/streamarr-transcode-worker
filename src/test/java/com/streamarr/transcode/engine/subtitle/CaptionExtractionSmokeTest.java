@@ -28,12 +28,13 @@ class CaptionExtractionSmokeTest {
 
   private static final int VIDEO = 0;
 
-  // FFmpeg's decoder writes four leading spaces of a row as hard spaces, delivered as U+00A0.
+  // A caption's first character shows four frames, 0.133 s, after its roll-up command. FFmpeg's
+  // decoder writes four leading spaces of a row as hard spaces, delivered as U+00A0.
   private static final String DELIVERED_CAPTIONS =
       """
       WEBVTT
 
-      00:01.000 --> 00:02.000
+      00:01.133 --> 00:02.000
       HELLO
 
       00:02.000 --> 00:03.000
@@ -55,11 +56,8 @@ class CaptionExtractionSmokeTest {
   }
 
   @Test
-  @DisplayName(
-      "Should deliver the captions on media time from the first frame that carries caption data"
-          + " when the file starts at zero")
-  void shouldDeliverTheCaptionsOnMediaTimeFromTheFirstCaptionFrameWhenTheFileStartsAtZero()
-      throws Exception {
+  @DisplayName("Should deliver the captions on media time when the file starts at zero")
+  void shouldDeliverTheCaptionsOnMediaTimeWhenTheFileStartsAtZero() throws Exception {
     var track = extractedTrack(startingAtZero);
 
     assertThat(track.webVttDocument()).isEqualTo(DELIVERED_CAPTIONS);
@@ -68,14 +66,35 @@ class CaptionExtractionSmokeTest {
 
   @Test
   @DisplayName(
-      "Should deliver the captions on media time from the first frame that carries caption data"
-          + " when the file starts 3600 s into its clock")
-  void shouldDeliverTheCaptionsOnMediaTimeFromTheFirstCaptionFrameWhenTheFileStartsFarFromZero()
+      "Should deliver the captions on media time when the file starts 3600 s into its clock")
+  void shouldDeliverTheCaptionsOnMediaTimeWhenTheFileStarts3600SecondsIntoItsClock()
       throws Exception {
     var track = extractedTrack(farFromZero);
 
     assertThat(track.webVttDocument()).isEqualTo(DELIVERED_CAPTIONS);
     assertThat(track.cueCount()).isEqualTo(3);
+  }
+
+  @Test
+  @DisplayName(
+      "Should start each roll-up cue at its first character when every frame carries caption data")
+  void shouldStartEachRollUpCueAtItsFirstCharacterWhenEveryFrameCarriesCaptionData()
+      throws Exception {
+    var media = CaptionedVideo.writeWithCaptionDataOnEveryFrame(root.resolve("every-frame.ts"));
+
+    var track = extractedTrack(media);
+
+    assertThat(track.webVttDocument())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            00:01.133 --> 00:02.000
+            HELLO
+
+            00:03.133 --> 00:04.000
+            WORLD
+            """);
   }
 
   @Test

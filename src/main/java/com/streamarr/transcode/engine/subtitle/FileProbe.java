@@ -49,28 +49,6 @@ final class FileProbe {
     return new Streams(streams.get(), ProbedStreams.startMicros(output));
   }
 
-  /**
-   * When the first frame that carries a video stream's caption data shows, on the stream's own
-   * clock, or why its read failed.
-   */
-  FrameOutcome firstCaptionFrame(@NonNull Path media, int videoStreamIndex)
-      throws InterruptedException {
-    var run = launch(commands.firstCaptionFrame(media, videoStreamIndex));
-    var failure = failure(run);
-    if (failure.isPresent()) {
-      return failure.get();
-    }
-
-    var time = ProbedStreams.firstPacketMicros(run.outputBytes());
-    if (time.isEmpty()) {
-      return new Failure(
-          SubtitleTrackFailureReason.EXTRACTION_FAILED,
-          "ffprobe found no frame that carries caption data");
-    }
-
-    return new Frame(time.getAsLong());
-  }
-
   private ProcessOutcome launch(List<String> command) throws InterruptedException {
     return processes.run(
         ProcessRun.builder()
@@ -98,16 +76,11 @@ final class FileProbe {
 
   sealed interface ProbeOutcome {}
 
-  sealed interface FrameOutcome {}
-
   /**
    * @param startMicros where the file's media time starts on its streams' clock; empty when the
    *     probe states no start time
    */
   record Streams(List<ProbedStream> streams, OptionalLong startMicros) implements ProbeOutcome {}
 
-  record Frame(long micros) implements FrameOutcome {}
-
-  record Failure(SubtitleTrackFailureReason reason, String diagnostic)
-      implements ProbeOutcome, FrameOutcome {}
+  record Failure(SubtitleTrackFailureReason reason, String diagnostic) implements ProbeOutcome {}
 }

@@ -21,7 +21,6 @@ final class TrackDocuments {
 
   private final ExtractionProcesses processes;
   private final SubtitleCommands commands;
-  private final FileProbe probe;
   private final SubtitleExtractionLimits limits;
   private final long documentLengthLimit;
   private final long textOutputLimit;
@@ -32,7 +31,6 @@ final class TrackDocuments {
       @NonNull SubtitleExtractionLimits limits) {
     this.processes = processes;
     this.commands = commands;
-    this.probe = new FileProbe(processes, commands);
     this.limits = limits;
     this.documentLengthLimit = limits.documentLengthLimit().orElse(Long.MAX_VALUE);
     this.textOutputLimit = OutputLimit.forDocuments(List.of(limits.documentLengthLimit()));
@@ -67,10 +65,7 @@ final class TrackDocuments {
     return deliveredFrom(track, run.outputBytes(), errors.decodeErrors(track.streamIndex()));
   }
 
-  /**
-   * Delivers the captions that a video stream carries, on media time; captions without a cue are
-   * delivered as FFmpeg writes them, with no read of their first frame.
-   */
+  /** Delivers the captions that a video stream carries, on media time. */
   SubtitleTrackResult deliverCaptions(@NonNull CaptionRead read, boolean rightToLeft)
       throws InterruptedException {
     var run = run(commands.captions(read.media(), read.videoStreamIndex()), ByteBuffer.allocate(0));
@@ -79,20 +74,7 @@ final class TrackDocuments {
       return failure.get();
     }
 
-    var document = run.outputBytes();
-    if (DeliveredWebVtt.from(document, rightToLeft).cueCount() == 0) {
-      return copied(document, rightToLeft, 0);
-    }
-
-    return switch (probe.firstCaptionFrame(read.media(), read.videoStreamIndex())) {
-      case FileProbe.Frame(var firstFrameMicros) ->
-          copied(
-              CaptionCues.retimed(document, firstFrameMicros, read.mediaStartMicros()),
-              rightToLeft,
-              0);
-      case FileProbe.Failure(var reason, var diagnostic) ->
-          new FailedSubtitleTrack(reason, diagnostic);
-    };
+    return copied(CaptionCues.retimed(run.outputBytes(), read.mediaStartMicros()), rightToLeft, 0);
   }
 
   private SubtitleTrackResult delivered(PassCarrier carrier, int carrierStream)

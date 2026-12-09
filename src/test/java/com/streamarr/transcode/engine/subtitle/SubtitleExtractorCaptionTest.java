@@ -33,7 +33,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -49,9 +48,8 @@ class SubtitleExtractorCaptionTest {
 
   // The media file starts 3601.4 s into its streams' clock, as an MPEG-TS recording often does.
   private static final String FAR_FROM_ZERO = "\"format\": {\"start_time\": \"3601.400000\"}";
-  private static final String FIRST_CAPTION_FRAME = "3602.399989";
 
-  private static final String CAPTIONS_AFTER_FIRST_FRAME =
+  private static final String CAPTIONS =
       """
       WEBVTT
 
@@ -59,18 +57,6 @@ class SubtitleExtractorCaptionTest {
       HELLO
 
       01:00:04.400 --> 01:00:05.400
-      WORLD
-      """;
-
-  // FFmpeg's caption decoder starts the first roll-up cue at time zero, before any frame.
-  private static final String ROLL_UP_CAPTIONS =
-      """
-      WEBVTT
-
-      00:00.000 --> 01:00:03.400
-      HELLO
-
-      01:00:03.400 --> 01:00:04.400
       WORLD
       """;
 
@@ -89,10 +75,7 @@ class SubtitleExtractorCaptionTest {
   @DisplayName("Should place each caption cue on media time when the media file starts at 3601.4 s")
   void shouldPlaceEachCaptionCueOnMediaTimeWhenTheMediaFileStartsAt36014Seconds()
       throws InterruptedException {
-    var tools =
-        captionTools(FAR_FROM_ZERO)
-            .captions(VIDEO, CAPTIONS_AFTER_FIRST_FRAME)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
+    var tools = captionTools(FAR_FROM_ZERO).captions(VIDEO, CAPTIONS);
 
     var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
 
@@ -103,42 +86,13 @@ class SubtitleExtractorCaptionTest {
     assertThat(lostLines(track)).containsExactly(0, 0, 0);
   }
 
-  @Test
-  @DisplayName(
-      "Should start the first cue at the first frame that carries caption data when FFmpeg starts"
-          + " it at zero")
-  void shouldStartTheFirstCueAtTheFirstFrameThatCarriesCaptionDataWhenFfmpegStartsItAtZero()
-      throws InterruptedException {
-    var tools =
-        captionTools(FAR_FROM_ZERO)
-            .captions(VIDEO, ROLL_UP_CAPTIONS)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
-
-    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
-
-    assertThat(extracted(extraction, 0).webVttDocument())
-        .isEqualTo(
-            """
-            WEBVTT
-
-            00:01.000 --> 00:02.000
-            HELLO
-
-            00:02.000 --> 00:03.000
-            WORLD
-            """);
-  }
-
   @ParameterizedTest(name = "{0}")
   @MethodSource("captionCueTexts")
   @DisplayName(
       "Should deliver each caption cue's text as WebVTT on media time when FFmpeg writes the cue")
   void shouldDeliverEachCaptionCuesTextAsWebVttOnMediaTimeWhenFfmpegWritesTheCue(
       String captions, String delivered) throws InterruptedException {
-    var tools =
-        captionTools(FAR_FROM_ZERO)
-            .captions(VIDEO, captions)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
+    var tools = captionTools(FAR_FROM_ZERO).captions(VIDEO, captions);
 
     var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
 
@@ -211,8 +165,7 @@ class SubtitleExtractorCaptionTest {
 
                 01:00:04.400 --> 01:00:05.400
                 WORLD
-                """)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
+                """);
 
     var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
 
@@ -230,10 +183,8 @@ class SubtitleExtractorCaptionTest {
 
   // Matroska and MP4 files start below zero when an audio codec's delay comes before the video.
   @Test
-  @DisplayName(
-      "Should start the first cue at the first frame that carries caption data when the media file"
-          + " starts below zero")
-  void shouldStartTheFirstCueAtTheFirstFrameThatCarriesCaptionDataWhenTheMediaFileStartsBelowZero()
+  @DisplayName("Should place each caption cue on media time when the media file starts below zero")
+  void shouldPlaceEachCaptionCueOnMediaTimeWhenTheMediaFileStartsBelowZero()
       throws InterruptedException {
     var tools =
         captionTools("\"format\": {\"start_time\": \"-0.007000\"}")
@@ -242,13 +193,12 @@ class SubtitleExtractorCaptionTest {
                 """
                 WEBVTT
 
-                00:00.000 --> 00:02.000
+                00:01.000 --> 00:02.000
                 HELLO
 
                 00:02.000 --> 00:03.000
                 WORLD
-                """)
-            .firstCaptionFrame(VIDEO, "1.000000");
+                """);
 
     var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
 
@@ -285,8 +235,7 @@ class SubtitleExtractorCaptionTest {
 
                 00:03.400 --> 00:04.400
                 HELLO
-                """)
-            .firstCaptionFrame(VIDEO, "2.400000");
+                """);
 
     var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
 
@@ -301,18 +250,16 @@ class SubtitleExtractorCaptionTest {
   }
 
   @Test
-  @DisplayName("Should report no cue and read no first frame when the captions hold no cue")
-  void shouldReportNoCueAndReadNoFirstFrameWhenTheCaptionsHoldNoCue() throws InterruptedException {
+  @DisplayName("Should report no cue when the captions hold no cue")
+  void shouldReportNoCueWhenTheCaptionsHoldNoCue() throws InterruptedException {
     var tools = captionTools(FAR_FROM_ZERO).captions(VIDEO, "WEBVTT\n");
-    var launcher = tools.launcher();
 
-    var extraction = extractor(launcher).extract(request(captionTrack(VIDEO)).build());
+    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
 
     var track = extracted(extraction, 0);
     assertThat(track.webVttDocument()).isEqualTo("WEBVTT\n");
     assertThat(track.cueCount()).isZero();
     assertThat(lostLines(track)).containsExactly(0, 0, 0);
-    assertThat(launcher.commands(ATTEMPT_ID)).extracting(Run::of).doesNotContain(Run.CAPTION_FRAME);
   }
 
   @Test
@@ -376,41 +323,6 @@ class SubtitleExtractorCaptionTest {
     assertThat(outcomes(extraction)).containsExactly("SOURCE_UNAVAILABLE");
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("readsThatFindNoFirstCaptionFrame")
-  @DisplayName(
-      "Should fail a caption track when ffprobe finds no first frame that carries caption data")
-  void shouldFailACaptionTrackWhenFfprobeFindsNoFirstFrameThatCarriesCaptionData(
-      String read, ScriptedProcess.ScriptedProcessBuilder firstFrame) throws InterruptedException {
-    var tools =
-        captionTools(FAR_FROM_ZERO)
-            .captions(VIDEO, ROLL_UP_CAPTIONS)
-            .firstCaptionFrame(VIDEO, firstFrame);
-
-    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
-
-    assertThat(outcomes(extraction)).containsExactly("EXTRACTION_FAILED");
-  }
-
-  static Stream<Arguments> readsThatFindNoFirstCaptionFrame() {
-    return Stream.of(
-        Arguments.of(
-            "ffprobe fails",
-            ScriptedProcess.builder()
-                .output(utf8("{\n\n}\n"))
-                .exitCode(1)
-                .stderr("Error opening input: Invalid argument")),
-        Arguments.of(
-            "no packet", ScriptedProcess.builder().output(utf8("{\"packets\": [\n\n]}\n"))),
-        Arguments.of(
-            "no time",
-            ScriptedProcess.builder().output(utf8("{\"packets\": [{\"pts_time\": \"N/A\"}]}"))),
-        Arguments.of(
-            "a time that is no string",
-            ScriptedProcess.builder().output(utf8("{\"packets\": [{\"pts_time\": 3602.4}]}"))),
-        Arguments.of("no JSON", ScriptedProcess.builder().output(utf8("packets"))));
-  }
-
   @Test
   @DisplayName(
       "Should stop FFmpeg and fail a caption track as too large when its captions pass twice the"
@@ -446,8 +358,7 @@ class SubtitleExtractorCaptionTest {
 
                 01:00:03.400 --> 01:00:04.400
                 HELLO
-                """)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
+                """);
     var request = request(captionTrack(VIDEO)).limits(documentLengthLimit(30)).build();
 
     var extraction = extractor(tools.launcher()).extract(request);
@@ -488,8 +399,7 @@ class SubtitleExtractorCaptionTest {
       throws InterruptedException {
     var tools =
         captionTools(FAR_FROM_ZERO)
-            .captions(VIDEO, CAPTIONS_AFTER_FIRST_FRAME)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME)
+            .captions(VIDEO, CAPTIONS)
             .document(SUBRIP, utf8("1\n00:00:01,000 --> 00:00:02,000\nBye\n\n"))
             .conversion(SUBRIP, "WEBVTT\n\n00:01.000 --> 00:02.000\nBye\n");
 
@@ -510,10 +420,7 @@ class SubtitleExtractorCaptionTest {
   void shouldRunEachCaptionProcessAtTheLowestPriorityWhenTheExtractionReadsCaptions()
       throws InterruptedException {
     var media = Path.of("/media/captions.ts");
-    var tools =
-        captionTools(FAR_FROM_ZERO)
-            .captions(VIDEO, ROLL_UP_CAPTIONS)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
+    var tools = captionTools(FAR_FROM_ZERO).captions(VIDEO, CAPTIONS);
     var launcher = tools.launcher();
 
     extractor(launcher).extract(request(captionTrack(VIDEO)).mediaFile(Optional.of(media)).build());
@@ -552,26 +459,7 @@ class SubtitleExtractorCaptionTest {
                 "webvtt",
                 "-f",
                 "webvtt",
-                "pipe:1"),
-            List.of(
-                "nice",
-                "-n",
-                "19",
-                FFPROBE,
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                graph,
-                "-select_streams",
-                "s",
-                "-show_entries",
-                "packet=pts_time",
-                "-read_intervals",
-                "%+#1",
-                "-of",
-                "json"));
+                "pipe:1"));
   }
 
   @Test
@@ -593,21 +481,15 @@ class SubtitleExtractorCaptionTest {
             "movie=/media/it\\\\\\'s\\\\\\ \\\\\\[a\\\\\\]\\\\\\,\\\\\\ b\\\\\\;\\\\\\ c\\\\\\:d\\\\\\=e\\\\\\\\f\\\\\\ \\\\\\%g\\\\\\ \\\\\\~é.ts:streams=0[out0+subcc]");
   }
 
-  @ParameterizedTest
-  @EnumSource(
-      value = Run.class,
-      names = {"CAPTIONS", "CAPTION_FRAME"})
+  @Test
   @DisplayName(
       "Should destroy a silent caption process that never exits and throw when the extraction is"
           + " interrupted")
-  void shouldDestroyASilentCaptionProcessThatNeverExitsAndThrowWhenTheExtractionIsInterrupted(
-      Run kind) throws InterruptedException, ExecutionException {
+  void shouldDestroyASilentCaptionProcessThatNeverExitsAndThrowWhenTheExtractionIsInterrupted()
+      throws InterruptedException, ExecutionException {
     var stalled = stalled();
-    var tools =
-        captionTools(FAR_FROM_ZERO)
-            .captions(VIDEO, ROLL_UP_CAPTIONS)
-            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
-    var extractor = extractor(tools.launcherStarting(kind, stalled));
+    var tools = captionTools(FAR_FROM_ZERO).captions(VIDEO, CAPTIONS);
+    var extractor = extractor(tools.launcherStarting(Run.CAPTIONS, stalled));
 
     var thrown = interruptedWhileAwaiting(extractor, request(captionTrack(VIDEO)).build(), stalled);
 

@@ -42,13 +42,6 @@ final class ProbedStreams {
     return micros(tree(json).path("format").path("start_time"));
   }
 
-  /**
-   * The time of the first packet that a packet listing holds, in microseconds; empty without one.
-   */
-  static OptionalLong firstPacketMicros(byte @NonNull [] json) {
-    return micros(tree(json).path("packets").path(0).path("pts_time"));
-  }
-
   // ffprobe writes a time as a string of seconds, and "N/A" for a time it does not know.
   private static OptionalLong micros(JsonNode seconds) {
     if (!seconds.isString()) {

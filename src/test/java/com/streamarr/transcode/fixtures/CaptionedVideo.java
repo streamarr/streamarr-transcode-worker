@@ -45,6 +45,16 @@ public final class CaptionedVideo {
     return write(file, clockStartSeconds, new Captions(FRAME_RATE, helloThenWorld()));
   }
 
+  /**
+   * Writes the file at the start of its clock, with caption data on every frame. Caption channel 1
+   * rolls up HELLO at second 1 and erases it at second 2, then rolls up WORLD at second 3 and
+   * erases it at second 4.
+   */
+  public static Path writeWithCaptionDataOnEveryFrame(Path file)
+      throws IOException, InterruptedException {
+    return write(file, 0, new Captions(0, helloAndWorldAroundAnErase()));
+  }
+
   private static Path write(Path file, long clockStartSeconds, Captions captions)
       throws IOException, InterruptedException {
     var encoded = file.resolveSibling(file.getFileName() + ".x264.h264");
@@ -120,6 +130,15 @@ public final class CaptionedVideo {
     world.addAll(text("WORLD"));
     place(pairs, 2 * FRAME_RATE, world);
     place(pairs, 3 * FRAME_RATE, List.of(CARRIAGE_RETURN, CARRIAGE_RETURN));
+    place(pairs, 4 * FRAME_RATE, List.of(ERASE_DISPLAYED_MEMORY, ERASE_DISPLAYED_MEMORY));
+    return pairs;
+  }
+
+  private static Map<Integer, Pair> helloAndWorldAroundAnErase() {
+    var pairs = new HashMap<Integer, Pair>();
+    place(pairs, FRAME_RATE, rolledUp("HELLO"));
+    place(pairs, 2 * FRAME_RATE, List.of(ERASE_DISPLAYED_MEMORY, ERASE_DISPLAYED_MEMORY));
+    place(pairs, 3 * FRAME_RATE, rolledUp("WORLD"));
     place(pairs, 4 * FRAME_RATE, List.of(ERASE_DISPLAYED_MEMORY, ERASE_DISPLAYED_MEMORY));
     return pairs;
   }

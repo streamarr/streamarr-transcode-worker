@@ -32,13 +32,8 @@ final class CaptionCues {
 
   private CaptionCues() {}
 
-  /**
-   * @param firstFrameMicros when the first frame that carries caption data shows: FFmpeg's caption
-   *     decoder starts the first roll-up cue at 0, so the first cue starts no earlier
-   */
-  static byte[] retimed(
-      byte @NonNull [] document, long firstFrameMicros, @NonNull OptionalLong mediaStartMicros) {
-    var clock = new CueClock(firstFrameMicros, mediaStartMicros.orElse(0));
+  static byte[] retimed(byte @NonNull [] document, @NonNull OptionalLong mediaStartMicros) {
+    var clock = new CueClock(mediaStartMicros.orElse(0));
     var blocks = BLANK_LINES.split(new String(document, UTF_8), -1);
     var retimed = new ArrayList<>(List.of(blocks[0]));
     for (var block = 1; block < blocks.length; block++) {
@@ -50,10 +45,8 @@ final class CaptionCues {
 
   private static final class CueClock {
     private final long mediaStartMicros;
-    private long earliestStartMicros;
 
-    CueClock(long firstFrameMicros, long mediaStartMicros) {
-      this.earliestStartMicros = firstFrameMicros;
+    CueClock(long mediaStartMicros) {
       this.mediaStartMicros = mediaStartMicros;
     }
 
@@ -71,9 +64,9 @@ final class CaptionCues {
         return line;
       }
 
-      var startMicros = Math.max(micros(timing.group("start")), earliestStartMicros);
-      earliestStartMicros = Long.MIN_VALUE;
-      return timestamp(startMicros) + TIMING_ARROW + timestamp(micros(timing.group("end")));
+      return timestamp(micros(timing.group("start")))
+          + TIMING_ARROW
+          + timestamp(micros(timing.group("end")));
     }
 
     private static long micros(String timestamp) {
