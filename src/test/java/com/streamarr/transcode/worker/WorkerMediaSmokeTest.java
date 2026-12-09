@@ -2401,9 +2401,9 @@ class WorkerMediaSmokeTest {
       var later = job.clone().setJobAttemptId(toProto(UUID.randomUUID()));
       later.getExecutionBuilder().setStartSequenceNumber(start);
       var laterUploads = execute(engine(softwareCapabilities()), root, later.build());
-      assertThat(laterUploads.segments().get(delivery.initializationName))
+      assertThat(laterUploads.segments())
           .as("the initialization segment of the attempt from segment %d", start)
-          .isEqualTo(initialization);
+          .containsEntry(delivery.initializationName, initialization);
       var laterCopied = playable(laterUploads.contentOf(delivery.namesOf(laterUploads)));
       var sameSegments = playable(uploads.contentOf(delivery.namesFrom(uploads, start)));
       assertThat(audioPacketHashes(laterCopied))
