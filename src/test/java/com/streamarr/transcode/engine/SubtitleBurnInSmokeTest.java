@@ -238,8 +238,9 @@ class SubtitleBurnInSmokeTest {
 
   @Test
   @DisplayName(
-      "Should show each line on exactly the pictures of its time when the source holds audio of up"
-          + " to a second later before each line's packet and an encode burns in the subtitle")
+      "Should show each line on exactly the pictures of its time when the source holds audio of"
+          + " about half a second later before each line's packet and an encode burns in the"
+          + " subtitle")
   void shouldShowEachLineOnThePicturesOfItsTimeWhenLaterAudioLiesBeforeEachLinesPacket()
       throws Exception {
     var delivered = deliveredBy(requestOf(Format.DVB).sourcePath(audioAhead).build());
