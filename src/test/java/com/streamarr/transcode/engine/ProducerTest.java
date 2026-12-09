@@ -910,6 +910,31 @@ class ProducerTest {
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
   }
 
+  // The job advertises one media segment more than FFmpeg writes. Without the framecrc, the worker
+  // does not know whether a stream runs on, so the report must not say that the source ended
+  // early.
+  @Test
+  @DisplayName(
+      "Should complete reporting nothing read from the source when FFmpeg's error output stays open"
+          + " after FFmpeg exits on its own before the advertised end")
+  void shouldReportNothingReadWhenTheErrorOutputStaysOpenAfterFfmpegExitsBeforeTheAdvertisedEnd() {
+    var recording = recording(ENCODED_RECORDING);
+    var process =
+        ScriptedProcess.builder()
+            .output(bytesOf(ENCODED_RECORDING))
+            .errorOutputOutlivesExit(true)
+            .build();
+
+    var producer =
+        producerFor(process, recording)
+            .mediaSegmentCount(recording.startSequenceNumber() + recording.segments().size() + 1)
+            .start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+  }
+
   // FFmpeg ignores the termination request, so the reader waits for FFmpeg's exit when the stop
   // arrives. The framecrc shows no audio sample, so the attempt would otherwise fail.
   @Test
