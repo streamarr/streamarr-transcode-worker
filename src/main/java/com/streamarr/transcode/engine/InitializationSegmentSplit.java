@@ -110,8 +110,9 @@ final class InitializationSegmentSplit {
     };
   }
 
-  // The muxer writes a Dolby Vision record only at unofficial compliance or lower, which a copy
-  // that strips Dolby Vision does not run at, but lists dby1 for the configuration all the same.
+  // The muxer writes a Dolby Vision record only at unofficial compliance or laxer, which a copy
+  // that strips Dolby Vision runs at only beside a TrueHD rendition, but lists dby1 for the
+  // configuration at any compliance.
   private static boolean earnsDolbyBrand(LoneTrak trak, VideoDecision video) {
     if (trak.handler().equals(SOUND_HANDLER)) {
       return trak.sampleEntries().stream()

@@ -1162,12 +1162,16 @@ public class FfmpegCommandBuilder {
     return List.of();
   }
 
-  // The mp4 muxer drops a Dolby Vision configuration record unless the compliance is unofficial,
-  // which a copy that strips Dolby Vision therefore keeps; no encode writes one. The muxer writes
-  // a TrueHD track only at experimental compliance, which is laxer still and keeps the record too.
+  // The mp4 muxer writes a Dolby Vision configuration record only at unofficial compliance or
+  // laxer, so a copy that strips Dolby Vision names no compliance; no encode writes a record. The
+  // muxer writes a TrueHD track only at experimental compliance, which is laxer still: the producer
+  // then drops the record that the muxer writes for a copy that strips Dolby Vision. -f_strict sets
+  // the muxer's compliance alone. -strict would also reach the encoders, and FFmpeg's FLAC encoder
+  // writes 32 bits at experimental compliance where it otherwise writes 24, so a rendition's
+  // encode would depend on the tracks beside it.
   private static List<String> complianceArgs(TranscodeDecision decision) {
     if (writesATrueHdRendition(decision)) {
-      return List.of("-strict", "experimental");
+      return List.of("-f_strict", "experimental");
     }
 
     if (decision.transcodeMode().encodesVideo()
