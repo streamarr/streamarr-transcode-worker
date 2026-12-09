@@ -3,6 +3,7 @@ package com.streamarr.transcode.probe;
 import static com.streamarr.transcode.probe.FfprobeJson.text;
 
 import build.buf.gen.streamarr.transcode.v1.ContainerCropping;
+import build.buf.gen.streamarr.transcode.v1.Presence;
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
 import java.util.Optional;
 import tools.jackson.databind.JsonNode;
@@ -30,11 +31,25 @@ final class VideoStreamFacts {
     var walk = MetadataWalk.of(source);
     stream.setDynamicRange(DynamicRangeReader.read(source, walk));
     stream.setFirstFramesRead(FirstFrames.of(source).isPresent());
+    stream.setCaptionData(captionData(source));
     FirstPackets.carryPresentationTimes(source)
         .ifPresent(stream::setFirstPacketsCarryPresentationTimes);
     HdrStaticMetadata.add(source, walk, stream);
     CodecProfileReader.add(source, stream);
     ColorSignaling.add(source, stream);
+  }
+
+  private static Presence captionData(JsonNode source) {
+    var found = source.path(CaptionDataProbe.CAPTION_DATA);
+    if (!found.isBoolean()) {
+      return Presence.PRESENCE_UNSPECIFIED;
+    }
+
+    if (found.booleanValue()) {
+      return Presence.PRESENCE_PRESENT;
+    }
+
+    return Presence.PRESENCE_ABSENT;
   }
 
   private static int rotationDegrees(JsonNode matrix) {

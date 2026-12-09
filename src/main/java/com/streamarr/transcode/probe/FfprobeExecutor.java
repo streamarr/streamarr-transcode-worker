@@ -39,7 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 public final class FfprobeExecutor {
 
   /** The only probe version that this worker answers. */
-  public static final int PROBE_VERSION = 9;
+  public static final int PROBE_VERSION = 10;
 
   /** The only stream measurement version (ADR 0054) whose bitrate scan chunks this worker runs. */
   public static final int MEASUREMENT_VERSION = 2;
@@ -406,6 +406,7 @@ public final class FfprobeExecutor {
     if (output.exitCode() == 0) {
       new StreamExtradataProbe(objectMapper, this::run).addTo(json, attempt.source());
       addFirstFramesAndPackets(json, attempt.source());
+      new CaptionDataProbe(objectMapper, this::runWithinOutputBudget).addTo(json, attempt.source());
       MatroskaColourProbe.addTo(json, attempt.source());
       MatroskaWritingApp.addTo(json, attempt.source());
       Mp4SampleEntries.addTo(json, attempt.source());
