@@ -11,10 +11,11 @@ import java.util.stream.Stream;
  * The worker's own test of burning in an image subtitle on one kind of picture: a square white
  * canvas, transparent in its upper half, drawn on a black 64x48 picture through the filters that a
  * job's command draws a subtitle with, and the first frame written as raw planar 4:2:0 video.
- * FFmpeg passes when the canvas lies fitted on the picture: its opaque half at the white that a
- * subtitle's white becomes in the picture's range, the picture untouched under its transparent half
- * and beside it, and no colour anywhere. A fitted canvas keeps its shape: it takes the picture's
- * height and lies centred, 48 samples wide. The test decodes no subtitle.
+ * FFmpeg passes when the samples that the test reads show the canvas fitted on the picture: its
+ * opaque half at the white that a subtitle's white becomes in the picture's range, the picture
+ * untouched under its transparent half and beside it, and no colour. A fitted canvas keeps its
+ * shape: it takes the picture's height and lies centred, 48 samples wide. The test decodes no
+ * subtitle.
  *
  * @param tenBit whether the picture has 10 bits
  * @param hdrTransfer the transfer of a PQ or HLG picture; empty for a BT.709 picture
@@ -40,6 +41,7 @@ record SubtitleBurnInCheck(boolean tenBit, Optional<HdrTransfer> hdrTransfer) {
   // scaler blends the rows where the halves meet, so the sampled rows lie away from them.
   private static final List<Integer> ROWS_OF_THE_TRANSPARENT_HALF = List.of(2, 20);
   private static final List<Integer> ROWS_OF_THE_OPAQUE_HALF = List.of(27, 45);
+  private static final List<Integer> ROWS_OF_BOTH_HALVES = List.of(2, 20, 27, 45);
   private static final List<Integer> COLUMNS_OF_THE_CANVAS = List.of(8, 32, 55);
   private static final List<Integer> COLUMNS_BESIDE_THE_CANVAS = List.of(7, 56);
   // Limited-range luma: 8-bit BT.709, 10-bit BT.709, and the HDR reference white of BT.2408, which
@@ -95,7 +97,7 @@ record SubtitleBurnInCheck(boolean tenBit, Optional<HdrTransfer> hdrTransfer) {
     return List.copyOf(arguments);
   }
 
-  /** Whether FFmpeg's output is one frame with the canvas fitted on the picture as a subtitle. */
+  /** Whether FFmpeg's output is one frame whose samples show the canvas fitted as a subtitle. */
   boolean passes(byte[] output) {
     if (output.length != (LUMA_SAMPLES + 2 * CHROMA_SAMPLES) * bytesPerSample()) {
       return false;
@@ -103,11 +105,9 @@ record SubtitleBurnInCheck(boolean tenBit, Optional<HdrTransfer> hdrTransfer) {
 
     return samples(ROWS_OF_THE_OPAQUE_HALF, COLUMNS_OF_THE_CANVAS)
             .allMatch(sample -> shows(output, sample, white()))
-        && samples(ROWS_OF_THE_OPAQUE_HALF, COLUMNS_BESIDE_THE_CANVAS)
-            .allMatch(sample -> shows(output, sample, black()))
         && samples(ROWS_OF_THE_TRANSPARENT_HALF, COLUMNS_OF_THE_CANVAS)
             .allMatch(sample -> shows(output, sample, black()))
-        && samples(ROWS_OF_THE_TRANSPARENT_HALF, COLUMNS_BESIDE_THE_CANVAS)
+        && samples(ROWS_OF_BOTH_HALVES, COLUMNS_BESIDE_THE_CANVAS)
             .allMatch(sample -> shows(output, sample, black()));
   }
 
