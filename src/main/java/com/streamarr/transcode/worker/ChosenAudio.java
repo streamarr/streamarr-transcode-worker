@@ -3,6 +3,7 @@ package com.streamarr.transcode.worker;
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
 import com.streamarr.transcode.engine.SourceAudio;
 import com.streamarr.transcode.engine.StreamTime;
+import com.streamarr.transcode.engine.TrackFrames;
 import com.streamarr.transcode.probe.DownmixLevels;
 import java.util.Map;
 import java.util.Optional;
@@ -57,7 +58,13 @@ sealed interface ChosenAudio {
   }
 
   static SourceAudio factsOf(ProbeStreamInfo stream, Optional<DownmixLevels> levels) {
+    return factsOf(stream, levels, Optional.empty());
+  }
+
+  static SourceAudio factsOf(
+      ProbeStreamInfo stream, Optional<DownmixLevels> levels, Optional<TrackFrames> frames) {
     return SourceAudio.builder()
+        .frames(frames)
         .loRoLevels(levels.map(read -> new SourceAudio.LoRoLevels(read.center(), read.surround())))
         .codec(stream.getCodec())
         .profile(

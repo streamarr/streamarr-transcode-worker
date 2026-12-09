@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import lombok.NonNull;
 
 /**
@@ -64,9 +65,21 @@ record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<Stri
    * FFmpeg keeps only the last {@code -af} that an output names.
    */
   AudioEncodeOptions withTrailingFilter(String filter) {
+    return withFilterChain(chain -> chain + "," + filter);
+  }
+
+  /**
+   * Returns a copy of these options whose one filter chain runs {@code filter} before the encode's
+   * own filters.
+   */
+  AudioEncodeOptions withLeadingFilter(String filter) {
+    return withFilterChain(chain -> filter + "," + chain);
+  }
+
+  private AudioEncodeOptions withFilterChain(UnaryOperator<String> change) {
     var options = new ArrayList<>(outputOptions);
     var chain = options.indexOf("-af") + 1;
-    options.set(chain, options.get(chain) + "," + filter);
+    options.set(chain, change.apply(options.get(chain)));
     return new AudioEncodeOptions(inputOptions, options);
   }
 

@@ -53,6 +53,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -127,6 +128,16 @@ class TranscodeWorkerAudioRenditionTest {
   // The pinned ffprobe's answer to the read of an audio stream's first packet, here at 0 in a
   // container that starts at 0.
   private static final String FIRST_PACKET_AT_ZERO = firstPacket(0, "1/48000");
+
+  // The pinned ffprobe decodes these first eight frames of Opus stereo in Matroska, from a track
+  // that starts 0.5 s late.
+  private static final String OPUS_FRAMES =
+      """
+      [{"pts":501,"nb_samples":648},{"pts":514,"nb_samples":960},{"pts":534,"nb_samples":960},
+        {"pts":554,"nb_samples":960},{"pts":574,"nb_samples":960},{"pts":594,"nb_samples":960},
+        {"pts":614,"nb_samples":960},{"pts":634,"nb_samples":960}]""";
+
+  private static final String FIRST_PACKET_ONLY = "%+#1";
   private static final String STARTS_AT_ZERO = starts("matroska,webm", "0.000000", Map.of());
 
   @TempDir Path tempDir;
@@ -242,8 +253,9 @@ class TranscodeWorkerAudioRenditionTest {
 
   @Test
   @DisplayName(
-      "Should read each encoded rendition's stream with ffprobe before FFmpeg, and of a copied"
-          + " rendition's only the first packet, when the encoded renditions name their layouts")
+      "Should read each encoded rendition's stream and its first decoded frames in one ffprobe run"
+          + " before FFmpeg, and of a copied rendition's only the first packet, when the encoded"
+          + " renditions name their layouts")
   void shouldReadEachEncodedRenditionsStreamBeforeFfmpegWhenTheEncodedRenditionsNameTheirLayouts()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
@@ -270,16 +282,10 @@ class TranscodeWorkerAudioRenditionTest {
             firstPacketOfStream1 ->
                 assertThat(firstPacketOfStream1)
                     .containsSubsequence("-select_streams", "1", "-read_intervals", "%+#1"),
-            ffprobeOfStream2 ->
-                assertThat(ffprobeOfStream2)
-                    .containsSubsequence("-select_streams", "2")
-                    .doesNotContain("-read_intervals"),
+            ffprobeOfStream2 -> assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream2, "2"),
             levelsOfStream2 ->
                 assertThat(levelsOfStream2).containsSubsequence("-map", "0:2", "-frames:a", "1"),
-            ffprobeOfStream4 ->
-                assertThat(ffprobeOfStream4)
-                    .containsSubsequence("-select_streams", "4")
-                    .doesNotContain("-read_intervals"));
+            ffprobeOfStream4 -> assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream4, "4"));
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSubsequence("-drc_scale:2", "0", "-target_level:2", "-31", "-i")
         .containsSequence("-map", "1:1?", "-map", "1:2?", "-map", "1:4?")
@@ -780,8 +786,8 @@ class TranscodeWorkerAudioRenditionTest {
 
   @Test
   @DisplayName(
-      "Should read the source's start times once, then each encoded rendition's stream, and no"
-          + " first packet, when the job copies no rendition")
+      "Should read the source's start times once, then each encoded rendition's stream with its"
+          + " first decoded frames, and no first packet, when the job copies no rendition")
   void shouldReadTheStartTimesOnceAndNoFirstPacketWhenTheJobCopiesNoRendition() throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var stereo =
@@ -804,14 +810,14 @@ class TranscodeWorkerAudioRenditionTest {
         .satisfiesExactly(
             startTimes ->
                 assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"),
-            ffprobeOfStream2 ->
-                assertThat(ffprobeOfStream2)
-                    .containsSubsequence("-select_streams", "2")
-                    .doesNotContain("-read_intervals"),
-            ffprobeOfStream4 ->
-                assertThat(ffprobeOfStream4)
-                    .containsSubsequence("-select_streams", "4")
-                    .doesNotContain("-read_intervals"));
+            ffprobeOfStream2 -> {
+              assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream2, "2");
+              assertThat(ffprobeOfStream2).doesNotContain(FIRST_PACKET_ONLY);
+            },
+            ffprobeOfStream4 -> {
+              assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream4, "4");
+              assertThat(ffprobeOfStream4).doesNotContain(FIRST_PACKET_ONLY);
+            });
   }
 
   @Test
@@ -974,10 +980,7 @@ class TranscodeWorkerAudioRenditionTest {
             firstPacketOfStream1 ->
                 assertThat(firstPacketOfStream1)
                     .containsSubsequence("-select_streams", "1", "-read_intervals", "%+#1"),
-            ffprobeOfStream2 ->
-                assertThat(ffprobeOfStream2)
-                    .containsSubsequence("-select_streams", "2")
-                    .doesNotContain("-read_intervals"));
+            ffprobeOfStream2 -> assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream2, "2"));
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSequence("-c:a:1", "flac", "-ac:a:1", "2")
         .containsSequence("-frame_size:a:1", "2205");
@@ -1002,14 +1005,16 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
     assertThat(readsOfStream2())
         .satisfiesExactly(
-            withinFfprobesOwnLimits ->
-                assertThat(withinFfprobesOwnLimits)
-                    .containsSubsequence("-select_streams", "2")
-                    .doesNotContain("-analyzeduration"),
-            withinAProbesLimits ->
-                assertThat(withinAProbesLimits)
-                    .containsSubsequence("-analyzeduration", "200M", "-probesize", "1G")
-                    .containsSubsequence("-scan_all_pmts", "0"));
+            withinFfprobesOwnLimits -> {
+              assertReadsTheStreamAndItsFirstFrames(withinFfprobesOwnLimits, "2");
+              assertThat(withinFfprobesOwnLimits).doesNotContain("-analyzeduration");
+            },
+            withinAProbesLimits -> {
+              assertReadsTheStreamAndItsFirstFrames(withinAProbesLimits, "2");
+              assertThat(withinAProbesLimits)
+                  .containsSubsequence("-analyzeduration", "200M", "-probesize", "1G")
+                  .containsSubsequence("-scan_all_pmts", "0");
+            });
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .as("%s: a twentieth of a second at 44.1 kHz", encode)
         .containsSequence("-frame_size:a:1", "2205");
@@ -1023,6 +1028,78 @@ class TranscodeWorkerAudioRenditionTest {
     return Stream.of(
         Arguments.of("to a channel count", encoded("flac")),
         Arguments.of("in a named layout", inANamedLayout));
+  }
+
+  // ffprobe prints the times of Opus's frames in Matroska's whole milliseconds. The first frame
+  // lacks the 312 samples of the encoder's delay. Three frames show one length after the first.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("encodesOfAnOpusTrack")
+  @DisplayName(
+      "Should place each decoded frame on the frames that ffprobe read of the track when an"
+          + " encoded rendition's track holds frames of one length after the first")
+  void shouldPlaceEachDecodedFrameOnTheFramesThatFfprobeReadWhenTheyHoldOneLengthAfterTheFirst(
+      String encode, AudioDecision.Builder decision, String frames) throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionOf(decision));
+
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", opusDecodedAs(frames))), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:1"))
+        .as("%s: frames 960 samples apart from the end of a first frame of 648 at 501 ms", encode)
+        .startsWith("asetpts='PTS+if(lte(abs(st(1,round((round(501*SR/1000)+648)+round((")
+        .contains(")/960)*960-(")
+        .contains("))),1*SR/1000+1),round(ld(1)/SR/TB),0)',");
+  }
+
+  private static Stream<Arguments> encodesOfAnOpusTrack() {
+    var inANamedLayout =
+        encoded("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    return Stream.of(
+        Arguments.of("in a named layout", inANamedLayout, OPUS_FRAMES),
+        Arguments.of("to FLAC of a channel count", encoded("flac"), OPUS_FRAMES),
+        Arguments.of(
+            "in a named layout, from three frames", inANamedLayout, framesHolding(648, 960, 960)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("firstFramesThatPlaceNothing")
+  @DisplayName(
+      "Should leave each decoded frame at its decoded time when the frames that ffprobe read of an"
+          + " encoded rendition's track change length after the first, number fewer than three,"
+          + " lack samples or times, or belong to a Vorbis track")
+  void shouldLeaveEachDecodedFrameAtItsDecodedTimeWhenFfprobesFramesOfTheTrackCannotPlaceIt(
+      String name, String stream2) throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = stereoEncodeJob();
+
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", stream2)), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:1")).as(name).doesNotContain("st(1,");
+  }
+
+  // An Opus stream can change its frames' length from one frame to the next. A Vorbis encoder
+  // switches between short and long blocks as the signal changes, so a Vorbis track can change its
+  // frames' length after the frames that ffprobe read.
+  private static Stream<Arguments> firstFramesThatPlaceNothing() {
+    var withoutATimeBase = opusDecodedAs(OPUS_FRAMES).replace("\"time_base\":\"1/1000\",", "");
+    var vorbis =
+        opusDecodedAs(framesHolding(576, 1024, 1024, 1024, 1024, 1024, 1024))
+            .replace("\"codec_name\":\"opus\"", "\"codec_name\":\"vorbis\"");
+    var firstWithoutATime =
+        OPUS_FRAMES.replace("{\"pts\":501,\"nb_samples\":648}", "{\"nb_samples\":648}");
+    return Stream.of(
+        Arguments.of(
+            "frames that change length after the first",
+            opusDecodedAs(framesHolding(648, 960, 960, 480, 480, 960, 960, 960))),
+        Arguments.of("two frames", opusDecodedAs(framesHolding(648, 960))),
+        Arguments.of(
+            "a first frame without samples",
+            opusDecodedAs(framesHolding(0, 960, 960, 960, 960, 960, 960, 960))),
+        Arguments.of("a first frame without a time", opusDecodedAs(firstWithoutATime)),
+        Arguments.of("a stream without a time base", withoutATimeBase),
+        Arguments.of("Vorbis frames that hold one length after the first", vorbis));
   }
 
   @Test
@@ -1421,6 +1498,26 @@ class TranscodeWorkerAudioRenditionTest {
         .formatted(pts, timeBase);
   }
 
+  // The pinned ffprobe describes Opus stereo in Matroska as stream 2. The JSON array holds the
+  // stream's first decoded frames.
+  private static String opusDecodedAs(String frames) {
+    return """
+        {"frames":%s,
+          "streams":[{"index":2,"codec_name":"opus","codec_type":"audio","sample_fmt":"fltp",
+            "sample_rate":"48000","channels":2,"channel_layout":"stereo","bits_per_sample":0,
+            "time_base":"1/1000","start_pts":501,"start_time":"0.501000"}]}
+        """
+        .formatted(frames);
+  }
+
+  // The frames start at 501 ms, 20 ms apart.
+  private static String framesHolding(int... samples) {
+    return IntStream.range(0, samples.length)
+        .mapToObj(
+            index -> "{\"pts\":%d,\"nb_samples\":%d}".formatted(501 + 20 * index, samples[index]))
+        .collect(Collectors.joining(",", "[", "]"));
+  }
+
   // What the pinned ffprobe prints for the read of a source's start time and of its streams', in
   // ticks of 1 ms for Matroska and of 90 kHz for any other format. It prints no start for a stream
   // that has none, here one whose start is empty.
@@ -1468,8 +1565,16 @@ class TranscodeWorkerAudioRenditionTest {
     return probeCommands.stream()
         .filter(command -> selectsAStream(command) && "2".equals(selectedStreamOf(command)))
         .map(ProbeCommand::arguments)
-        .filter(arguments -> !arguments.contains("-read_intervals"))
+        .filter(arguments -> !arguments.contains(FIRST_PACKET_ONLY))
         .toList();
+  }
+
+  private static void assertReadsTheStreamAndItsFirstFrames(List<String> arguments, String stream) {
+    assertThat(arguments)
+        .contains("-show_streams")
+        .containsSubsequence("-select_streams", stream)
+        .containsSubsequence("-read_intervals", "%+#8")
+        .containsSubsequence("-show_entries", "frame=pts,nb_samples");
   }
 
   // ffprobe answers for stream 2, and the given process is its read of stream 4.
@@ -1506,7 +1611,7 @@ class TranscodeWorkerAudioRenditionTest {
       return STARTS_AT_ZERO;
     }
 
-    if (command.arguments().contains("-read_intervals")) {
+    if (command.arguments().contains(FIRST_PACKET_ONLY)) {
       return FIRST_PACKET_AT_ZERO;
     }
 

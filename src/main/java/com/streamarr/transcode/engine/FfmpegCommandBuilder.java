@@ -238,8 +238,10 @@ public class FfmpegCommandBuilder {
   private static final Map<Integer, String> DEFAULT_CHANNEL_LAYOUTS =
       Map.of(1, "mono", 2, STEREO, 6, "5.1", 8, "7.1");
 
+  private static final String AAC = "aac";
   private static final String LIBOPUS = "libopus";
   private static final String FLAC = "flac";
+  private static final String VORBIS = "vorbis";
   private static final String FRAME_SIZE = "-frame_size:a";
   private static final StreamTime MEDIA_TIME_ZERO = new StreamTime(0, 1, 1);
 
@@ -271,7 +273,7 @@ public class FfmpegCommandBuilder {
 
   private static final Map<String, AudioEncoderInput> AUDIO_ENCODER_INPUTS =
       Map.of(
-          "aac",
+          AAC,
           AudioEncoderInput.of(
               "fltp",
               "96000|88200|64000|48000|44100|32000|24000|22050|16000|12000|11025|8000|7350",
@@ -315,7 +317,7 @@ public class FfmpegCommandBuilder {
   // encoder frames the longest FLAC block size that lasts at most 105 ms.
   private static final Map<String, AudioFrames> AUDIO_ENCODER_FRAMES =
       Map.of(
-          "aac",
+          AAC,
           new AudioFrames("1024", "0"),
           "ac3",
           new AudioFrames("1536", "1280"),
@@ -1354,16 +1356,21 @@ public class FfmpegCommandBuilder {
     var namedLayout = encodeInNamedLayout(output);
     if (namedLayout.isPresent()) {
       var options = namedLayout.orElseThrow();
-      return timingFilter(output, request, framesOf(options))
-          .map(options::withTrailingFilter)
-          .orElse(options)
+      var timed =
+          timingFilter(output, request, framesOf(options))
+              .map(options::withTrailingFilter)
+              .orElse(options);
+      return ontoTheTracksFrames(output)
+          .map(timed::withLeadingFilter)
+          .orElse(timed)
           .outputOptions();
     }
 
     var frameSize = flacFrameSizeOnAGrid(output);
     var frames = framesOf(audio.codec(), frameSize);
     var args = new ArrayList<String>();
-    audioFilter(output, request, frames).ifPresent(filter -> args.addAll(List.of("-af", filter)));
+    chained(ontoTheTracksFrames(output), audioFilter(output, request, frames))
+        .ifPresent(filter -> args.addAll(List.of("-af", filter)));
     args.addAll(List.of("-c:a", audio.codec()));
     args.addAll(List.of("-ac", String.valueOf(audio.channels())));
     args.addAll(List.of("-b:a", audio.bitrate() / 1000 + "k"));
@@ -1381,6 +1388,21 @@ public class FfmpegCommandBuilder {
 
     var rate = output.source().orElseThrow().sampleRate().orElseThrow();
     return OptionalInt.of(AudioEncodeOptions.flacFrameSamples(rate));
+  }
+
+  // Every attempt places the decoded frames. In the attempt from the start too, FFmpeg's decoder
+  // can move a frame when the track's first packet holds a rounded time. The filter runs first, on
+  // the decoded frames at the source's sample rate.
+  private static Optional<String> ontoTheTracksFrames(OutputAudio output) {
+    return output.source().flatMap(FramePlacement::of).map(FramePlacement::filter);
+  }
+
+  private static Optional<String> chained(Optional<String> first, Optional<String> then) {
+    if (first.isEmpty()) {
+      return then;
+    }
+
+    return Optional.of(first.orElseThrow() + then.map(filter -> "," + filter).orElse(""));
   }
 
   // A job that names its output layout encodes in it (ADR 0050); any other keeps -ac.
@@ -1719,6 +1741,74 @@ public class FfmpegCommandBuilder {
     }
   }
 
+  // A placement holds the frames that the worker read of a track whose ticks last longer than a
+  // sample, as Matroska's milliseconds do at 48 kHz. FFmpeg's decoder gives a frame its packet's
+  // rounded time when that time lies more than about a tick and a half off the time that the
+  // decoder counts on from the earlier frames. The decoder also gives the first frame that a seek
+  // reads its packet's rounded time.
+  private record FramePlacement(TrackFrames frames, int sampleRate) {
+
+    // Vorbis's encoder switches between short and long blocks as the signal changes. The frames
+    // after the worker's read can then hold another length than the frames that the worker read.
+    static Optional<FramePlacement> of(SourceAudio source) {
+      if (source.frames().isEmpty()
+          || source.sampleRate().isEmpty()
+          || VORBIS.equals(source.codec())) {
+        return Optional.empty();
+      }
+
+      var placement =
+          new FramePlacement(source.frames().orElseThrow(), source.sampleRate().getAsInt());
+      return Optional.of(placement).filter(FramePlacement::placeable);
+    }
+
+    // A track whose ticks last no longer than a sample holds each frame's time exactly. A frame no
+    // longer than two bounds can lie within the bound of two of the track's frame boundaries.
+    private boolean placeable() {
+      var start = frames.firstFrameStart();
+      var samplesTimesDenominator =
+          Math.multiplyExact(start.timeBaseNumerator(), (long) sampleRate);
+      var denominator = start.timeBaseDenominator();
+      var twoBounds = Math.multiplyExact(2, Math.addExact(samplesTimesDenominator, denominator));
+      return samplesTimesDenominator > denominator
+          && twoBounds < Math.multiplyExact(frames.frameSamples(), denominator);
+    }
+
+    // Moves each decoded frame by the distance from its boundary to the nearest of the track's
+    // frame boundaries, which start at the end of the track's first frame and follow one another
+    // the frames' step apart. The boundary of the first decoded frame is its end, which a seek's
+    // trim leaves in place. The boundary of each later frame is its start. A frame whose distance
+    // exceeds the bound, a tick and a sample, keeps its decoded time. FFmpeg computes a boundary
+    // from the frame's time in seconds. That arithmetic can miss a whole sample by a rounding
+    // error, so the filter rounds the distance to a whole sample before the comparison.
+    String filter() {
+      var start = frames.firstFrameStart();
+      var firstFrameEnd =
+          "(" + AudioFrameGrid.samplesOf(start) + "+" + frames.firstFrameSamples() + ")";
+      var boundary = "PTS*TB*SR+if(eq(N,0),NB_SAMPLES,0)";
+      var step = frames.frameSamples();
+      var distance =
+          firstFrameEnd
+              + "+round(("
+              + boundary
+              + "-"
+              + firstFrameEnd
+              + ")/"
+              + step
+              + ")*"
+              + step
+              + "-("
+              + boundary
+              + ")";
+      var bound = start.timeBaseNumerator() + "*SR/" + start.timeBaseDenominator() + "+1";
+      return "asetpts='PTS+if(lte(abs(st(1,round("
+          + distance
+          + "))),"
+          + bound
+          + "),round(ld(1)/SR/TB),0)'";
+    }
+  }
+
   private static List<String> copiedAudioArgs(String codec, Optional<Duration> start) {
     var args = new ArrayList<>(List.of("-c:a", "copy"));
     var filters = new ArrayList<String>();
@@ -1735,7 +1825,7 @@ public class FfmpegCommandBuilder {
                 "noise=drop='eq(st(0,ld(0)+gte(pts*tb," + seekArgument(position) + ")*key),0)'"));
     // delay_moov stops the mp4 muxer from inserting this filter itself, and a copy of the ADTS
     // AAC that MPEG-TS sources carry fails without it. Raw AAC passes through unchanged.
-    if ("aac".equals(codec)) {
+    if (AAC.equals(codec)) {
       filters.add("aac_adtstoasc");
     }
 

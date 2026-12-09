@@ -9,7 +9,8 @@ import lombok.NonNull;
  * What the worker read of the chosen audio stream before an attempt that encodes it in a named
  * layout: ffprobe's codec name and profile, channel count, layout text, sample format, bit depth
  * and sample rate, and, for a stereo or mono downmix of AC-3 or E-AC-3, the Lo/Ro levels that the
- * stream's first frame signals.
+ * stream's first frame signals. The worker also reads the first frames of an audio rendition's
+ * track. {@code frames} holds them when every frame after the first holds one length.
  */
 @Builder
 public record SourceAudio(
@@ -20,7 +21,8 @@ public record SourceAudio(
     @NonNull Optional<String> sampleFormat,
     @NonNull OptionalInt bitDepth,
     @NonNull OptionalInt sampleRate,
-    @NonNull Optional<LoRoLevels> loRoLevels) {
+    @NonNull Optional<LoRoLevels> loRoLevels,
+    @NonNull Optional<TrackFrames> frames) {
 
   public static SourceAudioBuilder builder() {
     return new SourceAudioBuilder()
@@ -29,7 +31,8 @@ public record SourceAudio(
         .sampleFormat(Optional.empty())
         .bitDepth(OptionalInt.empty())
         .sampleRate(OptionalInt.empty())
-        .loRoLevels(Optional.empty());
+        .loRoLevels(Optional.empty())
+        .frames(Optional.empty());
   }
 
   /**

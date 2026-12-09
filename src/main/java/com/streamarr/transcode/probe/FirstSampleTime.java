@@ -40,7 +40,7 @@ public record FirstSampleTime(long ticks, long timeBaseNumerator, long timeBaseD
     return onTheTimeline(stream, ProbeTimeline.ticks(stream, "start_pts"), inputStart);
   }
 
-  private static Optional<FirstSampleTime> onTheTimeline(
+  static Optional<FirstSampleTime> onTheTimeline(
       JsonNode stream, Optional<BigInteger> ticksOfTheSource, InputStart inputStart) {
     var timeBase = ProbeTimeline.timeBase(stream, "time_base");
     if (timeBase.isEmpty() || ticksOfTheSource.isEmpty()) {
