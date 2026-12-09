@@ -12,6 +12,7 @@ import com.streamarr.transcode.engine.ReadingEnding.EndOfOutput;
 import com.streamarr.transcode.engine.ReadingEnding.EndOfOutputWithFailedExit;
 import com.streamarr.transcode.engine.ReadingEnding.EndOfOutputWithoutExit;
 import com.streamarr.transcode.engine.ReadingEnding.TruncatedOutput;
+import com.streamarr.transcode.engine.ReadingEnding.UnsizedBox;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -727,6 +728,7 @@ public final class Producer {
           case EndOfOutputWithoutExit() -> () -> failAndTerminateFfmpeg(notExited());
           case AdvertisedEnd() -> this::completeAtAdvertisedEnd;
           case TruncatedOutput(var failure) -> () -> settleTruncatedOutputAtExit(failure);
+          case UnsizedBox(var failure) -> () -> settleUnsizedBoxAtExit(failure);
           case Abandoned(var failure) -> () -> abandon(failure);
           case Decided() -> ffmpeg::discardRemainingOutput;
         };
@@ -786,6 +788,35 @@ public final class Producer {
     }
 
     settleUnlessDecided(ffmpeg.failureAtExit().orElse(truncation));
+  }
+
+  // The mp4 muxer writes a moov with no size when the AC-3 or E-AC-3 sample entry has no packet,
+  // and FFmpeg then exits cleanly. The framecrc then shows the chosen stream without a sample. The
+  // unsized box only ends the reading, so every other outcome keeps the box's failure.
+  private void settleUnsizedBoxAtExit(Failed unsized) {
+    if (!tryAwaitAcceptanceOfDeliveryInFlight() || !ffmpeg.tryAwaitExitWithinGracePeriod()) {
+      abandon(unsized);
+      return;
+    }
+
+    settleUnlessDecided(outcomeOfUnsizedBox(unsized));
+  }
+
+  private AttemptOutcome outcomeOfUnsizedBox(Failed unsized) {
+    if (ffmpeg.failureAtExit().isPresent()) {
+      return unsized;
+    }
+
+    var unfilled =
+        ffmpeg
+            .chosenSourceStreams()
+            .map(sourceEndRule::unfilledStreamsWithoutSamples)
+            .orElse(List.of());
+    if (unfilled.isEmpty()) {
+      return unsized;
+    }
+
+    return new StreamsWithoutSamples(unfilled);
   }
 
   private void settleUnlessDecided(AttemptOutcome outcome) {
