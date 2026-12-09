@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.fixtures.DetectedCapabilities;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -502,10 +501,13 @@ class SubtitleBurnInSmokeTest {
   // The bytes that the producer delivered, after it accepted the attempt's output against the job.
   private static byte[] deliveredBy(TranscodeRequest request) {
     var sink = new RecordingSegmentSink();
-
     var producer = engine().startProducer(request, sink, SegmentMemoryBudget.forSlots(1));
+    try {
+      assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    } finally {
+      producer.stop();
+    }
 
-    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
     return sink.acceptedBytes();
   }
 
@@ -642,7 +644,8 @@ class SubtitleBurnInSmokeTest {
   }
 
   // Runs FFmpeg to its end with the words of the arguments, each %s of which stands for the next
-  // file, and returns what it printed.
+  // file, and returns what it printed. A file takes the output, so that an FFmpeg that hangs
+  // blocks no read and is stopped at the limit.
   private static String ffmpeg(String arguments, Path... files)
       throws IOException, InterruptedException {
     var command = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y"));
@@ -656,10 +659,21 @@ class SubtitleBurnInSmokeTest {
       command.add(word);
     }
 
-    var process = new ProcessBuilder(command).redirectErrorStream(true).start();
-    var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    assertThat(process.waitFor(OUTCOME_LIMIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
-    assertThat(process.exitValue()).as("%s: %s", command, output).isZero();
-    return output;
+    var printed = Files.createTempFile(root, "ffmpeg", ".log");
+    var process =
+        new ProcessBuilder(command)
+            .redirectErrorStream(true)
+            .redirectOutput(printed.toFile())
+            .start();
+    try {
+      assertThat(process.waitFor(OUTCOME_LIMIT.toSeconds(), TimeUnit.SECONDS))
+          .as("%s ended within the limit", command)
+          .isTrue();
+      var output = Files.readString(printed);
+      assertThat(process.exitValue()).as("%s: %s", command, output).isZero();
+      return output;
+    } finally {
+      process.destroyForcibly();
+    }
   }
 }
