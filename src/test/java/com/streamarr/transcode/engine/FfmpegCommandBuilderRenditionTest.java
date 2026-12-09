@@ -363,14 +363,14 @@ class FfmpegCommandBuilderRenditionTest {
     return Stream.of(
         new SourceCheck(
             "the seek landing check",
-            (builder, decision) -> builder.buildSeekLandingCommand(source, decision, position)),
+            (commands, decision) -> commands.buildSeekLandingCommand(source, decision, position)),
         new SourceCheck(
             "the first picture check",
-            (builder, decision) -> builder.buildFirstPictureCommand(source, decision, position)),
+            (commands, decision) -> commands.buildFirstPictureCommand(source, decision, position)),
         new SourceCheck(
             "the keyframe scan",
-            (builder, decision) ->
-                builder.buildKeyframeScanCommand(
+            (commands, decision) ->
+                commands.buildKeyframeScanCommand(
                     source, decision, position, Duration.ofSeconds(10))));
   }
 

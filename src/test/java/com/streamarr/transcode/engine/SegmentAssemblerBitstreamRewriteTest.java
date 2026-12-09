@@ -141,8 +141,9 @@ class SegmentAssemblerBitstreamRewriteTest {
           + " that FFmpeg wrote when the copy strips Dolby Vision")
   void shouldDeliverTheInitializationSegmentWithoutTheRecordFfmpegWroteWhenTheCopyStripsDolbyVision(
       String recordType, String sampleEntryType) {
-    var record = IsoBoxes.box(recordType, new byte[24]);
-    var written = sampleEntryType.equals("av01") ? av1SegmentWith(record) : hevcSegmentWith(record);
+    var dolbyVision = IsoBoxes.box(recordType, new byte[24]);
+    var written =
+        sampleEntryType.equals("av01") ? av1SegmentWith(dolbyVision) : hevcSegmentWith(dolbyVision);
     var codecString = sampleEntryType.equals("av01") ? AV1_CODEC_STRING : HEVC_L90_CODEC_STRING;
     var assembler = assemblerFor(copyOf(codecString, BitstreamRewrite.STRIP_DOLBY_VISION));
 
