@@ -427,6 +427,48 @@ class SourceEndRuleTest {
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
 
+  // Each rendition fills segments of its own, so the variant's last segment with source media is
+  // the one where its held video ends, 0, while both renditions run on into segment 1.
+  @Test
+  @DisplayName(
+      "Should report the segment where the video ends and list each rendition that runs on after it"
+          + " when an encode that holds the last frame reads renditions that outlast the video")
+  void
+      shouldReportTheVideosSegmentAndListTheRenditionsAfterItWhenAHeldEncodesRenditionsOutlastIt() {
+    var video =
+        videoEndingAt64Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(3_958)))
+            .end(MediaTime.of(Duration.ofSeconds(4)))
+            .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ZERO)))
+            .build();
+    var copied =
+        audioEndingAt84Seconds()
+            .sourceIndex(COPIED_RENDITION_INDEX)
+            .lastStart(MediaTime.of(Duration.ofMillis(7_979)))
+            .end(MediaTime.of(Duration.ofSeconds(8)))
+            .build();
+    var encoded =
+        audioEndingAt84Seconds()
+            .sourceIndex(ENCODED_RENDITION_INDEX)
+            .lastStart(MediaTime.of(Duration.ofMillis(9_979)))
+            .end(MediaTime.of(Duration.ofSeconds(10)))
+            .build();
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .mediaSegmentCount(3)
+            .video(held())
+            .renditionStreamIndex(COPIED_RENDITION_INDEX)
+            .renditionStreamIndex(ENCODED_RENDITION_INDEX)
+            .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
+            .build();
+
+    var report = rule.reportOn(List.of(video, copied, encoded), NOTHING_DELIVERED);
+
+    assertThat(report.endedEarly())
+        .contains(new EndedEarly(0, List.of(COPIED_RENDITION_INDEX, ENCODED_RENDITION_INDEX)));
+  }
+
   @Test
   @DisplayName(
       "Should report no early end when a stream copy's last keyframe lies in the last advertised"
