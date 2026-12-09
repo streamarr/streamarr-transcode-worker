@@ -2145,6 +2145,39 @@ class WorkerMediaSmokeTest {
         .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES - laterDelivered.firstTime(), 0, 0));
   }
 
+  // The second track is the counted source's audio, 0.5 s late, as 24-bit ALAC. ALAC codes 4,096
+  // samples a frame, 85 1/3 ms at 48 kHz, so Matroska's whole milliseconds hold only every third
+  // packet's time exactly. The attempt from segment 3 seeks to 6 s, and the first packet of the
+  // track that it reads holds a time that Matroska rounded.
+  @Test
+  @DisplayName(
+      "Should deliver every source sample at its own time when an attempt seeks to a packet whose"
+          + " time the source rounds")
+  void
+      shouldDeliverEverySourceSampleAtItsOwnTimeWhenAnAttemptSeeksToAPacketWhoseTimeTheSourceRounds()
+          throws Exception {
+    var source =
+        sourceWhoseSecondTrackStartsLate(
+            countedAudioInput(LATE_TRACK_SAMPLES),
+            List.of("-c:a:1", "alac", "-sample_fmt:a:1", "s32p"));
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, monoFlac()));
+
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 3));
+
+    var trackStart = probedStartOf(source, 2, COUNTED_AUDIO_SAMPLE_RATE);
+    assertThat(
+            Math.floorMod(firstLateTrackPacketReadFrom(source, 6) - trackStart, ALAC_FRAME_SAMPLES))
+        .as(
+            "how far the first packet of the track that a seek to 6 s reads lies off its frame grid")
+        .isNotZero();
+    var laterDelivered =
+        DeliveredAudio.of(playable(laterUploads.contentOf(uploadsOfRendition(laterUploads, 2))))
+            .startingAt(Math.toIntExact(trackStart));
+    assertThat(laterDelivered.sourceSamples(laterDelivered.firstTime(), LATE_TRACK_SAMPLES))
+        .as("the source's samples that the attempt from segment 3 delivers")
+        .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES - laterDelivered.firstTime(), 0, 0));
+  }
+
   @ParameterizedTest(name = "{0} Hz")
   @CsvSource({"44100, 2205", "96000, 4800"})
   @DisplayName(
@@ -2291,6 +2324,39 @@ class WorkerMediaSmokeTest {
 
   // The late track's 9 s end at 9.5 s, inside the fixture's 10 s and inside segment 3 of 3 s.
   private static final int LATE_TRACK_SAMPLES = 9 * COUNTED_AUDIO_SAMPLE_RATE;
+
+  private static final int ALAC_FRAME_SAMPLES = 4_096;
+
+  // The time, in samples at 48 kHz from the source's start, of the first packet of the late-track
+  // source's second track that FFmpeg reads after a seek to the second.
+  private static long firstLateTrackPacketReadFrom(Path source, int second) throws Exception {
+    var framecrc = Files.createTempFile(seekableSources, "first-audio-packet", ".framecrc");
+    runFfmpeg(
+        List.of(
+            "-copyts",
+            "-ss",
+            String.valueOf(second),
+            "-i",
+            source.toString(),
+            "-map",
+            "0:2",
+            "-c",
+            "copy",
+            "-frames:a",
+            "1",
+            "-f",
+            "framecrc"),
+        framecrc);
+    var lines = Files.readAllLines(framecrc);
+    assertThat(lines).as("the track's time base").contains("#tb 0: 1/1000");
+    var milliseconds =
+        lines.stream()
+            .filter(line -> line.startsWith("0,"))
+            .map(line -> Long.parseLong(line.split(",")[1].strip()))
+            .findFirst()
+            .orElseThrow();
+    return milliseconds * COUNTED_AUDIO_SAMPLE_RATE / 1_000;
+  }
 
   // An audio frame grid: the frames' length, and the origin that their starts count from, in
   // samples of the rendition's rate.
