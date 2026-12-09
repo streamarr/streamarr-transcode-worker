@@ -2012,11 +2012,10 @@ class TranscodeWorkerJobAttemptTest {
   @ParameterizedTest(name = "{0}")
   @CsvSource({"TRANSCODE_MODE_REMUX, 30", "TRANSCODE_MODE_AUDIO_TRANSCODE, 24"})
   @DisplayName(
-      "Should seek a stream copy from its start sequence number's boundary when the job's seek"
-          + " position names another time")
-  void
-      shouldSeekAStreamCopyFromItsStartSequenceNumbersBoundaryWhenTheJobsSeekPositionNamesAnotherTime(
-          TranscodeMode mode, String expectedSeek) throws Exception {
+      "Should seek a stream copy from its start sequence number's boundary when the job lists no"
+          + " segment starts")
+  void shouldSeekAStreamCopyFromItsStartSequenceNumbersBoundaryWhenTheJobListsNoSegmentStarts(
+      TranscodeMode mode, String expectedSeek) throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = variantJobBuilder(mode);
     job.getExecutionBuilder().setTargetSegmentDurationSeconds(6).setStartSequenceNumber(5);
