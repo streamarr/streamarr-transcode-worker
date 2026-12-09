@@ -5,4 +5,12 @@ package com.streamarr.transcode.engine;
  *
  * @param streamIndex the subtitle stream's absolute index in the source container
  */
-public record BurnedInSubtitle(int streamIndex) {}
+public record BurnedInSubtitle(int streamIndex) {
+
+  public BurnedInSubtitle {
+    if (streamIndex < 0) {
+      throw new IllegalArgumentException(
+          "a burned-in subtitle names a stream of the source, not index " + streamIndex);
+    }
+  }
+}

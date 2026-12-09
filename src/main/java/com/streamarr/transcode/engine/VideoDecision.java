@@ -159,6 +159,12 @@ public sealed interface VideoDecision {
         throw new IllegalArgumentException(
             "only an encode of an SDR or untagged source assumes a source matrix");
       }
+
+      // FFmpeg draws a video stream onto itself without an error.
+      if (burnedInSubtitle.filter(subtitle -> subtitle.streamIndex() == streamIndex).isPresent()) {
+        throw new IllegalArgumentException(
+            "an encode burns in a subtitle stream, not its own video stream " + streamIndex);
+      }
     }
 
     private static boolean outputsHdr(VideoDynamicRange range) {
