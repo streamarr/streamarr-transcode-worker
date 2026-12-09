@@ -1,0 +1,589 @@
+package com.streamarr.transcode.worker;
+
+import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
+import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import build.buf.gen.streamarr.transcode.v1.AudioChannelLayout;
+import build.buf.gen.streamarr.transcode.v1.AudioDecision;
+import build.buf.gen.streamarr.transcode.v1.AudioMode;
+import build.buf.gen.streamarr.transcode.v1.AudioRendition;
+import build.buf.gen.streamarr.transcode.v1.AudioRenditions;
+import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
+import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest.EventCase;
+import build.buf.gen.streamarr.transcode.v1.JobAttemptFailure;
+import build.buf.gen.streamarr.transcode.v1.SegmentContentType;
+import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
+import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata.ContentCase;
+import build.buf.gen.streamarr.transcode.v1.TranscodeMode;
+import build.buf.gen.streamarr.transcode.v1.VariantJob;
+import com.streamarr.transcode.engine.RenditionOutputs;
+import com.streamarr.transcode.fakes.ScriptedProcess;
+import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
+import com.streamarr.transcode.probe.FfprobeExecutor;
+import com.streamarr.transcode.probe.ProbeCommand;
+import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * A job that delivers its audio as renditions (streamarr/streamarr-server#503): the worker writes
+ * each rendition as its own decision says and uploads each rendition's segments under the source
+ * stream index of its track.
+ */
+@Tag("UnitTest")
+@DisplayName("Transcode Worker Audio Rendition Tests")
+class TranscodeWorkerAudioRenditionTest {
+
+  private static final Duration EVENT_LIMIT = Duration.ofSeconds(10);
+
+  // The pinned ffprobe's description of AC-3 5.1 in Matroska, as the source's stream 2.
+  private static final String AC3_SIDE_SURROUND =
+      """
+      {"streams":[{"index":2,"codec_name":"ac3","codec_type":"audio","sample_fmt":"fltp",
+        "sample_rate":"48000","channels":6,"channel_layout":"5.1(side)","bits_per_sample":0}]}
+      """;
+
+  // The pinned ffprobe's description of 96 kHz 24-bit stereo FLAC in Matroska, as stream 4.
+  private static final String HI_RES_FLAC =
+      """
+      {"streams":[{"index":4,"codec_name":"flac","codec_type":"audio","sample_fmt":"s32",
+        "sample_rate":"96000","channels":2,"channel_layout":"stereo","bits_per_raw_sample":"24"}]}
+      """;
+
+  private static final String SUBTITLE =
+      """
+      {"streams":[{"index":2,"codec_name":"subrip","codec_type":"subtitle"}]}
+      """;
+
+  // The pinned FFmpeg's ashowinfo line for an AC-3 frame that signals Lo/Ro levels.
+  private static final String AC3_LEVELS =
+      "[Parsed_ashowinfo_0 @ 0x1]   side data - downmix: preferred downmix type - unknown Mix"
+          + " levels: center 0.594604 (0.707107 ltrt) - surround 0.500000 (0.707107 ltrt) - lfe"
+          + " 0.000000\n";
+
+  @TempDir Path tempDir;
+
+  private final ScriptedWorkerRuntime runtime = new ScriptedWorkerRuntime();
+  private final List<ProbeCommand> probeCommands = new CopyOnWriteArrayList<>();
+  private final List<TranscodeWorker> workers = new ArrayList<>();
+
+  @BeforeEach
+  void setUp() throws Exception {
+    Files.writeString(tempDir.resolve("movie.mkv"), "media");
+  }
+
+  @AfterEach
+  void tearDown() {
+    workers.forEach(TranscodeWorker::close);
+  }
+
+  @Test
+  @DisplayName(
+      "Should map the video and each rendition's stream in ascending stream index, and no audio"
+          + " for the variant, when the job copies its renditions")
+  void shouldMapTheVideoAndEachRenditionsStreamInAscendingOrderWhenTheJobCopiesItsRenditions()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(2, copied("aac"))
+            .putRenditionsByStreamIndex(1, copied("ac3"))
+            .setDefaultTrackStreamIndex(2);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, renditions).build();
+
+    var connection = start(launcher, ffprobeAnswering(Map.of()), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(launcher.command(fromProto(job.getJobAttemptId())))
+        .containsSequence("-map", "0:0", "-map", "0:1?", "-map", "0:2?")
+        .containsSequence("-c:a:0", "copy")
+        .containsSequence("-c:a:1", "copy")
+        .doesNotContain("-c:a", "0:a:0");
+    assertThat(probeCommands).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "Should encode the rendition whose decision encodes and copy the other when the job's"
+          + " renditions differ")
+  void shouldEncodeTheRenditionWhoseDecisionEncodesAndCopyTheOtherWhenTheJobsRenditionsDiffer()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(3, copied("ac3"))
+            .putRenditionsByStreamIndex(1, renditionOf(encoded("aac")))
+            .setDefaultTrackStreamIndex(3);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
+
+    var connection = start(launcher, ffprobeAnswering(Map.of()), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(launcher.command(fromProto(job.getJobAttemptId())))
+        .containsSequence("-map", "1:1?", "-map", "1:3?")
+        .containsSequence("-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "128k")
+        .containsSequence("-c:a:1", "copy");
+    assertThat(probeCommands).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "Should take a rendition's stream from its key when its decision names another stream")
+  void shouldTakeARenditionsStreamFromItsKeyWhenItsDecisionNamesAnotherStream() throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var decision = copied("aac").getDecision().toBuilder().setStreamIndex(9);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(2, renditionOf(decision))
+            .setDefaultTrackStreamIndex(2);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, renditions).build();
+
+    var connection = start(launcher, ffprobeAnswering(Map.of()), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(launcher.command(fromProto(job.getJobAttemptId())))
+        .containsSequence("-map", "0:0", "-map", "0:2?")
+        .doesNotContain("0:9?", "0:9");
+  }
+
+  @Test
+  @DisplayName(
+      "Should read each encoded rendition's stream with ffprobe before FFmpeg, and no copied"
+          + " rendition's, when the encoded renditions name their layouts")
+  void shouldReadEachEncodedRenditionsStreamBeforeFfmpegWhenTheEncodedRenditionsNameTheirLayouts()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var stereoAac = encoded("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    var stereoFlac =
+        encoded("flac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(4, renditionOf(stereoFlac))
+            .putRenditionsByStreamIndex(1, copied("aac"))
+            .putRenditionsByStreamIndex(2, renditionOf(stereoAac))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
+    var ffprobe = ffprobeAnswering(Map.of("2", AC3_SIDE_SURROUND, "4", HI_RES_FLAC));
+
+    var connection = start(launcher, ffprobe, job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(probeCommands)
+        .extracting(ProbeCommand::arguments)
+        .satisfiesExactly(
+            ffprobeOfStream2 ->
+                assertThat(ffprobeOfStream2).containsSubsequence("-select_streams", "2"),
+            levelsOfStream2 ->
+                assertThat(levelsOfStream2).containsSubsequence("-map", "0:2", "-frames:a", "1"),
+            ffprobeOfStream4 ->
+                assertThat(ffprobeOfStream4).containsSubsequence("-select_streams", "4"));
+    assertThat(launcher.command(fromProto(job.getJobAttemptId())))
+        .containsSubsequence("-drc_scale:2", "0", "-target_level:2", "-31", "-i")
+        .containsSequence("-map", "1:1?", "-map", "1:2?", "-map", "1:4?")
+        .containsSequence("-c:a:0", "copy")
+        .containsSequence("-ch_layout:a:1", "stereo")
+        .containsSequence("-frame_size:a:2", "4800");
+  }
+
+  @Test
+  @DisplayName(
+      "Should pad with silence the rendition whose decision pads when the job carries the"
+          + " advertised end")
+  void shouldPadWithSilenceTheRenditionWhoseDecisionPadsWhenTheJobCarriesTheAdvertisedEnd()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copied("ac3"))
+            .putRenditionsByStreamIndex(
+                2, renditionOf(encoded("aac").setPadWithSilenceToAdvertisedEnd(true)))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions);
+    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(66);
+
+    var connection = start(launcher, ffprobeAnswering(Map.of()), job.build());
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    var command = launcher.command(fromProto(job.getJobAttemptId()));
+    assertThat(command).containsOnlyOnce("-filter:a:1").doesNotContain("-filter:a:0", "-af");
+    assertThat(command.get(command.indexOf("-filter:a:1") + 1)).contains("apad");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("jobsThatBreakARenditionRule")
+  @DisplayName(
+      "Should refuse the job as an invalid specification and start no FFmpeg when it breaks a rule"
+          + " of the contract for audio renditions")
+  void shouldRefuseTheJobAsAnInvalidSpecificationWhenItBreaksARuleForAudioRenditions(
+      String description, VariantJob job) throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", AC3_SIDE_SURROUND)), job);
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
+  static Stream<Arguments> jobsThatBreakARenditionRule() {
+    var remux = TranscodeMode.TRANSCODE_MODE_REMUX;
+    var audioEncode = TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE;
+    var oneCopy = AudioRenditions.newBuilder().putRenditionsByStreamIndex(1, copied("aac"));
+    var none = AudioDecision.newBuilder().setMode(AudioMode.AUDIO_MODE_NONE);
+    var paddedCopy = copied("aac").getDecision().toBuilder().setPadWithSilenceToAdvertisedEnd(true);
+    var sixChannelStereo =
+        encoded("aac")
+            .setChannels(6)
+            .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    return Stream.of(
+        Arguments.of(
+            "no rendition",
+            renditionJob(remux, AudioRenditions.newBuilder().setDefaultTrackStreamIndex(1))
+                .build()),
+        Arguments.of("no default track", renditionJob(remux, oneCopy.clone()).build()),
+        Arguments.of(
+            "a default track that is no rendition",
+            renditionJob(remux, oneCopy.clone().setDefaultTrackStreamIndex(2)).build()),
+        Arguments.of(
+            "a stream index past a signed 32-bit value",
+            renditionJob(
+                    remux,
+                    AudioRenditions.newBuilder()
+                        .putRenditionsByStreamIndex(-1, copied("aac"))
+                        .setDefaultTrackStreamIndex(-1))
+                .build()),
+        Arguments.of(
+            "a rendition without a decision",
+            jobWithStream2As(remux, AudioRendition.getDefaultInstance())),
+        Arguments.of(
+            "a rendition whose decision carries no audio",
+            jobWithStream2As(remux, renditionOf(none))),
+        Arguments.of(
+            "an encoded rendition under a mode that names no audio encode",
+            jobWithStream2As(remux, renditionOf(encoded("aac")))),
+        Arguments.of(
+            "only copies under a mode that names an audio encode",
+            jobWithStream2As(audioEncode, copied("ac3"))),
+        Arguments.of(
+            "a copied rendition that pads with silence",
+            jobWithStream2As(remux, renditionOf(paddedCopy))),
+        Arguments.of(
+            "an encoded rendition that pads with silence without an advertised end",
+            jobWithStream2As(
+                audioEncode, renditionOf(encoded("aac").setPadWithSilenceToAdvertisedEnd(true)))),
+        Arguments.of(
+            "an encoded rendition whose layout has another channel count",
+            jobWithStream2As(audioEncode, renditionOf(sixChannelStereo))));
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse the job as an invalid specification and start no FFmpeg when the stream of an"
+          + " encoded rendition is not an audio stream")
+  void shouldRefuseTheJobAsAnInvalidSpecificationWhenAnEncodedRenditionsStreamIsNotAnAudioStream()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", SUBTITLE)), stereoEncodeJob());
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt at startup and start no FFmpeg when ffprobe cannot read the stream"
+          + " of an encoded rendition")
+  void shouldFailTheAttemptAtStartupWhenFfprobeCannotReadAnEncodedRenditionsStream()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var failing =
+        new FfprobeExecutor(
+            new ObjectMapper(),
+            _ -> ScriptedProcess.builder().output(new byte[0]).exitCode(1).build());
+
+    var connection = start(launcher, failing, stereoEncodeJob());
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+    assertThat(launcher.hasLaunchedAny()).isFalse();
+  }
+
+  @Test
+  @DisplayName(
+      "Should upload each rendition's segments under the source stream index of its track, without"
+          + " a content type, media duration or production time, when the job names renditions")
+  void shouldUploadEachRenditionsSegmentsUnderItsSourceStreamIndexWhenTheJobNamesRenditions()
+      throws Exception {
+    var job = twoCopiedRenditionsOfOneSecondSegments();
+
+    var connection = start(writingTwoSecondsOfTwoSoundTracks(), ffprobeAnswering(Map.of()), job);
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(connection.uploads())
+        .extracting(TranscodeWorkerAudioRenditionTest::placeOf)
+        .startsWith("init.mp4", "2/init.mp4", "5/init.mp4")
+        .containsExactlyInAnyOrder(
+            "init.mp4",
+            "2/init.mp4",
+            "5/init.mp4",
+            "segment0.m4s",
+            "2/segment0.m4s",
+            "5/segment0.m4s",
+            "segment1.m4s",
+            "2/segment1.m4s",
+            "5/segment1.m4s");
+    assertThat(renditionUploadsOf(connection))
+        .hasSize(6)
+        .allSatisfy(
+            metadata -> {
+              assertThat(metadata.getContentCase()).isEqualTo(ContentCase.AUDIO_RENDITION_SEGMENT);
+              assertThat(metadata.hasMediaDuration()).isFalse();
+              assertThat(metadata.hasProductionTime()).isFalse();
+              assertThat(metadata.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+              assertThat(metadata.getVariantLabel()).isEqualTo(job.getVariant().getVariantLabel());
+            });
+    assertThat(connection.uploads())
+        .allSatisfy(
+            upload ->
+                assertThat(upload.metadata().getContentLengthBytes())
+                    .isEqualTo(upload.content().length));
+  }
+
+  @Test
+  @DisplayName(
+      "Should upload the variant's segments as video, with a media duration and production time on"
+          + " each media segment, when the job names renditions")
+  void shouldUploadTheVariantsSegmentsAsVideoWithTheirTimingWhenTheJobNamesRenditions()
+      throws Exception {
+    var job = twoCopiedRenditionsOfOneSecondSegments();
+
+    var connection = start(writingTwoSecondsOfTwoSoundTracks(), ffprobeAnswering(Map.of()), job);
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    var variantUploads =
+        connection.uploads().stream()
+            .map(ScriptedWorkerRuntime.UploadCall::metadata)
+            .filter(metadata -> !metadata.hasAudioRenditionSegment())
+            .toList();
+    assertThat(variantUploads)
+        .extracting(SegmentUploadMetadata::getSegmentName)
+        .containsExactly("init.mp4", "segment0.m4s", "segment1.m4s");
+    assertThat(variantUploads)
+        .allSatisfy(
+            metadata ->
+                assertThat(metadata.getContentType())
+                    .isEqualTo(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4));
+    assertThat(variantUploads.subList(1, 3))
+        .allSatisfy(
+            metadata -> {
+              assertThat(metadata.hasMediaDuration()).isTrue();
+              assertThat(metadata.hasProductionTime()).isTrue();
+            });
+  }
+
+  // The contract: the worker opens a media segment's upload only after the server has accepted
+  // every initialization segment of the job attempt, the variant's and each rendition's.
+  @Test
+  @DisplayName(
+      "Should open no media segment's upload when the server has not yet accepted every"
+          + " initialization segment of the attempt")
+  void shouldOpenNoMediaSegmentsUploadWhenTheServerHasNotYetAcceptedEveryInitializationSegment()
+      throws Exception {
+    var job = twoCopiedRenditionsOfOneSecondSegments();
+    var worker =
+        workerBuilder(tempDir)
+            .runtime(runtime)
+            .engine(engine(writingTwoSecondsOfTwoSoundTracks()))
+            .build();
+    worker.start("localhost", 1);
+    workers.add(worker);
+    var connection = runtime.connection();
+    connection.withholdAcknowledgements();
+    var initializationSegments = List.of("init.mp4", "2/init.mp4", "5/init.mp4");
+
+    startVariant(connection, job);
+
+    for (var opened = 1; opened <= initializationSegments.size(); opened++) {
+      var expected = opened;
+      await().atMost(EVENT_LIMIT).until(() -> connection.uploads().size() == expected);
+      connection.uploads().getLast().awaitSentWhole();
+      assertThat(connection.uploads())
+          .extracting(TranscodeWorkerAudioRenditionTest::placeOf)
+          .containsExactlyElementsOf(initializationSegments.subList(0, opened));
+      connection.acknowledgeAwaitingUploads();
+    }
+
+    connection.releaseAcknowledgements();
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+  }
+
+  // A copy of renditions 5 and 2, whose output's sound tracks follow in ascending stream index.
+  private static VariantJob twoCopiedRenditionsOfOneSecondSegments() {
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(5, copied("aac"))
+            .putRenditionsByStreamIndex(2, copied("aac"))
+            .setDefaultTrackStreamIndex(2);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, renditions);
+    job.getExecutionBuilder().setTargetSegmentDurationSeconds(1);
+    return job.build();
+  }
+
+  private static ScriptedProcessLauncher writingTwoSecondsOfTwoSoundTracks() {
+    return new ScriptedProcessLauncher(
+        _ -> ScriptedProcess.builder().output(RenditionOutputs.videoWithSoundTracks(2, 2)).build());
+  }
+
+  // A copy of stream 1 beside an AAC stereo encode, in a named layout, of stream 2.
+  private static VariantJob stereoEncodeJob() {
+    var stereo = encoded("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    return jobWithStream2As(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionOf(stereo));
+  }
+
+  // A copy of stream 1, the default track, beside the rendition of stream 2.
+  private static VariantJob jobWithStream2As(TranscodeMode mode, AudioRendition rendition) {
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copied("ac3"))
+            .putRenditionsByStreamIndex(2, rendition)
+            .setDefaultTrackStreamIndex(1);
+    return renditionJob(mode, renditions).build();
+  }
+
+  private static VariantJob.Builder renditionJob(
+      TranscodeMode mode, AudioRenditions.Builder renditions) {
+    var job = variantJobBuilder(mode);
+    job.getDecisionBuilder().setAudioRenditions(renditions);
+    return job;
+  }
+
+  private static AudioRendition copied(String codec) {
+    return renditionOf(
+        AudioDecision.newBuilder()
+            .setMode(AudioMode.AUDIO_MODE_COPY)
+            .setCodec(codec)
+            .setChannels(2));
+  }
+
+  // A stereo encode at 128 kb/s that names no layout.
+  private static AudioDecision.Builder encoded(String codec) {
+    return AudioDecision.newBuilder()
+        .setMode(AudioMode.AUDIO_MODE_TRANSCODE)
+        .setCodec(codec)
+        .setChannels(2)
+        .setBitrateBitsPerSecond(128_000);
+  }
+
+  private static AudioRendition renditionOf(AudioDecision.Builder decision) {
+    return AudioRendition.newBuilder().setDecision(decision).build();
+  }
+
+  // The upload's segment name, behind its rendition's source stream index for a rendition's.
+  private static String placeOf(ScriptedWorkerRuntime.UploadCall upload) {
+    var metadata = upload.metadata();
+    if (!metadata.hasAudioRenditionSegment()) {
+      return metadata.getSegmentName();
+    }
+
+    return metadata.getAudioRenditionSegment().getStreamIndex() + "/" + metadata.getSegmentName();
+  }
+
+  private static List<SegmentUploadMetadata> renditionUploadsOf(
+      ScriptedWorkerRuntime.Connection connection) {
+    return connection.uploads().stream()
+        .map(ScriptedWorkerRuntime.UploadCall::metadata)
+        .filter(SegmentUploadMetadata::hasAudioRenditionSegment)
+        .toList();
+  }
+
+  private ScriptedWorkerRuntime.Connection start(
+      ScriptedProcessLauncher launcher, FfprobeExecutor ffprobe, VariantJob job) throws Exception {
+    var worker =
+        workerBuilder(tempDir).runtime(runtime).engine(engine(launcher)).ffprobe(ffprobe).build();
+    worker.start("localhost", 1);
+    workers.add(worker);
+    var connection = runtime.connection();
+    startVariant(connection, job);
+    // An attempt that reads a rendition's stream starts on its own thread, after the command
+    // returns.
+    await().atMost(EVENT_LIMIT).until(() -> !eventsOf(connection).isEmpty());
+    return connection;
+  }
+
+  // ffprobe prints the stream that the command selects, or no stream, on standard output, and
+  // FFmpeg's ashowinfo prints the AC-3 stream's levels on standard error.
+  private FfprobeExecutor ffprobeAnswering(Map<String, String> streamsBySpecifier) {
+    return new FfprobeExecutor(
+        new ObjectMapper(),
+        command -> {
+          probeCommands.add(command);
+          return switch (command.tool()) {
+            case FFPROBE ->
+                ScriptedProcess.builder()
+                    .output(
+                        streamsBySpecifier
+                            .getOrDefault(selectedStreamOf(command), "{\"streams\":[]}")
+                            .getBytes(StandardCharsets.UTF_8))
+                    .build();
+            case FFMPEG -> ScriptedProcess.builder().output(new byte[0]).stderr(AC3_LEVELS).build();
+          };
+        });
+  }
+
+  private static String selectedStreamOf(ProbeCommand command) {
+    var arguments = command.arguments();
+    return arguments.get(arguments.indexOf("-select_streams") + 1);
+  }
+
+  private static void awaitEvents(
+      ScriptedWorkerRuntime.Connection connection, EventCase... expected) {
+    await()
+        .atMost(EVENT_LIMIT)
+        .untilAsserted(() -> assertThat(eventsOf(connection)).containsExactly(expected));
+  }
+
+  private static void assertFailedAs(
+      ScriptedWorkerRuntime.Connection connection, JobAttemptFailure failure) {
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_FAILED);
+    assertThat(
+            connection.events().stream()
+                .filter(EstablishWorkerSessionRequest::hasJobAttemptFailed)
+                .findFirst()
+                .map(event -> event.getJobAttemptFailed().getFailure()))
+        .isEqualTo(Optional.of(failure));
+  }
+
+  // The job attempt events, without the registration, the probe capacity changes and the progress.
+  private static List<EventCase> eventsOf(ScriptedWorkerRuntime.Connection connection) {
+    return connection.events().stream()
+        .map(EstablishWorkerSessionRequest::getEventCase)
+        .filter(
+            eventCase ->
+                eventCase != EventCase.REGISTRATION
+                    && eventCase != EventCase.PROBE_CAPACITY_CHANGED
+                    && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
+        .toList();
+  }
+}
