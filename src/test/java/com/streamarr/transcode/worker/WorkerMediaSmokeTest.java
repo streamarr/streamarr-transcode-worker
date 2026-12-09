@@ -13662,7 +13662,11 @@ class WorkerMediaSmokeTest {
                       .setJob(asTheServerSendsIt(job)))
               .build());
 
-      var failure = controlPlane.failed.get(JOB_LIMIT.toSeconds(), TimeUnit.SECONDS);
+      var report =
+          CompletableFuture.anyOf(controlPlane.failed, controlPlane.completed)
+              .get(JOB_LIMIT.toSeconds(), TimeUnit.SECONDS);
+      assertThat(report).as("the attempt's report").isInstanceOf(JobAttemptFailed.class);
+      var failure = controlPlane.failed.join();
       return new FailedExecution(
           failure,
           new MediaUploads(List.copyOf(controlPlane.names), Map.copyOf(controlPlane.segments)),
