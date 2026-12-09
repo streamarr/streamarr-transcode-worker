@@ -642,7 +642,7 @@ public final class TranscodeWorker implements AutoCloseable {
 
     TranscodeRequest request;
     try {
-      request = jobMapper.map(job, sourceAudioOf(chosenAudio));
+      request = jobMapper.map(job, chosenAudio);
     } catch (InvalidJobSpecificationException _) {
       return Optional.empty();
     }
@@ -773,7 +773,7 @@ public final class TranscodeWorker implements AutoCloseable {
     Optional<EncoderBackend> encoder;
     Producer producer;
     try {
-      var mapped = jobMapper.map(job, sourceAudioOf(chosenAudio));
+      var mapped = jobMapper.map(job, chosenAudio);
       var request =
           readPosition
               .map(
@@ -816,12 +816,6 @@ public final class TranscodeWorker implements AutoCloseable {
 
     producer.outcome().thenAccept(outcome -> settleAttempt(attempt, outcome));
     return new Started();
-  }
-
-  private static Optional<SourceAudio> sourceAudioOf(ChosenAudio chosenAudio) {
-    return chosenAudio instanceof ChosenAudio.Read(var facts)
-        ? Optional.of(facts)
-        : Optional.empty();
   }
 
   // Encodes share the slots' memory and copies their own, so a copy never waits for room that

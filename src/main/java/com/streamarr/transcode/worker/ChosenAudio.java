@@ -20,6 +20,11 @@ sealed interface ChosenAudio {
   /** The read failed, so the attempt cannot choose how to encode the audio. */
   record Unreadable(Exception failure) implements ChosenAudio {}
 
+  /** The facts of the stream that the variant's own segments carry, when the worker read it. */
+  default Optional<SourceAudio> variantAudio() {
+    return this instanceof Read(var facts) ? Optional.of(facts) : Optional.empty();
+  }
+
   static SourceAudio factsOf(ProbeStreamInfo stream, Optional<DownmixLevels> levels) {
     return SourceAudio.builder()
         .loRoLevels(levels.map(read -> new SourceAudio.LoRoLevels(read.center(), read.surround())))

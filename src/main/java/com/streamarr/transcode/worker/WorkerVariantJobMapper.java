@@ -11,7 +11,6 @@ import com.streamarr.transcode.engine.AudioMode;
 import com.streamarr.transcode.engine.EncoderPreset;
 import com.streamarr.transcode.engine.ExactSegmentStarts;
 import com.streamarr.transcode.engine.OutputFrameRate;
-import com.streamarr.transcode.engine.SourceAudio;
 import com.streamarr.transcode.engine.SpeakerLayout;
 import com.streamarr.transcode.engine.SubtitleDecision;
 import com.streamarr.transcode.engine.SubtitleMode;
@@ -52,16 +51,16 @@ final class WorkerVariantJobMapper {
    *     time, or carries a keyframe search time on any other attempt
    */
   TranscodeRequest map(VariantJob job) {
-    return map(job, Optional.empty());
+    return map(job, new ChosenAudio.NotRead());
   }
 
   /**
-   * Maps the job with the facts of the audio stream that it encodes, which a job that names its
-   * audio's output layout needs.
+   * Maps the job with what the worker read of the audio stream that it encodes, which a job that
+   * names its audio's output layout needs.
    *
    * @throws InvalidJobSpecificationException as {@link #map(VariantJob)} does
    */
-  TranscodeRequest map(VariantJob job, Optional<SourceAudio> sourceAudio) {
+  TranscodeRequest map(VariantJob job, ChosenAudio chosenAudio) {
     var variant = job.getVariant();
     var execution = job.getExecution();
     return TranscodeRequest.builder()
@@ -84,7 +83,7 @@ final class WorkerVariantJobMapper {
         .seekPosition(seekPosition(execution))
         .readFromLastKeyframePresentingAtOrBefore(keyframeSearchTime(job))
         .videoEnd(videoEnd(execution))
-        .sourceAudio(sourceAudio)
+        .sourceAudio(chosenAudio.variantAudio())
         .advertisedEnd(advertisedEnd(job))
         .build();
   }
