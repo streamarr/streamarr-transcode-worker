@@ -30,8 +30,11 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
           + ":h='if(lt(abs(a-ref_a),0.01),rh,if(gt(a,rdar),trunc(rw*ref_sar/a/2)*2,rh))'"
           + ":eval=frame";
   private static final String IN_BT709 = ":out_color_matrix=bt709:out_range=tv,format=yuva420p";
+  private static final String SIZED_BY_THE_FIRST_PICTURE =
+      "settb=AVTB,split[burn_in_picture][burn_in_pictures];"
+          + "[burn_in_pictures]trim=end_frame=1[burn_in_size];";
   private static final String ON_THE_FRAME_GRID_IN_MICROSECONDS =
-      "fps=24/1:eof_action=pass,settb=AVTB,split[burn_in_picture][burn_in_size];";
+      "fps=24/1:eof_action=pass," + SIZED_BY_THE_FIRST_PICTURE;
   private static final String HALF_A_FRAME_EARLIER = ",setpts=PTS-20833";
   private static final String DRAWN_ON_THE_PICTURE =
       "[burn_in_subtitle];[burn_in_picture][burn_in_subtitle]"
@@ -122,6 +125,19 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
                 + HALF_A_FRAME_EARLIER
                 + DRAWN_ON_THE_PICTURE
                 + "yuv420,settb=1/24[burned_video]");
+  }
+
+  @Test
+  @DisplayName(
+      "Should size the subtitle by the encode's first picture alone when an encode burns in a"
+          + " subtitle")
+  void shouldSizeTheSubtitleByTheEncodesFirstPictureAloneWhenAnEncodeBurnsInASubtitle() {
+    var command = commandOf(request(sdrEncode().build()).build(), "libx264");
+
+    assertThat(graphOf(command))
+        .contains(
+            "split[burn_in_picture][burn_in_pictures];[burn_in_pictures]trim=end_frame=1"
+                + "[burn_in_size];[1:3][burn_in_size]scale=");
   }
 
   @ParameterizedTest(name = "{0} frames a second")
@@ -276,8 +292,9 @@ class FfmpegCommandBuilderSubtitleBurnInTest {
     assertThat(command.get(command.lastIndexOf("-filter_complex") + 1))
         .startsWith("[0:0]scale=-2:1080")
         .contains(
-            ",fps=24/1:eof_action=pass,tpad=stop=-1:stop_mode=clone,trim=end_pts=1584,settb=AVTB,"
-                + "split[burn_in_picture][burn_in_size];[2:3][burn_in_size]")
+            ",fps=24/1:eof_action=pass,tpad=stop=-1:stop_mode=clone,trim=end_pts=1584,"
+                + SIZED_BY_THE_FIRST_PICTURE
+                + "[2:3][burn_in_size]")
         .endsWith(
             DRAWN_ON_THE_PICTURE
                 + "yuv420,settb=1/24[held_video];[filtered_held_audio]anull[held_audio]");

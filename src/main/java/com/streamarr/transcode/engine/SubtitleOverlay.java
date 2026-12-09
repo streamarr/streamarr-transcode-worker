@@ -22,6 +22,7 @@ record SubtitleOverlay(
     @NonNull Optional<HdrTransfer> hdrTransfer) {
 
   private static final String PICTURE = "[burn_in_picture]";
+  private static final String PICTURES = "[burn_in_pictures]";
   private static final String PICTURE_SIZE = "[burn_in_size]";
   private static final String SUBTITLE = "[burn_in_subtitle]";
 
@@ -36,6 +37,13 @@ record SubtitleOverlay(
       "scale=w='if(lt(abs(a-ref_a),0.01),rw,if(gt(a,rdar),rw,trunc(rh*a/ref_sar/2)*2))'"
           + ":h='if(lt(abs(a-ref_a),0.01),rh,if(gt(a,rdar),trunc(rw*ref_sar/a/2)*2,rh))'"
           + ":eval=frame";
+
+  // Before the scale filter sizes a canvas, it takes from its second input a picture at or after
+  // the canvas's time. Given every picture, it drew FFmpeg through the pictures up to the next
+  // line's time whenever nothing else timed the canvases, as in a source without audio, and the
+  // overlay's input held them all until that line. A variant's pictures have one size, so the
+  // scale filter gets the first picture alone and waits for no other.
+  private static final String FIRST_ALONE = "trim=end_frame=1";
 
   // A subtitle's colours are full-range BT.709 RGB. Converted to BT.2020 by the matrix alone, its
   // white would be the transfer's peak: 10,000 cd/m² in PQ. Told both transfers, the scale filter
@@ -63,6 +71,10 @@ record SubtitleOverlay(
     return IN_MICROSECONDS
         + ",split"
         + PICTURE
+        + PICTURES
+        + ";"
+        + PICTURES
+        + FIRST_ALONE
         + PICTURE_SIZE
         + ";["
         + subtitleInput
