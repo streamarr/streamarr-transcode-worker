@@ -11,7 +11,8 @@ import lombok.NonNull;
  * with.
  *
  * @param sourceAudio what the worker read of the stream, which an encode in a named layout requires
- * @param firstSample the time of the track's first sample, as the worker read it from the source
+ * @param firstSample the time of the track's first sample, as the worker read it from the source:
+ *     the first packet of a track that the job copies, and the probed start of one that it encodes
  */
 @Builder
 public record AudioRendition(

@@ -183,25 +183,25 @@ public final class FfprobeExecutor {
 
   /**
    * Where FFmpeg starts the timeline of the source for a command that uses the streams with the
-   * indexes {@code usedStreams}, as one ffprobe run reads the start time of the container and of
-   * each stream.
+   * indexes {@code usedStreams}, and each stream's probed start on that timeline, as one ffprobe
+   * run reads the start of the container and of each stream.
    *
    * @throws ChosenAudioException when ffprobe fails
    */
-  public InputStart readInputStart(@NonNull Path source, @NonNull Set<Integer> usedStreams)
+  public SourceStarts readSourceStarts(@NonNull Path source, @NonNull Set<Integer> usedStreams)
       throws ExecutionException, InterruptedException {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
     arguments.addAll(
         List.of(
             SHOW_ENTRIES,
-            "format=format_name,start_time:stream=index,start_time",
+            "format=format_name,start_time:stream=index,start_time,start_pts,time_base",
             source.toString()));
     var output = run(arguments);
     if (output.exitCode() != 0) {
       throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
     }
 
-    return InputStart.read(objectMapper.readTree(output.stdout()), usedStreams);
+    return SourceStarts.read(objectMapper.readTree(output.stdout()), usedStreams);
   }
 
   /**

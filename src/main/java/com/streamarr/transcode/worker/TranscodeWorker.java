@@ -730,9 +730,9 @@ public final class TranscodeWorker implements AutoCloseable {
     return new ChosenAudio.Read(readStream(source, specifier, output));
   }
 
-  // Reads, in ascending source stream index, the first sample of each rendition that the job
-  // copies, from which the copy's grid counts (ADR 0043), and the stream of each rendition that the
-  // job encodes in a layout that it names.
+  // Reads the first sample of each rendition's track, from which the renditions' grids count (ADR
+  // 0043), and, in ascending source stream index, the stream of each rendition that the job
+  // encodes in a layout that it names.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
@@ -746,19 +746,21 @@ public final class TranscodeWorker implements AutoCloseable {
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
   }
 
+  // A copied track's first sample is its first packet, which one more ffprobe run reads, in
+  // ascending source stream index. An encoded track's is its stream's probed start, which the read
+  // of the source's start times already holds.
   private Map<Integer, StreamTime> readFirstSamples(VariantJob job, Path source)
       throws ExecutionException, InterruptedException {
     var firstSamples = new TreeMap<Integer, StreamTime>();
+    var starts = ffprobe.readSourceStarts(source, WorkerVariantJobMapper.usedStreamsOf(job));
     var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
-    if (copies.isEmpty()) {
-      return firstSamples;
-    }
-
-    var inputStart = ffprobe.readInputStart(source, WorkerVariantJobMapper.usedStreamsOf(job));
-    for (var streamIndex : copies) {
-      ffprobe
-          .readFirstSampleTime(source, String.valueOf(streamIndex), inputStart)
-          .ifPresent(first -> firstSamples.put(streamIndex, streamTimeOf(first)));
+    for (var streamIndex : WorkerVariantJobMapper.renditionStreamsOf(job)) {
+      var first =
+          copies.contains(streamIndex)
+              ? ffprobe.readFirstSampleTime(
+                  source, String.valueOf(streamIndex), starts.inputStart())
+              : starts.probedStartOf(streamIndex);
+      first.ifPresent(time -> firstSamples.put(streamIndex, streamTimeOf(time)));
     }
 
     return firstSamples;

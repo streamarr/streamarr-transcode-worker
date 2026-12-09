@@ -1,6 +1,5 @@
 package com.streamarr.transcode.worker;
 
-import static build.buf.gen.streamarr.transcode.v1.AudioMode.AUDIO_MODE_COPY;
 import static build.buf.gen.streamarr.transcode.v1.AudioMode.AUDIO_MODE_TRANSCODE;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 
@@ -555,13 +554,11 @@ final class WorkerVariantJobMapper {
 
   /**
    * Whether the worker reads the job's audio from the source before FFmpeg starts: the facts of a
-   * stream that the job encodes in a layout that it names, and the first sample of a rendition that
-   * it copies.
+   * stream that the job encodes in a layout that it names, and the first sample of each rendition's
+   * track.
    */
   static boolean readsItsAudio(VariantJob job) {
-    return namesAudioLayout(job)
-        || job.getDecision().getAudioRenditions().getRenditionsByStreamIndexMap().values().stream()
-            .anyMatch(rendition -> rendition.getDecision().getMode() == AUDIO_MODE_COPY);
+    return namesAudioLayout(job) || job.getDecision().hasAudioRenditions();
   }
 
   /** Whether the job names the source stream of the audio that it copies or encodes. */
@@ -603,6 +600,15 @@ final class WorkerVariantJobMapper {
             (streamIndex, rendition) ->
                 rendition.channelLayout().ifPresent(layout -> layouts.put(streamIndex, layout)));
     return layouts;
+  }
+
+  /**
+   * The source stream index of each audio rendition of the job, in ascending order.
+   *
+   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
+   */
+  static SortedSet<Integer> renditionStreamsOf(VariantJob job) {
+    return new TreeSet<>(renditionDecisions(job.getDecision()).keySet());
   }
 
   /**
