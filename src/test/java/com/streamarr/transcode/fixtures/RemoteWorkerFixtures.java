@@ -46,9 +46,17 @@ public final class RemoteWorkerFixtures {
    */
   public static FfmpegTranscodeEngine.FfmpegTranscodeEngineBuilder engineBuilder(
       ProcessLauncher launcher, String encodersOutput) {
+    return engineBuilder(launcher, new FfmpegListings(encodersOutput));
+  }
+
+  // What the FFmpeg prints for -encoders.
+  private record FfmpegListings(String encoders) {}
+
+  private static FfmpegTranscodeEngine.FfmpegTranscodeEngineBuilder engineBuilder(
+      ProcessLauncher launcher, FfmpegListings listings) {
     var capabilityService =
         new TranscodeCapabilityService(
-            "ffmpeg", command -> new CompatibleFfmpegProcess(stdoutOf(command, encodersOutput)));
+            "ffmpeg", command -> new CompatibleFfmpegProcess(stdoutOf(command, listings)));
     capabilityService.detectCapabilities();
 
     return FfmpegTranscodeEngine.builder()
@@ -58,25 +66,25 @@ public final class RemoteWorkerFixtures {
         .encoderStallTimeout(FfmpegTranscodeEngine.DEFAULT_ENCODER_STALL_TIMEOUT);
   }
 
-  private static String stdoutOf(ProcessBuilder command, String encodersOutput) {
+  private static byte[] stdoutOf(ProcessBuilder command, FfmpegListings listings) {
     var arguments = command.command();
     if (arguments.contains("muxer=mp4")) {
-      return FfmpegMuxerHelpFixtures.FRAGMENTED_MP4_MUXER_HELP;
+      return FfmpegMuxerHelpFixtures.FRAGMENTED_MP4_MUXER_HELP.getBytes(StandardCharsets.UTF_8);
     }
 
     if (arguments.contains("-encoders")) {
-      return encodersOutput;
+      return listings.encoders().getBytes(StandardCharsets.UTF_8);
     }
 
-    return "";
+    return new byte[0];
   }
 
   private static class CompatibleFfmpegProcess extends Process {
 
     private final InputStream inputStream;
 
-    CompatibleFfmpegProcess(String stdout) {
-      inputStream = new ByteArrayInputStream(stdout.getBytes(StandardCharsets.UTF_8));
+    CompatibleFfmpegProcess(byte[] stdout) {
+      inputStream = new ByteArrayInputStream(stdout);
     }
 
     @Override
