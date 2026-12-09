@@ -2039,7 +2039,7 @@ class WorkerMediaSmokeTest {
             renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, renditions));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
-    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment2(job));
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
 
     var rate = renditionRateOf(uploads, 2);
     var grid = new FrameGrid(firstSampleOf(source, 1, rate), frameSamples);
@@ -2077,7 +2077,7 @@ class WorkerMediaSmokeTest {
     var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, renditions);
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
-    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment1(job));
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 1));
 
     var origin = probedStartOf(source, 1, 48_000);
     assertThat(Math.floorMod(origin, 1_024))
@@ -2114,7 +2114,7 @@ class WorkerMediaSmokeTest {
     var job = inSegmentsOf3Seconds(lateTrackJob(source, monoFlac()));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
-    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment2(job));
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
 
     var grid =
         new FrameGrid(
@@ -2157,7 +2157,7 @@ class WorkerMediaSmokeTest {
     var job = inSegmentsOf3Seconds(lateTrackJob(source, monoFlac()));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
-    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment2(job));
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
 
     assertThat(renditionRateOf(uploads, 2)).isEqualTo(rate);
     assertThat(renditionSamplesOf(uploads, 2, 0))
@@ -2219,7 +2219,7 @@ class WorkerMediaSmokeTest {
     var job = inSegmentsOf3Seconds(lateTrackJob(source, stereoAac));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
-    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment2(job));
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
 
     assertThat(renditionOf(uploads, 2)).containsExactly("aac,audio,48000,2");
     assertEveryFrameStartsOnTheGrid(
@@ -2255,7 +2255,7 @@ class WorkerMediaSmokeTest {
     var uploads = execute(engine(softwareCapabilities()), root, job.build());
 
     var laterUploads =
-        execute(engine(softwareCapabilities()), root, attemptFromSegment2(job.build()));
+        execute(engine(softwareCapabilities()), root, attemptFromSegment(job.build(), 2));
 
     var grid =
         new FrameGrid(
@@ -2357,13 +2357,6 @@ class WorkerMediaSmokeTest {
     return new BigDecimal(line.split(",")[0]);
   }
 
-  // The job's replacement attempt that starts at segment 1.
-  private static VariantJob attemptFromSegment1(VariantJob job) {
-    var replacement = job.toBuilder().setJobAttemptId(toProto(UUID.randomUUID()));
-    replacement.getExecutionBuilder().setStartSequenceNumber(1);
-    return replacement.build();
-  }
-
   // The job in four segments of 3 s, which reach past the fixture's 10 s.
   private static VariantJob inSegmentsOf3Seconds(VariantJob job) {
     var shorter = job.toBuilder();
@@ -2371,11 +2364,11 @@ class WorkerMediaSmokeTest {
     return shorter.build();
   }
 
-  // The replacement attempt, of a job in segments of 3 s, that starts at segment 2, at 6 s. It
-  // seeks the source one segment period earlier, to 3 s.
-  private static VariantJob attemptFromSegment2(VariantJob job) {
+  // The job's replacement attempt that starts at the segment. An attempt of a job in segments of
+  // 3 s that starts at segment 2, at 6 s, seeks the source one segment period earlier, to 3 s.
+  private static VariantJob attemptFromSegment(VariantJob job, int sequenceNumber) {
     var replacement = job.toBuilder().setJobAttemptId(toProto(UUID.randomUUID()));
-    replacement.getExecutionBuilder().setStartSequenceNumber(2);
+    replacement.getExecutionBuilder().setStartSequenceNumber(sequenceNumber);
     return replacement.build();
   }
 
