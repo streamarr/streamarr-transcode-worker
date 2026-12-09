@@ -73,10 +73,10 @@ final class SubtitleGate {
   private static Decision decideCodec(ProbedStream stream, String streamName) {
     var codecName = stream.codecName();
     return switch (codecName) {
-      case "subrip" -> new Passed(stream.index(), TextSubtitleCodec.SUBRIP);
-      case "ass", "ssa" -> new Passed(stream.index(), TextSubtitleCodec.ASS);
-      case "webvtt" -> new Passed(stream.index(), TextSubtitleCodec.WEBVTT);
-      case "mov_text" -> new Passed(stream.index(), TextSubtitleCodec.MOV_TEXT);
+      case "subrip" -> new Passed(stream.index(), SubtitleCodec.SUBRIP);
+      case "ass", "ssa" -> new Passed(stream.index(), SubtitleCodec.ASS);
+      case "webvtt" -> new Passed(stream.index(), SubtitleCodec.WEBVTT);
+      case "mov_text" -> new Passed(stream.index(), SubtitleCodec.MOV_TEXT);
       case "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub" ->
           new Failed(
               SubtitleTrackFailureReason.IMAGE_SUBTITLE_CODEC,
@@ -90,7 +90,7 @@ final class SubtitleGate {
 
   sealed interface Decision {}
 
-  record Passed(int streamIndex, TextSubtitleCodec codec) implements Decision {}
+  record Passed(int streamIndex, SubtitleCodec codec) implements Decision {}
 
   record Failed(SubtitleTrackFailureReason reason, String diagnostic) implements Decision {}
 }

@@ -62,7 +62,7 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
     tracks.forEach(track -> arguments.addAll(List.of("-map", "0:" + track.streamIndex())));
     arguments.addAll(List.of("-map", "1:a", "-c", "copy"));
     for (var position = 0; position < tracks.size(); position++) {
-      if (tracks.get(position).codec() == TextSubtitleCodec.MOV_TEXT) {
+      if (tracks.get(position).codec() == SubtitleCodec.MOV_TEXT) {
         arguments.addAll(List.of("-c:s:" + position, WEBVTT));
       }
     }
@@ -76,7 +76,7 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
   }
 
   /** Writes the document of the carrier's track at the position, from standard input. */
-  List<String> document(int position, @NonNull TextSubtitleCodec codec) {
+  List<String> document(int position, @NonNull SubtitleCodec codec) {
     var arguments = new ArrayList<>(fromStandardInput(CARRIER_FORMAT));
     arguments.addAll(List.of("-map", "0:" + position, "-c", "copy"));
     arguments.addAll(toStandardOutput(codec.format()));
@@ -88,10 +88,10 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
    * mov_text stream is encoded to WebVTT as the document is written.
    */
   List<String> subtitleFileDocument(
-      @NonNull Path file, int streamIndex, @NonNull TextSubtitleCodec codec) {
+      @NonNull Path file, int streamIndex, @NonNull SubtitleCodec codec) {
     var arguments = new ArrayList<>(List.of("-i", file.toString(), "-map", "0:" + streamIndex));
     arguments.addAll(
-        codec == TextSubtitleCodec.MOV_TEXT
+        codec == SubtitleCodec.MOV_TEXT
             ? List.of("-c:s", WEBVTT, "-max_error_rate", "1")
             : List.of("-c", "copy"));
     arguments.addAll(toStandardOutput(codec.format()));
@@ -175,7 +175,7 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
   }
 
   /** Converts a SubRip or ASS document on standard input to WebVTT. */
-  List<String> conversion(@NonNull TextSubtitleCodec codec) {
+  List<String> conversion(@NonNull SubtitleCodec codec) {
     var arguments = new ArrayList<>(fromStandardInput(codec.format()));
     arguments.addAll(List.of("-c:s", WEBVTT));
     arguments.addAll(toStandardOutput(WEBVTT));

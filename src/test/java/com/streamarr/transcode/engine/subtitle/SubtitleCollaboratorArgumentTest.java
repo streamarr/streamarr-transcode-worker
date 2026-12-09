@@ -46,7 +46,7 @@ class SubtitleCollaboratorArgumentTest {
     var documents = new TrackDocuments(processes, commands, OptionalLong.empty());
     var files = new SubtitleFiles(probe, documents);
     var limits = limits().build();
-    var gated = new GatedTrack(0, 0, track(0).build(), TextSubtitleCodec.SUBRIP);
+    var gated = new GatedTrack(0, 0, track(0).build(), SubtitleCodec.SUBRIP);
     return Stream.of(
         lacking("FileProbe", "processes", () -> new FileProbe(null, commands)),
         lacking("FileProbe", "commands", () -> new FileProbe(processes, null)),
@@ -60,7 +60,7 @@ class SubtitleCollaboratorArgumentTest {
         lacking(
             "SubtitleCommands.subtitleFileDocument",
             "file",
-            () -> commands.subtitleFileDocument(null, 0, TextSubtitleCodec.SUBRIP)),
+            () -> commands.subtitleFileDocument(null, 0, SubtitleCodec.SUBRIP)),
         lacking(
             "SubtitleCommands.subtitleFileDocument",
             "codec",
