@@ -53,7 +53,7 @@ final class TrackDocuments {
                 .outputLimit(outputLimit)
                 .errorLines(errors::read)
                 .build());
-    var failure = failure(track, run);
+    var failure = failure(run);
     if (failure.isPresent()) {
       return failure.get();
     }
@@ -65,7 +65,7 @@ final class TrackDocuments {
       throws InterruptedException {
     var track = carrier.tracks().get(carrierStream);
     var run = run(commands.document(carrierStream, track.codec()), carrier.carrier());
-    var failure = failure(track, run);
+    var failure = failure(run);
     if (failure.isPresent()) {
       return failure.get();
     }
@@ -80,28 +80,27 @@ final class TrackDocuments {
     return switch (track.codec()) {
       case SUBRIP -> converted(track, ConvertibleDocument.subRip(document, codePage));
       case ASS -> converted(track, ConvertibleDocument.ass(document, codePage));
-      case WEBVTT -> copied(track, document, 0);
-      case MOV_TEXT -> copied(track, document, decodeErrors);
+      case WEBVTT -> copied(document, track.request().rightToLeft(), 0);
+      case MOV_TEXT -> copied(document, track.request().rightToLeft(), decodeErrors);
     };
   }
 
   private SubtitleTrackResult converted(GatedTrack track, ConvertibleDocument source)
       throws InterruptedException {
-    var tooLarge = tooLarge(track, source.original().text());
+    var tooLarge = tooLarge(source.original().text());
     if (tooLarge.isPresent()) {
       return tooLarge.get();
     }
 
     var input = ByteBuffer.wrap(source.conversionInput().getBytes(UTF_8));
     var conversion = run(commands.conversion(track.codec()), input);
-    var failure = failure(track, conversion);
+    var failure = failure(conversion);
     if (failure.isPresent()) {
       return failure.get();
     }
 
     var webVtt = DeliveredWebVtt.from(conversion.outputBytes(), track.request().rightToLeft());
     return withinLimit(
-        track,
         extracted(webVtt)
             .originalDocument(Optional.of(source.original()))
             .lostNotUtf8LineCount(0)
@@ -111,10 +110,9 @@ final class TrackDocuments {
             .build());
   }
 
-  private SubtitleTrackResult copied(GatedTrack track, byte[] document, int rejectedCues) {
-    var webVtt = DeliveredWebVtt.from(document, track.request().rightToLeft());
+  private SubtitleTrackResult copied(byte[] document, boolean rightToLeft, int rejectedCues) {
+    var webVtt = DeliveredWebVtt.from(document, rightToLeft);
     return withinLimit(
-        track,
         extracted(webVtt)
             .lostNotUtf8LineCount(rejectedCues)
             .lostAssDrawingLineCount(0)
@@ -132,35 +130,35 @@ final class TrackDocuments {
             .build());
   }
 
-  private Optional<FailedSubtitleTrack> failure(GatedTrack track, ProcessOutcome run) {
+  private Optional<FailedSubtitleTrack> failure(ProcessOutcome run) {
     if (run.outputExceeded()) {
       return Optional.of(
-          track.failed(
+          new FailedSubtitleTrack(
               SubtitleTrackFailureReason.DOCUMENT_TOO_LARGE,
               "FFmpeg wrote more than " + outputLimit + " bytes"));
     }
 
     if (run.exitCode() != 0) {
       return Optional.of(
-          track.failed(SubtitleTrackFailureReason.EXTRACTION_FAILED, run.diagnostic()));
+          new FailedSubtitleTrack(SubtitleTrackFailureReason.EXTRACTION_FAILED, run.diagnostic()));
     }
 
     return Optional.empty();
   }
 
-  private SubtitleTrackResult withinLimit(GatedTrack track, ExtractedSubtitleTrack extracted) {
-    var tooLarge = tooLarge(track, extracted.webVttDocument());
+  private SubtitleTrackResult withinLimit(ExtractedSubtitleTrack extracted) {
+    var tooLarge = tooLarge(extracted.webVttDocument());
     return tooLarge.isPresent() ? tooLarge.get() : extracted;
   }
 
-  private Optional<FailedSubtitleTrack> tooLarge(GatedTrack track, String document) {
+  private Optional<FailedSubtitleTrack> tooLarge(String document) {
     var length = document.getBytes(UTF_8).length;
     if (length <= documentLengthLimit) {
       return Optional.empty();
     }
 
     return Optional.of(
-        track.failed(
+        new FailedSubtitleTrack(
             SubtitleTrackFailureReason.DOCUMENT_TOO_LARGE,
             "a document holds " + length + " bytes, over the limit of " + documentLengthLimit));
   }
