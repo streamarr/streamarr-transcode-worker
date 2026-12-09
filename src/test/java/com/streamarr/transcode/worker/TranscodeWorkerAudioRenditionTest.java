@@ -53,6 +53,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -127,6 +128,14 @@ class TranscodeWorkerAudioRenditionTest {
   // The pinned ffprobe's answer to the read of an audio stream's first packet, here at 0 in a
   // container that starts at 0.
   private static final String FIRST_PACKET_AT_ZERO = firstPacket(0, "1/48000");
+
+  // The first eight frames that the pinned ffprobe decodes of Opus stereo in Matroska, from a
+  // track that starts 0.5 s late.
+  private static final String OPUS_FRAMES =
+      """
+      [{"pts":501,"nb_samples":648},{"pts":514,"nb_samples":960},{"pts":534,"nb_samples":960},
+        {"pts":554,"nb_samples":960},{"pts":574,"nb_samples":960},{"pts":594,"nb_samples":960},
+        {"pts":614,"nb_samples":960},{"pts":634,"nb_samples":960}]""";
 
   // The read interval of the run that reads only a stream's first packet.
   private static final String FIRST_PACKET_ONLY = "%+#1";
@@ -1022,6 +1031,71 @@ class TranscodeWorkerAudioRenditionTest {
         Arguments.of("in a named layout", inANamedLayout));
   }
 
+  // ffprobe prints the times of Opus's frames in Matroska's whole milliseconds. The first frame
+  // lacks the 312 samples of the encoder's delay.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("encodesOfAnOpusTrack")
+  @DisplayName(
+      "Should place each decoded frame on the frames that ffprobe read of the track when an"
+          + " encoded rendition's track holds frames of one length after the first")
+  void shouldPlaceEachDecodedFrameOnTheFramesThatFfprobeReadWhenTheyHoldOneLengthAfterTheFirst(
+      String encode, AudioDecision.Builder decision) throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionOf(decision));
+
+    var connection =
+        start(launcher, ffprobeAnswering(Map.of("2", opusDecodedAs(OPUS_FRAMES))), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:1"))
+        .as("%s: frames 960 samples apart from the end of a first frame of 648 at 501 ms", encode)
+        .startsWith("asetpts='PTS+if(lte(abs(st(1,(round(501*SR/1000)+648)+round((")
+        .contains(")/960)*960-(")
+        .contains(")),1*SR/1000+1),round(ld(1)/SR/TB),0)',");
+  }
+
+  private static Stream<Arguments> encodesOfAnOpusTrack() {
+    var inANamedLayout =
+        encoded("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    return Stream.of(
+        Arguments.of("in a named layout", inANamedLayout),
+        Arguments.of("to FLAC of a channel count", encoded("flac")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("firstFramesThatPlaceNothing")
+  @DisplayName(
+      "Should leave each decoded frame at its decoded time when the frames that ffprobe read of an"
+          + " encoded rendition's track change length after the first, number fewer than three, or"
+          + " lack samples or times")
+  void shouldLeaveEachDecodedFrameAtItsDecodedTimeWhenFfprobesFramesOfTheTrackCannotPlaceIt(
+      String name, String stream2) throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = stereoEncodeJob();
+
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", stream2)), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:1")).as(name).doesNotContain("st(1,");
+  }
+
+  // An Opus stream can change its frames' length from one frame to the next.
+  private static Stream<Arguments> firstFramesThatPlaceNothing() {
+    var withoutATimeBase = opusDecodedAs(OPUS_FRAMES).replace("\"time_base\":\"1/1000\",", "");
+    var firstWithoutATime =
+        OPUS_FRAMES.replace("{\"pts\":501,\"nb_samples\":648}", "{\"nb_samples\":648}");
+    return Stream.of(
+        Arguments.of(
+            "frames that change length after the first",
+            opusDecodedAs(framesHolding(648, 960, 960, 480, 480, 960, 960, 960))),
+        Arguments.of("two frames", opusDecodedAs(framesHolding(648, 960))),
+        Arguments.of(
+            "a first frame without samples",
+            opusDecodedAs(framesHolding(0, 960, 960, 960, 960, 960, 960, 960))),
+        Arguments.of("a first frame without a time", opusDecodedAs(firstWithoutATime)),
+        Arguments.of("a stream without a time base", withoutATimeBase));
+  }
+
   @Test
   @DisplayName(
       "Should fail the attempt at startup and start no FFmpeg when ffprobe names no sample rate"
@@ -1416,6 +1490,26 @@ class TranscodeWorkerAudioRenditionTest {
           "streams":[{"codec_type":"audio","time_base":"%s"}]}
         """
         .formatted(pts, timeBase);
+  }
+
+  // The pinned ffprobe's description of Opus stereo in Matroska, as stream 2, with the first
+  // decoded frames of the stream that the JSON array holds.
+  private static String opusDecodedAs(String frames) {
+    return """
+        {"frames":%s,
+          "streams":[{"index":2,"codec_name":"opus","codec_type":"audio","sample_fmt":"fltp",
+            "sample_rate":"48000","channels":2,"channel_layout":"stereo","bits_per_sample":0,
+            "time_base":"1/1000","start_pts":501,"start_time":"0.501000"}]}
+        """
+        .formatted(frames);
+  }
+
+  // Decoded frames that hold the sample counts, 20 ms apart from 501 ms.
+  private static String framesHolding(int... samples) {
+    return IntStream.range(0, samples.length)
+        .mapToObj(
+            index -> "{\"pts\":%d,\"nb_samples\":%d}".formatted(501 + 20 * index, samples[index]))
+        .collect(Collectors.joining(",", "[", "]"));
   }
 
   // What the pinned ffprobe prints for the read of a source's start time and of its streams', in

@@ -671,66 +671,107 @@ class FfmpegCommandBuilderRenditionTest {
   }
 
   // Matroska rounds each packet's time to the millisecond, a coarser step than a sample at 48 kHz.
-  // A seeked attempt's first decoded frame takes its packet's rounded time, and FFmpeg counts each
-  // later frame on from it. Each codec listed codes frames that last a whole number of the steps.
-  @ParameterizedTest(name = "{0} {1}: frames that start {2} samples apart")
-  @CsvSource({
-    "aac, LC, 1024",
-    "aac, HE-AAC, 1024",
-    "ac3, , 1536",
-    "eac3, , 256",
-    "mp2, , 1152",
-    "mp3, , 576",
-    "alac, , 4096"
-  })
+  // FFmpeg's decoder can give a frame its packet's rounded time, so a decoded frame can start a few
+  // samples off the frames that the worker read of the track. A bound lasts a tick and a sample.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("placedFrames")
   @DisplayName(
-      "Should move a seeked attempt's decoded audio onto its track's frame grid before any other"
-          + " filter when the source rounds the track's packet times")
-  void shouldMoveASeekedAttemptsAudioOntoItsTracksFrameGridWhenTheSourceRoundsItsPacketTimes(
-      String codec, String profile, int step) {
-    var track =
-        SourceAudio.builder()
-            .codec(codec)
-            .profile(Optional.ofNullable(profile))
-            .channels(2)
-            .channelLayout(Optional.of("stereo"))
-            .sampleRate(OptionalInt.of(48_000))
-            .build();
+      "Should place each decoded frame of an encoded rendition on its track's frames before any"
+          + " other filter when the worker read the track's frames")
+  void shouldPlaceEachDecodedFrameOnItsTracksFramesBeforeAnyOtherFilterWhenTheWorkerReadThem(
+      String name, SourceAudio track, int startSequenceNumber, String placement) {
     var decision =
         decisionOf(
             TranscodeMode.AUDIO_TRANSCODE,
             startingAt(copy(1, "aac"), MINUS_21_MS),
             startingAt(rendition(2, encode("flac", "stereo").build(), track), AT_HALF_A_SECOND));
 
-    var cmd = command(request(decision).startSequenceNumber(10).build());
+    var cmd = command(request(decision).startSequenceNumber(startSequenceNumber).build());
 
-    assertThat(valueOf(cmd, "-filter:a:1"))
-        .startsWith(ontoTheTracksFrames("round(500*SR/1000)", step) + ",aresample=");
+    assertThat(valueOf(cmd, "-filter:a:1")).as(name).startsWith(placement + ",aresample=");
+  }
+
+  // A decoded track's first frame lacks the samples of the encoder's delay: 312 for Opus, and 256
+  // for AC-3.
+  private static Stream<Arguments> placedFrames() {
+    var aac = trackWithFrames("aac", new TrackFrames(AT_HALF_A_SECOND, 1024, 1024));
+    var aacPlacement = placedOnTheTracksFrames("(round(500*SR/1000)+1024)", 1024, "1*SR/1000+1");
+    return Stream.of(
+        Arguments.of("an attempt from the start", aac, 0, aacPlacement),
+        Arguments.of("an attempt from segment 10", aac, 10, aacPlacement),
+        Arguments.of(
+            "Opus, whose frames of 960 samples follow a first frame of 648",
+            trackWithFrames("opus", new TrackFrames(new StreamTime(501, 1, 1000), 648, 960)),
+            10,
+            placedOnTheTracksFrames("(round(501*SR/1000)+648)", 960, "1*SR/1000+1")),
+        Arguments.of(
+            "AC-3 whose first frame starts before the source",
+            trackWithFrames("ac3", new TrackFrames(MINUS_21_MS, 1280, 1536)),
+            10,
+            placedOnTheTracksFrames("(round(-21*SR/1000)+1280)", 1536, "1*SR/1000+1")),
+        Arguments.of(
+            "a track whose ticks last 2 ms",
+            trackWithFrames("aac", new TrackFrames(new StreamTime(250, 2, 1000), 1024, 1024)),
+            10,
+            placedOnTheTracksFrames("(round(500*SR/1000)+1024)", 1024, "2*SR/1000+1")),
+        Arguments.of(
+            "a track whose 99-sample frames last longer than two bounds of 49 samples",
+            trackWithFrames("pcm_s16le", new TrackFrames(AT_HALF_A_SECOND, 99, 99)),
+            10,
+            placedOnTheTracksFrames("(round(500*SR/1000)+99)", 99, "1*SR/1000+1")));
   }
 
   @Test
   @DisplayName(
-      "Should move a seeked attempt's decoded audio onto its track's frame grid before the"
+      "Should place each decoded frame of an encoded rendition on its track's frames before the"
           + " conversion to the encoder's input when the decision names no layout")
-  void shouldMoveASeekedAttemptsAudioOntoItsTracksFrameGridBeforeTheConversionToTheEncodersInput() {
+  void
+      shouldPlaceEachDecodedFrameBeforeTheConversionToTheEncodersInputWhenTheDecisionNamesNoLayout() {
+    var alac = trackWithFrames("alac", new TrackFrames(AT_HALF_A_SECOND, 4096, 4096));
     var decision =
         decisionOf(
             TranscodeMode.AUDIO_TRANSCODE,
             startingAt(copy(1, "aac"), MINUS_21_MS),
-            startingAt(
-                rendition(2, flacToTwoChannels(), source("alac", "stereo")), AT_HALF_A_SECOND));
+            startingAt(rendition(2, flacToTwoChannels(), alac), AT_HALF_A_SECOND));
 
     var cmd = command(request(decision).startSequenceNumber(10).build());
 
     assertThat(valueOf(cmd, "-filter:a:1"))
-        .startsWith(ontoTheTracksFrames("round(500*SR/1000)", 4096) + ",aformat=");
+        .startsWith(
+            placedOnTheTracksFrames("(round(500*SR/1000)+4096)", 4096, "1*SR/1000+1")
+                + ",aformat=");
+  }
+
+  // An encode of the video seeks to a keyframe and decodes the audio from there untrimmed.
+  @Test
+  @DisplayName(
+      "Should place each decoded frame of an encoded rendition on its track's frames when an"
+          + " attempt of a full transcode seeks to a keyframe")
+  void shouldPlaceEachDecodedFrameOnItsTracksFramesWhenAFullTranscodesAttemptSeeksToAKeyframe() {
+    var opus = trackWithFrames("opus", new TrackFrames(new StreamTime(501, 1, 1000), 648, 960));
+    var decision =
+        decisionOf(
+            TranscodeMode.FULL_TRANSCODE,
+            startingAt(copy(1, "aac"), MINUS_21_MS),
+            startingAt(rendition(2, encode("aac", "stereo").build(), opus), AT_HALF_A_SECOND));
+
+    var cmd =
+        command(
+            request(decision)
+                .startSequenceNumber(10)
+                .seekPosition(Optional.of(Duration.ofSeconds(57)))
+                .build());
+
+    assertThat(cmd).contains("-noaccurate_seek");
+    assertThat(valueOf(cmd, "-filter:a:1"))
+        .startsWith(placedOnTheTracksFrames("(round(501*SR/1000)+648)", 960, "1*SR/1000+1") + ",");
   }
 
   @Test
   @DisplayName(
-      "Should leave an encoded rendition's decoded start where FFmpeg puts it when the worker did"
-          + " not read the rendition's track")
-  void shouldLeaveTheDecodedStartWhenTheWorkerDidNotReadTheRenditionsTrack() {
+      "Should leave each decoded frame of an encoded rendition at its decoded time when the worker"
+          + " did not read the rendition's track")
+  void shouldLeaveEachDecodedFrameAtItsDecodedTimeWhenTheWorkerDidNotReadTheRenditionsTrack() {
     var aacToTwoChannels =
         AudioDecision.builder()
             .mode(AudioMode.TRANSCODE)
@@ -752,99 +793,52 @@ class FfmpegCommandBuilderRenditionTest {
   }
 
   @ParameterizedTest(name = "{0}")
-  @MethodSource("decodedStartsThatStay")
+  @MethodSource("framesThatStay")
   @DisplayName(
-      "Should leave an encoded rendition's decoded start where FFmpeg puts it when the attempt"
-          + " reads from the start, the source keeps each sample's time, its times tick more"
-          + " coarsely than its frames, or the worker does not know the track's frames")
-  void shouldLeaveTheDecodedStartWhenTheAttemptReadsFromTheStartOrTheWorkerCannotPlaceItsFrames(
-      String name, AudioRendition rendition, int startSequenceNumber) {
+      "Should leave each decoded frame of an encoded rendition at its decoded time when the worker"
+          + " read no frames or no sample rate of the track, the track's ticks last no longer than"
+          + " a sample, or its frames last no longer than two bounds")
+  void shouldLeaveEachDecodedFrameAtItsDecodedTimeWhenTheWorkerCannotPlaceTheTracksFrames(
+      String name, SourceAudio track) {
     var decision =
         decisionOf(
-            TranscodeMode.AUDIO_TRANSCODE, startingAt(copy(1, "aac"), MINUS_21_MS), rendition);
+            TranscodeMode.AUDIO_TRANSCODE,
+            startingAt(copy(1, "aac"), MINUS_21_MS),
+            startingAt(rendition(2, encode("aac", "stereo").build(), track), AT_HALF_A_SECOND));
 
-    var cmd = command(request(decision).startSequenceNumber(startSequenceNumber).build());
+    var cmd = command(request(decision).startSequenceNumber(10).build());
 
     assertThat(valueOf(cmd, "-filter:a:1")).as("the filters of %s", name).startsWith("aresample=");
   }
 
-  // An audio copy from segment 1 seeks one period earlier, to the source's start.
-  private static Stream<Arguments> decodedStartsThatStay() {
-    var stereoFlac = encode("flac", "stereo").build();
-    var alac = source("alac", "stereo");
+  // A bound lasts a tick and a sample: 49 samples for a tick of 1 ms at 48 kHz.
+  private static Stream<Arguments> framesThatStay() {
     var withoutRate =
-        SourceAudio.builder().codec("alac").channels(2).channelLayout(Optional.of("stereo"));
-    var aac =
         SourceAudio.builder()
-            .codec("aac")
+            .codec("alac")
             .channels(2)
             .channelLayout(Optional.of("stereo"))
-            .sampleRate(OptionalInt.of(48_000));
+            .frames(Optional.of(new TrackFrames(AT_HALF_A_SECOND, 4096, 4096)));
     return Stream.of(
+        Arguments.of("a track whose frames the worker did not read", source("alac", "stereo")),
         Arguments.of(
-            "an attempt from the start",
-            startingAt(rendition(2, stereoFlac, alac), AT_HALF_A_SECOND),
-            0),
+            "a track whose ticks count samples",
+            trackWithFrames(
+                "alac", new TrackFrames(new StreamTime(24_000, 1, 48_000), 4096, 4096))),
         Arguments.of(
-            "an attempt from segment 1, which reads from the start",
-            startingAt(rendition(2, stereoFlac, alac), AT_HALF_A_SECOND),
-            1),
+            "a track whose ticks count 90 kHz",
+            trackWithFrames(
+                "alac", new TrackFrames(new StreamTime(45_000, 1, 90_000), 4096, 4096))),
         Arguments.of(
-            "a track whose times count samples",
-            startingAt(rendition(2, stereoFlac, alac), new StreamTime(24_000, 1, 48_000)),
-            10),
+            "TrueHD, whose 40-sample frames last less than two bounds",
+            trackWithFrames("truehd", new TrackFrames(AT_HALF_A_SECOND, 40, 40))),
         Arguments.of(
-            "a track whose times count 90 kHz ticks",
-            startingAt(rendition(2, stereoFlac, alac), new StreamTime(45_000, 1, 90_000)),
-            10),
+            "a track whose 98-sample frames last two bounds",
+            trackWithFrames("pcm_s16le", new TrackFrames(AT_HALF_A_SECOND, 98, 98))),
         Arguments.of(
-            "a track whose times tick every 20 ms, longer than its 576-sample MP3 frames",
-            startingAt(
-                rendition(2, stereoFlac, source("mp3", "stereo")), new StreamTime(25, 1, 50)),
-            10),
-        Arguments.of("a track without a first sample", rendition(2, stereoFlac, alac), 10),
-        Arguments.of(
-            "a track without a sample rate",
-            startingAt(
-                rendition(2, encode("aac", "stereo").build(), withoutRate.build()),
-                AT_HALF_A_SECOND),
-            10),
-        Arguments.of(
-            "AAC LD, whose frames last 480 or 512 samples",
-            startingAt(
-                rendition(2, stereoFlac, aac.profile(Optional.of("LD")).build()), AT_HALF_A_SECOND),
-            10),
-        Arguments.of(
-            "xHE-AAC, whose frames can last 768 samples",
-            startingAt(
-                rendition(2, stereoFlac, aac.profile(Optional.of("xHE-AAC")).build()),
-                AT_HALF_A_SECOND),
-            10),
-        Arguments.of(
-            "AAC of a profile that the worker did not read",
-            startingAt(
-                rendition(2, stereoFlac, aac.profile(Optional.empty()).build()), AT_HALF_A_SECOND),
-            10),
-        Arguments.of(
-            "Opus, whose frames start its pre-skip before the track's first sample",
-            startingAt(rendition(2, stereoFlac, source("opus", "stereo")), AT_HALF_A_SECOND),
-            10),
-        Arguments.of(
-            "FLAC",
-            startingAt(rendition(2, stereoFlac, source("flac", "stereo")), AT_HALF_A_SECOND),
-            10),
-        Arguments.of(
-            "TrueHD",
-            startingAt(rendition(2, stereoFlac, source("truehd", "stereo")), AT_HALF_A_SECOND),
-            10),
-        Arguments.of(
-            "Vorbis",
-            startingAt(rendition(2, stereoFlac, source("vorbis", "stereo")), AT_HALF_A_SECOND),
-            10),
-        Arguments.of(
-            "PCM",
-            startingAt(rendition(2, stereoFlac, source("pcm_s24le", "stereo")), AT_HALF_A_SECOND),
-            10));
+            "a track whose ticks of 20 ms last longer than its 576-sample MP3 frames",
+            trackWithFrames("mp3", new TrackFrames(new StreamTime(25, 1, 50), 576, 576))),
+        Arguments.of("a track without a sample rate", withoutRate.build()));
   }
 
   @ParameterizedTest(name = "{0} Hz")
@@ -1108,18 +1102,19 @@ class FfmpegCommandBuilderRenditionTest {
         .build();
   }
 
-  // The filter that moves each decoded frame by the distance from a boundary of the track's frames,
-  // the end of the first decoded frame or the start of a later one, to the nearest point of the
-  // grid of frames the step apart from the track's start, unless that distance exceeds half a
-  // millisecond and a sample.
-  private static String ontoTheTracksFrames(String trackStart, int step) {
+  // The filter that moves each decoded frame onto its track's frames. The track's frames start at
+  // the end of its first frame and follow one another the step apart. A decoded frame moves by the
+  // distance from its boundary to the nearest of the track's frame boundaries, when that distance
+  // lies within the bound. The boundary is the end of the first decoded frame, and the start of
+  // each later one.
+  private static String placedOnTheTracksFrames(String firstFrameEnd, int step, String bound) {
     var boundary = "PTS*TB*SR+if(eq(N,0),NB_SAMPLES,0)";
     var distance =
-        trackStart
+        firstFrameEnd
             + "+round(("
             + boundary
             + "-"
-            + trackStart
+            + firstFrameEnd
             + ")/"
             + step
             + ")*"
@@ -1127,11 +1122,7 @@ class FfmpegCommandBuilderRenditionTest {
             + "-("
             + boundary
             + ")";
-    return "asetpts='PTS+if(lte(abs("
-        + distance
-        + "),1*SR/2000+1),round(("
-        + distance
-        + ")/SR/TB),0)'";
+    return "asetpts='PTS+if(lte(abs(st(1," + distance + "))," + bound + "),round(ld(1)/SR/TB),0)'";
   }
 
   // The filters that start an encoder's input at the sample that the expression of SR gives.
@@ -1162,6 +1153,17 @@ class FfmpegCommandBuilderRenditionTest {
         .codec("flac")
         .channels(2)
         .bitrate(128_000L)
+        .build();
+  }
+
+  // A stereo 48 kHz track whose frames the worker read.
+  private static SourceAudio trackWithFrames(String codec, TrackFrames frames) {
+    return SourceAudio.builder()
+        .codec(codec)
+        .channels(2)
+        .channelLayout(Optional.of("stereo"))
+        .sampleRate(OptionalInt.of(48_000))
+        .frames(Optional.of(frames))
         .build();
   }
 

@@ -2145,40 +2145,58 @@ class WorkerMediaSmokeTest {
         .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES - laterDelivered.firstTime(), 0, 0));
   }
 
-  // The second track is a 660 Hz tone, 0.5 s late, in AAC without perceptual noise substitution,
-  // whose decoder draws noise that differs from one FFmpeg process to the next. AAC codes 1,024
-  // samples a frame, 21 1/3 ms at 48 kHz, so Matroska's whole milliseconds hold only every third
-  // packet's time exactly. The attempt from segment 2 seeks to 3 s, and the first packet of the
-  // track that it reads holds a time that Matroska rounded.
-  @Test
+  // The second track is a 660 Hz tone, late by the case's offset, in the case's codec. AAC codes
+  // without perceptual noise substitution, whose decoder draws noise that differs from one FFmpeg
+  // process to the next. Matroska's whole milliseconds hold the times of only some of the track's
+  // frames exactly. The attempt from segment 2 seeks to 3 s, and FFmpeg's decode of the track from
+  // there ends a frame where its decode from the start ends none.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("tracksWhosePacketTimesTheSourceRounds")
   @DisplayName(
-      "Should deliver each sample of a lossy track at the time that the attempt from the start"
-          + " delivers it when a later attempt seeks to a packet whose time the source rounds")
+      "Should deliver each sample of a track at the time that the attempt from the start delivers"
+          + " it when a later attempt seeks to a packet whose time the source rounds")
   void
-      shouldDeliverEachSampleOfALossyTrackWhereTheAttemptFromTheStartDoesWhenALaterAttemptSeeksToARoundedPacket()
-          throws Exception {
+      shouldDeliverEachSampleOfATrackWhereTheAttemptFromTheStartDoesWhenALaterAttemptSeeksToARoundedPacket(
+          String name, String lateBy, List<String> codec) throws Exception {
     var source =
-        sourceWhoseSecondTrackStartsLate(
-            toneInput(COUNTED_AUDIO_SAMPLE_RATE), List.of("-c:a:1", "aac", "-aac_pns:a:1", "0"));
+        sourceWhoseSecondTrackTakesTimes(
+            "PTS+" + lateBy + "/TB", toneInput(COUNTED_AUDIO_SAMPLE_RATE), codec);
     var job = inSegmentsOf3Seconds(lateTrackJob(source, monoFlac()));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
     var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
 
-    var trackStart = probedStartOf(source, 2, COUNTED_AUDIO_SAMPLE_RATE);
-    assertThat(
-            Math.floorMod(firstLateTrackPacketReadFrom(source, 3) - trackStart, AAC_FRAME_SAMPLES))
-        .as(
-            "how far the first packet of the track that a seek to 3 s reads lies off its frame grid")
-        .isNotZero();
+    var decodedFromTheStart = frameEndsOfTheLateTracksDecode(source, List.of());
+    assertThat(frameEndsOfTheLateTracksDecode(source, List.of("-ss", "3")))
+        .as("%s: the frame ends of the track's decode after a seek to 3 s", name)
+        .isNotEmpty()
+        .anyMatch(end -> !decodedFromTheStart.contains(end));
     var delivered = DeliveredAudio.of(playable(uploads.contentOf(uploadsOfRendition(uploads, 2))));
     var laterDelivered =
         DeliveredAudio.of(playable(laterUploads.contentOf(uploadsOfRendition(laterUploads, 2))));
     var from = laterDelivered.firstTime();
     var until = laterDelivered.endTime();
     assertThat(laterDelivered.samplesBeside(delivered, from, until))
-        .as("the samples of the attempt from segment 2 beside those of the attempt from the start")
+        .as(
+            "%s: the samples of the attempt from segment 2 beside those of the attempt from the"
+                + " start",
+            name)
         .isEqualTo(new AttemptSamples(until - from, 0, 0));
+  }
+
+  // A track 0.5123 s late starts between two of Matroska's milliseconds. Opus's first frame lacks
+  // the 312 samples of the encoder's delay. An Opus track that starts with the source holds its
+  // first packet 6.5 ms before zero, and a seek to 3 s then decodes every frame 48 samples off the
+  // decode from the start. A seek decodes a later Opus track's frames where the decode from the
+  // start does.
+  private static Stream<Arguments> tracksWhosePacketTimesTheSourceRounds() {
+    var aac = List.of("-c:a:1", "aac", "-aac_pns:a:1", "0");
+    return Stream.of(
+        Arguments.of("AAC", "0.5", aac),
+        Arguments.of("AAC that starts between two ticks", "0.5123", aac),
+        Arguments.of("Opus that starts with the source", "0", List.of("-c:a:1", "libopus")),
+        Arguments.of("16-bit PCM", "0.5", List.of("-c:a:1", "pcm_s16le")),
+        Arguments.of("DTS", "0.5", List.of("-c:a:1", "dca", "-strict:a:1", "-2")));
   }
 
   // The second track is the counted source's audio, 0.5 s late, as 24-bit ALAC. ALAC codes 4,096
@@ -2211,6 +2229,53 @@ class WorkerMediaSmokeTest {
             .startingAt(Math.toIntExact(trackStart));
     assertThat(laterDelivered.sourceSamples(laterDelivered.firstTime(), LATE_TRACK_SAMPLES))
         .as("the source's samples that the attempt from segment 3 delivers")
+        .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES - laterDelivered.firstTime(), 0, 0));
+  }
+
+  // The second track is the counted source's audio, 0.5 s late, as FLAC. Matroska's whole
+  // milliseconds hold the time of each FLAC frame of 4,608 samples, 96 ms, exactly. The track's
+  // times jump 20 ms at the start of its ninth frame, past the eight frames that the worker reads.
+  // The frames after the jump start 960 samples off the frames that the worker read, farther than
+  // a tick and a sample.
+  @Test
+  @DisplayName(
+      "Should deliver every source sample at its own time when the track's times jump farther than"
+          + " a tick and a sample off the frames that the worker read")
+  void
+      shouldDeliverEverySourceSampleAtItsOwnTimeWhenTheTracksTimesJumpOffTheFramesThatTheWorkerRead()
+          throws Exception {
+    var jump =
+        "'PTS+0.5/TB+if(gte(N,%d),%d/SR/TB,0)'".formatted(SAMPLES_BEFORE_THE_JUMP, JUMP_SAMPLES);
+    var source =
+        sourceWhoseSecondTrackTakesTimes(
+            jump,
+            countedAudioInput(LATE_TRACK_SAMPLES),
+            List.of("-c:a:1", "flac", "-sample_fmt:a:1", "s32"));
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, monoFlac()));
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
+
+    var trackStart = Math.toIntExact(probedStartOf(source, 2, COUNTED_AUDIO_SAMPLE_RATE));
+    var jumpStart = trackStart + SAMPLES_BEFORE_THE_JUMP;
+    var delivered = DeliveredAudio.of(playable(uploads.contentOf(uploadsOfRendition(uploads, 2))));
+    assertThat(delivered.startingAt(trackStart).sourceSamples(0, SAMPLES_BEFORE_THE_JUMP))
+        .as("the source's samples before the jump, counted from the track's start")
+        .isEqualTo(new SourceSamples(SAMPLES_BEFORE_THE_JUMP, 0, 0));
+    assertThat(delivered.silentSamples(jumpStart, jumpStart + JUMP_SAMPLES))
+        .as("the samples that the jump skips")
+        .isEqualTo(new SilentSamples(JUMP_SAMPLES, 0, 0));
+    assertThat(
+            delivered
+                .startingAt(trackStart + JUMP_SAMPLES)
+                .sourceSamples(SAMPLES_BEFORE_THE_JUMP, LATE_TRACK_SAMPLES))
+        .as("the source's samples after the jump, counted from the jump's length after the start")
+        .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES - SAMPLES_BEFORE_THE_JUMP, 0, 0));
+    var laterDelivered =
+        DeliveredAudio.of(playable(laterUploads.contentOf(uploadsOfRendition(laterUploads, 2))))
+            .startingAt(trackStart + JUMP_SAMPLES);
+    assertThat(laterDelivered.sourceSamples(laterDelivered.firstTime(), LATE_TRACK_SAMPLES))
+        .as("the source's samples that the attempt from segment 2 delivers")
         .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES - laterDelivered.firstTime(), 0, 0));
   }
 
@@ -2363,7 +2428,11 @@ class WorkerMediaSmokeTest {
 
   private static final int ALAC_FRAME_SAMPLES = 4_096;
 
-  private static final int AAC_FRAME_SAMPLES = 1_024;
+  // The late track's FLAC frames of 4,608 samples, and the source's reads of 1,024, both end at
+  // its sample 36,864: the jump survives FFmpeg's regrouping of the samples into frames.
+  private static final int SAMPLES_BEFORE_THE_JUMP = 36_864;
+
+  private static final int JUMP_SAMPLES = 960;
 
   // The time, in samples at 48 kHz from the source's start, of the first packet of the late-track
   // source's second track that FFmpeg reads after a seek to the second.
@@ -2394,6 +2463,29 @@ class WorkerMediaSmokeTest {
             .findFirst()
             .orElseThrow();
     return milliseconds * COUNTED_AUDIO_SAMPLE_RATE / 1_000;
+  }
+
+  // The end of each frame of FFmpeg's decode of the late-track source's second track after the
+  // seek options, in samples at 48 kHz on the source's timeline.
+  private static Set<Long> frameEndsOfTheLateTracksDecode(Path source, List<String> seek)
+      throws Exception {
+    var framecrc = Files.createTempFile(seekableSources, "late-track-decode", ".framecrc");
+    runFfmpeg(
+        Stream.of(
+                List.of("-copyts"),
+                seek,
+                List.of(
+                    "-i", source.toString(), "-map", "0:2", "-c:a", "pcm_s32le", "-f", "framecrc"))
+            .flatMap(List::stream)
+            .toList(),
+        framecrc);
+    var lines = Files.readAllLines(framecrc);
+    assertThat(lines).as("the decode's time base").contains("#tb 0: 1/48000");
+    return lines.stream()
+        .filter(line -> line.startsWith("0,"))
+        .map(line -> line.split(","))
+        .map(fields -> Long.parseLong(fields[2].strip()) + Long.parseLong(fields[3].strip()))
+        .collect(Collectors.toSet());
   }
 
   // An audio frame grid: the frames' length, and the origin that their starts count from, in
