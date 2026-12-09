@@ -731,25 +731,25 @@ public final class Producer {
     conclusion.run();
   }
 
+  // The attempt is decided only once its outcome is known, as at FFmpeg's own end. An unexpected
+  // failure before then reaches the reader's failure handler, which fails the attempt, and a stop
+  // meanwhile settles the attempt instead.
+  private void completeAtAdvertisedEnd() {
+    if (tryAwaitAcceptanceOfDeliveryInFlight()) {
+      settleUnlessDecided(outcomeAtAdvertisedEnd());
+    }
+  }
+
   // FFmpeg writes the framecrc records that its muxer holds as it ends, so the framecrc shows the
   // samples that the attempt read only once FFmpeg has exited. A forced end loses those records, so
   // the attempt then completes without a report of the source.
-  private void completeAtAdvertisedEnd() {
-    if (!tryAwaitAcceptanceOfDeliveryInFlight() || !tryDecide()) {
-      return;
-    }
-
+  private AttemptOutcome outcomeAtAdvertisedEnd() {
     ffmpeg.requestTermination();
     if (!ffmpeg.tryAwaitExitWithinGracePeriod()) {
       ffmpeg.endForcibly();
-      settle(new Completed(new SourceEnd(List.of(), Optional.empty())));
-      return;
+      return new Completed(new SourceEnd(List.of(), Optional.empty()));
     }
 
-    settle(outcomeAtAdvertisedEnd());
-  }
-
-  private AttemptOutcome outcomeAtAdvertisedEnd() {
     var chosenSourceStreams = ffmpeg.chosenSourceStreams();
     var unfilled = sourceEndRule.unfilledStreamsWithoutSamples(chosenSourceStreams);
     if (!unfilled.isEmpty()) {
