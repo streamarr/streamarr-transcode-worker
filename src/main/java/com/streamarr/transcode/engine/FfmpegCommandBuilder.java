@@ -331,19 +331,6 @@ public class FfmpegCommandBuilder {
           FLAC,
           new AudioFrames(longestBlockWithin105Milliseconds(), "0"));
 
-  // The step in samples of which every frame of a source codec lasts a whole number: AAC's frames
-  // in the profiles listed last 1,024 samples, or 2,048 with SBR; E-AC-3's hold one to six blocks
-  // of 256; MP3's last 1,152 or 576 samples, and ALAC's 4,096 as FFmpeg and Apple encode them. The
-  // worker knows no step for the frames of any other codec, such as FLAC's, whose block size each
-  // stream chooses, or Vorbis's, which vary. Opus is left out: its frames start its 312-sample
-  // pre-skip before the track's first sample, 48 samples off a grid of 2.5 ms steps counted from
-  // that sample, near enough for the filter to move them the wrong way.
-  private static final Map<String, Integer> SOURCE_FRAME_STEPS =
-      Map.of(AAC, 1024, "ac3", 1536, "eac3", 256, "mp2", 1152, "mp3", 576, "alac", 4096);
-
-  private static final Set<String> AAC_PROFILES_OF_1024_SAMPLE_FRAMES =
-      Set.of("LC", "HE-AAC", "HE-AACv2", "Main", "LTP");
-
   // How long after its keyframe seek position an encoded replacement attempt's audio starts at the
   // latest: a margin for a demuxer that delivers its first audio sample after the keyframe it seeks
   // to.
@@ -1370,7 +1357,7 @@ public class FfmpegCommandBuilder {
           timingFilter(output, request, framesOf(options))
               .map(options::withTrailingFilter)
               .orElse(options);
-      return ontoTheTracksFrames(output, request)
+      return ontoTheTracksFrames(output)
           .map(timed::withLeadingFilter)
           .orElse(timed)
           .outputOptions();
@@ -1379,7 +1366,7 @@ public class FfmpegCommandBuilder {
     var frameSize = flacFrameSizeOnAGrid(output);
     var frames = framesOf(audio.codec(), frameSize);
     var args = new ArrayList<String>();
-    chained(ontoTheTracksFrames(output, request), audioFilter(output, request, frames))
+    chained(ontoTheTracksFrames(output), audioFilter(output, request, frames))
         .ifPresent(filter -> args.addAll(List.of("-af", filter)));
     args.addAll(List.of("-c:a", audio.codec()));
     args.addAll(List.of("-ac", String.valueOf(audio.channels())));
@@ -1400,16 +1387,11 @@ public class FfmpegCommandBuilder {
     return OptionalInt.of(AudioEncodeOptions.flacFrameSamples(rate));
   }
 
-  // An attempt that reads from the start decodes the track's first packet, whose time is the
-  // track's first sample, so only an attempt that seeks can start off the track's frames. The
-  // filter runs first, on the decoded frames at the source's sample rate.
-  private static Optional<String> ontoTheTracksFrames(
-      OutputAudio output, TranscodeRequest request) {
-    if (!inputSeekPosition(request).isPositive() || output.source().isEmpty()) {
-      return Optional.empty();
-    }
-
-    return output.grid().flatMap(grid -> grid.ontoTheTracksFrames(output.source().orElseThrow()));
+  // Every attempt places the decoded frames. In the attempt from the start too, FFmpeg's decoder
+  // can move a frame when the track's first packet holds a rounded time. The filter runs first, on
+  // the decoded frames at the source's sample rate.
+  private static Optional<String> ontoTheTracksFrames(OutputAudio output) {
+    return output.source().flatMap(FramePlacement::of).map(FramePlacement::filter);
   }
 
   private static Optional<String> chained(Optional<String> first, Optional<String> then) {
@@ -1755,14 +1737,6 @@ public class FfmpegCommandBuilder {
       return samplesOf(trackFirstSample.orElse(originSample));
     }
 
-    // The filter that moves a seeked attempt's decoded frames back onto the track's frames, for a
-    // track whose times can put the first frame that a seek reads off them.
-    Optional<String> ontoTheTracksFrames(SourceAudio source) {
-      return trackFirstSample
-          .flatMap(first -> RoundedFrameTimes.of(first, source))
-          .map(times -> times.filter(trackStart()));
-    }
-
     private static String samplesOf(StreamTime time) {
       return "round("
           + Math.multiplyExact(time.ticks(), time.timeBaseNumerator())
@@ -1772,54 +1746,51 @@ public class FfmpegCommandBuilder {
     }
   }
 
-  // A track whose time base ticks more coarsely than its samples and more finely than its frames,
-  // as Matroska's milliseconds do at 48 kHz. The first packet that a seek reads can then carry a
-  // time rounded off the track's frames, and FFmpeg's decoder counts every later frame on from it.
-  private record RoundedFrameTimes(StreamTime firstSample, int sampleRate, int step) {
+  // A track whose ticks last longer than a sample, as Matroska's milliseconds do at 48 kHz, and the
+  // frames that the worker read of the track. FFmpeg's decoder gives a frame its packet's rounded
+  // time when that time lies more than about a tick and a half off the time that it counts on from
+  // the earlier frames. It gives the first frame that a seek reads its packet's rounded time too.
+  private record FramePlacement(TrackFrames frames, int sampleRate) {
 
-    static Optional<RoundedFrameTimes> of(StreamTime firstSample, SourceAudio source) {
-      var step = frameStepOf(source);
-      if (source.sampleRate().isEmpty() || step.isEmpty()) {
+    static Optional<FramePlacement> of(SourceAudio source) {
+      if (source.frames().isEmpty() || source.sampleRate().isEmpty()) {
         return Optional.empty();
       }
 
-      var times =
-          new RoundedFrameTimes(firstSample, source.sampleRate().getAsInt(), step.getAsInt());
-      return Optional.of(times).filter(RoundedFrameTimes::ticksBetweenASampleAndAFrame);
+      var placement =
+          new FramePlacement(source.frames().orElseThrow(), source.sampleRate().getAsInt());
+      return Optional.of(placement).filter(FramePlacement::placeable);
     }
 
-    private static OptionalInt frameStepOf(SourceAudio source) {
-      var step = SOURCE_FRAME_STEPS.get(source.codec());
-      var aacOfOtherFrames =
-          AAC.equals(source.codec())
-              && source.profile().filter(AAC_PROFILES_OF_1024_SAMPLE_FRAMES::contains).isEmpty();
-      if (step == null || aacOfOtherFrames) {
-        return OptionalInt.empty();
-      }
-
-      return OptionalInt.of(step);
-    }
-
-    private boolean ticksBetweenASampleAndAFrame() {
+    // A track whose ticks last no longer than a sample holds each frame's time exactly. A frame no
+    // longer than two bounds can lie within the bound of two of the track's frame boundaries.
+    private boolean placeable() {
+      var start = frames.firstFrameStart();
       var samplesTimesDenominator =
-          Math.multiplyExact(firstSample.timeBaseNumerator(), (long) sampleRate);
-      var denominator = firstSample.timeBaseDenominator();
+          Math.multiplyExact(start.timeBaseNumerator(), (long) sampleRate);
+      var denominator = start.timeBaseDenominator();
+      var twoBounds = Math.multiplyExact(2, Math.addExact(samplesTimesDenominator, denominator));
       return samplesTimesDenominator > denominator
-          && samplesTimesDenominator < Math.multiplyExact(step, denominator);
+          && twoBounds < Math.multiplyExact((long) frames.frameSamples(), denominator);
     }
 
-    // Moves each decoded frame by the distance from its boundary to the nearest point of the grid
-    // of frames the step apart from the track's start: the end of the first frame, whose start the
-    // seek's trim can cut, and the start of each later frame. A distance greater than half a tick
-    // and a sample is no rounding, and moves nothing.
-    String filter(String trackStart) {
+    // Moves each decoded frame by the distance from its boundary to the nearest of the track's
+    // frame boundaries, which start at the end of the track's first frame and follow one another
+    // the frames' step apart. The boundary of the first decoded frame is its end, which a seek's
+    // trim leaves in place. The boundary of each later frame is its start. A frame whose distance
+    // exceeds the bound, a tick and a sample, keeps its decoded time.
+    String filter() {
+      var start = frames.firstFrameStart();
+      var firstFrameEnd =
+          "(" + AudioFrameGrid.samplesOf(start) + "+" + frames.firstFrameSamples() + ")";
       var boundary = "PTS*TB*SR+if(eq(N,0),NB_SAMPLES,0)";
+      var step = frames.frameSamples();
       var distance =
-          trackStart
+          firstFrameEnd
               + "+round(("
               + boundary
               + "-"
-              + trackStart
+              + firstFrameEnd
               + ")/"
               + step
               + ")*"
@@ -1827,18 +1798,12 @@ public class FfmpegCommandBuilder {
               + "-("
               + boundary
               + ")";
-      var rounding =
-          firstSample.timeBaseNumerator()
-              + "*SR/"
-              + Math.multiplyExact(2, firstSample.timeBaseDenominator())
-              + "+1";
-      return "asetpts='PTS+if(lte(abs("
+      var bound = start.timeBaseNumerator() + "*SR/" + start.timeBaseDenominator() + "+1";
+      return "asetpts='PTS+if(lte(abs(st(1,"
           + distance
-          + "),"
-          + rounding
-          + "),round(("
-          + distance
-          + ")/SR/TB),0)'";
+          + ")),"
+          + bound
+          + "),round(ld(1)/SR/TB),0)'";
     }
   }
 
