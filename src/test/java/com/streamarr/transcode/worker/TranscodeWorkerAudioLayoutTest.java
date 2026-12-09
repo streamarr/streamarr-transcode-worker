@@ -24,8 +24,7 @@ import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.ProbeCommand;
 import com.streamarr.transcode.probe.ProbeCommand.ProbeTool;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
-import java.io.InputStream;
-import java.io.OutputStream;
+import com.streamarr.transcode.worker.support.SilentFfprobe;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,7 +35,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import lombok.Builder;
 import org.junit.jupiter.api.AfterEach;
@@ -87,7 +85,7 @@ class TranscodeWorkerAudioLayoutTest {
   private final ScriptedWorkerRuntime runtime = new ScriptedWorkerRuntime();
   private final List<ProbeCommand> probeCommands = new ArrayList<>();
   private final List<TranscodeWorker> workers = new ArrayList<>();
-  private final List<ScriptedProcess> silentProcesses = new ArrayList<>();
+  private final List<SilentFfprobe> silentFfprobes = new ArrayList<>();
 
   @BeforeEach
   void setUp() throws Exception {
@@ -97,7 +95,7 @@ class TranscodeWorkerAudioLayoutTest {
   @AfterEach
   void tearDown() {
     workers.forEach(TranscodeWorker::close);
-    silentProcesses.forEach(ScriptedProcess::exit);
+    silentFfprobes.forEach(SilentFfprobe::close);
   }
 
   @Test
@@ -323,7 +321,7 @@ class TranscodeWorkerAudioLayoutTest {
   void shouldReportTheAttemptStoppedAndEndFfprobeWhenAStopArrivesWhileFfprobeReadsTheAudioStream()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
-    var ffprobe = new SilentFfprobe();
+    var ffprobe = silentFfprobe();
     var job = layoutJob(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO, 2);
     var connection = connect(launcher, ffprobe.executor(), workerConfigurationBuilder());
 
@@ -345,7 +343,7 @@ class TranscodeWorkerAudioLayoutTest {
   void shouldRefuseACopyAsAFullCopyCapWhenAnotherCopysFfprobeHoldsTheLastCopyPlace()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
-    var ffprobe = new SilentFfprobe();
+    var ffprobe = silentFfprobe();
     var reading = layoutJob(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO, 2);
     var beyond = layoutJob(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO, 2);
     // Beside a 512 MiB reserve and the two slots' 512 MiB, 1280 MiB hold one copy of 256 MiB.
@@ -381,7 +379,7 @@ class TranscodeWorkerAudioLayoutTest {
   void shouldEndFfprobeAndStartNoFfmpegWhenTheSessionEndsWhileFfprobeReadsTheAudioStream()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
-    var ffprobe = new SilentFfprobe();
+    var ffprobe = silentFfprobe();
     var connection = connect(launcher, ffprobe.executor(), workerConfigurationBuilder());
     var start =
         deliverOnItsOwnThread(
@@ -404,7 +402,7 @@ class TranscodeWorkerAudioLayoutTest {
   void shouldFailTheAttemptAtStartupWhenFfprobeGivesNoAnswerWithinTheAudioStreamReadTimeout()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
-    var ffprobe = new SilentFfprobe();
+    var ffprobe = silentFfprobe();
     var connection =
         connect(
             launcher,
@@ -658,6 +656,12 @@ class TranscodeWorkerAudioLayoutTest {
     workers.add(worker);
   }
 
+  private SilentFfprobe silentFfprobe() {
+    var ffprobe = new SilentFfprobe();
+    silentFfprobes.add(ffprobe);
+    return ffprobe;
+  }
+
   private FfprobeExecutor ffprobeAnswering(String output) {
     return ffprobeAnswering(output, "");
   }
@@ -687,109 +691,6 @@ class TranscodeWorkerAudioLayoutTest {
         .setBitrateBitsPerSecond(384_000)
         .setChannelLayout(layout);
     return job.build();
-  }
-
-  /**
-   * An ffprobe that prints nothing and survives a kill, as one blocked on an unresponsive mount
-   * does, until the test ends.
-   */
-  private final class SilentFfprobe {
-
-    private final CompletableFuture<Void> launched = new CompletableFuture<>();
-    private final CompletableFuture<Void> killed = new CompletableFuture<>();
-    private final AtomicInteger launches = new AtomicInteger();
-
-    FfprobeExecutor executor() {
-      return new FfprobeExecutor(
-          new ObjectMapper(),
-          command -> {
-            var process =
-                ScriptedProcess.builder()
-                    .output(new byte[0])
-                    .pauseAfter(0)
-                    .exitTiming(ScriptedProcess.ExitTiming.WHEN_TEST_EXITS)
-                    .lingersAfterKill(true)
-                    .build();
-            synchronized (silentProcesses) {
-              silentProcesses.add(process);
-            }
-
-            launches.incrementAndGet();
-            launched.complete(null);
-            return new KillSignalling(process, killed);
-          });
-    }
-
-    int launches() {
-      return launches.get();
-    }
-
-    void awaitLaunched() throws Exception {
-      launched.get(5, TimeUnit.SECONDS);
-    }
-
-    void awaitKilled() throws Exception {
-      killed.get(5, TimeUnit.SECONDS);
-    }
-  }
-
-  /** A process that completes {@code killed} when the worker kills it. */
-  private static final class KillSignalling extends Process {
-
-    private final ScriptedProcess process;
-    private final CompletableFuture<Void> killed;
-
-    private KillSignalling(ScriptedProcess process, CompletableFuture<Void> killed) {
-      this.process = process;
-      this.killed = killed;
-    }
-
-    @Override
-    public Process destroyForcibly() {
-      process.destroyForcibly();
-      killed.complete(null);
-      return this;
-    }
-
-    @Override
-    public void destroy() {
-      process.destroy();
-    }
-
-    @Override
-    public OutputStream getOutputStream() {
-      return process.getOutputStream();
-    }
-
-    @Override
-    public InputStream getInputStream() {
-      return process.getInputStream();
-    }
-
-    @Override
-    public InputStream getErrorStream() {
-      return process.getErrorStream();
-    }
-
-    @Override
-    public int waitFor() throws InterruptedException {
-      return process.waitFor();
-    }
-
-    @Override
-    public CompletableFuture<Process> onExit() {
-      return process.onExit().thenApply(_ -> this);
-    }
-
-    @Override
-    public boolean isAlive() {
-      return process.isAlive();
-    }
-
-    @Override
-    public int exitValue() {
-      return process.exitValue();
-    }
   }
 
   private static VariantJob.Builder flacJob(AudioChannelLayout layout) {

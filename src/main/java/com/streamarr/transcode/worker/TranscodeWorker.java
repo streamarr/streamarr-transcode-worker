@@ -3,6 +3,7 @@ package com.streamarr.transcode.worker;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 
+import build.buf.gen.streamarr.transcode.v1.AudioRenditionSegment;
 import build.buf.gen.streamarr.transcode.v1.CancelProbeCommand;
 import build.buf.gen.streamarr.transcode.v1.CancelSubtitleExtractionCommand;
 import build.buf.gen.streamarr.transcode.v1.ContainerFormat;
@@ -80,12 +81,14 @@ import io.grpc.stub.StreamObserver;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.net.InetSocketAddress;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -642,7 +645,7 @@ public final class TranscodeWorker implements AutoCloseable {
 
     TranscodeRequest request;
     try {
-      request = jobMapper.map(job, sourceAudioOf(chosenAudio));
+      request = jobMapper.map(job, chosenAudio);
     } catch (InvalidJobSpecificationException _) {
       return Optional.empty();
     }
@@ -683,11 +686,11 @@ public final class TranscodeWorker implements AutoCloseable {
   // process cannot exit, as one blocked on an unresponsive mount cannot; the interrupt then asks
   // the process to die.
   private ChosenAudio readChosenAudio(VariantJob job) {
-    var read = new FutureTask<>(() -> readSourceAudio(job));
+    var read = new FutureTask<ChosenAudio>(() -> readSourceAudio(job));
     Thread.ofVirtual().name("ffprobe-audio-" + fromProto(job.getJobAttemptId())).start(read);
     var timeout = configuration.audioStreamReadTimeout();
     try {
-      return new ChosenAudio.Read(read.get(timeout.toNanos(), TimeUnit.NANOSECONDS));
+      return read.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return new ChosenAudio.Unreadable(e);
@@ -701,22 +704,47 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   // The mapper refuses the job for the same reason. A source without the audio stream that the
-  // job names makes the job invalid; a job that names none fails as it did before names existed.
+  // job names, as each rendition does, makes the job invalid; a job that names none fails as it
+  // did before names existed.
   private static ChosenAudio chosenAudioAfter(ExecutionException failure, VariantJob job) {
     return switch (failure.getCause()) {
       case InvalidJobSpecificationException _ -> new ChosenAudio.NotRead();
       case FfprobeExecutor.NotAnAudioStreamException _
-          when job.getDecision().getAudio().hasStreamIndex() ->
+          when WorkerVariantJobMapper.namesItsAudioStreams(job) ->
           new ChosenAudio.NotAnAudioStream();
       case null, default -> new ChosenAudio.Unreadable(failure);
     };
   }
 
-  private SourceAudio readSourceAudio(VariantJob job)
+  private ChosenAudio readSourceAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
+    if (job.getDecision().hasAudioRenditions()) {
+      return new ChosenAudio.RenditionsRead(readRenditionAudio(job));
+    }
+
     var output = WorkerVariantJobMapper.audioLayoutOf(job).orElseThrow();
     var source = sources.resolve(job.getSource());
     var specifier = WorkerVariantJobMapper.audioStreamSpecifierOf(job);
+    return new ChosenAudio.Read(readStream(source, specifier, output));
+  }
+
+  // Reads the stream of each rendition that the job encodes in a layout that it names, in
+  // ascending source stream index. A copied rendition needs no facts of its stream.
+  private Map<Integer, SourceAudio> readRenditionAudio(VariantJob job)
+      throws ExecutionException, InterruptedException {
+    var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
+    var source = sources.resolve(job.getSource());
+    var facts = new TreeMap<Integer, SourceAudio>();
+    for (var rendition : layouts.entrySet()) {
+      var specifier = String.valueOf(rendition.getKey());
+      facts.put(rendition.getKey(), readStream(source, specifier, rendition.getValue()));
+    }
+
+    return facts;
+  }
+
+  private SourceAudio readStream(Path source, String specifier, SpeakerLayout output)
+      throws ExecutionException, InterruptedException {
     var stream = ffprobe.readChosenAudio(source, specifier);
     var levels =
         mixesWithLoRoLevels(stream, output)
@@ -773,7 +801,7 @@ public final class TranscodeWorker implements AutoCloseable {
     Optional<EncoderBackend> encoder;
     Producer producer;
     try {
-      var mapped = jobMapper.map(job, sourceAudioOf(chosenAudio));
+      var mapped = jobMapper.map(job, chosenAudio);
       var request =
           readPosition
               .map(
@@ -816,12 +844,6 @@ public final class TranscodeWorker implements AutoCloseable {
 
     producer.outcome().thenAccept(outcome -> settleAttempt(attempt, outcome));
     return new Started();
-  }
-
-  private static Optional<SourceAudio> sourceAudioOf(ChosenAudio chosenAudio) {
-    return chosenAudio instanceof ChosenAudio.Read(var facts)
-        ? Optional.of(facts)
-        : Optional.empty();
   }
 
   // Encodes share the slots' memory and copies their own, so a copy never waits for room that
@@ -988,8 +1010,16 @@ public final class TranscodeWorker implements AutoCloseable {
             .setJobAttemptId(job.getJobAttemptId())
             .setVariantLabel(job.getVariant().getVariantLabel())
             .setSegmentName(segment.name())
-            .setContentType(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4)
             .setContentLengthBytes(segment.byteLength());
+    // A rendition's segment names its rendition by the source stream index of its track, in place
+    // of the variant's content type.
+    segment
+        .renditionStreamIndex()
+        .ifPresentOrElse(
+            streamIndex ->
+                metadata.setAudioRenditionSegment(
+                    AudioRenditionSegment.newBuilder().setStreamIndex(streamIndex)),
+            () -> metadata.setContentType(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4));
     if (segment instanceof ProducedSegment.Media media) {
       metadata
           .setMediaDuration(protoDuration(media.timing().mediaDuration()))
