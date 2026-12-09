@@ -129,8 +129,8 @@ class TranscodeWorkerAudioRenditionTest {
   // container that starts at 0.
   private static final String FIRST_PACKET_AT_ZERO = firstPacket(0, "1/48000");
 
-  // The first eight frames that the pinned ffprobe decodes of Opus stereo in Matroska, from a
-  // track that starts 0.5 s late.
+  // The pinned ffprobe decodes these first eight frames of Opus stereo in Matroska, from a track
+  // that starts 0.5 s late.
   private static final String OPUS_FRAMES =
       """
       [{"pts":501,"nb_samples":648},{"pts":514,"nb_samples":960},{"pts":534,"nb_samples":960},
@@ -1498,8 +1498,8 @@ class TranscodeWorkerAudioRenditionTest {
         .formatted(pts, timeBase);
   }
 
-  // The pinned ffprobe's description of Opus stereo in Matroska, as stream 2, with the first
-  // decoded frames of the stream that the JSON array holds.
+  // The pinned ffprobe describes Opus stereo in Matroska as stream 2. The JSON array holds the
+  // stream's first decoded frames.
   private static String opusDecodedAs(String frames) {
     return """
         {"frames":%s,
@@ -1510,7 +1510,7 @@ class TranscodeWorkerAudioRenditionTest {
         .formatted(frames);
   }
 
-  // Decoded frames that hold the sample counts, 20 ms apart from 501 ms.
+  // Each decoded frame holds the next sample count. The frames start at 501 ms, 20 ms apart.
   private static String framesHolding(int... samples) {
     return IntStream.range(0, samples.length)
         .mapToObj(

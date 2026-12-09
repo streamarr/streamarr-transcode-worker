@@ -2560,8 +2560,9 @@ class WorkerMediaSmokeTest {
     return shorter.build();
   }
 
-  // The job's replacement attempt that starts at the segment. An attempt of a job in segments of
-  // 3 s that starts at segment 2, at 6 s, seeks the source one segment period earlier, to 3 s.
+  // Returns the job's replacement attempt that starts at the segment. An attempt of a job in
+  // segments of 3 s that starts at segment 2, at 6 s, seeks the source one segment period earlier,
+  // to 3 s.
   private static VariantJob attemptFromSegment(VariantJob job, int sequenceNumber) {
     var replacement = job.toBuilder().setJobAttemptId(toProto(UUID.randomUUID()));
     replacement.getExecutionBuilder().setStartSequenceNumber(sequenceNumber);
@@ -2613,10 +2614,10 @@ class WorkerMediaSmokeTest {
     return sourceWhoseSecondTrackTakesTimes("PTS+0.5/TB", secondInput, secondCodec);
   }
 
-  // The fixture's video, a 48 kHz tone as an AAC track whose first packet starts before zero, and
-  // the second input as a track whose times the asetpts expression gives, in the codec that the
-  // options name. FFmpeg's -itsoffset does not move a raw PCM input, so a filter moves the track's
-  // times.
+  // Returns a source with the fixture's video, a 48 kHz tone as an AAC track whose first packet
+  // starts before zero, and the second input as a track. The asetpts expression gives the second
+  // track's times, and the options name its codec. FFmpeg's -itsoffset does not move a raw PCM
+  // input, so a filter moves the track's times.
   private Path sourceWhoseSecondTrackTakesTimes(
       String times, List<String> secondInput, List<String> secondCodec) throws Exception {
     copyMedia();
@@ -8758,8 +8759,8 @@ class WorkerMediaSmokeTest {
   private record SilentSamples(long silent, long absent, long notSilent) {}
 
   /**
-   * How many samples of a range one attempt's delivered audio holds alike with another attempt's at
-   * the same times, lacks in either attempt, or holds with a different value.
+   * Counts the samples of a range that one attempt's delivered audio holds alike with another
+   * attempt's at the same times, lacks in either attempt, or holds with a different value.
    */
   private record AttemptSamples(long alike, long absent, long different) {}
 
@@ -8829,9 +8830,9 @@ class WorkerMediaSmokeTest {
       return delivered.length();
     }
 
-    // How many samples of a range this delivered audio holds within ATTEMPT_TOLERANCE of the
-    // sample that the other delivered audio holds at the same time, lacks in either, or holds
-    // farther off.
+    // Counts the samples of a range that this delivered audio holds within ATTEMPT_TOLERANCE of the
+    // other delivered audio's sample at the same time, lacks in either, or holds farther from the
+    // other's sample.
     AttemptSamples samplesBeside(DeliveredAudio other, int from, int until) {
       var absent =
           IntStream.range(from, until)

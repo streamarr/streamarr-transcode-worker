@@ -734,8 +734,8 @@ class FfmpegCommandBuilderRenditionTest {
     return PlacedTrack.builder().name(name).track(track).startSequenceNumber(10);
   }
 
-  // A track that the worker read, the attempt's first segment, and the filter that the command
-  // builder writes first in the rendition's filters. The case's name names the parameterized test.
+  // Each case expects the command builder to write the placement filter first among the
+  // rendition's filters. The case's name names the parameterized test.
   @Builder
   private record PlacedTrack(
       String name, SourceAudio track, int startSequenceNumber, String placement) {
