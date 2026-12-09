@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.engine.SourceEnd.EndedEarly;
 import com.streamarr.transcode.engine.SourceEnd.StreamEnd;
+import com.streamarr.transcode.engine.SourceEnd.StreamWithoutSamples;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -527,6 +528,87 @@ class SourceEndRuleTest {
     var report = ruleFor(held()).reportOn(chosen(audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).isEmpty();
+  }
+
+  // The attempt starts at segment 11, at 66 s. The last sample of rendition 1's stream ends at
+  // 64 s, the framecrc shows no sample of rendition 2's, and rendition 4's runs to 84 s. The
+  // attempt pads renditions 1, 2 and 4, and leaves rendition 3 unpadded.
+  @Test
+  @DisplayName(
+      "Should list each padded rendition's stream without a sample from the first segment's start"
+          + " when the stream ends before that start or the framecrc shows no sample of the stream")
+  void shouldListEachPaddedRenditionsStreamWithoutASampleFromTheFirstSegmentsStart() {
+    var video =
+        videoEndingAt64Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(83_958)))
+            .end(MediaTime.of(Duration.ofSeconds(84)))
+            .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ofSeconds(78))))
+            .build();
+    var endingBeforeTheStart =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(63_979)))
+            .end(MediaTime.of(Duration.ofSeconds(64)))
+            .build();
+    var unobserved = 2;
+    var unpadded = 3;
+    var runningOn = 4;
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(copy())
+            .renditionStreamIndex(AUDIO_INDEX)
+            .renditionStreamIndex(unobserved)
+            .renditionStreamIndex(unpadded)
+            .renditionStreamIndex(runningOn)
+            .paddedRenditionStreamIndex(AUDIO_INDEX)
+            .paddedRenditionStreamIndex(unobserved)
+            .paddedRenditionStreamIndex(runningOn)
+            .build();
+    var chosen =
+        new ChosenSourceStreams(
+            List.of(VIDEO_INDEX, AUDIO_INDEX, unobserved, unpadded, runningOn),
+            List.of(
+                video,
+                endingBeforeTheStart,
+                audioEndingAt84Seconds().sourceIndex(runningOn).build()));
+
+    var report = rule.reportOn(chosen, OptionalInt.of(13));
+
+    assertThat(report.streamsWithoutSamples())
+        .containsExactly(
+            new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)),
+            new StreamWithoutSamples(unobserved, Duration.ofSeconds(66)));
+  }
+
+  // The attempt starts at segment 11, at 66 s, and the last sample of the variant's own audio ends
+  // at 64 s. The job may name no audio stream, so the rule takes the chosen stream beside the video
+  // as that audio.
+  @Test
+  @DisplayName(
+      "Should list the variant's own audio without a sample from the first segment's start when the"
+          + " attempt pads that audio")
+  void shouldListTheVariantsOwnAudioWithoutASampleFromTheFirstSegmentsStartWhenTheAttemptPadsIt() {
+    var endingBeforeTheStart =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(63_979)))
+            .end(MediaTime.of(Duration.ofSeconds(64)))
+            .build();
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(copy())
+            .padsAudio(true)
+            .build();
+
+    var report =
+        rule.reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, endingBeforeTheStart), OptionalInt.of(13));
+
+    assertThat(report.streamsWithoutSamples())
+        .containsExactly(new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)));
   }
 
   @Test
