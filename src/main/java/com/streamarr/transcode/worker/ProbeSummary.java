@@ -23,6 +23,7 @@ final class ProbeSummary {
   private final Map<ProbeFailure, Integer> failures = new EnumMap<>(ProbeFailure.class);
   private int started;
   private int finished;
+  private int cancelled;
   private int timedProbes;
   private Duration timedTotal = Duration.ZERO;
 
@@ -40,11 +41,21 @@ final class ProbeSummary {
    * sends no probe report. A probe that the worker refused before it started has no start.
    */
   synchronized void finished(@NonNull UUID attemptId, @NonNull ProbeAttemptResult result) {
-    finished++;
     if (result.hasFailure()) {
       failures.merge(result.getFailure(), 1, Integer::sum);
     }
 
+    end(attemptId);
+  }
+
+  /** Counts a probe that ended because the server canceled it, which leaves it without a result. */
+  synchronized void cancelled(@NonNull UUID attemptId) {
+    cancelled++;
+    end(attemptId);
+  }
+
+  private void end(UUID attemptId) {
+    finished++;
     var startedAt = running.remove(attemptId);
     if (startedAt == null) {
       return;
@@ -64,12 +75,14 @@ final class ProbeSummary {
         Interval.builder()
             .started(started)
             .finished(finished)
+            .cancelled(cancelled)
             .failures(failures)
             .running(running.size())
             .averageDuration(averageDuration())
             .build();
     started = 0;
     finished = 0;
+    cancelled = 0;
     failures.clear();
     timedProbes = 0;
     timedTotal = Duration.ZERO;
@@ -88,6 +101,7 @@ final class ProbeSummary {
   record Interval(
       int started,
       int finished,
+      int cancelled,
       @NonNull Map<ProbeFailure, Integer> failures,
       int running,
       @NonNull Duration averageDuration) {

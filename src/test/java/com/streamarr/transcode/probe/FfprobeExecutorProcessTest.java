@@ -2,9 +2,9 @@ package com.streamarr.transcode.probe;
 
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
 
-import build.buf.gen.streamarr.transcode.v1.ProbeAttemptResult;
 import build.buf.gen.streamarr.transcode.v1.ProbeFailure;
 import build.buf.gen.streamarr.transcode.v1.ProbePriority;
 import build.buf.gen.streamarr.transcode.v1.ProbeRequest;
@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -107,9 +108,7 @@ class FfprobeExecutorProcessTest {
                 .request(request)
                 .build());
 
-    assertThat(completed.result().getFailure()).isEqualTo(ProbeFailure.PROBE_FAILURE_CANCELLED);
-    assertThat(completed.result().getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
-    assertThat(completed.result().getProbeVersion()).isEqualTo(request.getProbeVersion());
+    assertThat(completed.thrown()).isInstanceOf(CancellationException.class);
     assertThat(completed.processAlive()).isFalse();
     assertThat(completed.interrupted()).isTrue();
   }
@@ -117,9 +116,9 @@ class FfprobeExecutorProcessTest {
   @Test
   @Timeout(10)
   @DisplayName(
-      "Should report CANCELLED and stop FFmpeg when a packet scan is cancelled while the source"
+      "Should end as cancelled and stop FFmpeg when a packet scan is cancelled while the source"
           + " blocks reads")
-  void shouldReportCancelledAndStopFfmpegWhenPacketScanIsCancelledWhileSourceBlocksReads()
+  void shouldEndAsCancelledAndStopFfmpegWhenPacketScanIsCancelledWhileSourceBlocksReads()
       throws Exception {
     var source = temporaryDirectory.resolve("movie.ts");
     var fifo = new ProcessBuilder("mkfifo", source.toString()).start();
@@ -156,7 +155,7 @@ class FfprobeExecutorProcessTest {
                 .request(request)
                 .build());
 
-    assertThat(completed.result().getFailure()).isEqualTo(ProbeFailure.PROBE_FAILURE_CANCELLED);
+    assertThat(completed.thrown()).isInstanceOf(CancellationException.class);
     assertThat(completed.processAlive()).isFalse();
     assertThat(completed.interrupted()).isTrue();
   }
@@ -176,10 +175,11 @@ class FfprobeExecutorProcessTest {
         Thread.ofVirtual()
             .start(
                 () -> {
-                  var result = probe.executor().probe(probe.source(), probe.request()).getResult();
+                  var thrown =
+                      catchThrowable(() -> probe.executor().probe(probe.source(), probe.request()));
                   completion.complete(
                       new ProbeCompletion(
-                          result,
+                          thrown,
                           Optional.ofNullable(process.get())
                               .map(ProcessHandle::isAlive)
                               .orElse(true),
@@ -203,8 +203,7 @@ class FfprobeExecutorProcessTest {
     }
   }
 
-  private record ProbeCompletion(
-      ProbeAttemptResult result, boolean processAlive, boolean interrupted) {}
+  private record ProbeCompletion(Throwable thrown, boolean processAlive, boolean interrupted) {}
 
   @Test
   @DisplayName(

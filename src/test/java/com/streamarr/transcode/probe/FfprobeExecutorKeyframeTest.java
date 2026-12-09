@@ -20,6 +20,7 @@ import static com.streamarr.transcode.probe.EbmlElements.header;
 import static com.streamarr.transcode.probe.EbmlElements.unsigned;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -62,6 +63,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -737,17 +739,18 @@ class FfprobeExecutorKeyframeTest {
 
   @ParameterizedTest
   @CsvSource({"mp4-bframes-editlist.mp4, MP4", "mkv-libavformat.mkv, MATROSKA"})
-  @DisplayName("Should report cancellation when the attempt is cancelled before the index read")
-  void shouldReportCancellationWhenAttemptIsCancelledBeforeIndexRead(
-      String fixture, String container) {
+  @DisplayName("Should end as cancelled when the attempt is cancelled before the index read")
+  void shouldEndAsCancelledWhenAttemptIsCancelledBeforeIndexRead(String fixture, String container) {
     var streams = "MP4".equals(container) ? MP4_STREAMS : MATROSKA_STREAMS;
     var ffprobe = ScriptedFfprobe.builder().streams(streams).cancelAfterStreams(true).build();
 
     try {
-      var report = ffprobe.executor().probe(fixture(fixture), keyframeRequest());
+      var executor = ffprobe.executor();
+      var source = fixture(fixture);
+      var request = keyframeRequest();
 
-      assertThat(report.getResult().getFailure()).isEqualTo(ProbeFailure.PROBE_FAILURE_CANCELLED);
-      assertThat(report.getKeyframePresentationTimeDeltasList()).isEmpty();
+      assertThatThrownBy(() -> executor.probe(source, request))
+          .isInstanceOf(CancellationException.class);
       assertThat(Thread.currentThread().isInterrupted()).isTrue();
     } finally {
       Thread.interrupted();

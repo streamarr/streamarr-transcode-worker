@@ -289,14 +289,14 @@ class TranscodeWorkerJobAttemptTest {
 
   @ParameterizedTest
   @CsvSource({"24000/1001, 145", "30000/1001, 181", "4294967295/4294967295, 7"})
-  @DisplayName("Should preserve the exact output frame rate when the legacy decimal disagrees")
-  void shouldPreserveTheExactOutputFrameRateWhenTheLegacyDecimalDisagrees(
+  @DisplayName(
+      "Should pass the exact output frame rate to FFmpeg when the job states it as a fraction")
+  void shouldPassTheExactOutputFrameRateToFfmpegWhenTheJobStatesItAsAFraction(
       String exactRate, String expectedGop) throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = variantJobBuilder(TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE);
     var terms = exactRate.split("/");
     job.getExecutionBuilder()
-        .setFramerate(30)
         .setOutputFrameRate(
             Fraction.newBuilder()
                 .setNumerator(Integer.parseUnsignedInt(terms[0]))
@@ -2012,17 +2012,13 @@ class TranscodeWorkerJobAttemptTest {
   @ParameterizedTest(name = "{0}")
   @CsvSource({"TRANSCODE_MODE_REMUX, 30", "TRANSCODE_MODE_AUDIO_TRANSCODE, 24"})
   @DisplayName(
-      "Should seek a stream copy from its start sequence number's boundary when the job's seek"
-          + " position names another time")
-  void
-      shouldSeekAStreamCopyFromItsStartSequenceNumbersBoundaryWhenTheJobsSeekPositionNamesAnotherTime(
-          TranscodeMode mode, String expectedSeek) throws Exception {
+      "Should seek a stream copy from its start sequence number's boundary when the job lists no"
+          + " segment starts")
+  void shouldSeekAStreamCopyFromItsStartSequenceNumbersBoundaryWhenTheJobListsNoSegmentStarts(
+      TranscodeMode mode, String expectedSeek) throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = variantJobBuilder(mode);
-    job.getExecutionBuilder()
-        .setTargetSegmentDurationSeconds(6)
-        .setStartSequenceNumber(5)
-        .setSeekPositionSeconds(17);
+    job.getExecutionBuilder().setTargetSegmentDurationSeconds(6).setStartSequenceNumber(5);
 
     try (var worker = worker(launcher)) {
       worker.start("localhost", 1);
@@ -2187,8 +2183,7 @@ class TranscodeWorkerJobAttemptTest {
         .setMediaSegmentCount(4)
         .addAllSegmentStartTicks(List.of(0L, 10_000L, 20_000L, 30_000L))
         .setSegmentStartTimeBase(Fraction.newBuilder().setNumerator(1).setDenominator(1000))
-        .setStartSequenceNumber(3)
-        .setSeekPositionSeconds(30);
+        .setStartSequenceNumber(3);
 
     try (var worker = worker(launcher)) {
       worker.start("localhost", 1);
@@ -2213,8 +2208,7 @@ class TranscodeWorkerJobAttemptTest {
     job.getExecutionBuilder()
         .setTargetSegmentDurationSeconds(3)
         .setMediaSegmentCount(4)
-        .setStartSequenceNumber(3)
-        .setSeekPositionSeconds(30);
+        .setStartSequenceNumber(3);
     job.setExecution(withSlotList(job.getExecution(), List.of(0, 3, 6, 10)));
 
     try (var worker = worker(launcher)) {
@@ -2447,7 +2441,6 @@ class TranscodeWorkerJobAttemptTest {
     job.getExecutionBuilder()
         .setTargetSegmentDurationSeconds(6)
         .setStartSequenceNumber(5)
-        .setSeekPositionSeconds(30)
         .getSeekPositionBuilder()
         .setSeconds(31)
         .setNanos(281_250_000);
@@ -2611,10 +2604,10 @@ class TranscodeWorkerJobAttemptTest {
                 assertThat(progress.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
                 assertThat(progress.getOutputEnd())
                     .isEqualTo(latestSampleEndIn(Arrays.copyOf(output, pause)));
-                assertThat(progress.getKeyframeSearchBytesRead()).isZero();
-                assertThat(progress.getFfmpegBytesRead())
+                assertThat(progress.hasKeyframeSearchBytesRead()).isFalse();
+                assertThat(progress.hasFfmpegBytesRead())
                     .as("an attempt whose audio's input does not read ahead")
-                    .isZero();
+                    .isFalse();
               });
       assertThat(connection.uploads())
           .extracting(upload -> upload.metadata().getSegmentName())
@@ -2714,10 +2707,10 @@ class TranscodeWorkerJobAttemptTest {
     return process;
   }
 
-  // The bytes that the attempt's FFmpeg has read, when the report carries them: the field stays 0
-  // in a report that carries none.
   private static LongStream ffmpegBytesRead(JobAttemptProgress progress) {
-    return LongStream.of(progress.getFfmpegBytesRead()).filter(bytes -> bytes > 0);
+    return progress.hasFfmpegBytesRead()
+        ? LongStream.of(progress.getFfmpegBytesRead())
+        : LongStream.empty();
   }
 
   // The video's keyframes stop at 10 s and its pictures at 20 s, before segment 4's start at 24 s.
@@ -2839,6 +2832,8 @@ class TranscodeWorkerJobAttemptTest {
           .satisfies(
               progress -> {
                 assertThat(progress.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+                assertThat(progress.hasKeyframeSearchBytesRead()).isTrue();
+                assertThat(progress.hasFfmpegBytesRead()).isFalse();
                 assertThat(progress.getKeyframeSearchBytesRead())
                     .as("a 1,000-byte video packet and a 300-byte audio packet")
                     .isEqualTo(1_300);
@@ -2880,6 +2875,8 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(progressReportsOf(connection).getFirst())
           .satisfies(
               progress -> {
+                assertThat(progress.hasKeyframeSearchBytesRead()).isTrue();
+                assertThat(progress.hasFfmpegBytesRead()).isFalse();
                 assertThat(progress.getKeyframeSearchBytesRead())
                     .as("a 1,000-byte video packet and a 300-byte audio packet")
                     .isEqualTo(1_300);

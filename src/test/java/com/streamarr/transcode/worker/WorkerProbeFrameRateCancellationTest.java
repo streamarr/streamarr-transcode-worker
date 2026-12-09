@@ -6,6 +6,7 @@ import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.request
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.start;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReport;
 import build.buf.gen.streamarr.transcode.v1.ProbeFailure;
@@ -18,6 +19,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -147,9 +149,11 @@ class WorkerProbeFrameRateCancellationTest {
         Thread.ofVirtual()
             .start(
                 () -> {
-                  var report = executor(scan).probe(root.resolve("movie.mkv"), request);
+                  var thrown =
+                      catchThrowable(
+                          () -> executor(scan).probe(root.resolve("movie.mkv"), request));
                   completed.complete(
-                      new ProbeCompletion(report, Thread.currentThread().isInterrupted()));
+                      new ProbeCompletion(thrown, Thread.currentThread().isInterrupted()));
                 });
     try {
       awaitSignal(scan.reading, completed);
@@ -161,8 +165,7 @@ class WorkerProbeFrameRateCancellationTest {
       scan.finish();
 
       var completion = completed.get();
-      assertThat(completion.report().getResult())
-          .isEqualTo(failure(request, ProbeFailure.PROBE_FAILURE_CANCELLED));
+      assertThat(completion.thrown()).isInstanceOf(CancellationException.class);
       assertThat(completion.interrupted()).isTrue();
     } finally {
       scan.finish();
@@ -170,7 +173,7 @@ class WorkerProbeFrameRateCancellationTest {
     }
   }
 
-  private record ProbeCompletion(ProbeAttemptReport report, boolean interrupted) {}
+  private record ProbeCompletion(Throwable thrown, boolean interrupted) {}
 
   @ParameterizedTest(name = "{0}")
   @EnumSource(OutputPipe.class)

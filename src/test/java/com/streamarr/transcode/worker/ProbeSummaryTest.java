@@ -43,6 +43,7 @@ class ProbeSummaryTest {
             interval -> {
               assertThat(interval.started()).isEqualTo(2);
               assertThat(interval.finished()).isEqualTo(2);
+              assertThat(interval.cancelled()).isZero();
               assertThat(interval.failures())
                   .containsExactly(Map.entry(ProbeFailure.PROBE_FAILURE_INVALID_MEDIA, 1));
               assertThat(interval.averageDuration()).isEqualTo(Duration.ofMillis(2_000));
@@ -91,6 +92,26 @@ class ProbeSummaryTest {
               assertThat(interval.failures())
                   .containsExactly(Map.entry(ProbeFailure.PROBE_FAILURE_EXECUTION_FAILED, 1));
               assertThat(interval.averageDuration()).isEqualTo(Duration.ZERO);
+            });
+  }
+
+  @Test
+  @DisplayName("Should count a cancelled probe as finished and cancelled when it has no failure")
+  void shouldCountACancelledProbeAsFinishedAndCancelledWhenItHasNoFailure() {
+    var attempt = UUID.randomUUID();
+    summary.started(attempt);
+    clock.advance(Duration.ofSeconds(3));
+    summary.cancelled(attempt);
+
+    assertThat(summary.takeInterval())
+        .hasValueSatisfying(
+            interval -> {
+              assertThat(interval.started()).isEqualTo(1);
+              assertThat(interval.finished()).isEqualTo(1);
+              assertThat(interval.cancelled()).isEqualTo(1);
+              assertThat(interval.failures()).isEmpty();
+              assertThat(interval.averageDuration()).isEqualTo(Duration.ofSeconds(3));
+              assertThat(interval.running()).isZero();
             });
   }
 
