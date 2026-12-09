@@ -26,6 +26,9 @@ import lombok.Singular;
  * <p>The segment that holds the video's last keyframe or frame carries every video sample after it,
  * so only the audio can have source media after the last segment: encoded audio whose last sample
  * covers an instant at or after that segment's end, or copied audio whose last packet starts there.
+ * Each audio rendition's stream counts as the variant's own audio does, copied or encoded as the
+ * job decides for that rendition. A rendition's media segments are its own, so the last segment
+ * stays the variant's, and a rendition has source media after it wherever its track runs on.
  */
 @Builder
 record SourceEndRule(
@@ -103,8 +106,13 @@ record SourceEndRule(
     return stream.end().compareTo(time) > 0 || stream.lastStart().compareTo(time) >= 0;
   }
 
-  // The producer places a copied audio packet whole by its start.
+  // The producer places a copied audio packet whole by its start: every packet of the variant's
+  // own audio that the attempt copies, and every packet of a rendition that it copies.
   private boolean placesWholeByStart(ObservedSourceStream stream) {
-    return copiesAudio && stream.sourceIndex() != video.streamIndex();
+    if (stream.sourceIndex() == video.streamIndex()) {
+      return false;
+    }
+
+    return copiesAudio || copiedRenditionStreamIndexes.contains(stream.sourceIndex());
   }
 }
