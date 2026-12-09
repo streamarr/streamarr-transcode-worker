@@ -1,8 +1,7 @@
 package com.streamarr.transcode.engine.subtitle;
 
 import com.streamarr.transcode.engine.ProcessLauncher;
-import com.streamarr.transcode.engine.subtitle.ProbedStreams.ProbedStream;
-import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
+import com.streamarr.transcode.engine.subtitle.SubtitleSource.SubtitleFile;
 import java.util.List;
 import java.util.Optional;
 import lombok.Builder;
@@ -11,8 +10,9 @@ import lombok.NonNull;
 /**
  * Extracts the text subtitle tracks of a media file and of each subtitle file beside it as WebVTT
  * documents, each SubRip, ASS and SSA track also as its original document, and the media file's
- * font attachments (streamarr/streamarr-server#60). FFmpeg and ffprobe run at the lowest scheduling
- * priority, one process at a time.
+ * font attachments (streamarr/streamarr-server#60), and the captions that a video stream carries
+ * (streamarr/streamarr-server#505). FFmpeg and ffprobe run at the lowest scheduling priority, one
+ * process at a time.
  */
 public final class SubtitleExtractor {
 
@@ -43,14 +43,15 @@ public final class SubtitleExtractor {
     var probe = new FileProbe(processes, commands);
     var files = new SubtitleFiles(probe, documents);
 
-    var streams = mediaStreams(request, probe, results);
-    if (streams.isEmpty()) {
+    var probed = mediaStreams(request, probe, results);
+    if (probed.isEmpty()) {
       files.run(tracks, results);
       return results.extraction(List.of());
     }
 
     var media = request.mediaFile().orElseThrow();
-    var gated = SubtitleGate.gate(tracks, streams.get(), results);
+    var streams = probed.get().streams();
+    var gated = SubtitleGate.gate(tracks, streams, results);
     var carrier =
         new CarrierPasses(processes, commands, limits.documentLengthLimit())
             .run(media, gated, results);
@@ -58,17 +59,18 @@ public final class SubtitleExtractor {
       documents.deliverEach(carrier.get(), results);
     }
 
+    new CaptionTracks(documents, media, probed.get()).run(tracks, results);
     files.run(tracks, results);
 
     var fonts =
         results.deliversAnAssDocument()
-            ? new FontReads(processes, commands).read(media, streams.get(), limits)
+            ? new FontReads(processes, commands).read(media, streams, limits)
             : List.<SubtitleFont>of();
     return results.extraction(fonts);
   }
 
-  /** The media file's probed streams, or empty when it is absent or its probe failed. */
-  private static Optional<List<ProbedStream>> mediaStreams(
+  /** The media file's probe, or empty when the file is absent or its probe failed. */
+  private static Optional<FileProbe.Streams> mediaStreams(
       SubtitleExtractionRequest request, FileProbe probe, TrackResults results)
       throws InterruptedException {
     if (request.mediaFile().isEmpty()) {
@@ -82,7 +84,7 @@ public final class SubtitleExtractor {
     }
 
     return switch (probe.probe(request.mediaFile().get())) {
-      case FileProbe.Streams(var streams) -> Optional.of(streams);
+      case FileProbe.Streams streams -> Optional.of(streams);
       case FileProbe.Failure(var reason, var diagnostic) -> {
         settleMediaTracks(request.tracks(), results, new FailedSubtitleTrack(reason, diagnostic));
         yield Optional.empty();
@@ -90,12 +92,16 @@ public final class SubtitleExtractor {
     };
   }
 
+  private static boolean readsMediaFile(SubtitleSource source) {
+    return !(source instanceof SubtitleFile);
+  }
+
   // A media file that is absent or cannot be probed settles only the media file's tracks; each
   // subtitle file still runs on its own.
   private static void settleMediaTracks(
       List<SubtitleTrackRequest> tracks, TrackResults results, FailedSubtitleTrack failure) {
     for (var requestIndex = 0; requestIndex < tracks.size(); requestIndex++) {
-      if (tracks.get(requestIndex).source() instanceof MediaStream) {
+      if (readsMediaFile(tracks.get(requestIndex).source())) {
         results.settle(requestIndex, failure);
       }
     }

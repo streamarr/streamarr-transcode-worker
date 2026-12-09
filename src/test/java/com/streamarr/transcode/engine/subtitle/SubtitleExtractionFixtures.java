@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.streamarr.transcode.engine.ProcessLauncher;
 import com.streamarr.transcode.engine.subtitle.SubtitleSource.MediaStream;
 import com.streamarr.transcode.engine.subtitle.SubtitleSource.SubtitleFile;
+import com.streamarr.transcode.engine.subtitle.SubtitleSource.VideoStreamCaptions;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import java.nio.file.Path;
@@ -85,6 +86,14 @@ final class SubtitleExtractionFixtures {
   static SubtitleTrackRequest.SubtitleTrackRequestBuilder track(int streamIndex) {
     return SubtitleTrackRequest.builder()
         .source(new MediaStream(streamIndex))
+        .language(Optional.empty())
+        .rightToLeft(false);
+  }
+
+  /** A track of the captions that the video stream carries, with no language, not right to left. */
+  static SubtitleTrackRequest.SubtitleTrackRequestBuilder captionTrack(int videoStreamIndex) {
+    return SubtitleTrackRequest.builder()
+        .source(new VideoStreamCaptions(videoStreamIndex))
         .language(Optional.empty())
         .rightToLeft(false);
   }

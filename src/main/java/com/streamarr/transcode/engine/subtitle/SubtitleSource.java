@@ -17,4 +17,10 @@ public sealed interface SubtitleSource {
    * @param file the subtitle file, resolved under the source root; empty when it did not resolve
    */
   record SubtitleFile(@NonNull Optional<Path> file) implements SubtitleSource {}
+
+  /**
+   * The CEA-608 captions that a video stream of the attempt's media file carries in its frames
+   * (streamarr/streamarr-server#505), by the video stream's ffprobe index.
+   */
+  record VideoStreamCaptions(int videoStreamIndex) implements SubtitleSource {}
 }

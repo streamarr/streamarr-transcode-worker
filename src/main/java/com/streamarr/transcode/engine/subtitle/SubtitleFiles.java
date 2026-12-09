@@ -42,7 +42,7 @@ final class SubtitleFiles {
       throws InterruptedException {
     var decision =
         switch (probe.probe(file)) {
-          case FileProbe.Streams(var streams) -> SubtitleGate.decideFile(streams);
+          case FileProbe.Streams(var streams, _) -> SubtitleGate.decideFile(streams);
           case FileProbe.Failure(var reason, var diagnostic) ->
               new SubtitleGate.Failed(reason, diagnostic);
         };

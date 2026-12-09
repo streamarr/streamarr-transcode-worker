@@ -6,12 +6,15 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
+import java.util.List;
 import java.util.Objects;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.NonNull;
 
-/** The escaping of a WebVTT cue's text lines as the worker delivers them. */
+/** Reads WebVTT cue lines, and escapes cue text lines as the worker delivers them. */
 final class WebVttCueText {
 
   /**
@@ -22,6 +25,7 @@ final class WebVttCueText {
   static final Pattern TIMESTAMP =
       Pattern.compile("(?:(\\d{2,12}):)?([0-5]\\d):([0-5]\\d)\\.(\\d{3})");
 
+  private static final String TIMING_ARROW = "-->";
   private static final String REFERENCE_NAMES_RESOURCE = "html-character-reference-names.txt";
   private static final Set<String> TAG_NAMES =
       Set.of("c", "i", "b", "u", "ruby", "rt", "v", "lang");
@@ -32,6 +36,35 @@ final class WebVttCueText {
   private static final Pattern WHITESPACE = Pattern.compile("\\s");
 
   private WebVttCueText() {}
+
+  /** The milliseconds that a WebVTT timestamp states; empty when the text is no timestamp. */
+  static OptionalLong millis(@NonNull String timestamp) {
+    var parts = TIMESTAMP.matcher(timestamp);
+    if (!parts.matches()) {
+      return OptionalLong.empty();
+    }
+
+    var hours = parts.group(1) == null ? 0 : Long.parseLong(parts.group(1));
+    var minutes = hours * 60 + Long.parseLong(parts.group(2));
+    var seconds = minutes * 60 + Long.parseLong(parts.group(3));
+    return OptionalLong.of(seconds * 1_000 + Long.parseLong(parts.group(4)));
+  }
+
+  /**
+   * The index of a cue block's timing line: its first line, or its second after a cue identifier.
+   * Empty for a block without one, such as a note, which is no cue.
+   */
+  static OptionalInt timingLineIndex(List<String> block) {
+    if (block.getFirst().contains(TIMING_ARROW)) {
+      return OptionalInt.of(0);
+    }
+
+    if (block.size() > 1 && block.get(1).contains(TIMING_ARROW)) {
+      return OptionalInt.of(1);
+    }
+
+    return OptionalInt.empty();
+  }
 
   /**
    * Escapes each {@code &} of a cue text line that begins no character reference, numeric or named

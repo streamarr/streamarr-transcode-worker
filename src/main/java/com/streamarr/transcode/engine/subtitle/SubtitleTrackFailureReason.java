@@ -2,7 +2,10 @@ package com.streamarr.transcode.engine.subtitle;
 
 /** Why a track failed, as the worker contract's SubtitleTrackFailure states it. */
 public enum SubtitleTrackFailureReason {
-  /** The worker cannot read the file that holds the track. */
+  /**
+   * The worker cannot read the file that holds the track, or a caption track's stream is no video
+   * stream of the media file.
+   */
   SOURCE_UNAVAILABLE,
   /**
    * The media file has no subtitle stream at the track's stream index, or the subtitle file holds
