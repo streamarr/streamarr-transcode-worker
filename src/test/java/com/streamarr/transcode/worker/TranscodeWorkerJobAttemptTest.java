@@ -2605,10 +2605,10 @@ class TranscodeWorkerJobAttemptTest {
                 assertThat(progress.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
                 assertThat(progress.getOutputEnd())
                     .isEqualTo(latestSampleEndIn(Arrays.copyOf(output, pause)));
-                assertThat(progress.getKeyframeSearchBytesRead()).isZero();
-                assertThat(progress.getFfmpegBytesRead())
+                assertThat(progress.hasKeyframeSearchBytesRead()).isFalse();
+                assertThat(progress.hasFfmpegBytesRead())
                     .as("an attempt whose audio's input does not read ahead")
-                    .isZero();
+                    .isFalse();
               });
       assertThat(connection.uploads())
           .extracting(upload -> upload.metadata().getSegmentName())
@@ -2708,10 +2708,10 @@ class TranscodeWorkerJobAttemptTest {
     return process;
   }
 
-  // The bytes that the attempt's FFmpeg has read, when the report carries them: the field stays 0
-  // in a report that carries none.
   private static LongStream ffmpegBytesRead(JobAttemptProgress progress) {
-    return LongStream.of(progress.getFfmpegBytesRead()).filter(bytes -> bytes > 0);
+    return progress.hasFfmpegBytesRead()
+        ? LongStream.of(progress.getFfmpegBytesRead())
+        : LongStream.empty();
   }
 
   // The video's keyframes stop at 10 s and its pictures at 20 s, before segment 4's start at 24 s.
@@ -2833,6 +2833,8 @@ class TranscodeWorkerJobAttemptTest {
           .satisfies(
               progress -> {
                 assertThat(progress.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+                assertThat(progress.hasKeyframeSearchBytesRead()).isTrue();
+                assertThat(progress.hasFfmpegBytesRead()).isFalse();
                 assertThat(progress.getKeyframeSearchBytesRead())
                     .as("a 1,000-byte video packet and a 300-byte audio packet")
                     .isEqualTo(1_300);
@@ -2874,6 +2876,8 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(progressReportsOf(connection).getFirst())
           .satisfies(
               progress -> {
+                assertThat(progress.hasKeyframeSearchBytesRead()).isTrue();
+                assertThat(progress.hasFfmpegBytesRead()).isFalse();
                 assertThat(progress.getKeyframeSearchBytesRead())
                     .as("a 1,000-byte video packet and a 300-byte audio packet")
                     .isEqualTo(1_300);

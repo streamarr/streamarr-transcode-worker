@@ -12272,10 +12272,10 @@ class WorkerMediaSmokeTest {
   // A progress report and when the control plane received it, on System.nanoTime.
   private record TimedProgress(long receivedAtNanos, JobAttemptProgress report) {
 
-    // The bytes that the attempt's FFmpeg has read, when the report carries them: the field stays
-    // 0 in a report that carries none.
     LongStream ffmpegBytesRead() {
-      return LongStream.of(report.getFfmpegBytesRead()).filter(bytes -> bytes > 0);
+      return report.hasFfmpegBytesRead()
+          ? LongStream.of(report.getFfmpegBytesRead())
+          : LongStream.empty();
     }
 
     Duration outputEnd() {
