@@ -446,7 +446,7 @@ public class FfmpegCommandBuilder {
     addFragmentedMp4Output(cmd);
     addSourceStreamsOutput(cmd, decision, sourceStreamInputs(job.request(), input));
     if (readsAudioFromItsOwnInput(job.request(), input)) {
-      addAudioInputsVideoInUse(cmd, decision);
+      addVideoInUse(cmd, decision, AUDIO_INPUT);
     }
 
     return List.copyOf(cmd);
@@ -755,7 +755,7 @@ public class FfmpegCommandBuilder {
   // belongs to. A copy that encodes its audio reads the audio from a second input of the source
   // instead, seeked as the first, and every output takes its audio from that input
   // (sourceStreamInputs), so the first input feeds only video and FFmpeg holds it back while the
-  // audio trails. The audio's input keeps its video in use (addAudioInputsVideoInUse).
+  // audio trails. The audio's input keeps its video in use (addVideoInUse).
   //
   // For a format whose timestamps may jump, such as MPEG-TS, FFmpeg starts an input's timeline at
   // the earliest start among the streams that the input's outputs use. The audio's input uses the
@@ -894,9 +894,8 @@ public class FfmpegCommandBuilder {
   // (addSourceInputsAndStreamSelection). The audio's input keeps its video in use, as the one
   // input did, through a copy to FFmpeg's null muxer, which writes nothing and, like every output,
   // no metadata of the source.
-  private static void addAudioInputsVideoInUse(List<String> cmd, TranscodeDecision decision) {
-    cmd.addAll(
-        List.of("-map", AUDIO_INPUT + ":" + decision.videoDecision().streamIndex(), "-c", "copy"));
+  private static void addVideoInUse(List<String> cmd, TranscodeDecision decision, int input) {
+    cmd.addAll(List.of("-map", input + ":" + decision.videoDecision().streamIndex(), "-c", "copy"));
     cmd.addAll(NO_SOURCE_METADATA);
     cmd.addAll(List.of("-f", "null", "-"));
   }
@@ -1986,10 +1985,7 @@ public class FfmpegCommandBuilder {
    */
   static String videoFormat(String encoder, VideoDecision decision) {
     return switch (pictureConversion(decision)) {
-      case TONE_MAP_TO_SDR ->
-          "tonemapx=tonemap=mobius:peak=100:desat=0:t=bt709:m=bt709:p=bt709:r=tv:format="
-              + planarFormat(decision)
-              + ",sidedata=mode=delete:type=AMBIENT_VIEWING_ENVIRONMENT";
+      case TONE_MAP_TO_SDR -> toneMapToSdrFilters(decision);
       case RESHAPE_DOLBY_VISION_TO_PQ ->
           DOLBY_VISION_TO_PQ_RESHAPE_FILTERS
               + encoderFormatAfterThePlanarOne(encoder, decision)
@@ -2000,6 +1996,12 @@ public class FfmpegCommandBuilder {
               + hdrColourParameters(encoder, decision);
       case CONVERT_TO_BT709 -> FORMAT_FILTER + encoderPixelFormat(encoder, decision);
     };
+  }
+
+  private static String toneMapToSdrFilters(VideoDecision decision) {
+    return "tonemapx=tonemap=mobius:peak=100:desat=0:t=bt709:m=bt709:p=bt709:r=tv:format="
+        + planarFormat(decision)
+        + ",sidedata=mode=delete:type=AMBIENT_VIEWING_ENVIRONMENT";
   }
 
   /**
@@ -2083,7 +2085,7 @@ public class FfmpegCommandBuilder {
 
   private static String encoderFormatAfterThePlanarOne(String encoder, VideoDecision decision) {
     var format = encoderPixelFormat(encoder, decision);
-    if (format.equals(PLANAR_TEN_BIT_PIXEL_FORMAT)) {
+    if (format.equals(planarFormat(decision))) {
       return "";
     }
 
