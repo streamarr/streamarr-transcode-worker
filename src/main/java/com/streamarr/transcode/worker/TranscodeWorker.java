@@ -71,6 +71,7 @@ import com.streamarr.transcode.engine.StreamTime;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import com.streamarr.transcode.engine.UnadvertisedCodecFamilyException;
 import com.streamarr.transcode.engine.subtitle.SubtitleExtractor;
+import com.streamarr.transcode.probe.DownmixLevels;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.FirstSampleTime;
 import com.streamarr.transcode.protocol.ProtoUuid;
@@ -90,7 +91,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -740,8 +740,8 @@ public final class TranscodeWorker implements AutoCloseable {
     var firstSamples = readFirstSamples(job, source);
     var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
     var flac = WorkerVariantJobMapper.flacRenditionsOf(job);
-    var streams = new TreeSet<>(layouts.keySet());
-    streams.addAll(flac);
+    var streams =
+        Stream.concat(layouts.keySet().stream(), flac.stream()).sorted().distinct().toList();
     var facts = new TreeMap<Integer, SourceAudio>();
     for (var streamIndex : streams) {
       var specifier = String.valueOf(streamIndex);
@@ -749,8 +749,12 @@ public final class TranscodeWorker implements AutoCloseable {
           flac.contains(streamIndex)
               ? ffprobe.readChosenAudioWithItsSampleRate(source, specifier)
               : ffprobe.readChosenAudio(source, specifier);
-      var read = new StreamRead(source, specifier, stream);
-      facts.put(streamIndex, factsOf(read, Optional.ofNullable(layouts.get(streamIndex))));
+      var mixes =
+          Optional.ofNullable(layouts.get(streamIndex))
+              .filter(layout -> mixesWithLoRoLevels(stream, layout))
+              .isPresent();
+      var levels = downmixLevelsWhen(mixes, source, specifier);
+      facts.put(streamIndex, ChosenAudio.factsOf(stream, levels));
     }
 
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
@@ -782,20 +786,20 @@ public final class TranscodeWorker implements AutoCloseable {
 
   private SourceAudio readStream(Path source, String specifier, SpeakerLayout output)
       throws ExecutionException, InterruptedException {
-    var read = new StreamRead(source, specifier, ffprobe.readChosenAudio(source, specifier));
-    return factsOf(read, Optional.of(output));
+    var stream = ffprobe.readChosenAudio(source, specifier);
+    var levels = downmixLevelsWhen(mixesWithLoRoLevels(stream, output), source, specifier);
+    return ChosenAudio.factsOf(stream, levels);
   }
 
-  // The stream's facts, with the levels of its downmix when the encode names a layout that mixes
-  // with them.
-  private SourceAudio factsOf(StreamRead read, Optional<SpeakerLayout> output)
+  // The levels of the stream's downmix, which one more ffprobe run reads when the encode mixes with
+  // them.
+  private Optional<DownmixLevels> downmixLevelsWhen(boolean mixes, Path source, String specifier)
       throws ExecutionException, InterruptedException {
-    if (output.filter(layout -> mixesWithLoRoLevels(read.stream(), layout)).isEmpty()) {
-      return ChosenAudio.factsOf(read.stream(), Optional.empty());
+    if (!mixes) {
+      return Optional.empty();
     }
 
-    var levels = ffprobe.readDownmixLevels(read.source(), read.specifier());
-    return ChosenAudio.factsOf(read.stream(), Optional.of(levels));
+    return Optional.of(ffprobe.readDownmixLevels(source, specifier));
   }
 
   // ADR 0050: a stereo or mono downmix of AC-3 or E-AC-3 mixes its centre and surrounds at the
@@ -1822,9 +1826,6 @@ public final class TranscodeWorker implements AutoCloseable {
 
   private record ClaimedStop(
       ActiveAttempt attempt, StreamObserver<EstablishWorkerSessionRequest> session) {}
-
-  // What ffprobe read of one audio stream of a job's source, which the specifier names.
-  private record StreamRead(Path source, String specifier, ProbeStreamInfo stream) {}
 
   /**
    * An attempt whose thread reads the job's audio stream, or searches the source for the keyframe
