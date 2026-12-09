@@ -1,0 +1,51 @@
+package com.streamarr.transcode.engine;
+
+import java.util.Optional;
+import java.util.OptionalInt;
+import lombok.Builder;
+import lombok.NonNull;
+
+/**
+ * One audio rendition of a job: the source stream that names it, and how the job copies or encodes
+ * that stream. The decision always names the rendition's own stream, whatever stream it was built
+ * with.
+ *
+ * @param sourceAudio what the worker read of the stream, which an encode in a named layout requires
+ */
+@Builder
+public record AudioRendition(
+    int streamIndex, @NonNull AudioDecision decision, @NonNull Optional<SourceAudio> sourceAudio) {
+
+  public AudioRendition {
+    if (streamIndex < 0) {
+      throw new IllegalArgumentException("A rendition names a source stream, not " + streamIndex);
+    }
+
+    if (decision.mode() != AudioMode.COPY && decision.mode() != AudioMode.TRANSCODE) {
+      throw new IllegalArgumentException(
+          "Rendition "
+              + streamIndex
+              + " copies or encodes its stream, and its mode is "
+              + decision.mode());
+    }
+
+    if (decision.channelLayout().isPresent() && sourceAudio.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Rendition "
+              + streamIndex
+              + " encodes in a named layout, which requires its stream's"
+              + " facts");
+    }
+
+    decision = decision.toBuilder().streamIndex(OptionalInt.of(streamIndex)).build();
+  }
+
+  public static AudioRenditionBuilder builder() {
+    return new AudioRenditionBuilder().sourceAudio(Optional.empty());
+  }
+
+  /** Whether the job encodes the rendition's stream; it copies the stream otherwise. */
+  public boolean encodes() {
+    return decision.mode() == AudioMode.TRANSCODE;
+  }
+}

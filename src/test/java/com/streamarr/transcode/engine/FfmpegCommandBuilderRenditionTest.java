@@ -1,0 +1,507 @@
+package com.streamarr.transcode.engine;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+@Tag("UnitTest")
+@DisplayName("FFmpeg Command Builder Rendition Tests")
+class FfmpegCommandBuilderRenditionTest {
+
+  private static final String SOURCE = "/media/movie.mkv";
+  private static final Duration ADVERTISED_END = Duration.ofSeconds(60);
+  private static final List<String> NOT_AUDIO_OF_INPUT_0 =
+      List.of("-map", "-0:s", "-map", "-0:d", "-map", "-0:t", "-map", "-0:disp:attached_pic");
+
+  private final FfmpegCommandBuilder builder =
+      new FfmpegCommandBuilder("ffmpeg", Duration.ofSeconds(1));
+
+  @Test
+  @DisplayName(
+      "Should map the video and then each rendition's stream in ascending stream index, and no"
+          + " stream that is not audio, when the job names renditions")
+  void shouldMapTheVideoThenEachRenditionsStreamInAscendingStreamIndexWhenTheJobNamesRenditions() {
+    var cmd = command(TranscodeMode.REMUX, copy(3, "ac3"), copy(1, "aac"));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-i", SOURCE, "-map", "0:0", "-map", "0:1?", "-map", "0:3?")
+        .containsSequence(NOT_AUDIO_OF_INPUT_0)
+        .doesNotContain("0:a:0");
+    assertThat(cmd).containsOnlyOnce("-i");
+  }
+
+  @Test
+  @DisplayName(
+      "Should copy each copied rendition with options that name its own audio stream of the output"
+          + " when the job copies its renditions")
+  void shouldCopyEachCopiedRenditionWithOptionsThatNameItsOwnStreamWhenTheJobCopiesItsRenditions() {
+    var cmd = command(TranscodeMode.REMUX, copy(1, "aac"), copy(3, "ac3"));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-c:a:0", "copy", "-bsf:a:0", "aac_adtstoasc", "-b:a:0", "0")
+        .containsSequence("-c:a:1", "copy", "-b:a:1", "0")
+        .doesNotContain("-c:a", "-b:a", "-bsf:a", "-bsf:a:1");
+  }
+
+  @Test
+  @DisplayName(
+      "Should encode a rendition with the options of the same encode of a variant's audio, naming"
+          + " the rendition's own audio stream, when the job encodes a rendition beside a copy")
+  void shouldEncodeARenditionWithTheVariantsEncodeOptionsNamingItsOwnStreamWhenTheJobEncodesIt() {
+    var stereoAac = encode("aac", "stereo").bitrate(192_000).build();
+    var surround = source("eac3", "5.1(side)");
+    var variantsAudio =
+        variantOutput(
+            command(
+                decision(TranscodeMode.AUDIO_TRANSCODE)
+                    .audioDecision(stereoAac.toBuilder().streamIndex(OptionalInt.of(2)).build())
+                    .build(),
+                Optional.of(surround)));
+
+    var cmd =
+        command(TranscodeMode.AUDIO_TRANSCODE, copy(1, "ac3"), rendition(2, stereoAac, surround));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-c:a:0", "copy", "-b:a:0", "0")
+        .containsSequence("-c:a:1", "aac", "-filter:a:1", valueOf(variantsAudio, "-af"))
+        .containsSequence("-ch_layout:a:1", "stereo", "-b:a:1", "192k")
+        .doesNotContain("-c:a", "-af", "-ch_layout", "-b:a");
+  }
+
+  @Test
+  @DisplayName(
+      "Should encode a rendition to its channel count on its own audio stream when the rendition's"
+          + " decision names no layout")
+  void shouldEncodeARenditionToItsChannelCountOnItsOwnStreamWhenItsDecisionNamesNoLayout() {
+    var stereoAac =
+        AudioDecision.builder()
+            .mode(AudioMode.TRANSCODE)
+            .codec("aac")
+            .channels(2)
+            .bitrate(128_000)
+            .build();
+
+    var cmd = command(TranscodeMode.FULL_TRANSCODE, copy(1, "ac3"), rendition(4, stereoAac));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-c:a:1", "aac", "-ac:a:1", "2", "-b:a:1", "128k")
+        .doesNotContain("-ac", "-filter:a:1");
+  }
+
+  @Test
+  @DisplayName(
+      "Should read every rendition from a second input of the source, which keeps its video in"
+          + " use, when the job copies the video and encodes a rendition")
+  void shouldReadEveryRenditionFromASecondInputWhenTheJobCopiesTheVideoAndEncodesARendition() {
+    var cmd =
+        command(
+            TranscodeMode.AUDIO_TRANSCODE,
+            copy(1, "ac3"),
+            rendition(2, encode("aac", "stereo").build(), source("ac3", "5.1(side)")));
+
+    assertThat(variantOutput(cmd))
+        .containsSubsequence("-isync", "1", "-i", SOURCE, "-i", SOURCE)
+        .containsSequence("-map", "0:0", "-map", "1:1?", "-map", "1:2?", "-map", "-1:s")
+        .doesNotContain("0:1?", "0:2?");
+    assertThat(cmd)
+        .endsWith(
+            "-map",
+            "1:0",
+            "-c",
+            "copy",
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
+            "-f",
+            "null",
+            "-");
+    assertThat(
+            pipeline(
+                    request(
+                            decisionOf(
+                                TranscodeMode.AUDIO_TRANSCODE,
+                                copy(1, "ac3"),
+                                rendition(
+                                    2,
+                                    encode("aac", "stereo").build(),
+                                    source("ac3", "5.1(side)"))))
+                        .build())
+                .audioInputReadsAhead())
+        .isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should read every rendition from the source's only input when the job encodes the video"
+          + " beside an encoded rendition")
+  void shouldReadEveryRenditionFromTheOnlyInputWhenTheJobEncodesTheVideoBesideAnEncodedRendition() {
+    var cmd =
+        command(
+            TranscodeMode.FULL_TRANSCODE,
+            copy(1, "ac3"),
+            rendition(2, encode("aac", "stereo").build(), source("ac3", "5.1(side)")));
+
+    assertThat(cmd).containsOnlyOnce("-i").doesNotContain("-isync", "-filter_complex");
+    assertThat(variantOutput(cmd)).containsSequence("-map", "0:0", "-map", "0:1?", "-map", "0:2?");
+  }
+
+  @Test
+  @DisplayName(
+      "Should declare the undetermined language on every rendition's audio stream when the job"
+          + " names renditions")
+  void shouldDeclareTheUndeterminedLanguageOnEveryRenditionsStreamWhenTheJobNamesRenditions() {
+    var cmd = command(TranscodeMode.REMUX, copy(1, "aac"), copy(3, "ac3"));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-metadata:s:a:0", "language=und")
+        .containsSequence("-metadata:s:a:1", "language=und");
+  }
+
+  // The muxer writes a TrueHD track only at experimental compliance. -f_strict sets the muxer's
+  // compliance alone: -strict would also reach the encoders, and FFmpeg's FLAC encoder writes 32
+  // bits at experimental compliance where it otherwise writes 24.
+  @Test
+  @DisplayName(
+      "Should set the muxer alone to experimental compliance when a rendition copies TrueHD beside"
+          + " a copy of the video")
+  void shouldSetTheMuxerAloneToExperimentalComplianceWhenARenditionCopiesTrueHd() {
+    var cmd = command(TranscodeMode.REMUX, copy(1, "truehd"), copy(2, "ac3"));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-f_strict", "experimental")
+        .containsOnlyOnce("-f_strict")
+        .doesNotContain("-strict");
+  }
+
+  @Test
+  @DisplayName(
+      "Should write at unofficial compliance, as a job without renditions does, when no rendition"
+          + " copies TrueHD beside a copy of the video")
+  void shouldWriteAtUnofficialComplianceWhenNoRenditionCopiesTrueHd() {
+    var cmd = command(TranscodeMode.REMUX, copy(1, "eac3"), copy(2, "ac3"));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-strict", "unofficial")
+        .containsOnlyOnce("-strict")
+        .doesNotContain("-f_strict");
+  }
+
+  @Test
+  @DisplayName(
+      "Should set the muxer alone to experimental compliance when the job encodes the video"
+          + " beside a rendition that copies TrueHD")
+  void shouldSetTheMuxerAloneToExperimentalComplianceWhenTheJobEncodesTheVideoBesideATrueHdCopy() {
+    var cmd = command(TranscodeMode.VIDEO_TRANSCODE, copy(1, "truehd"));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-f_strict", "experimental")
+        .doesNotContain("-strict");
+  }
+
+  @Test
+  @DisplayName(
+      "Should pad with silence only the rendition that the job pads when one of two encoded"
+          + " renditions pads to the advertised end")
+  void shouldPadWithSilenceOnlyTheRenditionThatTheJobPadsWhenOneOfTwoEncodedRenditionsPads() {
+    var padded = encode("aac", "stereo").padsWithSilenceToAdvertisedEnd(true).build();
+    var plain = encode("aac", "stereo").build();
+    var decision =
+        decisionOf(
+            TranscodeMode.FULL_TRANSCODE,
+            rendition(1, padded, source("aac", "stereo")),
+            rendition(2, plain, source("aac", "stereo")));
+
+    var cmd = command(request(decision).advertisedEnd(Optional.of(ADVERTISED_END)).build());
+
+    assertThat(valueOf(cmd, "-filter:a:0")).contains(",apad,").endsWith(":end=61");
+    assertThat(valueOf(cmd, "-filter:a:1")).doesNotContain("apad", "atrim");
+  }
+
+  @Test
+  @DisplayName(
+      "Should decode each encoded Dolby Digital rendition without dynamic range compression, and"
+          + " name no copied rendition's stream, when the job encodes two of three renditions")
+  void shouldDecodeEachEncodedDolbyDigitalRenditionWithoutCompressionWhenTheJobEncodesTwoOfThree() {
+    var stereo = encode("aac", "stereo").build();
+
+    var cmd =
+        command(
+            TranscodeMode.FULL_TRANSCODE,
+            copy(1, "ac3"),
+            rendition(2, stereo, source("ac3", "5.1(side)")),
+            rendition(4, stereo, source("eac3", "5.1(side)")));
+
+    assertThat(cmd.subList(0, cmd.indexOf("-i")))
+        .containsSequence("-drc_scale:2", "0", "-target_level:2", "-31")
+        .containsSequence("-drc_scale:4", "0", "-target_level:4", "-31")
+        .doesNotContain("-drc_scale:1");
+  }
+
+  @Test
+  @DisplayName(
+      "Should set libopus's and FLAC's own options on the audio stream of the rendition that they"
+          + " encode when the job encodes an Opus and a FLAC rendition")
+  void shouldSetEachEncodersOwnOptionsOnItsRenditionsStreamWhenTheJobEncodesOpusAndFlac() {
+    var cmd =
+        command(
+            TranscodeMode.FULL_TRANSCODE,
+            rendition(1, encode("flac", "stereo").build(), source("truehd", "stereo")),
+            rendition(2, encode("opus", "5.1").build(), source("truehd", "5.1")));
+
+    assertThat(variantOutput(cmd))
+        .containsSequence("-c:a:0", "flac")
+        .containsSequence("-frame_size:a:0", "2400")
+        .containsSequence("-c:a:1", "libopus")
+        .containsSequence("-vbr:a:1", "constrained", "-mapping_family:a:1", "1")
+        .doesNotContain("-vbr", "-mapping_family", "-frame_size:a", "-b:a:0");
+  }
+
+  @Test
+  @DisplayName(
+      "Should drop a copied rendition's packets before one segment period before the first segment"
+          + " when an attempt from a later segment encodes the video")
+  void shouldDropACopiedRenditionsPacketsBeforeOnePeriodBeforeTheFirstSegmentWhenItEncodesVideo() {
+    var decision = decisionOf(TranscodeMode.VIDEO_TRANSCODE, copy(1, "aac"), copy(2, "ac3"));
+
+    var cmd =
+        command(
+            request(decision)
+                .startSequenceNumber(10)
+                .seekPosition(Optional.of(Duration.ofSeconds(57)))
+                .build());
+
+    var drop = "noise=drop='eq(st(0,ld(0)+gte(pts*tb,54)*key),0)'";
+    assertThat(variantOutput(cmd))
+        .containsSequence("-bsf:a:0", drop + ",aac_adtstoasc")
+        .containsSequence("-bsf:a:1", drop);
+  }
+
+  @Test
+  @DisplayName(
+      "Should trim each encoded rendition at the first segment's start when an attempt from a later"
+          + " segment encodes two renditions")
+  void shouldTrimEachEncodedRenditionAtTheFirstSegmentsStartWhenALaterAttemptEncodesTwo() {
+    var stereo = encode("aac", "stereo").build();
+    var decision =
+        decisionOf(
+            TranscodeMode.FULL_TRANSCODE,
+            rendition(1, stereo, source("ac3", "5.1(side)")),
+            rendition(2, stereo, source("aac", "stereo")));
+
+    var cmd =
+        command(
+            request(decision)
+                .startSequenceNumber(10)
+                .seekPosition(Optional.of(Duration.ofSeconds(57)))
+                .build());
+
+    assertThat(valueOf(cmd, "-filter:a:0")).contains("atrim=start=60");
+    assertThat(valueOf(cmd, "-filter:a:1")).contains("atrim=start=60");
+  }
+
+  @Test
+  @DisplayName(
+      "Should copy every rendition from the source's only input when an encode that holds its last"
+          + " frame delivers copied renditions")
+  void shouldCopyEveryRenditionFromTheOnlyInputWhenAnEncodeThatHoldsItsLastFrameDeliversCopies() {
+    var decision =
+        TranscodeDecision.builder()
+            .transcodeMode(TranscodeMode.VIDEO_TRANSCODE)
+            .videoCodecFamily("h264")
+            .videoDecision(
+                VideoDecisionFixtures.encodeBuilder().holdsLastFrameToAdvertisedEnd(true).build())
+            .audioRenditions(Optional.of(renditions(copy(1, "aac"), copy(2, "ac3"))))
+            .subtitleDecision(SubtitleDecisions.EXCLUDED)
+            .build();
+
+    var cmd = command(request(decision).advertisedEnd(Optional.of(ADVERTISED_END)).build());
+
+    assertThat(cmd).containsOnlyOnce("-i").doesNotContain("-filter_complex");
+    assertThat(variantOutput(cmd))
+        .containsSequence("-map", "0:0", "-map", "0:1?", "-map", "0:2?")
+        .containsSequence("-c:a:0", "copy")
+        .containsSequence("-c:a:1", "copy");
+  }
+
+  // ADR 0037 (seek): a check's times lie on the attempt's zero-based timeline only when the check
+  // reads the streams that the attempt reads, since the timeline's zero is the earliest start among
+  // them.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("sourceChecks")
+  @DisplayName(
+      "Should read every rendition's stream beside the video, as the attempt's own command does,"
+          + " when a check of the source runs for a job that names renditions")
+  void shouldReadEveryRenditionsStreamBesideTheVideoWhenACheckOfTheSourceRunsForARenditionJob(
+      SourceCheck check) {
+    var decision = decisionOf(TranscodeMode.VIDEO_TRANSCODE, copy(3, "ac3"), copy(1, "aac"));
+
+    var cmd = check.command().apply(builder, decision);
+
+    var chosenStreams = new ArrayList<>(List.of("-map", "0:0", "-map", "0:1?", "-map", "0:3?"));
+    chosenStreams.addAll(NOT_AUDIO_OF_INPUT_0);
+    assertThat(cmd).containsSequence(chosenStreams);
+  }
+
+  static Stream<SourceCheck> sourceChecks() {
+    var source = Path.of(SOURCE);
+    var position = Duration.ofSeconds(30);
+    return Stream.of(
+        new SourceCheck(
+            "the seek landing check",
+            (commands, decision) -> commands.buildSeekLandingCommand(source, decision, position)),
+        new SourceCheck(
+            "the first picture check",
+            (commands, decision) -> commands.buildFirstPictureCommand(source, decision, position)),
+        new SourceCheck(
+            "the keyframe scan",
+            (commands, decision) ->
+                commands.buildKeyframeScanCommand(
+                    source, decision, position, Duration.ofSeconds(10))));
+  }
+
+  /** A command that reads the source before the attempt's own command, for a decision. */
+  private record SourceCheck(
+      String description,
+      BiFunction<FfmpegCommandBuilder, TranscodeDecision, List<String>> command) {
+
+    @Override
+    public String toString() {
+      return description;
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should leave a job without renditions its command when another job of the same video names"
+          + " renditions")
+  void shouldLeaveAJobWithoutRenditionsItsCommandWhenAnotherJobOfTheSameVideoNamesRenditions() {
+    var variantsAudio =
+        decision(TranscodeMode.REMUX)
+            .audioDecision(
+                AudioDecision.builder().mode(AudioMode.COPY).codec("aac").channels(2).build())
+            .build();
+
+    var cmd = command(variantsAudio, Optional.empty());
+
+    assertThat(cmd)
+        .containsSequence("-map", "0:0", "-map", "0:a:0", "-map", "-0:s")
+        .containsSequence("-c:a", "copy", "-bsf:a", "aac_adtstoasc", "-b:a", "0")
+        .doesNotContain("-c:a:0", "-metadata:s:a:0");
+  }
+
+  private List<String> command(TranscodeMode mode, AudioRendition... renditions) {
+    return command(request(decisionOf(mode, renditions)).build());
+  }
+
+  private List<String> command(TranscodeDecision decision, Optional<SourceAudio> sourceAudio) {
+    return command(request(decision).sourceAudio(sourceAudio).build());
+  }
+
+  private List<String> command(TranscodeRequest request) {
+    return pipeline(request).command();
+  }
+
+  private FfmpegPipeline.SingleProcess pipeline(TranscodeRequest request) {
+    var encoder = request.transcodeDecision().transcodeMode().encodesVideo() ? "libx264" : "copy";
+    var job = TranscodeJob.builder().request(request).videoEncoder(encoder).build();
+    return assertThat(builder.buildPipeline(job))
+        .asInstanceOf(InstanceOfAssertFactories.type(FfmpegPipeline.SingleProcess.class))
+        .actual();
+  }
+
+  // The command up to its first output, the fragmented MP4 of the variant and its renditions.
+  private static List<String> variantOutput(List<String> cmd) {
+    return cmd.subList(0, cmd.indexOf("pipe:1") + 1);
+  }
+
+  private static String valueOf(List<String> cmd, String option) {
+    assertThat(cmd).containsOnlyOnce(option);
+    return cmd.get(cmd.indexOf(option) + 1);
+  }
+
+  private static TranscodeDecision decisionOf(TranscodeMode mode, AudioRendition... renditions) {
+    return decision(mode).audioRenditions(Optional.of(renditions(renditions))).build();
+  }
+
+  // Renditions whose default track is the first one named.
+  private static AudioRenditions renditions(AudioRendition... renditions) {
+    return AudioRenditions.builder()
+        .renditions(List.of(renditions))
+        .defaultTrackStreamIndex(renditions[0].streamIndex())
+        .build();
+  }
+
+  private static TranscodeDecision.TranscodeDecisionBuilder decision(TranscodeMode mode) {
+    return TranscodeDecision.builder()
+        .transcodeMode(mode)
+        .videoCodecFamily("h264")
+        .videoDecision(VideoDecisionFixtures.forMode(mode))
+        .subtitleDecision(SubtitleDecisions.EXCLUDED);
+  }
+
+  private static TranscodeRequest.TranscodeRequestBuilder request(TranscodeDecision decision) {
+    return TranscodeRequest.builder()
+        .sessionId(UUID.randomUUID())
+        .sourcePath(Path.of(SOURCE))
+        .targetSegmentDuration(6)
+        .outputFrameRate(Optional.of(new OutputFrameRate(24_000, 1001)))
+        .mediaSegmentCount(11)
+        .transcodeDecision(decision)
+        .encoderPreset(EncoderPreset.FASTER)
+        .width(1920)
+        .height(1080)
+        .bitrate(5_000_000L);
+  }
+
+  private static AudioRendition copy(int streamIndex, String codec) {
+    var copy = AudioDecision.builder().mode(AudioMode.COPY).codec(codec).channels(2).build();
+    return rendition(streamIndex, copy);
+  }
+
+  private static AudioRendition rendition(int streamIndex, AudioDecision decision) {
+    return AudioRendition.builder().streamIndex(streamIndex).decision(decision).build();
+  }
+
+  private static AudioRendition rendition(
+      int streamIndex, AudioDecision decision, SourceAudio source) {
+    return AudioRendition.builder()
+        .streamIndex(streamIndex)
+        .decision(decision)
+        .sourceAudio(Optional.of(source))
+        .build();
+  }
+
+  private static AudioDecision.AudioDecisionBuilder encode(String codec, String layout) {
+    var named = SpeakerLayout.named(layout);
+    return AudioDecision.builder()
+        .mode(AudioMode.TRANSCODE)
+        .codec(codec)
+        .channels(named.channelCount())
+        .bitrate(448_000)
+        .channelLayout(Optional.of(named));
+  }
+
+  private static SourceAudio source(String codec, String layout) {
+    return SourceAudio.builder()
+        .codec(codec)
+        .channels(SpeakerLayout.named(layout).channelCount())
+        .channelLayout(Optional.of(layout))
+        .sampleRate(OptionalInt.of(48_000))
+        .build();
+  }
+}

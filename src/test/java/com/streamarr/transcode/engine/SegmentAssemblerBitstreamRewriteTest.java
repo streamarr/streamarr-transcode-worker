@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -52,6 +53,14 @@ class SegmentAssemblerBitstreamRewriteTest {
 
   private static final String HEVC_SEGMENT = "copy-hvc1.mp4";
   private static final String HEVC_CODEC_STRING = "hvc1.1.6.L120.90";
+  // An hvcC of Main at level 3.0, 8-bit 4:2:0, with one VPS, SPS and PPS.
+  private static final String HEVC_L90_CODEC_STRING = "hvc1.1.6.L90.90";
+  private static final String HEVC_L90_RECORD =
+      "0101600000009000000000005AF000FCFDF8F800000F"
+          + "03"
+          + "A0000100024001"
+          + "A1000100024201"
+          + "A2000100024401";
   private static final String AV1_SEGMENT = "libsvtav1-1080p30.mp4";
   private static final String AV1_CODEC_STRING = "av01.0.08M.08";
   private static final byte[] AUDIO_SAMPLE = {0x21, 0x10, 0x05};
@@ -121,6 +130,52 @@ class SegmentAssemblerBitstreamRewriteTest {
     assertThat(delivered.video())
         .containsExactly(hex(sample(aud(), slice(0))), hex(sample(aud(), slice(1))));
     assertThat(delivered.audio()).containsExactly(hex(AUDIO_SAMPLE), hex(AUDIO_SAMPLE));
+  }
+
+  // The mp4 muxer writes the record at unofficial compliance or laxer, which the copy runs at when
+  // an audio rendition copies TrueHD.
+  @ParameterizedTest(name = "a {0} record in {1}")
+  @CsvSource({"dvcC, hvc1", "dvvC, hvc1", "dvwC, hvc1", "dvvC, av01"})
+  @DisplayName(
+      "Should deliver the initialization segment without the Dolby Vision configuration record"
+          + " that FFmpeg wrote when the copy strips Dolby Vision")
+  void shouldDeliverTheInitializationSegmentWithoutTheRecordFfmpegWroteWhenTheCopyStripsDolbyVision(
+      String recordType, String sampleEntryType) {
+    var dolbyVision = IsoBoxes.box(recordType, new byte[24]);
+    var written =
+        sampleEntryType.equals("av01") ? av1SegmentWith(dolbyVision) : hevcSegmentWith(dolbyVision);
+    var codecString = sampleEntryType.equals("av01") ? AV1_CODEC_STRING : HEVC_L90_CODEC_STRING;
+    var assembler = assemblerFor(copyOf(codecString, BitstreamRewrite.STRIP_DOLBY_VISION));
+
+    var closed = assembler.accept(written).closedSegments();
+
+    assertThat(closed).hasSize(1);
+    var delivered = new InitializationSegment(bytesOf(closed.getFirst()));
+    assertThat(
+            CodecConfigurationReader.firstVideoSampleEntryOf(delivered)
+                .orElseThrow()
+                .after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES)
+                .children())
+        .extracting(BoxView::type)
+        .containsExactly(sampleEntryType.equals("av01") ? "av1C" : "hvcC");
+  }
+
+  // An initialization segment of HEVC Main at level 3.0, whose hvc1 sample entry holds the record
+  // and then the boxes.
+  private static InitializationSegment hevcSegmentWith(byte[] boxesAfterTheRecord) {
+    var hvcC = IsoBoxes.box("hvcC", HexFormat.of().parseHex(HEVC_L90_RECORD));
+    return new InitializationSegment(
+        HevcCopies.initializationSegment(
+            IsoBoxes.box("hvc1", new byte[78], hvcC, boxesAfterTheRecord)));
+  }
+
+  // An initialization segment of AV1 Main at level 4.0, 8-bit 4:2:0, whose av01 sample entry holds
+  // a record without configOBUs and then the boxes.
+  private static InitializationSegment av1SegmentWith(byte[] boxesAfterTheRecord) {
+    var av1C = IsoBoxes.box("av1C", HexFormat.of().parseHex("81080C00"));
+    return new InitializationSegment(
+        HevcCopies.initializationSegment(
+            IsoBoxes.box("av01", new byte[78], av1C, boxesAfterTheRecord)));
   }
 
   @Test

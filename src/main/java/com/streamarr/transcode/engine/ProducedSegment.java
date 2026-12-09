@@ -2,33 +2,34 @@ package com.streamarr.transcode.engine;
 
 import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.Optional;
+import java.util.OptionalInt;
 import lombok.NonNull;
 
 /**
  * A segment the producer delivers: the name the worker uploads it under, the rendition it belongs
- * to, and its bytes, which view the bytes FFmpeg wrote instead of copying them.
+ * to, which the job's source stream index names, and its bytes, which view the bytes FFmpeg wrote
+ * instead of copying them.
  */
 public abstract sealed class ProducedSegment {
 
   // Read-only views that nothing moves, so each call hands out duplicates.
   private final List<ByteBuffer> parts;
-  private final Optional<String> renditionLabel;
+  private final OptionalInt renditionStreamIndex;
 
-  private ProducedSegment(List<ByteBuffer> parts, Optional<String> renditionLabel) {
+  private ProducedSegment(List<ByteBuffer> parts, OptionalInt renditionStreamIndex) {
     this.parts = parts.stream().map(ByteBuffer::asReadOnlyBuffer).toList();
-    this.renditionLabel = renditionLabel;
+    this.renditionStreamIndex = renditionStreamIndex;
   }
 
   static Initialization of(@NonNull InitializationSegment segment) {
-    return new Initialization(List.of(ByteBuffer.wrap(segment.bytes())), Optional.empty());
+    return new Initialization(List.of(ByteBuffer.wrap(segment.bytes())), OptionalInt.empty());
   }
 
-  /** The initialization segment of the rendition with this label. */
+  /** The initialization segment of the rendition of this source stream. */
   static Initialization ofRendition(
-      @NonNull String renditionLabel, @NonNull InitializationSegment segment) {
+      int renditionStreamIndex, @NonNull InitializationSegment segment) {
     return new Initialization(
-        List.of(ByteBuffer.wrap(segment.bytes())), Optional.of(renditionLabel));
+        List.of(ByteBuffer.wrap(segment.bytes())), OptionalInt.of(renditionStreamIndex));
   }
 
   /**
@@ -37,9 +38,12 @@ public abstract sealed class ProducedSegment {
    */
   public abstract String name();
 
-  /** The label of the rendition the segment belongs to; empty for the variant's own segment. */
-  public Optional<String> renditionLabel() {
-    return renditionLabel;
+  /**
+   * The source stream index of the rendition the segment belongs to; empty for the variant's own
+   * segment.
+   */
+  public OptionalInt renditionStreamIndex() {
+    return renditionStreamIndex;
   }
 
   public long byteLength() {
@@ -53,15 +57,16 @@ public abstract sealed class ProducedSegment {
 
   @Override
   public String toString() {
-    var segment = renditionLabel.map(label -> name() + " of rendition " + label).orElse(name());
-    return "ProducedSegment[" + segment + ", " + byteLength() + " bytes]";
+    var rendition =
+        renditionStreamIndex.isPresent() ? " of rendition " + renditionStreamIndex.getAsInt() : "";
+    return "ProducedSegment[" + name() + rendition + ", " + byteLength() + " bytes]";
   }
 
   /** The initialization segment. */
   public static final class Initialization extends ProducedSegment {
 
-    private Initialization(List<ByteBuffer> parts, Optional<String> renditionLabel) {
-      super(parts, renditionLabel);
+    private Initialization(List<ByteBuffer> parts, OptionalInt renditionStreamIndex) {
+      super(parts, renditionStreamIndex);
     }
 
     @Override
@@ -77,7 +82,7 @@ public abstract sealed class ProducedSegment {
     private final ProductionTiming timing;
 
     private Media(int sequenceNumber, List<ByteBuffer> parts, ProductionTiming timing) {
-      super(parts, Optional.empty());
+      super(parts, OptionalInt.empty());
       this.sequenceNumber = sequenceNumber;
       this.timing = timing;
     }
@@ -107,14 +112,14 @@ public abstract sealed class ProducedSegment {
 
     private final int sequenceNumber;
 
-    private RenditionMedia(String renditionLabel, int sequenceNumber, List<ByteBuffer> parts) {
-      super(parts, Optional.of(renditionLabel));
+    private RenditionMedia(int renditionStreamIndex, int sequenceNumber, List<ByteBuffer> parts) {
+      super(parts, OptionalInt.of(renditionStreamIndex));
       this.sequenceNumber = sequenceNumber;
     }
 
     static RenditionMedia of(
-        @NonNull String renditionLabel, int sequenceNumber, @NonNull List<ByteBuffer> parts) {
-      return new RenditionMedia(renditionLabel, sequenceNumber, parts);
+        int renditionStreamIndex, int sequenceNumber, @NonNull List<ByteBuffer> parts) {
+      return new RenditionMedia(renditionStreamIndex, sequenceNumber, parts);
     }
 
     @Override

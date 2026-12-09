@@ -45,7 +45,7 @@ final class SegmentAssembler {
   private final Optional<OutputFrameRate> encodedFrameRate;
   private final VideoDecision videoDecision;
   private final boolean requiresSoundTrack;
-  private final List<String> renditionLabels;
+  private final List<Integer> renditionStreamIndexes;
   private final List<RenditionAssembler> renditions;
   // Renditions' media segments that closed while an AV1 encode holds the initialization segments.
   private final List<ClosedSegment> renditionSegmentsAwaitingInitialization = new ArrayList<>();
@@ -67,8 +67,11 @@ final class SegmentAssembler {
    *     the attempt copies the video, whose sample durations follow the source
    * @param videoDecision the video that the initialization segment must declare
    * @param requiresSoundTrack whether the initialization segment must declare a sound track
-   * @param renditionLabels the label of each rendition, in the order of the output's sound tracks;
-   *     empty for a job whose variant carries its own audio and for one that requires a sound track
+   * @param renditionStreamIndexes the source stream index that names each rendition, in the order
+   *     of the output's sound tracks; empty for a job whose variant carries its own audio and for
+   *     one that requires a sound track
+   * @param copiedRenditionOrigins each copied rendition's first sample on the output's timeline, by
+   *     its source stream index
    * @param paddedAudioEnd the advertised end of an attempt that pads its audio with silence, at or
    *     after which the assembler drops every audio sample; empty for any other attempt
    * @param readsFromAKeyframeSeek whether the attempt reads the source from a positive seek
@@ -83,11 +86,11 @@ final class SegmentAssembler {
       @NonNull Optional<OutputFrameRate> encodedFrameRate,
       @NonNull VideoDecision videoDecision,
       boolean requiresSoundTrack,
-      @Singular List<String> renditionLabels,
-      @Singular Map<String, MediaTime> copiedRenditionOrigins,
+      @Singular("renditionStreamIndex") List<Integer> renditionStreamIndexes,
+      @Singular Map<Integer, MediaTime> copiedRenditionOrigins,
       @NonNull Optional<Duration> paddedAudioEnd,
       boolean readsFromAKeyframeSeek) {
-    if (requiresSoundTrack && !renditionLabels.isEmpty()) {
+    if (requiresSoundTrack && !renditionStreamIndexes.isEmpty()) {
       throw new IllegalArgumentException(
           "a rendition job requires no sound track: its split requires one for each rendition");
     }
@@ -105,20 +108,20 @@ final class SegmentAssembler {
     this.encodedFrameRate = encodedFrameRate;
     this.videoDecision = videoDecision;
     this.requiresSoundTrack = requiresSoundTrack;
-    this.renditionLabels = List.copyOf(renditionLabels);
+    this.renditionStreamIndexes = List.copyOf(renditionStreamIndexes);
     this.renditions =
-        IntStream.range(0, renditionLabels.size())
+        IntStream.range(0, renditionStreamIndexes.size())
             .mapToObj(
                 index ->
                     RenditionAssembler.builder()
-                        .label(renditionLabels.get(index))
+                        .streamIndex(renditionStreamIndexes.get(index))
                         .soundTrack(index)
                         .intervals(intervals)
                         .startSequenceNumber(startSequenceNumber)
                         .maximumSegmentBytes(maximumSegmentBytes)
                         .copiedOrigin(
                             Optional.ofNullable(
-                                copiedRenditionOrigins.get(renditionLabels.get(index))))
+                                copiedRenditionOrigins.get(renditionStreamIndexes.get(index))))
                         .build())
             .toList();
   }
@@ -141,7 +144,7 @@ final class SegmentAssembler {
     return switch (unit) {
       case InitializationSegment output -> {
         requireSoundTrack(output);
-        var split = RenditionSplit.of(videoDecision, output, renditionLabels);
+        var split = RenditionSplit.of(videoDecision, output, renditionStreamIndexes);
         for (var index = 0; index < renditions.size(); index++) {
           renditions.get(index).readInitialization(split.renditions().get(index).segment());
         }
@@ -194,7 +197,7 @@ final class SegmentAssembler {
     var renditionSegments = new ArrayList<ClosedSegment>();
     renditions.forEach(rendition -> renditionSegments.addAll(rendition.accept(fragment)));
     var view = assemblyViewOf(fragment);
-    if (!renditionLabels.isEmpty() && view.videoSamples().isEmpty()) {
+    if (!renditionStreamIndexes.isEmpty() && view.videoSamples().isEmpty()) {
       return Closing.of(releasedOnceInitialized(renditionSegments));
     }
 
@@ -217,7 +220,7 @@ final class SegmentAssembler {
   // A rendition job's variant takes the fragment's video alone, so a fragment without video closes
   // nothing for it.
   private Fragment assemblyViewOf(Fragment fragment) {
-    return renditionLabels.isEmpty() ? fragment : fragment.videoOnly();
+    return renditionStreamIndexes.isEmpty() ? fragment : fragment.videoOnly();
   }
 
   private List<ClosedSegment> initializationReleasedBy(Fragment fragment) {

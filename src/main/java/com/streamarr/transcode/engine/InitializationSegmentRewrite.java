@@ -67,6 +67,8 @@ final class InitializationSegmentRewrite {
   private final Optional<String> renamedHevcEntry;
   // The Dolby Vision record box that replaces any record of the video's sample entry.
   private final Optional<byte[]> normalizedRecord;
+  // Whether the copy strips Dolby Vision, and with it any record of the video's sample entry.
+  private final boolean stripsDolbyVision;
   // The rewrite that strips av1C's configOBUs as the copy strips its samples; empty for a decision
   // that lists no rewrite of samples.
   private final Optional<Av1SampleRewrite> configurationObuRewrite;
@@ -91,6 +93,7 @@ final class InitializationSegmentRewrite {
         dolbyVision
             .filter(_ -> decision.lists(BitstreamRewrite.NORMALIZE_DOLBY_VISION_RECORD))
             .map(output -> DolbyVisionRecord.normalizedFor(output).box());
+    this.stripsDolbyVision = decision.lists(BitstreamRewrite.STRIP_DOLBY_VISION);
     this.configurationObuRewrite = configurationObuRewriteOf(decision);
     this.inBandSequenceHeader = inBandSequenceHeader;
     this.encodesHevcMain =
@@ -263,11 +266,16 @@ final class InitializationSegmentRewrite {
   }
 
   // An encode's static HDR metadata boxes and a normalized record each replace every box of
-  // their types that FFmpeg wrote, after the entry's other boxes.
+  // their types that FFmpeg wrote, after the entry's other boxes. A copy that strips Dolby Vision
+  // keeps no record: the mp4 muxer writes one when an audio rendition's TrueHD copy sets it to
+  // experimental compliance.
   private byte[] rebuiltVideoSampleEntry(String type, ByteBuffer body) {
     var fieldBytes = CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES;
     var droppedTypes = new HashSet<String>();
-    normalizedRecord.ifPresent(_ -> droppedTypes.addAll(DolbyVisionRecord.BOX_TYPES));
+    if (stripsDolbyVision || normalizedRecord.isPresent()) {
+      droppedTypes.addAll(DolbyVisionRecord.BOX_TYPES);
+    }
+
     encodedStaticHdrMetadataBoxes.ifPresent(
         _ -> droppedTypes.addAll(STATIC_HDR_METADATA_BOX_TYPES));
     var children =

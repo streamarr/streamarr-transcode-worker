@@ -67,22 +67,23 @@ class ProducerRenditionTest {
   private static final String VIDEO_ALONE = "track-libx264.mp4";
   private static final List<Rendition> RENDITIONS =
       List.of(
-          new Rendition("aac-stereo", 48_000, "track-aac.mp4"),
-          new Rendition("ac3-surround", 48_000, "track-ac3.mp4"),
-          new Rendition("flac-lossless", 44_100, "track-flac.mp4"));
-  private static final List<String> LABELS = RENDITIONS.stream().map(Rendition::label).toList();
+          new Rendition(1, 48_000, "track-aac.mp4"),
+          new Rendition(3, 48_000, "track-ac3.mp4"),
+          new Rendition(4, 44_100, "track-flac.mp4"));
+  private static final List<Integer> STREAM_INDEXES =
+      RENDITIONS.stream().map(Rendition::streamIndex).toList();
   private static final long VIDEO_TIMESCALE = 12_288;
   private static final int SECONDS = 3;
   private static final List<Integer> LATER_SEGMENTS = List.of(5, 6, 7, 8);
 
   // A one-rendition job's output: IsoBoxes' 24 kHz H.264 video and a 48 kHz sound track.
-  private static final String STEREO = "stereo";
+  private static final int STEREO = 1;
   private static final int STEREO_TRACK = 2;
   private static final int STEREO_VIDEO_TIMESCALE = 24_000;
   private static final int SOUND_TIMESCALE = 48_000;
   private static final int MEBIBYTE = 1024 * 1024;
-  private static final String COMMENTARY = "commentary";
-  private static final String DESCRIPTION = "description";
+  private static final int COMMENTARY = 2;
+  private static final int DESCRIPTION = 3;
   // AAC frames of 1,024 samples at 48 kHz, 47 of whose grid times fall in each 1 s segment from
   // a start before 512.
   private static final long AAC_FRAME = 1_024;
@@ -122,7 +123,7 @@ class ProducerRenditionTest {
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
-    assertThat(sink.contentOf(rendition.label() + "/init.mp4"))
+    assertThat(sink.contentOf(rendition.streamIndex() + "/init.mp4"))
         .inHexadecimal()
         .isEqualTo(bytesOfInitializationSegment(rendition.alone()));
   }
@@ -174,8 +175,7 @@ class ProducerRenditionTest {
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
     assertThat(sink.acceptedPaths())
-        .startsWith(
-            "init.mp4", "aac-stereo/init.mp4", "ac3-surround/init.mp4", "flac-lossless/init.mp4")
+        .startsWith("init.mp4", "1/init.mp4", "3/init.mp4", "4/init.mp4")
         .contains("segment0.m4s");
   }
 
@@ -196,13 +196,9 @@ class ProducerRenditionTest {
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
     assertThat(sink.acceptedPaths())
-        .startsWith("init.mp4", "opus-stereo/init.mp4", "alac-lossless/init.mp4")
+        .startsWith("init.mp4", "1/init.mp4", "2/init.mp4")
         .contains(
-            "segment0.m4s",
-            "opus-stereo/segment0.m4s",
-            "opus-stereo/segment1.m4s",
-            "alac-lossless/segment0.m4s",
-            "alac-lossless/segment1.m4s");
+            "segment0.m4s", "1/segment0.m4s", "1/segment1.m4s", "2/segment0.m4s", "2/segment1.m4s");
   }
 
   @ParameterizedTest(name = "{0}")
@@ -350,7 +346,7 @@ class ProducerRenditionTest {
 
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.SEGMENT_NOT_ACCEPTED);
-    assertThat(failure.detail()).contains("init.mp4 of rendition aac-stereo");
+    assertThat(failure.detail()).contains("init.mp4 of rendition 1");
   }
 
   private static void assertReleasesEveryReservedByte(SegmentMemoryBudget workerBudget) {
@@ -379,8 +375,8 @@ class ProducerRenditionTest {
   private Producer.ProducerBuilder av1RenditionProducer(ScriptedProcess process) {
     return producerLaunching(process)
         .videoDecision(av1Encode())
-        .renditionLabel("opus-stereo")
-        .renditionLabel("alac-lossless");
+        .renditionStreamIndex(1)
+        .renditionStreamIndex(2);
   }
 
   @Test
@@ -431,7 +427,7 @@ class ProducerRenditionTest {
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
     var segmentNumbers = IntStream.range(0, SECONDS).boxed().toList();
-    assertThat(renditionPaths(rendition.label()))
+    assertThat(renditionPaths(rendition.streamIndex()))
         .containsExactlyElementsOf(
             Stream.concat(
                     Stream.of(rendition.pathOf("init.mp4")),
@@ -442,7 +438,7 @@ class ProducerRenditionTest {
     assertThat(segmentNumbers)
         .allSatisfy(
             number -> {
-              var segment = renditionSegment(rendition.label(), number);
+              var segment = renditionSegment(rendition.streamIndex(), number);
               assertThat(segment.fragments())
                   .extracting(MovieFragment::sequenceNumber)
                   .containsExactly(number + 1L);
@@ -554,7 +550,7 @@ class ProducerRenditionTest {
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
     assertThat(sink.acceptedPaths()).contains("segment1.m4s");
     assertThat(renditionPaths(STEREO))
-        .containsExactly("stereo/init.mp4", "stereo/segment0.m4s", "stereo/segment2.m4s");
+        .containsExactly("1/init.mp4", "1/segment0.m4s", "1/segment2.m4s");
   }
 
   @Test
@@ -582,8 +578,7 @@ class ProducerRenditionTest {
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
     assertThat(renditionPaths(STEREO))
-        .containsExactly(
-            "stereo/init.mp4", "stereo/segment1.m4s", "stereo/segment2.m4s", "stereo/segment3.m4s");
+        .containsExactly("1/init.mp4", "1/segment1.m4s", "1/segment2.m4s", "1/segment3.m4s");
     assertThat(List.of(1, 2, 3))
         .map(number -> presentationTimesOf(STEREO, number))
         .containsExactly(
@@ -623,7 +618,7 @@ class ProducerRenditionTest {
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
     assertThat(renditionPaths(STEREO))
-        .containsExactly("stereo/init.mp4", "stereo/segment0.m4s", "stereo/segment1.m4s");
+        .containsExactly("1/init.mp4", "1/segment0.m4s", "1/segment1.m4s");
     assertThat(presentationTimesOf(STEREO, 1)).containsExactly(48_000L, 72_000L);
   }
 
@@ -655,7 +650,7 @@ class ProducerRenditionTest {
     process.resume();
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
     assertThat(renditionPaths(STEREO))
-        .containsExactly("stereo/init.mp4", "stereo/segment0.m4s", "stereo/segment1.m4s");
+        .containsExactly("1/init.mp4", "1/segment0.m4s", "1/segment1.m4s");
   }
 
   @Test
@@ -726,7 +721,7 @@ class ProducerRenditionTest {
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
-    assertThat(sink.acceptedPaths()).contains("aac-stereo/segment0.m4s");
+    assertThat(sink.acceptedPaths()).contains("1/segment0.m4s");
     assertThat(sink.mediaTimings()).hasSize(SECONDS);
   }
 
@@ -756,8 +751,8 @@ class ProducerRenditionTest {
 
     var producer =
         producerLaunching(process)
-            .renditionLabel("first")
-            .renditionLabel("second")
+            .renditionStreamIndex(1)
+            .renditionStreamIndex(2)
             .memoryBudget(SegmentMemoryBudget.forSlots(1))
             .start();
 
@@ -832,8 +827,7 @@ class ProducerRenditionTest {
         .as("the replacement's first sample")
         .isNotEqualTo(AAC_FRAMES_PER_SEGMENT * AAC_FRAME);
     assertThat(timingsOf(STEREO, 1)).isEqualTo(aacGrid(0, 1));
-    assertThat(sink.contentOf("stereo/segment1.m4s"))
-        .isEqualTo(firstSink.contentOf("stereo/segment1.m4s"));
+    assertThat(sink.contentOf("1/segment1.m4s")).isEqualTo(firstSink.contentOf("1/segment1.m4s"));
   }
 
   @Test
@@ -857,7 +851,7 @@ class ProducerRenditionTest {
 
     var producer =
         producerLaunching(process)
-            .renditionLabels(List.of(STEREO, COMMENTARY, DESCRIPTION))
+            .renditionStreamIndexes(List.of(STEREO, COMMENTARY, DESCRIPTION))
             .copiedRenditionOrigin(STEREO, atSoundTick(0))
             .copiedRenditionOrigin(COMMENTARY, atSoundTick(COMMENTARY_START))
             .start();
@@ -1085,8 +1079,7 @@ class ProducerRenditionTest {
     assertThat(replacement.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
     assertThat(roundedFlacTime(10)).as("the last block's source time").isNotEqualTo(46_080);
     assertThat(timingsOf(STEREO, 1)).containsExactly(new Timing(10 * FLAC_FRAME, 1_000));
-    assertThat(sink.contentOf("stereo/segment1.m4s"))
-        .isEqualTo(firstSink.contentOf("stereo/segment1.m4s"));
+    assertThat(sink.contentOf("1/segment1.m4s")).isEqualTo(firstSink.contentOf("1/segment1.m4s"));
   }
 
   @Test
@@ -1116,7 +1109,7 @@ class ProducerRenditionTest {
 
   // The rendition job of the recorded output, with its three renditions in the output's order.
   private Producer.ProducerBuilder renditionProducer(ScriptedProcess process) {
-    return producerLaunching(process).renditionLabels(LABELS);
+    return producerLaunching(process).renditionStreamIndexes(STREAM_INDEXES);
   }
 
   // A producer of this process's output in 1 s segments, which copies the recorded libx264 video.
@@ -1213,13 +1206,13 @@ class ProducerRenditionTest {
 
   private List<List<Mp4Samples.Sample>> samplesOfTheLaterSegments(Rendition rendition) {
     return LATER_SEGMENTS.stream()
-        .map(number -> deliveredSamplesOf(rendition.label(), number))
+        .map(number -> deliveredSamplesOf(rendition.streamIndex(), number))
         .toList();
   }
 
   private List<List<Long>> sampleStartsOfTheLaterSegments(Rendition rendition) {
     return LATER_SEGMENTS.stream()
-        .map(number -> presentationTimesOf(rendition.label(), number))
+        .map(number -> presentationTimesOf(rendition.streamIndex(), number))
         .toList();
   }
 
@@ -1232,7 +1225,7 @@ class ProducerRenditionTest {
   }
 
   private Producer.ProducerBuilder stereoProducer(ScriptedProcess process) {
-    return producerLaunching(process).renditionLabel(STEREO);
+    return producerLaunching(process).renditionStreamIndex(STEREO);
   }
 
   private static TrackFragment stereoTraf(HalfSeconds halves) {
@@ -1253,26 +1246,28 @@ class ProducerRenditionTest {
   }
 
   // The rendition's media segment, read with the rendition's own initialization segment.
-  private Movie renditionSegment(String label, int number) {
+  private Movie renditionSegment(int streamIndex, int number) {
     return Mp4Samples.read(
         concat(
-            sink.contentOf(label + "/init.mp4"),
-            sink.contentOf(label + "/segment" + number + ".m4s")));
+            sink.contentOf(streamIndex + "/init.mp4"),
+            sink.contentOf(streamIndex + "/segment" + number + ".m4s")));
   }
 
-  private List<Long> presentationTimesOf(String label, int number) {
-    return deliveredSamplesOf(label, number).stream()
+  private List<Long> presentationTimesOf(int streamIndex, int number) {
+    return deliveredSamplesOf(streamIndex, number).stream()
         .map(Mp4Samples.Sample::presentationTime)
         .toList();
   }
 
-  private List<Mp4Samples.Sample> deliveredSamplesOf(String label, int number) {
-    var segment = renditionSegment(label, number);
+  private List<Mp4Samples.Sample> deliveredSamplesOf(int streamIndex, int number) {
+    var segment = renditionSegment(streamIndex, number);
     return segment.samplesOf(segment.audioTrack());
   }
 
-  private List<String> renditionPaths(String label) {
-    return sink.acceptedPaths().stream().filter(path -> path.startsWith(label + "/")).toList();
+  private List<String> renditionPaths(int streamIndex) {
+    return sink.acceptedPaths().stream()
+        .filter(path -> path.startsWith(streamIndex + "/"))
+        .toList();
   }
 
   // The source's samples of the rendition's track that start in segment number's interval, as the
@@ -1482,9 +1477,7 @@ class ProducerRenditionTest {
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
     var segment =
         Mp4Samples.read(
-            concat(
-                attemptSink.contentOf("stereo/init.mp4"),
-                attemptSink.contentOf("stereo/segment0.m4s")));
+            concat(attemptSink.contentOf("1/init.mp4"), attemptSink.contentOf("1/segment0.m4s")));
     return segment.samplesOf(segment.audioTrack()).stream()
         .collect(
             Collectors.toMap(
@@ -1581,12 +1574,12 @@ class ProducerRenditionTest {
     return new MediaTime(tick, new TimeBase(1, SOUND_TIMESCALE));
   }
 
-  private List<List<Timing>> timingsOfEachSegment(String label) {
-    return IntStream.range(0, SECONDS).mapToObj(number -> timingsOf(label, number)).toList();
+  private List<List<Timing>> timingsOfEachSegment(int streamIndex) {
+    return IntStream.range(0, SECONDS).mapToObj(number -> timingsOf(streamIndex, number)).toList();
   }
 
-  private List<Timing> timingsOf(String label, int number) {
-    return deliveredSamplesOf(label, number).stream()
+  private List<Timing> timingsOf(int streamIndex, int number) {
+    return deliveredSamplesOf(streamIndex, number).stream()
         .map(sample -> new Timing(sample.presentationTime(), sample.duration()))
         .toList();
   }
@@ -1622,7 +1615,7 @@ class ProducerRenditionTest {
     }
   }
 
-  private record Rendition(String label, int timescale, String alone) {
+  private record Rendition(int streamIndex, int timescale, String alone) {
 
     // The rendition's sound track in the recorded output, after the video's track 1.
     int trackId() {
@@ -1630,12 +1623,12 @@ class ProducerRenditionTest {
     }
 
     String pathOf(String name) {
-      return label + "/" + name;
+      return streamIndex + "/" + name;
     }
 
     @Override
     public String toString() {
-      return label;
+      return "stream " + streamIndex + ", " + alone;
     }
   }
 

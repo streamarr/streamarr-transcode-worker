@@ -94,6 +94,7 @@ public class FfmpegTranscodeEngine {
             .encodedFrameRate(encodedFrameRateOf(request))
             .videoDecision(request.transcodeDecision().videoDecision())
             .requiresSoundTrack(namesItsAudioStream(request))
+            .renditionStreamIndexes(renditionStreamIndexesOf(request))
             .paddedAudioEnd(paddedAudioEndOf(request))
             .memoryBudget(memoryBudget)
             .pauses(producerPauses)
@@ -229,6 +230,14 @@ public class FfmpegTranscodeEngine {
    */
   public void retestUnfinishedGpuReshapeTestEncodes() {
     capabilityService.retestUnfinishedGpuReshapeTestEncodes();
+  }
+
+  private static List<Integer> renditionStreamIndexesOf(TranscodeRequest request) {
+    return request
+        .transcodeDecision()
+        .audioRenditions()
+        .map(AudioRenditions::streamIndexes)
+        .orElse(List.of());
   }
 
   private static boolean namesItsAudioStream(TranscodeRequest request) {

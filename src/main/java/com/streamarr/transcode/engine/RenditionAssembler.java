@@ -16,7 +16,7 @@ import lombok.NonNull;
  */
 final class RenditionAssembler {
 
-  private final String label;
+  private final int streamIndex;
   private final int soundTrack;
   private final SegmentIntervals intervals;
   private final int startSequenceNumber;
@@ -30,6 +30,7 @@ final class RenditionAssembler {
   private long lastPresentationTime = Long.MIN_VALUE;
 
   /**
+   * @param streamIndex the source stream index that names the rendition
    * @param soundTrack the rendition's position among the output's sound tracks
    * @param copiedOrigin a copy's first sample on the output's timeline, from which its samples are
    *     placed by their sample counts; empty for an encode, whose samples stay where FFmpeg put
@@ -37,13 +38,13 @@ final class RenditionAssembler {
    */
   @Builder
   private RenditionAssembler(
-      @NonNull String label,
+      int streamIndex,
       int soundTrack,
       @NonNull SegmentIntervals intervals,
       int startSequenceNumber,
       long maximumSegmentBytes,
       @NonNull Optional<MediaTime> copiedOrigin) {
-    this.label = label;
+    this.streamIndex = streamIndex;
     this.soundTrack = soundTrack;
     this.intervals = intervals;
     this.startSequenceNumber = startSequenceNumber;
@@ -153,7 +154,7 @@ final class RenditionAssembler {
       throw new FragmentedMp4Exception(
           Reason.PRESENTATION_TIME_REGRESSED,
           "rendition "
-              + label
+              + streamIndex
               + "'s sample at "
               + presentationTime
               + " follows one at "
@@ -166,7 +167,7 @@ final class RenditionAssembler {
   private RenditionSegment closeOpen() {
     var segment =
         RenditionSegment.builder()
-            .renditionLabel(label)
+            .renditionStreamIndex(streamIndex)
             .sequenceNumber(Math.toIntExact(openNumber))
             .samples(openSamples)
             .build();
@@ -175,7 +176,7 @@ final class RenditionAssembler {
       throw new FragmentedMp4Exception(
           Reason.EXCEEDS_SEGMENT_CAP,
           "rendition "
-              + label
+              + streamIndex
               + "'s media segment "
               + openNumber
               + " takes "

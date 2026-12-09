@@ -22,34 +22,35 @@ record RenditionSplit(
   }
 
   /**
-   * Splits the output's initialization segment, pairing its sound tracks with the labels in order.
+   * Splits the output's initialization segment, pairing its sound tracks with the renditions'
+   * source stream indexes in order.
    *
    * @throws FragmentedMp4Exception with {@link Reason#OUTPUT_MISMATCH} when the tracks do not match
-   *     the labels
+   *     the renditions
    */
   static RenditionSplit of(
       @NonNull VideoDecision video,
       @NonNull InitializationSegment output,
-      @NonNull List<String> renditionLabels) {
+      @NonNull List<Integer> renditionStreamIndexes) {
     var handlers =
         output.moov().children("trak").stream().map(trak -> new TrackBox(trak).handler()).toList();
-    if (renditionLabels.isEmpty()) {
+    if (renditionStreamIndexes.isEmpty()) {
       requireOneSoundTrackAtMost(handlers);
       return new RenditionSplit(output, List.of());
     }
 
-    requireVideoThenRenditions(handlers, renditionLabels.size());
+    requireVideoThenRenditions(handlers, renditionStreamIndexes.size());
     var split = List.copyOf(InitializationSegmentSplit.byTrack(video, output).values());
-    return new RenditionSplit(split.getFirst(), renditionsOf(split, renditionLabels));
+    return new RenditionSplit(split.getFirst(), renditionsOf(split, renditionStreamIndexes));
   }
 
   private static List<ClosedSegment.RenditionInitialization> renditionsOf(
-      List<InitializationSegment> split, List<String> renditionLabels) {
-    return IntStream.range(0, renditionLabels.size())
+      List<InitializationSegment> split, List<Integer> renditionStreamIndexes) {
+    return IntStream.range(0, renditionStreamIndexes.size())
         .mapToObj(
             index ->
                 new ClosedSegment.RenditionInitialization(
-                    renditionLabels.get(index), split.get(index + 1)))
+                    renditionStreamIndexes.get(index), split.get(index + 1)))
         .toList();
   }
 

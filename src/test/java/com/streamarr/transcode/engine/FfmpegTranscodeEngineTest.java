@@ -391,6 +391,95 @@ class FfmpegTranscodeEngineTest {
         .containsExactly(48_000L, 60_000L);
   }
 
+  // FFmpeg writes the video and the two renditions' sound tracks of two 1 s segments.
+  @Test
+  @DisplayName(
+      "Should deliver each rendition's segments under its source stream index, and the variant's"
+          + " without audio, when the job names renditions")
+  void shouldDeliverEachRenditionsSegmentsUnderItsSourceStreamIndexWhenTheJobNamesRenditions() {
+    var output =
+        IsoBoxes.concat(
+            IsoBoxes.ftyp(),
+            IsoBoxes.moov(
+                IsoBoxes.Track.video().build(),
+                IsoBoxes.Track.audio().build(),
+                IsoBoxes.Track.audio().trackId(3).build()),
+            oneSecondOfVideoWithTwoSoundTracks(0),
+            oneSecondOfVideoWithTwoSoundTracks(1));
+    executor =
+        engineLaunching(
+            ScriptedProcess.builder().output(output).build(),
+            createCapabilityService(true, noHardware()));
+    var renditions =
+        AudioRenditions.builder()
+            .rendition(copiedRendition(5))
+            .rendition(copiedRendition(2))
+            .defaultTrackStreamIndex(2)
+            .build();
+    var request =
+        requestBuilder(TranscodeMode.REMUX, "h264")
+            .transcodeDecision(
+                TranscodeDecision.builder()
+                    .transcodeMode(TranscodeMode.REMUX)
+                    .videoCodecFamily("h264")
+                    .videoDecision(VideoDecisionFixtures.forMode(TranscodeMode.REMUX))
+                    .audioRenditions(Optional.of(renditions))
+                    .subtitleDecision(SubtitleDecisions.EXCLUDED)
+                    .build())
+            .attemptId(UUID.randomUUID())
+            .targetSegmentDuration(1)
+            .build();
+    var sink = new RecordingSegmentSink();
+
+    var producer = executor.startProducer(request, sink, SegmentMemoryBudget.forSlots(1));
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    assertThat(launcher.command(request.attemptId()))
+        .containsSequence("-map", "0:0", "-map", "0:2?", "-map", "0:5?");
+    assertThat(sink.acceptedPaths())
+        .startsWith("init.mp4", "2/init.mp4", "5/init.mp4")
+        .containsExactlyInAnyOrder(
+            "init.mp4",
+            "2/init.mp4",
+            "5/init.mp4",
+            "segment0.m4s",
+            "2/segment0.m4s",
+            "5/segment0.m4s",
+            "segment1.m4s",
+            "2/segment1.m4s",
+            "5/segment1.m4s");
+    var variant =
+        Mp4Samples.read(
+            IsoBoxes.concat(sink.contentOf("init.mp4"), sink.contentOf("segment0.m4s")));
+    assertThat(variant.tracks()).as("the variant's tracks").hasSize(1);
+  }
+
+  private static AudioRendition copiedRendition(int streamIndex) {
+    return AudioRendition.builder()
+        .streamIndex(streamIndex)
+        .decision(AudioDecision.builder().mode(AudioMode.COPY).codec("aac").channels(2).build())
+        .build();
+  }
+
+  // A fragment of the second's video from a keyframe and one 1 s sample of each of the sound
+  // tracks 2 and 3.
+  private static byte[] oneSecondOfVideoWithTwoSoundTracks(int second) {
+    return IsoBoxes.concat(
+        IsoBoxes.moof(
+            oneSecondOfVideoFrom(second),
+            oneSecondOfSoundFrom(second).build(),
+            oneSecondOfSoundFrom(second).trackId(3).build()),
+        IsoBoxes.mdat(3));
+  }
+
+  private static IsoBoxes.TrackFragment.TrackFragmentBuilder oneSecondOfSoundFrom(int second) {
+    return IsoBoxes.audioTraf()
+        .baseMediaDecodeTime(second * 48_000L)
+        .sampleDurations(List.of(48_000));
+  }
+
   // A fragment of the second's video from a keyframe and the audio samples it carries from the
   // second's start.
   private static byte[] oneSecondOfVideoWithAudio(int second, Integer... audioDurations) {

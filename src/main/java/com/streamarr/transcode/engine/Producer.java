@@ -161,9 +161,13 @@ public final class Producer {
    * @param requiresSoundTrack whether the initialization segment must declare a sound track, as it
    *     must when the job names its audio stream; the producer fails the attempt as not an audio
    *     stream, before it delivers anything, when it declares none
-   * @param renditionLabels each rendition's label, in the order of the output's sound tracks after
-   *     its video; their initialization segments follow the variant's, and other sound tracks are
-   *     an output mismatch. The start refuses them beside requiresSoundTrack
+   * @param renditionStreamIndexes the source stream index that names each rendition, in the order
+   *     of the output's sound tracks after its video; their initialization segments follow the
+   *     variant's, and other sound tracks are an output mismatch. The start refuses them beside
+   *     requiresSoundTrack
+   * @param copiedRenditionOrigins each copied rendition's first sample on the output's timeline, by
+   *     its source stream index, from which the producer places the copy's samples by their sample
+   *     counts
    * @param paddedAudioEnd the advertised end of an attempt that pads its audio with silence, at or
    *     after which the producer delivers no audio sample; empty for any other attempt
    * @param mediaSegmentCount the variant's advertised media segments, against whose last one the
@@ -192,8 +196,8 @@ public final class Producer {
       @NonNull Optional<OutputFrameRate> encodedFrameRate,
       @NonNull VideoDecision videoDecision,
       boolean requiresSoundTrack,
-      @Singular List<String> renditionLabels,
-      @Singular Map<String, MediaTime> copiedRenditionOrigins,
+      @Singular("renditionStreamIndex") List<Integer> renditionStreamIndexes,
+      @Singular Map<Integer, MediaTime> copiedRenditionOrigins,
       @NonNull Optional<Duration> paddedAudioEnd,
       @NonNull SegmentMemoryBudget memoryBudget,
       @NonNull ProducerPauses pauses,
@@ -212,7 +216,7 @@ public final class Producer {
                     .encodedFrameRate(encodedFrameRate)
                     .videoDecision(videoDecision)
                     .requiresSoundTrack(requiresSoundTrack)
-                    .renditionLabels(renditionLabels)
+                    .renditionStreamIndexes(renditionStreamIndexes)
                     .copiedRenditionOrigins(copiedRenditionOrigins)
                     .paddedAudioEnd(paddedAudioEnd)
                     .readsFromAKeyframeSeek(readsFromAKeyframeSeek)

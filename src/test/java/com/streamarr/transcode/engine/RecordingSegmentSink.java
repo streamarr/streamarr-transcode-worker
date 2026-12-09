@@ -14,8 +14,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Accepts each segment the producer delivers and keeps its bytes under its path: its name, after a
- * rendition's label and a slash. A test can hold one delivery until it releases it or the producer
- * cancels it, or until it releases it regardless, refuse one, or throw an error from one.
+ * rendition's source stream index and a slash. A test can hold one delivery until it releases it or
+ * the producer cancels it, or until it releases it regardless, refuse one, or throw an error from
+ * one.
  */
 final class RecordingSegmentSink implements SegmentSink {
 
@@ -191,7 +192,12 @@ final class RecordingSegmentSink implements SegmentSink {
   }
 
   private static String pathOf(ProducedSegment segment) {
-    return segment.renditionLabel().map(label -> label + "/").orElse("") + segment.name();
+    var rendition = segment.renditionStreamIndex();
+    if (rendition.isEmpty()) {
+      return segment.name();
+    }
+
+    return rendition.getAsInt() + "/" + segment.name();
   }
 
   /** Every accepted segment's bytes, concatenated in delivery order. */
