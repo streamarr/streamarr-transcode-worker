@@ -3894,6 +3894,58 @@ class ProducerTest {
     assertThat(sink.acceptedNames()).isEmpty();
   }
 
+  // FFmpeg writes a box with no size after the fragment that opens media segment 1, and exits
+  // cleanly, while the sink holds media segment 0.
+  @Test
+  @DisplayName(
+      "Should await the acceptance of the media segment in flight before it fails the attempt as"
+          + " malformed output when FFmpeg writes a box with no size after a media segment")
+  void shouldAwaitTheSegmentInFlightBeforeFailingAsMalformedOutputWhenFfmpegWritesAnUnsizedBox() {
+    var recording = recording(ENCODED_RECORDING);
+    var recorded = bytesOf(ENCODED_RECORDING);
+    var openingSegment1 = endOfFragmentAt(recorded, offsetOfMediaSegment(recording, 1));
+    var output =
+        IsoBoxes.concat(Arrays.copyOf(recorded, openingSegment1), IsoBoxes.header(0, "moof"));
+    var process =
+        ScriptedProcess.builder()
+            .output(output)
+            .exitTiming(ExitTiming.AT_LAUNCH)
+            .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_A_RECORD_OF_EACH)
+            .build();
+    sink.holding(1);
+
+    var producer = producerFor(process, recording).start();
+
+    assertReaderStopsAt(process, output.length);
+    awaiting().until(() -> process.reader().map(Thread::getState).orElseThrow() == State.WAITING);
+    assertThat(producer.outcome()).isNotDone();
+    sink.release();
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
+    assertThat(sink.acceptedNames()).containsExactly("init.mp4", "segment0.m4s");
+  }
+
+  // FFmpeg writes a moov with no size and runs on, so the reader waits for FFmpeg's exit when the
+  // stop arrives. The framecrc shows no audio sample, so the attempt would otherwise fail.
+  @Test
+  @DisplayName(
+      "Should settle only the stop when stopped while the worker awaits FFmpeg's exit after a moov"
+          + " with no size")
+  void shouldSettleOnlyTheStopWhenStoppedWhileTheWorkerAwaitsFfmpegsExitAfterAnUnsizedMoov() {
+    var process =
+        ScriptedProcess.builder()
+            .output(UNSIZED_MOOV)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
+            .build();
+    var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
+    assertThat(process.exitAwaitedWithinABound()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+    process.exit();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+  }
+
   @Test
   @DisplayName(
       "Should fail the attempt as an output mismatch when the initialization segment declares no"
