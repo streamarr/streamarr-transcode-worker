@@ -43,8 +43,8 @@ public record SourceEnd(
    *     sample, which lies before the attempt's first segment when the attempt starts after every
    *     source sample
    * @param streamIndexesWithMediaAfterLastSegment the index of each chosen stream with a source
-   *     sample at or after the end of that segment's interval, which no delivered media segment
-   *     carries
+   *     sample at or after the end of that segment's interval, which no delivered media segment of
+   *     the variant carries
    */
   public record EndedEarly(
       int lastSegmentWithSourceMedia,

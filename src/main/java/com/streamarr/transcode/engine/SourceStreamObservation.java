@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -12,6 +13,7 @@ import java.util.function.IntPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -30,20 +32,22 @@ import java.util.stream.Stream;
  * the stream ends where the earlier of its packets and its decoded samples end. A decoder discards
  * trailing padding that only side data records, as Matroska's DiscardPadding, while a packet's
  * duration keeps it; an MP4 edit list shortens the last packet's duration, while the decoder still
- * writes the whole frame.
+ * writes the whole frame. A stream of which the framecrc carries only the decoded samples, as that
+ * of an audio rendition that the command encodes, ends where those samples end.
  */
 final class SourceStreamObservation {
 
   private static final Pattern TIME_BASE = Pattern.compile("#tb (\\d+): (\\d+)/(\\d+)$");
-  // The framecrc carries at most the video, one audio stream and that stream decoded, so a record's
-  // stream index is the one digit before its first comma, even when a log line that ends in digits
-  // runs into it.
+  // The digits before a record's first comma end in its stream index, and a log line that ends in
+  // digits can run into them (streamOf).
   private static final Pattern RECORD =
       Pattern.compile(
-          "(\\d), *(-?\\d+), *(-?\\d+), *(-?\\d+), *\\d+, 0x[0-9a-f]{8}"
-              + "(?:, F=0x([0-9A-F]{1,8}))?(?:, S=.*)?$");
+          "(\\d+), *(-?\\d+), *(-?\\d+), *(-?\\d+), *\\d+, 0x[0-9a-f]{8}"
+              + "(?:, F=0x([0-9A-F]{1,8}))?(?:, S=|$)");
   // What framecrc prints for a time the packet does not carry: FFmpeg's AV_NOPTS_VALUE.
   private static final long NO_TIME = Long.MIN_VALUE;
+  // The digits of the longest stream index that the stream mapping lists.
+  private static final int MOST_STREAM_INDEX_DIGITS = 9;
   private static final Pattern MAPPING =
       Pattern.compile("Stream #\\d{1,9}:(\\d{1,9}) -> #(\\d{1,9}):(\\d{1,9})\\b( \\(copy\\))?");
   private static final int KEYFRAME = 0x1;
@@ -51,6 +55,8 @@ final class SourceStreamObservation {
   // cuts it away.
   private static final int DISCARD = 0x4;
   private static final int SOURCE_STREAMS_OUTPUT = 1;
+  // How the prefix ends that FFmpeg's log writes apart from a line's message, as "[aac @ 0x...] ".
+  private static final String LOG_PREFIX_END = "] ";
   static final String MAPPING_HEADER = "Stream mapping:";
 
   private final Map<Integer, TimeBase> timeBases = new HashMap<>();
@@ -91,7 +97,7 @@ final class SourceStreamObservation {
 
     var recordMatch = RECORD.matcher(line);
     if (recordMatch.find()) {
-      readRecord(recordMatch);
+      readRecord(line, recordMatch);
       return true;
     }
 
@@ -99,22 +105,31 @@ final class SourceStreamObservation {
   }
 
   /**
-   * Each copied stream whose packets and source the output showed, in the order the command maps
-   * them.
+   * Each stream whose source the output showed with its packets or its decoded samples, in the
+   * order the command maps them.
    */
   synchronized List<ObservedSourceStream> streams() {
-    var decoded =
-        observedStreams(decodedStreams::contains)
-            .collect(
-                Collectors.toMap(
-                    ObservedSourceStream::sourceIndex, Function.identity(), (first, _) -> first));
-    return observedStreams(stream -> !decodedStreams.contains(stream))
+    var copied = bySourceIndex(observedStreams(stream -> !decodedStreams.contains(stream)));
+    var decoded = bySourceIndex(observedStreams(decodedStreams::contains));
+    return observedStreams(_ -> true)
+        .map(ObservedSourceStream::sourceIndex)
+        .distinct()
         .map(
-            copied ->
-                Optional.ofNullable(decoded.get(copied.sourceIndex()))
-                    .map(samples -> endingWithDecodedSamples(copied, samples))
-                    .orElse(copied))
+            source ->
+                Optional.ofNullable(copied.get(source))
+                    .map(
+                        packetsRead ->
+                            endingWithDecodedSamples(
+                                packetsRead, decoded.getOrDefault(source, packetsRead)))
+                    .orElseGet(() -> decoded.get(source)))
         .toList();
+  }
+
+  private static Map<Integer, ObservedSourceStream> bySourceIndex(
+      Stream<ObservedSourceStream> streams) {
+    return streams.collect(
+        Collectors.toMap(
+            ObservedSourceStream::sourceIndex, Function.identity(), (first, _) -> first));
   }
 
   private Stream<ObservedSourceStream> observedStreams(IntPredicate outputStream) {
@@ -176,7 +191,7 @@ final class SourceStreamObservation {
   // A packet without a presentation time, as a raw H.264 or HEVC stream's, counts at its decode
   // time, which lies at most the reordering delay before it. A packet flagged for discarding is
   // no source sample.
-  private void readRecord(Matcher recordMatch) {
+  private void readRecord(String line, Matcher recordMatch) {
     try {
       var flags =
           Optional.ofNullable(recordMatch.group(5))
@@ -186,7 +201,11 @@ final class SourceStreamObservation {
         return;
       }
 
-      var stream = Integer.parseInt(recordMatch.group(1));
+      var stream = streamOf(line, recordMatch);
+      if (stream.isEmpty()) {
+        return;
+      }
+
       var start = Long.parseLong(recordMatch.group(3));
       if (start == NO_TIME) {
         start = Long.parseLong(recordMatch.group(2));
@@ -197,10 +216,51 @@ final class SourceStreamObservation {
       }
 
       var end = Math.addExact(start, Long.parseLong(recordMatch.group(4)));
-      packets.merge(stream, Packets.of(start, end, (flags & KEYFRAME) != 0), Packets::andThen);
+      var read = Packets.of(start, end, (flags & KEYFRAME) != 0);
+      packets.merge(stream.getAsInt(), read, Packets::andThen);
     } catch (ArithmeticException | NumberFormatException _) {
       // A packet whose times do not fit 64 bits names no position on the attempt's timeline.
     }
+  }
+
+  // A record that starts its line, or follows a log line's prefix, names its stream with all of
+  // its digits. Otherwise part of a log line's message precedes the record and can end in digits
+  // of its own: a record of stream 10 after "Stream #0:" reads as a record of stream 0 does after
+  // "Stream #0:1". The record then counts for the one stream that an end of its digits names, and
+  // for no stream when several ends do, as a count for the wrong stream could move that stream's
+  // end by minutes.
+  private OptionalInt streamOf(String line, Matcher recordMatch) {
+    var digits = recordMatch.group(1);
+    if (followsNoLogMessage(line, recordMatch.start()) && namesAStream(digits)) {
+      return OptionalInt.of(Integer.parseInt(digits));
+    }
+
+    var namingEnds =
+        IntStream.range(0, digits.length())
+            .mapToObj(digits::substring)
+            .filter(this::namesAStream)
+            .toList();
+    if (namingEnds.size() != 1) {
+      return OptionalInt.empty();
+    }
+
+    return OptionalInt.of(Integer.parseInt(namingEnds.getFirst()));
+  }
+
+  private static boolean followsNoLogMessage(String line, int recordStart) {
+    return recordStart == 0
+        || line.startsWith(LOG_PREFIX_END, recordStart - LOG_PREFIX_END.length());
+  }
+
+  // Whether the digits are the index of a stream that the stream mapping listed. FFmpeg writes an
+  // index without leading zeros.
+  private boolean namesAStream(String digits) {
+    if (digits.length() > MOST_STREAM_INDEX_DIGITS
+        || digits.length() > 1 && digits.charAt(0) == '0') {
+      return false;
+    }
+
+    return sourceIndexes.containsKey(Integer.parseInt(digits));
   }
 
   // A stream whose times do not fit a signed 64-bit count of nanoseconds stays unobserved.

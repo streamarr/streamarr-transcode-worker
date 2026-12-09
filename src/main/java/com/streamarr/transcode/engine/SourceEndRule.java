@@ -6,8 +6,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import lombok.Builder;
 import lombok.NonNull;
+import lombok.Singular;
 
 /**
  * Decides where an attempt's source ended from what FFmpeg read of its chosen streams. An attempt
@@ -16,21 +18,26 @@ import lombok.NonNull;
  * holds the start of the last keyframe that a stream copy reads, as a copy opens its segments only
  * at keyframes, or the last instant that the last video frame an encode reads covers, as the encode
  * repeats that frame at the output rate up to its end. An encode that holds the last frame carries
- * every stream's samples to the advertised end, so the latest of them decides: the last instant
- * that the video's or encoded audio's last sample covers, as the encode converts each sample over
- * its whole duration, or the start of the last copied audio packet, which the producer places whole
- * by its start.
+ * the samples of the variant's own streams to the advertised end, so the latest of them decides:
+ * the last instant that the video's or encoded audio's last sample covers, as the encode converts
+ * each sample over its whole duration, or the start of the last copied audio packet, which the
+ * producer places whole by its start.
  *
  * <p>The segment that holds the video's last keyframe or frame carries every video sample after it,
  * so only the audio can have source media after the last segment: encoded audio whose last sample
  * covers an instant at or after that segment's end, or copied audio whose last packet starts there.
+ * Each audio rendition's stream counts as the variant's own audio does, copied or encoded as the
+ * job decides for that rendition. A rendition's media segments are its own, so the last segment
+ * stays the variant's, and a rendition has source media after it wherever its track runs on.
  */
 @Builder
 record SourceEndRule(
     @NonNull SegmentIntervals intervals,
     int mediaSegmentCount,
     @NonNull VideoDecision video,
-    boolean copiesAudio) {
+    boolean copiesAudio,
+    @NonNull @Singular("renditionStreamIndex") Set<Integer> renditionStreamIndexes,
+    @NonNull @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes) {
 
   SourceEnd reportOn(List<ObservedSourceStream> streams, OptionalInt lastDeliveredMediaSegment) {
     var ends =
@@ -49,7 +56,10 @@ record SourceEndRule(
   private Optional<Long> lastSegmentWithSourceMedia(
       List<ObservedSourceStream> streams, OptionalInt lastDeliveredMediaSegment) {
     if (video instanceof VideoDecision.Encode encode && encode.holdsLastFrameToAdvertisedEnd()) {
-      return streams.stream().map(this::segmentOfLastSourceInstant).max(Comparator.naturalOrder());
+      return streams.stream()
+          .filter(stream -> !renditionStreamIndexes.contains(stream.sourceIndex()))
+          .map(this::segmentOfLastSourceInstant)
+          .max(Comparator.naturalOrder());
     }
 
     if (lastDeliveredMediaSegment.isPresent()) {
@@ -100,8 +110,13 @@ record SourceEndRule(
     return stream.end().compareTo(time) > 0 || stream.lastStart().compareTo(time) >= 0;
   }
 
-  // The producer places a copied audio packet whole by its start.
+  // The producer places a copied audio packet whole by its start: every packet of the variant's
+  // own audio that the attempt copies, and every packet of a rendition that it copies.
   private boolean placesWholeByStart(ObservedSourceStream stream) {
-    return copiesAudio && stream.sourceIndex() != video.streamIndex();
+    if (stream.sourceIndex() == video.streamIndex()) {
+      return false;
+    }
+
+    return copiesAudio || copiedRenditionStreamIndexes.contains(stream.sourceIndex());
   }
 }

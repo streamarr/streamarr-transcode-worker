@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.DisplayName;
@@ -738,6 +739,100 @@ class FfmpegCommandBuilderRenditionTest {
         .doesNotContain("-filter:a:0");
   }
 
+  // The worker reads where each rendition's track ends from the framecrc, as it reads where the
+  // audio of a variant ends. A copy that encodes a rendition reads its audio from a second input.
+  @ParameterizedTest(name = "{0} from input {1}")
+  @CsvSource({"AUDIO_TRANSCODE, 1", "FULL_TRANSCODE, 0"})
+  @DisplayName(
+      "Should map each rendition's stream to the framecrc after the video, and decode to PCM each"
+          + " rendition that the job encodes, when the job names renditions")
+  void shouldMapEachRenditionsStreamToTheFramecrcAndDecodeEachThatTheJobEncodes(
+      TranscodeMode mode, int audioInput) {
+    var stereoAac = encode("aac", "stereo").build();
+
+    var cmd =
+        command(
+            mode,
+            copy(1, "ac3"),
+            rendition(2, stereoAac, source("ac3", "5.1(side)")),
+            copy(4, "eac3"),
+            rendition(5, stereoAac, source("eac3", "5.1(side)")));
+
+    var audio = audioInput + ":";
+    assertThat(sourceStreamsOutput(cmd))
+        .containsExactly(
+            "-map",
+            "0:0",
+            "-map",
+            audio + "1?",
+            "-map",
+            audio + "2?",
+            "-map",
+            audio + "4?",
+            "-map",
+            audio + "5?",
+            "-map",
+            "-" + audio + "s",
+            "-map",
+            "-" + audio + "d",
+            "-map",
+            "-" + audio + "t",
+            "-map",
+            "-" + audio + "disp:attached_pic",
+            "-c",
+            "copy",
+            "-copypriorss",
+            "1",
+            "-c:a:1",
+            "pcm_f32le",
+            "-c:a:3",
+            "pcm_f32le",
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
+            "-f",
+            "framecrc",
+            "-flush_packets",
+            "1",
+            "pipe:2");
+  }
+
+  @Test
+  @DisplayName(
+      "Should copy each rendition's stream to the framecrc and decode none when the job copies"
+          + " every rendition")
+  void shouldCopyEachRenditionsStreamToTheFramecrcAndDecodeNoneWhenTheJobCopiesEveryRendition() {
+    var cmd = command(TranscodeMode.REMUX, copy(1, "aac"), copy(3, "ac3"));
+
+    assertThat(sourceStreamsOutput(cmd))
+        .startsWith("-map", "0:0", "-map", "0:1?", "-map", "0:3?")
+        .containsSequence(NOT_AUDIO_OF_INPUT_0)
+        .containsSequence("-c", "copy", "-copypriorss", "1", "-map_metadata")
+        .doesNotContain("pcm_f32le");
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold the video and every rendition in the framecrc when the job names more than 99"
+          + " renditions")
+  void shouldHoldTheVideoAndEveryRenditionInTheFramecrcWhenTheJobNamesMoreThan99Renditions() {
+    var stereoAac = encode("aac", "stereo").build();
+    var renditions =
+        IntStream.rangeClosed(1, 120)
+            .mapToObj(streamIndex -> rendition(streamIndex, stereoAac, source("ac3", "stereo")))
+            .toArray(AudioRendition[]::new);
+
+    var framecrc = sourceStreamsOutput(command(TranscodeMode.FULL_TRANSCODE, renditions));
+
+    assertThat(framecrc.stream().filter(argument -> argument.matches("0:\\d+\\??")))
+        .hasSize(121)
+        .endsWith("0:120?");
+    assertThat(framecrc)
+        .containsSubsequence("-c:a:0", "pcm_f32le", "-c:a:119", "pcm_f32le")
+        .doesNotContain("-c:a:120");
+  }
+
   private List<String> command(TranscodeMode mode, AudioRendition... renditions) {
     return command(request(decisionOf(mode, renditions)).build());
   }
@@ -756,6 +851,11 @@ class FfmpegCommandBuilderRenditionTest {
     return assertThat(builder.buildPipeline(job))
         .asInstanceOf(InstanceOfAssertFactories.type(FfmpegPipeline.SingleProcess.class))
         .actual();
+  }
+
+  // The command's second output: the framecrc of the chosen source streams on standard error.
+  private static List<String> sourceStreamsOutput(List<String> cmd) {
+    return cmd.subList(cmd.indexOf("pipe:1") + 1, cmd.indexOf("pipe:2") + 1);
   }
 
   // The command up to its first output, the fragmented MP4 of the variant and its renditions.

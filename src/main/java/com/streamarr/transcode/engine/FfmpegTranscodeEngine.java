@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
 import lombok.Builder;
@@ -98,6 +99,7 @@ public class FfmpegTranscodeEngine {
             .requiresSoundTrack(namesItsAudioStream(request))
             .renditionStreamIndexes(renditionStreamIndexesOf(request))
             .copiedRenditionOrigins(copiedRenditionOriginsOf(request))
+            .copiedRenditionStreamIndexes(copiedRenditionStreamIndexesOf(request))
             .paddedAudioEnd(paddedAudioEndOf(request))
             .memoryBudget(memoryBudget)
             .pauses(producerPauses)
@@ -252,6 +254,13 @@ public class FfmpegTranscodeEngine {
             Collectors.toMap(
                 AudioRendition::streamIndex,
                 rendition -> rendition.firstSample().orElseThrow().mediaTime()));
+  }
+
+  private static Set<Integer> copiedRenditionStreamIndexesOf(TranscodeRequest request) {
+    return request.transcodeDecision().renditions().stream()
+        .filter(rendition -> !rendition.encodes())
+        .map(AudioRendition::streamIndex)
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   private static boolean namesItsAudioStream(TranscodeRequest request) {

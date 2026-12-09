@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -478,7 +479,7 @@ public class FfmpegCommandBuilder {
   private static void addSourceStreamsOutput(
       List<String> cmd, TranscodeDecision decision, SourceStreamInputs inputs) {
     cmd.addAll(List.of("-map", inputs.video() + ":" + decision.videoDecision().streamIndex()));
-    addSourceAudioStreams(cmd, decision.audioDecision(), inputs.audio());
+    addSourceAudioStreams(cmd, decision, inputs.audio());
     cmd.addAll(NO_SOURCE_METADATA);
     cmd.addAll(List.of("-f", FRAMECRC, FLUSH_PACKETS, "1", "pipe:2"));
   }
@@ -504,7 +505,14 @@ public class FfmpegCommandBuilder {
 
   // The exclusions undo both maps of a named stream that is no audio stream, and the PCM encoder
   // applies only to an audio stream, so the producer still refuses the job for its sound track.
-  private static void addSourceAudioStreams(List<String> cmd, AudioDecision audio, int source) {
+  private static void addSourceAudioStreams(
+      List<String> cmd, TranscodeDecision decision, int source) {
+    if (!decision.renditions().isEmpty()) {
+      addSourceRenditionStreams(cmd, decision.renditions(), source);
+      return;
+    }
+
+    var audio = decision.audioDecision();
     if (audio.mode() != AudioMode.TRANSCODE) {
       addAudioStreamSelection(cmd, audio, source);
       cmd.addAll(List.of("-c", "copy", COPY_PRIOR_SEEK_START, "1"));
@@ -515,6 +523,25 @@ public class FfmpegCommandBuilder {
     cmd.addAll(List.of("-map", audioMap, "-map", audioMap));
     addNamedAudioStreamExclusions(cmd, audio, source);
     cmd.addAll(List.of("-c", "copy", COPY_PRIOR_SEEK_START, "1", "-c:a:1", "pcm_f32le"));
+  }
+
+  // Each rendition's stream once, in the order of the first output's sound tracks: the packets of
+  // a rendition that the job copies, and the decoded samples of one that it encodes. The framecrc
+  // carries no packets of an encoded rendition's stream. FFmpeg copies a stream with the
+  // parameters that it read when it opened the source, and it writes no framecrc for an audio
+  // stream whose sample rate it had not read by then, as for an MPEG-TS track that starts late;
+  // the encode reads such a track's parameters from its first decoded frame.
+  private static void addSourceRenditionStreams(
+      List<String> cmd, List<AudioRendition> renditions, int source) {
+    for (var rendition : renditions) {
+      cmd.addAll(List.of("-map", audioMap(rendition.decision(), source)));
+    }
+
+    addNamedAudioStreamExclusions(cmd, renditions.getFirst().decision(), source);
+    cmd.addAll(List.of("-c", "copy", COPY_PRIOR_SEEK_START, "1"));
+    IntStream.range(0, renditions.size())
+        .filter(audioStream -> renditions.get(audioStream).encodes())
+        .forEach(audioStream -> cmd.addAll(List.of("-c:a:" + audioStream, "pcm_f32le")));
   }
 
   /**
