@@ -77,6 +77,8 @@ public final class Producer {
 
   private static final long NANOSECONDS_PER_SECOND = Duration.ofSeconds(1).toNanos();
   private static final Duration BEFORE_ANY_SAMPLE = Duration.ofSeconds(Long.MIN_VALUE);
+  private static final SourceEnd NO_REPORT_OF_THE_SOURCE =
+      new SourceEnd(List.of(), Optional.empty());
 
   private final FfmpegProcess ffmpeg;
   private final ProcessLauncher launcher;
@@ -751,12 +753,16 @@ public final class Producer {
     }
 
     var chosenSourceStreams = ffmpeg.chosenSourceStreams();
-    var unfilled = sourceEndRule.unfilledStreamsWithoutSamples(chosenSourceStreams);
+    var unfilled =
+        chosenSourceStreams.map(sourceEndRule::unfilledStreamsWithoutSamples).orElse(List.of());
     if (!unfilled.isEmpty()) {
       return new StreamsWithoutSamples(unfilled);
     }
 
-    return new Completed(sourceEndRule.reportAtAdvertisedEnd(chosenSourceStreams));
+    return new Completed(
+        chosenSourceStreams
+            .map(sourceEndRule::reportAtAdvertisedEnd)
+            .orElse(NO_REPORT_OF_THE_SOURCE));
   }
 
   // FFmpeg has exited cleanly, so only the acceptance of the last segment is outstanding.
@@ -1198,16 +1204,21 @@ public final class Producer {
   }
 
   // An attempt that starts after every source sample completes, whether or not it delivers a
-  // media segment, and reports where the source ended.
+  // media segment, and reports where the source ended. Without the framecrc, the attempt reports
+  // nothing of the source.
   private AttemptOutcome outcomeOfCompleteOutput() {
     var chosenSourceStreams = ffmpeg.chosenSourceStreams();
     synchronized (lock) {
-      var sourceEnd = sourceEndRule.reportOn(chosenSourceStreams, lastDeliveredMediaSegment);
+      var sourceEnd =
+          chosenSourceStreams
+              .map(chosen -> sourceEndRule.reportOn(chosen, lastDeliveredMediaSegment))
+              .orElse(NO_REPORT_OF_THE_SOURCE);
       if (sourceEnd.endsBefore(sourceEndRule.startSequenceNumber())) {
         return new Completed(sourceEnd);
       }
 
-      var unfilled = sourceEndRule.unfilledStreamsWithoutSamples(chosenSourceStreams);
+      var unfilled =
+          chosenSourceStreams.map(sourceEndRule::unfilledStreamsWithoutSamples).orElse(List.of());
       if (!unfilled.isEmpty()) {
         return new StreamsWithoutSamples(unfilled);
       }

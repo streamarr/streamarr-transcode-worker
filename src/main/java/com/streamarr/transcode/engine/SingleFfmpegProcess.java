@@ -130,7 +130,7 @@ final class SingleFfmpegProcess implements FfmpegProcess {
   }
 
   @Override
-  public ChosenSourceStreams chosenSourceStreams() {
+  public Optional<ChosenSourceStreams> chosenSourceStreams() {
     return errorOutput.chosenSourceStreams();
   }
 

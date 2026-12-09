@@ -7,6 +7,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -15,8 +16,6 @@ final class StderrDrainer implements AutoCloseable {
   static final int CAPACITY = 200;
   private static final Duration EXIT_DETAIL_WAIT = Duration.ofSeconds(1);
   private static final int EXIT_DETAIL_LIMIT = 2000;
-  private static final ChosenSourceStreams NOTHING_SHOWN =
-      new ChosenSourceStreams(List.of(), List.of());
 
   private final CircularLineBuffer buffer = new CircularLineBuffer(CAPACITY);
   private final SourceStreamObservation sourceStreams = new SourceStreamObservation();
@@ -50,17 +49,17 @@ final class StderrDrainer implements AutoCloseable {
 
   /**
    * The chosen source streams that the error output's framecrc showed, once FFmpeg has exited: the
-   * drain reads to the end of the error output first, waiting at most a second. The framecrc shows
-   * no stream when the drain has not reached that end, because the framecrc may then lack the
-   * records that FFmpeg wrote as FFmpeg ended.
+   * drain reads to the end of the error output first, waiting at most a second. The result is empty
+   * when the drain has not reached that end, because the framecrc may then lack the records that
+   * FFmpeg wrote as FFmpeg ended.
    */
-  ChosenSourceStreams chosenSourceStreams() {
+  Optional<ChosenSourceStreams> chosenSourceStreams() {
     awaitRecentOutput(EXIT_DETAIL_WAIT);
     if (!readToTheEnd) {
-      return NOTHING_SHOWN;
+      return Optional.empty();
     }
 
-    return sourceStreams.chosenStreams();
+    return Optional.of(sourceStreams.chosenStreams());
   }
 
   /**

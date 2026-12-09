@@ -419,7 +419,7 @@ class ProcessBuilderLauncherTest {
       ffmpeg.requestTermination();
 
       assertThat(ffmpeg.tryAwaitExitWithinGracePeriod()).isTrue();
-      assertThat(ffmpeg.chosenSourceStreams().observed())
+      assertThat(ffmpeg.chosenSourceStreams().orElseThrow().observed())
           .singleElement()
           .extracting(ObservedSourceStream::end)
           .isEqualTo(MediaTime.of(Duration.ofMillis(1_040)));

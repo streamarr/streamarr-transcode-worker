@@ -114,10 +114,10 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
 
   /**
    * What the exited FFmpeg read of the chosen source streams, from the framecrc that the FFmpeg
-   * that reads the source writes to its error output. The result holds no stream when the worker
-   * has not read that error output to its end.
+   * that reads the source writes to its error output. The result is empty when the worker has not
+   * read that error output to its end.
    */
-  ChosenSourceStreams chosenSourceStreams();
+  Optional<ChosenSourceStreams> chosenSourceStreams();
 
   void stopDrainingErrorOutput();
 }

@@ -12,7 +12,6 @@ import java.io.PipedOutputStream;
 import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -41,9 +40,6 @@ class StderrDrainerTest {
       0,     5000,     5000,       40,     1000, 0x0a1b2c3d
       """;
 
-  private static final ChosenSourceStreams NO_CHOSEN_SOURCE_STREAMS =
-      new ChosenSourceStreams(List.of(), List.of());
-
   @Test
   @DisplayName(
       "Should keep the framecrc of the source's streams out of the recent output and return the"
@@ -60,7 +56,7 @@ class StderrDrainerTest {
 
     try (var drainer =
         new StderrDrainer(new ByteArrayInputStream(errorOutput.getBytes(StandardCharsets.UTF_8)))) {
-      assertThat(drainer.chosenSourceStreams().observed())
+      assertThat(drainer.chosenSourceStreams().orElseThrow().observed())
           .containsExactly(
               ObservedSourceStream.builder()
                   .sourceIndex(3)
@@ -89,7 +85,7 @@ class StderrDrainerTest {
       output.write(FRAMECRC_OF_ONE_STREAM.getBytes(StandardCharsets.UTF_8));
       output.flush();
 
-      assertThat(drainer.chosenSourceStreams()).isEqualTo(NO_CHOSEN_SOURCE_STREAMS);
+      assertThat(drainer.chosenSourceStreams()).isEmpty();
     }
   }
 
@@ -107,7 +103,7 @@ class StderrDrainerTest {
             });
 
     try (var drainer = new StderrDrainer(closedAfterTheFramecrc)) {
-      assertThat(drainer.chosenSourceStreams()).isEqualTo(NO_CHOSEN_SOURCE_STREAMS);
+      assertThat(drainer.chosenSourceStreams()).isEmpty();
     }
   }
 
