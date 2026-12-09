@@ -87,8 +87,14 @@ final class WorkerSubtitleExtractionSession implements AutoCloseable {
         .build();
   }
 
-  private static OptionalLong stated(boolean isStated, long limit) {
-    return isStated ? OptionalLong.of(limit) : OptionalLong.empty();
+  // The limit is an unsigned 64-bit count, and one above the largest signed length allows any
+  // length that the worker can hold.
+  private static OptionalLong stated(boolean isStated, long unsignedLimit) {
+    if (!isStated) {
+      return OptionalLong.empty();
+    }
+
+    return OptionalLong.of(unsignedLimit < 0 ? Long.MAX_VALUE : unsignedLimit);
   }
 
   /**

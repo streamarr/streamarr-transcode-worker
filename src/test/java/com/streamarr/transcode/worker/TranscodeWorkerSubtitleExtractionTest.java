@@ -463,6 +463,44 @@ class TranscodeWorkerSubtitleExtractionTest {
                 ByteString.copyFrom(OPENTYPE_BYTES)));
   }
 
+  // The contract states both limits as unsigned 64-bit counts.
+  @ParameterizedTest(name = "a stated limit of {0}")
+  @MethodSource("limitsAboveTheLargestSignedLength")
+  @DisplayName(
+      "Should deliver each document and font when the server states length limits above the"
+          + " largest signed length")
+  void shouldDeliverEachDocumentAndFontWhenTheServerStatesLengthLimitsAboveTheLargestSignedLength(
+      long unsignedLimit) throws Exception {
+    var unbounded =
+        ScriptedWorkerRuntime.accepting(
+            subtitleLimits()
+                .setSubtitleDocumentLengthLimitBytes(unsignedLimit)
+                .setSubtitleFontLengthLimitBytes(unsignedLimit));
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(FONT_STREAMS)
+            .document(ASS, utf8(ASS_DOCUMENT))
+            .conversion(ASS, ONE_CUE)
+            .font(TRUETYPE, bytes(3000, 0x54))
+            .font(OPENTYPE, OPENTYPE_BYTES);
+
+    var report =
+        extract(
+            unbounded, tools.launcher(), extractionRequestBuilder().addTracks(streamTrack(ASS)));
+
+    assertThat(report.result()).isEqualTo(tracks(extracted(1)));
+    assertThat(report.documents())
+        .extracting(document -> document.header().getFormat())
+        .containsExactly(SUBTITLE_DOCUMENT_FORMAT_WEBVTT, SUBTITLE_DOCUMENT_FORMAT_ASS);
+    assertThat(report.fonts())
+        .extracting(font -> font.header().getStreamIndex(), font -> font.content().size())
+        .containsExactly(tuple(TRUETYPE, 3000), tuple(OPENTYPE, OPENTYPE_BYTES.length));
+  }
+
+  static Stream<Named<Long>> limitsAboveTheLargestSignedLength() {
+    return Stream.of(Named.of("2^63 bytes", Long.MIN_VALUE), Named.of("2^64 - 1 bytes", -1L));
+  }
+
   @Test
   @DisplayName(
       "Should extract a subtitle file under the source root when a track names one beside the"
