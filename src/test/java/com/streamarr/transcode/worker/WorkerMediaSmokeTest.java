@@ -4153,7 +4153,7 @@ class WorkerMediaSmokeTest {
         pictures);
     var samples = Files.readAllBytes(pictures);
     var pictureSize = RANGE_ONLY_WIDTH * RANGE_ONLY_HEIGHT * 3 / 2;
-    assertThat(samples.length).as("whole decoded pictures").isPositive();
+    assertThat(samples).as("whole decoded pictures").isNotEmpty();
     assertThat(samples.length % pictureSize).as("whole decoded pictures").isZero();
     return IntStream.range(0, samples.length / pictureSize)
         .boxed()
