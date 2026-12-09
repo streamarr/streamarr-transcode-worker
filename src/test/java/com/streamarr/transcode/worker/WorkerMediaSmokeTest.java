@@ -2434,8 +2434,8 @@ class WorkerMediaSmokeTest {
 
   private static final int JUMP_SAMPLES = 960;
 
-  // The time, in samples at 48 kHz from the source's start, of the first packet of the late-track
-  // source's second track that FFmpeg reads after a seek to the second.
+  // Returns the time of the first packet of the late-track source's second track that FFmpeg reads
+  // after a seek to the second. The time counts samples at 48 kHz from the source's start.
   private static long firstLateTrackPacketReadFrom(Path source, int second) throws Exception {
     var framecrc = Files.createTempFile(seekableSources, "first-audio-packet", ".framecrc");
     runFfmpeg(
@@ -2465,8 +2465,8 @@ class WorkerMediaSmokeTest {
     return milliseconds * COUNTED_AUDIO_SAMPLE_RATE / 1_000;
   }
 
-  // The end of each frame of FFmpeg's decode of the late-track source's second track after the
-  // seek options, in samples at 48 kHz on the source's timeline.
+  // Returns the end of each frame of FFmpeg's decode of the late-track source's second track after
+  // the seek options. Each end counts samples at 48 kHz on the source's timeline.
   private static Set<Long> frameEndsOfTheLateTracksDecode(Path source, List<String> seek)
       throws Exception {
     var framecrc = Files.createTempFile(seekableSources, "late-track-decode", ".framecrc");
@@ -8825,7 +8825,6 @@ class WorkerMediaSmokeTest {
       return delivered.nextSetBit(0);
     }
 
-    // The time after the last delivered sample.
     int endTime() {
       return delivered.length();
     }

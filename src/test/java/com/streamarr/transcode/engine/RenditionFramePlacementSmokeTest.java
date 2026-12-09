@@ -39,10 +39,10 @@ class RenditionFramePlacementSmokeTest {
       name = "a first frame at sample {0}: {1} samples from the frame's end to 8,192")
   @CsvSource({"7119, 49, 7168", "7217, -49, 7168", "7118, 50, 7118", "7218, -50, 7218"})
   @DisplayName(
-      "Should start a rendition's first decoded frame on its track's frames when the frame's end"
-          + " lies the bound or less from the track's frame boundary, and at its decoded time when"
-          + " the end lies farther")
-  void shouldPlaceAFirstDecodedFrameWhoseEndLiesTheBoundOrLessFromItsTracksFrameBoundary(
+      "Should move a rendition's first decoded frame onto its track's frames when the frame's end"
+          + " lies the bound or less from the track's frame boundary, and leave the frame at its"
+          + " decoded time when the end lies farther")
+  void shouldMoveAFirstDecodedFrameOntoItsTracksFramesWhenItsEndLiesTheBoundOrLessFromTheirBoundary(
       int decodedStart, int samplesToTheBoundary, long placedStart) throws Exception {
     var filters =
         String.join(
@@ -140,7 +140,12 @@ class RenditionFramePlacementSmokeTest {
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             .redirectError(errors.toFile())
             .start();
-    assertThat(process.waitFor(1, TimeUnit.MINUTES)).as("FFmpeg exits").isTrue();
+    try {
+      assertThat(process.waitFor(1, TimeUnit.MINUTES)).as("FFmpeg exits").isTrue();
+    } finally {
+      process.destroyForcibly();
+    }
+
     assertThat(process.exitValue()).as(Files.readString(errors)).isZero();
     var starts = new ArrayList<Long>();
     for (var line : Files.readAllLines(framecrc)) {

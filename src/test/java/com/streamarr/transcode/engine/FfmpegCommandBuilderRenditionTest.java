@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import lombok.Builder;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -679,46 +680,70 @@ class FfmpegCommandBuilderRenditionTest {
       "Should place each decoded frame of an encoded rendition on its track's frames before any"
           + " other filter when the worker read the track's frames")
   void shouldPlaceEachDecodedFrameOnItsTracksFramesBeforeAnyOtherFilterWhenTheWorkerReadThem(
-      String name, SourceAudio track, int startSequenceNumber, String placement) {
+      PlacedTrack placed) {
+    var rendition = rendition(2, encode("flac", "stereo").build(), placed.track());
     var decision =
         decisionOf(
             TranscodeMode.AUDIO_TRANSCODE,
             startingAt(copy(1, "aac"), MINUS_21_MS),
-            startingAt(rendition(2, encode("flac", "stereo").build(), track), AT_HALF_A_SECOND));
+            startingAt(rendition, AT_HALF_A_SECOND));
 
-    var cmd = command(request(decision).startSequenceNumber(startSequenceNumber).build());
+    var cmd = command(request(decision).startSequenceNumber(placed.startSequenceNumber()).build());
 
-    assertThat(valueOf(cmd, "-filter:a:1")).as(name).startsWith(placement + ",aresample=");
+    assertThat(valueOf(cmd, "-filter:a:1"))
+        .as(placed.name())
+        .startsWith(placed.placement() + ",aresample=");
   }
 
   // A decoded track's first frame lacks the samples of the encoder's delay: 312 for Opus, and 256
   // for AC-3.
-  private static Stream<Arguments> placedFrames() {
+  private static Stream<PlacedTrack> placedFrames() {
     var aac = trackWithFrames("aac", new TrackFrames(AT_HALF_A_SECOND, 1024, 1024));
     var aacPlacement = placedOnTheTracksFrames("(round(500*SR/1000)+1024)", 1024, "1*SR/1000+1");
     return Stream.of(
-        Arguments.of("an attempt from the start", aac, 0, aacPlacement),
-        Arguments.of("an attempt from segment 10", aac, 10, aacPlacement),
-        Arguments.of(
-            "Opus, whose frames of 960 samples follow a first frame of 648",
-            trackWithFrames("opus", new TrackFrames(new StreamTime(501, 1, 1000), 648, 960)),
-            10,
-            placedOnTheTracksFrames("(round(501*SR/1000)+648)", 960, "1*SR/1000+1")),
-        Arguments.of(
-            "AC-3 whose first frame starts before the source",
-            trackWithFrames("ac3", new TrackFrames(MINUS_21_MS, 1280, 1536)),
-            10,
-            placedOnTheTracksFrames("(round(-21*SR/1000)+1280)", 1536, "1*SR/1000+1")),
-        Arguments.of(
-            "a track whose ticks last 2 ms",
-            trackWithFrames("aac", new TrackFrames(new StreamTime(250, 2, 1000), 1024, 1024)),
-            10,
-            placedOnTheTracksFrames("(round(500*SR/1000)+1024)", 1024, "2*SR/1000+1")),
-        Arguments.of(
-            "a track whose 99-sample frames last longer than two bounds of 49 samples",
-            trackWithFrames("pcm_s16le", new TrackFrames(AT_HALF_A_SECOND, 99, 99)),
-            10,
-            placedOnTheTracksFrames("(round(500*SR/1000)+99)", 99, "1*SR/1000+1")));
+        PlacedTrack.builder()
+            .name("an attempt from the start")
+            .track(aac)
+            .startSequenceNumber(0)
+            .placement(aacPlacement)
+            .build(),
+        fromSegment10("an attempt from segment 10", aac).placement(aacPlacement).build(),
+        fromSegment10(
+                "Opus, whose frames of 960 samples follow a first frame of 648",
+                trackWithFrames("opus", new TrackFrames(new StreamTime(501, 1, 1000), 648, 960)))
+            .placement(placedOnTheTracksFrames("(round(501*SR/1000)+648)", 960, "1*SR/1000+1"))
+            .build(),
+        fromSegment10(
+                "AC-3 whose first frame starts before the source",
+                trackWithFrames("ac3", new TrackFrames(MINUS_21_MS, 1280, 1536)))
+            .placement(placedOnTheTracksFrames("(round(-21*SR/1000)+1280)", 1536, "1*SR/1000+1"))
+            .build(),
+        fromSegment10(
+                "a track whose ticks last 2 ms",
+                trackWithFrames("aac", new TrackFrames(new StreamTime(250, 2, 1000), 1024, 1024)))
+            .placement(placedOnTheTracksFrames("(round(500*SR/1000)+1024)", 1024, "2*SR/1000+1"))
+            .build(),
+        fromSegment10(
+                "a track whose 99-sample frames last longer than two bounds of 49 samples",
+                trackWithFrames("pcm_s16le", new TrackFrames(AT_HALF_A_SECOND, 99, 99)))
+            .placement(placedOnTheTracksFrames("(round(500*SR/1000)+99)", 99, "1*SR/1000+1"))
+            .build());
+  }
+
+  private static PlacedTrack.PlacedTrackBuilder fromSegment10(String name, SourceAudio track) {
+    return PlacedTrack.builder().name(name).track(track).startSequenceNumber(10);
+  }
+
+  // A track that the worker read, the attempt's first segment, and the filter that the command
+  // builder writes first in the rendition's filters. The case's name names the parameterized test.
+  @Builder
+  private record PlacedTrack(
+      String name, SourceAudio track, int startSequenceNumber, String placement) {
+
+    @Override
+    public String toString() {
+      return name;
+    }
   }
 
   @Test
@@ -1106,12 +1131,12 @@ class FfmpegCommandBuilderRenditionTest {
         .build();
   }
 
-  // The filter that moves each decoded frame onto its track's frames. The track's frames start at
-  // the end of its first frame and follow one another the step apart. A decoded frame moves by the
-  // distance from its boundary to the nearest of the track's frame boundaries, when that distance
-  // lies within the bound. The filter rounds the distance to a whole sample before comparing it
-  // with the bound. The boundary is the end of the first decoded frame, and the start of each later
-  // one.
+  // Returns the filter that moves each decoded frame onto its track's frames. The track's frames
+  // start at the end of its first frame and follow one another the step apart. A decoded frame
+  // moves by the distance from its boundary to the nearest of the track's frame boundaries, when
+  // that distance lies within the bound. The filter rounds the distance to a whole sample before
+  // comparing it with the bound. The boundary is the end of the first decoded frame, and the start
+  // of each later one.
   private static String placedOnTheTracksFrames(String firstFrameEnd, int step, String bound) {
     var boundary = "PTS*TB*SR+if(eq(N,0),NB_SAMPLES,0)";
     var distance =
@@ -1165,7 +1190,7 @@ class FfmpegCommandBuilderRenditionTest {
         .build();
   }
 
-  // A stereo 48 kHz track whose frames the worker read.
+  // Returns a stereo 48 kHz track whose frames the worker read.
   private static SourceAudio trackWithFrames(String codec, TrackFrames frames) {
     return SourceAudio.builder()
         .codec(codec)

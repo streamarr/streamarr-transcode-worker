@@ -183,9 +183,9 @@ public final class FfprobeExecutor {
   }
 
   /**
-   * The facts of the source stream that a job attempt encodes, as {@link #readChosenAudio} reads
-   * them, and the stream's first decoded frames on the timeline that starts at {@code inputStart}.
-   * One ffprobe run reads both.
+   * Returns the facts of the source stream that a job attempt encodes, as {@link #readChosenAudio}
+   * reads them, and the stream's first decoded frames on the timeline that starts at {@code
+   * inputStart}. One ffprobe run reads both.
    *
    * @throws ChosenAudioException when ffprobe fails
    * @throws NotAnAudioStreamException when the specifier specifies no audio stream of the source
@@ -197,11 +197,11 @@ public final class FfprobeExecutor {
   }
 
   /**
-   * The facts of the source stream that a job attempt encodes, with the stream's sample rate, and
-   * the stream's first decoded frames on the timeline that starts at {@code inputStart}. Within
-   * FFmpeg's default read limits, ffprobe names no sample rate for a stream whose first packet
-   * comes late. This read then runs ffprobe again with the read limits of a probe, which reach that
-   * packet. Each run reads the stream's first frames as well.
+   * Returns the facts of the source stream that a job attempt encodes, with the stream's sample
+   * rate, and the stream's first decoded frames on the timeline that starts at {@code inputStart}.
+   * Within FFmpeg's default read limits, ffprobe names no sample rate for a stream whose first
+   * packet comes late. This read then runs ffprobe again with the read limits of a probe, which
+   * reach that packet. Each run reads the stream's first frames as well.
    *
    * @throws ChosenAudioException when ffprobe fails, or names no sample rate within either limits
    * @throws NotAnAudioStreamException when the specifier specifies no audio stream of the source
