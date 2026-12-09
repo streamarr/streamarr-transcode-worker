@@ -436,6 +436,7 @@ class WorkerMediaSmokeTest {
   private static final byte CLUSTER_TIMESTAMP_ID = (byte) 0xE7;
   private static final byte SIMPLE_BLOCK_ID = (byte) 0xA3;
   private static final byte TRACK_2 = (byte) 0x82;
+  private static final String PINK_NOISE = "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5";
 
   @TempDir static Path longSources;
 
@@ -4390,7 +4391,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+              PINK_NOISE,
               "-t",
               String.valueOf(PROFILE_5_PERIOD_SECONDS * PROFILE_5_SEGMENT_COUNT),
               "-c:v",
@@ -9509,7 +9510,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration=70",
+              PINK_NOISE + ":duration=70",
               "-c:v",
               "libx264",
               "-pix_fmt",
@@ -11201,7 +11202,7 @@ class WorkerMediaSmokeTest {
                   "-f",
                   "lavfi",
                   "-i",
-                  "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+                  PINK_NOISE,
                   "-t",
                   "10"));
       if (part.equals(again)) {
@@ -11394,7 +11395,7 @@ class WorkerMediaSmokeTest {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+            PINK_NOISE,
             "-t",
             String.valueOf(SPARSE_KEYFRAME_SOURCE_SECONDS),
             "-c:v",
@@ -11432,7 +11433,7 @@ class WorkerMediaSmokeTest {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+            PINK_NOISE,
             "-t",
             String.valueOf(SPARSE_KEYFRAME_SOURCE_SECONDS),
             "-c:v",
@@ -11469,7 +11470,7 @@ class WorkerMediaSmokeTest {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+            PINK_NOISE,
             "-t",
             "60",
             "-c:v",
@@ -11529,7 +11530,7 @@ class WorkerMediaSmokeTest {
                 "-f",
                 "lavfi",
                 "-i",
-                "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+                PINK_NOISE,
                 "-t",
                 String.valueOf(SPARSE_KEYFRAME_SOURCE_SECONDS)));
     arguments.addAll(
@@ -11817,8 +11818,7 @@ class WorkerMediaSmokeTest {
                   "-f",
                   "lavfi",
                   "-i",
-                  "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration=29.5,"
-                      + "aformat=channel_layouts=stereo",
+                  PINK_NOISE + ":duration=29.5,aformat=channel_layouts=stereo",
                   "-c:v",
                   videoEncoder));
       arguments.addAll(
@@ -12479,7 +12479,7 @@ class WorkerMediaSmokeTest {
   private static Path exactStartMpegTsSourceWithAudio() throws Exception {
     return exactStartSource(
         "exact-starts-audio.ts",
-        List.of("-f", "lavfi", "-i", "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5"),
+        List.of("-f", "lavfi", "-i", PINK_NOISE),
         List.of("-c:a", "aac", "-f", "mpegts"));
   }
 
@@ -12600,7 +12600,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+              PINK_NOISE,
               "-t",
               "35",
               "-c:v",
@@ -12631,7 +12631,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+              PINK_NOISE,
               "-t",
               String.valueOf(SEEKABLE_SOURCE_SECONDS),
               "-c:v",
@@ -12667,7 +12667,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+              PINK_NOISE,
               "-t",
               String.valueOf(SEEKABLE_SOURCE_SECONDS),
               "-c:v",
@@ -12705,7 +12705,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+              PINK_NOISE,
               "-frames:v",
               "72",
               "-t",
@@ -12744,7 +12744,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+              PINK_NOISE,
               "-t",
               String.valueOf(SEEKABLE_SOURCE_SECONDS),
               "-c:v",
@@ -12790,7 +12790,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration=84",
+              PINK_NOISE + ":duration=84",
               "-c:v",
               "libx264",
               "-g",
@@ -12817,8 +12817,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration=70,"
-                  + "pan=stereo|c0=c0|c1=c0",
+              PINK_NOISE + ":duration=70,pan=stereo|c0=c0|c1=c0",
               "-c:a",
               "ac3"),
           stereo);
@@ -12828,8 +12827,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration=14,"
-                  + "pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0",
+              PINK_NOISE + ":duration=14,pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0",
               "-c:a",
               "ac3"),
           surround);
@@ -13193,7 +13191,8 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration="
+              PINK_NOISE
+                  + ":duration="
                   + audioSeconds
                   + ",pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0",
               "-c:v",
@@ -13226,7 +13225,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration=10",
+              PINK_NOISE + ":duration=10",
               "-c:v",
               "libx264",
               "-g",
@@ -13348,7 +13347,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration=15",
+              PINK_NOISE + ":duration=15",
               "-c:v",
               "libx264",
               "-g",
@@ -13378,7 +13377,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration=90",
+              PINK_NOISE + ":duration=90",
               "-c:v",
               "libx264",
               "-g",
@@ -13579,7 +13578,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5:duration=18",
+              PINK_NOISE + ":duration=18",
               "-c:v",
               "libx264",
               "-g",
@@ -13607,7 +13606,7 @@ class WorkerMediaSmokeTest {
               "-f",
               "lavfi",
               "-i",
-              "anoisesrc=color=pink:sample_rate=48000:amplitude=0.5",
+              PINK_NOISE,
               "-t",
               String.valueOf(SEEKABLE_SOURCE_SECONDS),
               "-c:v",
