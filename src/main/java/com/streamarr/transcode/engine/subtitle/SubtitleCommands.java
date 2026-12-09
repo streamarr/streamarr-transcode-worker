@@ -10,8 +10,11 @@ import lombok.NonNull;
 record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath) {
 
   private static final List<String> LOWEST_PRIORITY = List.of("nice", "-n", "19");
-  private static final List<String> FFMPEG_OPTIONS = List.of("-nostdin", "-v", "error", "-copyts");
+  private static final String ERRORS_ONLY = "error";
+  private static final List<String> FFMPEG_OPTIONS =
+      List.of("-nostdin", "-v", ERRORS_ONLY, "-copyts");
   private static final String CARRIER_FORMAT = "matroska";
+  private static final String FILTER_GRAPH_FORMAT = "lavfi";
   private static final String WEBVTT = "webvtt";
   // A cue that ends by media time zero is dropped, since the carrier would give a zero-duration cue
   // at zero its neighbor's duration; a cue that spans zero starts there.
@@ -42,7 +45,7 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
   private List<String> ffprobe(List<String> selection, String entries, Path file) {
     return Stream.of(
             LOWEST_PRIORITY,
-            List.of(ffprobePath, "-v", "error"),
+            List.of(ffprobePath, "-v", ERRORS_ONLY),
             selection,
             List.of("-show_entries", entries, "-of", "json"),
             List.of(file.toString()))
@@ -54,7 +57,8 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
   List<String> pass(@NonNull Path media, @NonNull List<GatedTrack> tracks) {
     var arguments = new ArrayList<>(List.of("-start_at_zero", "-i", media.toString()));
     // A silent filler gives the carrier a packet, so FFmpeg can read it back when no track has one.
-    arguments.addAll(List.of("-f", "lavfi", "-t", "0.001", "-i", "anullsrc=r=8000:cl=mono"));
+    arguments.addAll(
+        List.of("-f", FILTER_GRAPH_FORMAT, "-t", "0.001", "-i", "anullsrc=r=8000:cl=mono"));
     tracks.forEach(track -> arguments.addAll(List.of("-map", "0:" + track.streamIndex())));
     arguments.addAll(List.of("-map", "1:a", "-c", "copy"));
     for (var position = 0; position < tracks.size(); position++) {
@@ -115,7 +119,7 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
         new ArrayList<>(
             List.of(
                 "-f",
-                "lavfi",
+                FILTER_GRAPH_FORMAT,
                 "-i",
                 captionGraph(media, videoStreamIndex),
                 "-map",
@@ -130,8 +134,8 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
   List<String> firstCaptionFrame(@NonNull Path media, int videoStreamIndex) {
     return Stream.of(
             LOWEST_PRIORITY,
-            List.of(ffprobePath, "-v", "error"),
-            List.of("-f", "lavfi", "-i", captionGraph(media, videoStreamIndex)),
+            List.of(ffprobePath, "-v", ERRORS_ONLY),
+            List.of("-f", FILTER_GRAPH_FORMAT, "-i", captionGraph(media, videoStreamIndex)),
             List.of("-select_streams", "s", "-show_entries", "packet=pts_time"),
             List.of("-read_intervals", "%+#1", "-of", "json"))
         .flatMap(List::stream)
