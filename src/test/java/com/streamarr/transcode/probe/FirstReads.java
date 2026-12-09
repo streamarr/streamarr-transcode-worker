@@ -98,13 +98,23 @@ final class FirstReads {
 
   /** The first-frames read's output: one frame for each argument, holding that side data. */
   static String frames(String... sideData) {
+    return framesOf(0, sideData);
+  }
+
+  /** Frames of the given stream, each with the given side data. */
+  static String framesOf(int streamIndex, String... sideData) {
     var frames = new StringBuilder();
     for (var data : sideData) {
       if (!frames.isEmpty()) {
         frames.append(',');
       }
 
-      frames.append("{\"stream_index\":0,\"side_data_list\":[").append(data).append("]}");
+      frames
+          .append("{\"stream_index\":")
+          .append(streamIndex)
+          .append(",\"side_data_list\":[")
+          .append(data)
+          .append("]}");
     }
 
     return "{\"frames\":[" + frames + "]}";

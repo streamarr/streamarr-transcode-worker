@@ -15,6 +15,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,8 @@ final class RecordedFfprobe {
   private static final int NARROWEST_READ = 3;
   private static final int WIDER_READ_FACTOR = 4;
   private static final Properties READ_ENTRIES = readEntries();
+  private static final String KEYFRAME_ENTRIES =
+      "frame=stream_index:frame_side_data=side_data_type";
 
   /**
    * The packet count of each recording whose first-frames read stopped past {@link #NARROWEST_READ}
@@ -116,8 +119,10 @@ final class RecordedFfprobe {
    * failingReadsBeyondPackets} packets fails. A first-frames or first-packets read exits with
    * {@code firstFramesExitCode} or {@code firstPacketsExitCode} after it prints. Each of those
    * reads fails unless it asks for the stream that the first frames come from and for the entries
-   * that {@code read-entries.properties} lists. The probe reads {@code source}, by default an empty
-   * file.
+   * that {@code read-entries.properties} lists. The keyframe read of the first 1800 packets prints
+   * {@code keyframes} and exits with {@code keyframesExitCode}, and fails without them or unless it
+   * asks for the stream that the keyframes come from. The probe reads {@code source}, by default an
+   * empty file.
    */
   @Builder
   record Answers(
@@ -130,6 +135,8 @@ final class RecordedFfprobe {
       Integer failingReadsBeyondPackets,
       Optional<String> firstPackets,
       int firstPacketsExitCode,
+      Optional<String> keyframes,
+      int keyframesExitCode,
       Path source) {
 
     Answers {
@@ -140,6 +147,7 @@ final class RecordedFfprobe {
       firstFrames = firstFrames == null ? Optional.empty() : firstFrames;
       prerollFrames = prerollFrames == null ? Optional.empty() : prerollFrames;
       firstPackets = firstPackets == null ? Optional.empty() : firstPackets;
+      keyframes = keyframes == null ? Optional.empty() : keyframes;
     }
 
     static final class AnswersBuilder {
@@ -172,6 +180,17 @@ final class RecordedFfprobe {
         this.firstPackets = output;
         return this;
       }
+
+      /** What the keyframe read of the first 1800 packets prints; without it, the read fails. */
+      AnswersBuilder keyframes(String output) {
+        this.keyframes = Optional.of(output);
+        return this;
+      }
+
+      private AnswersBuilder keyframes(Optional<String> output) {
+        this.keyframes = output;
+        return this;
+      }
     }
   }
 
@@ -196,7 +215,7 @@ final class RecordedFfprobe {
                 return frameRateScan.get();
               }
 
-              if (isFirstFramesRead(command.arguments())) {
+              if (isFirstFramesRead(command.arguments()) || isKeyframeRead(command.arguments())) {
                 return failing();
               }
 
@@ -241,6 +260,10 @@ final class RecordedFfprobe {
                 return firstPacketsRead(answers, command.arguments(), chosenStream);
               }
 
+              if (isKeyframeRead(command.arguments())) {
+                return keyframeRead(answers, command.arguments(), chosenStream);
+              }
+
               if (isFirstFramesRead(command.arguments())) {
                 return firstFramesRead(answers, command.arguments(), chosenStream);
               }
@@ -283,6 +306,27 @@ final class RecordedFfprobe {
         .firstPackets()
         .map(printed -> printing(firstOf(printed, count), answers.firstPacketsExitCode()))
         .orElseGet(RecordedFfprobe::failing);
+  }
+
+  // Only a read of the keyframes' stream over its first 1800 packets, printing each frame's side
+  // data types, gets the scripted keyframes.
+  private static Process keyframeRead(
+      Answers answers, List<String> arguments, String chosenStream) {
+    var keyframeStream = answers.keyframes().flatMap(RecordedFfprobe::streamIndexOf);
+    if (!keyframeStream.orElse(chosenStream).equals(valueOf(arguments, "-select_streams"))
+        || !"%+#1800".equals(valueOf(arguments, "-read_intervals"))
+        || !KEYFRAME_ENTRIES.equals(valueOf(arguments, "-show_entries"))) {
+      return failing();
+    }
+
+    return answers
+        .keyframes()
+        .map(frames -> printing(frames, answers.keyframesExitCode()))
+        .orElseGet(RecordedFfprobe::failing);
+  }
+
+  private static boolean isKeyframeRead(List<String> arguments) {
+    return Collections.indexOfSubList(arguments, List.of("-skip_frame", "nokey")) >= 0;
   }
 
   /** Whether a read asks for the chosen stream and for the entries that the recordings hold. */

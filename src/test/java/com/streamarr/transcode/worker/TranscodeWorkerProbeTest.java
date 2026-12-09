@@ -562,7 +562,7 @@ class TranscodeWorkerProbeTest {
       worker.start("localhost", 1);
 
       assertThat(runtime.connection().registration().getCapabilities().getProbeVersionsList())
-          .containsExactly(9);
+          .containsExactly(10);
     }
   }
 
@@ -636,7 +636,7 @@ class TranscodeWorkerProbeTest {
   }
 
   @ParameterizedTest(name = "probe version {0}")
-  @ValueSource(ints = {1, 8, 10})
+  @ValueSource(ints = {1, 9, 11})
   @DisplayName(
       "Should fail the probe as an unsupported version when the request names a version the worker"
           + " does not answer")
