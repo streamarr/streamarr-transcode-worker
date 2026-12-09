@@ -1069,6 +1069,39 @@ class FfmpegCommandBuilderTest {
     assertThat(cmd).isNotEmpty().doesNotContain("-tag:v", "-bsf:v");
   }
 
+  // The mp4 muxer writes a TrueHD track only at experimental compliance. -f_strict sets the muxer's
+  // compliance alone, where -strict would also reach the encoders.
+  @ParameterizedTest(name = "{0} with {1}")
+  @CsvSource({"REMUX, copy", "VIDEO_TRANSCODE, libx264"})
+  @DisplayName(
+      "Should set the muxer alone to experimental compliance when the job copies a TrueHD track"
+          + " into the variant's segments")
+  void shouldSetTheMuxerAloneToExperimentalComplianceWhenTheJobCopiesATrueHdTrackIntoTheVariant(
+      TranscodeMode mode, String videoEncoder) {
+    var request = request(decision(mode).audioDecision(copiedAudio("truehd")).build()).build();
+
+    assertThat(command(request, videoEncoder))
+        .containsSequence("-f_strict", "experimental")
+        .containsOnlyOnce("-f_strict")
+        .doesNotContain("-strict");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"aac", "ac3", "eac3", "dts", "flac", "alac", "opus"})
+  @DisplayName(
+      "Should write at unofficial compliance and leave the muxer's own compliance unset when the"
+          + " job copies a track of a codec other than TrueHD")
+  void shouldWriteAtUnofficialComplianceWhenTheJobCopiesATrackOfACodecOtherThanTrueHd(
+      String codec) {
+    var request =
+        request(decision(TranscodeMode.REMUX).audioDecision(copiedAudio(codec)).build()).build();
+
+    assertThat(command(request, "copy"))
+        .containsSequence("-strict", "unofficial")
+        .containsOnlyOnce("-strict")
+        .doesNotContain("-f_strict");
+  }
+
   @ParameterizedTest(name = "{0}")
   @ValueSource(strings = {"libx264", "libx265", "libsvtav1", "hevc_nvenc"})
   @DisplayName("Should keep FFmpeg's strict compliance when an encoder runs")

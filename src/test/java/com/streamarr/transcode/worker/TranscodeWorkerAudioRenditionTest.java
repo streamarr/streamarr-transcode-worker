@@ -171,6 +171,27 @@ class TranscodeWorkerAudioRenditionTest {
 
   @Test
   @DisplayName(
+      "Should start FFmpeg with its muxer at experimental compliance when a rendition of the job"
+          + " copies a TrueHD track")
+  void shouldStartFfmpegWithItsMuxerAtExperimentalComplianceWhenARenditionCopiesATrueHdTrack()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copied("truehd"))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, renditions).build();
+
+    var connection = start(launcher, ffprobeAnswering(Map.of()), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(launcher.command(fromProto(job.getJobAttemptId())))
+        .containsSequence("-f_strict", "experimental")
+        .doesNotContain("-strict");
+  }
+
+  @Test
+  @DisplayName(
       "Should encode the rendition whose decision encodes and copy the other when the job's"
           + " renditions differ")
   void shouldEncodeTheRenditionWhoseDecisionEncodesAndCopyTheOtherWhenTheJobsRenditionsDiffer()

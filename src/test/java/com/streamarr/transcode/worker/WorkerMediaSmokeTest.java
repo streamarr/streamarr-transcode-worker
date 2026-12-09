@@ -2362,6 +2362,165 @@ class WorkerMediaSmokeTest {
     return source;
   }
 
+  // FFmpeg's own TrueHD encoder writes the source's track, 10 s of a stereo tone. An attempt that
+  // encodes the video cuts segments of 2 s, so its later attempts seek to 4 s and to 8 s; a copy
+  // of the video cuts at the fixture's keyframes, and its later attempt starts at segment 1.
+  @ParameterizedTest(name = "{0}, {1}")
+  @CsvSource({
+    "TRANSCODE_MODE_REMUX, IN_THE_VARIANT",
+    "TRANSCODE_MODE_REMUX, AS_A_RENDITION",
+    "TRANSCODE_MODE_VIDEO_TRANSCODE, IN_THE_VARIANT",
+    "TRANSCODE_MODE_VIDEO_TRANSCODE, AS_A_RENDITION"
+  })
+  @DisplayName(
+      "Should copy every TrueHD packet unchanged under an mlpa sample entry with a dmlp box, and"
+          + " write one initialization segment, when attempts of a job that copies a TrueHD track"
+          + " start at several segments")
+  void
+      shouldCopyEveryTrueHdPacketUnchangedUnderAnMlpaSampleEntryAndWriteOneInitializationSegmentWhenAttemptsStartAtSeveralSegments(
+          TranscodeMode mode, TrueHdDelivery delivery) throws Exception {
+    var source = sourceWithATrueHdTrack();
+    var encodesVideo = mode == TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE;
+    var job = delivery.jobCopyingStream1(mode, source).toBuilder();
+    if (encodesVideo) {
+      job.getExecutionBuilder().setTargetSegmentDurationSeconds(2).setMediaSegmentCount(5);
+    }
+
+    var laterStarts = encodesVideo ? List.of(2, 4) : List.of(1);
+    var uploads = execute(engine(softwareCapabilities()), root, job.build());
+
+    var initialization = uploads.segments().get(delivery.initializationName);
+    assertThat(soundSampleEntryOf(initialization)).isEqualTo("mlpa with dmlp");
+    var sourcePackets = audioPacketHashes(source);
+    var copied = playable(uploads.contentOf(delivery.namesOf(uploads)));
+    assertThat(audioPacketHashes(copied))
+        .as("the packets of the attempt from segment 0")
+        .isEqualTo(sourcePackets);
+    assertDecodes(copied);
+    for (var start : laterStarts) {
+      var later = job.clone().setJobAttemptId(toProto(UUID.randomUUID()));
+      later.getExecutionBuilder().setStartSequenceNumber(start);
+      var laterUploads = execute(engine(softwareCapabilities()), root, later.build());
+      assertThat(laterUploads.segments())
+          .as("the initialization segment of the attempt from segment %d", start)
+          .containsEntry(delivery.initializationName, initialization);
+      var laterCopied = playable(laterUploads.contentOf(delivery.namesOf(laterUploads)));
+      var sameSegments = playable(uploads.contentOf(delivery.namesFrom(uploads, start)));
+      assertThat(audioPacketHashes(laterCopied))
+          .as(
+              "the packets of the attempt from segment %d, as the first attempt's from there",
+              start)
+          .isEqualTo(audioPacketHashes(sameSegments));
+    }
+  }
+
+  // Where a job delivers the TrueHD track that it copies from stream 1.
+  private enum TrueHdDelivery {
+    IN_THE_VARIANT("init.mp4"),
+    AS_A_RENDITION("1/init.mp4");
+
+    private final String initializationName;
+
+    TrueHdDelivery(String initializationName) {
+      this.initializationName = initializationName;
+    }
+
+    VariantJob jobCopyingStream1(TranscodeMode mode, Path source) {
+      var trueHd =
+          AudioDecision.newBuilder()
+              .setMode(AudioMode.AUDIO_MODE_COPY)
+              .setCodec("truehd")
+              .setChannels(2);
+      if (this == AS_A_RENDITION) {
+        var renditions =
+            AudioRenditions.newBuilder()
+                .putRenditionsByStreamIndex(
+                    1, AudioRendition.newBuilder().setDecision(trueHd).build())
+                .setDefaultTrackStreamIndex(1);
+        return renditionJob(mode, source, renditions);
+      }
+
+      var job = variantJobBuilder(mode);
+      withVideo(job, h264VideoFor(mode, FIXTURE));
+      job.getSourceBuilder().setRelativeKey(source.getFileName().toString());
+      job.getDecisionBuilder().setAudio(trueHd.setStreamIndex(1));
+      job.getVariantBuilder().setWidth(320).setHeight(180).setBitrateBitsPerSecond(500_000);
+      job.getExecutionBuilder().setMediaSegmentCount(FIXTURE_SEGMENT_COUNT);
+      return job.build();
+    }
+
+    // The uploads that carry the track, in upload order: the variant's own, or the rendition's.
+    List<String> namesOf(MediaUploads uploads) {
+      return uploads.names().stream()
+          .filter(name -> name.startsWith("1/") == (this == AS_A_RENDITION))
+          .toList();
+    }
+
+    // The track's initialization segment, and its media segments from the one numbered first.
+    List<String> namesFrom(MediaUploads uploads, int first) {
+      return namesOf(uploads).stream()
+          .filter(
+              name -> name.equals(initializationName) || numberOf(mediaSegmentOf(name)) >= first)
+          .toList();
+    }
+
+    private static String mediaSegmentOf(String uploadName) {
+      return uploadName.substring(uploadName.lastIndexOf('/') + 1);
+    }
+  }
+
+  // The fixture's video and a 48 kHz stereo tone as a TrueHD track. FFmpeg's TrueHD encoder runs
+  // only when experimental encoders are allowed.
+  private Path sourceWithATrueHdTrack() throws Exception {
+    copyMedia();
+    var source = root.resolve("truehd.mkv");
+    runFfmpeg(
+        List.of(
+            "-i",
+            root.resolve("movie.mkv").toString(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "truehd",
+            "-ac",
+            "2",
+            "-strict",
+            "experimental"),
+        source);
+    return source;
+  }
+
+  // The type of the initialization segment's sound sample entry, and whether the entry holds a
+  // dmlp box. The entry's 8-byte header and the 28 bytes of a sound sample entry's fields come
+  // before its child boxes (ISO/IEC 14496-12, 12.2.3).
+  private static String soundSampleEntryOf(byte[] initializationSegment) {
+    var type = indexOf(initializationSegment, "mlpa".getBytes(StandardCharsets.US_ASCII));
+    if (type < 0) {
+      return "no mlpa";
+    }
+
+    var entry = type - 4;
+    var end = entry + ByteBuffer.wrap(initializationSegment, entry, 4).getInt();
+    for (var position = entry + 36; position < end; ) {
+      var child = new String(initializationSegment, position + 4, 4, StandardCharsets.US_ASCII);
+      if (child.equals("dmlp")) {
+        return "mlpa with dmlp";
+      }
+
+      position += ByteBuffer.wrap(initializationSegment, position, 4).getInt();
+    }
+
+    return "mlpa without dmlp";
+  }
+
   // The fixture's video and audio 120 ms late, as streams 0 and 1, then its audio on time, as
   // stream 2: stream 2 starts first, at the container's start time.
   private Path mpegTsWhoseUnusedAudioStartsFirst() throws Exception {

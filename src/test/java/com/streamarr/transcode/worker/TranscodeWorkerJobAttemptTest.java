@@ -1676,6 +1676,32 @@ class TranscodeWorkerJobAttemptTest {
     }
   }
 
+  @Test
+  @DisplayName(
+      "Should start FFmpeg with its muxer at experimental compliance when the job copies a TrueHD"
+          + " track")
+  void shouldStartFfmpegWithItsMuxerAtExperimentalComplianceWhenTheJobCopiesATrueHdTrack()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = variantJobBuilder(TranscodeMode.TRANSCODE_MODE_REMUX);
+    job.getDecisionBuilder()
+        .getAudioBuilder()
+        .setMode(AudioMode.AUDIO_MODE_COPY)
+        .setCodec("truehd")
+        .setChannels(8);
+
+    try (var worker = worker(launcher)) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      startVariant(connection, job.build());
+
+      assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+      assertThat(launcher.command(fromProto(job.getJobAttemptId())))
+          .containsSequence("-f_strict", "experimental")
+          .doesNotContain("-strict");
+    }
+  }
+
   // A copy that encodes its audio reads it from a second input of the source.
   @ParameterizedTest(name = "{0} with {1} from input {2}")
   @CsvSource({

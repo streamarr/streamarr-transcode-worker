@@ -226,6 +226,7 @@ public class FfmpegCommandBuilder {
       "aresample=async=1:min_comp=0:min_hard_comp=0.01:first_pts=0";
 
   private static final String STEREO = "stereo";
+  private static final String TRUEHD = "truehd";
 
   // The input each audio encoder takes, as FFmpeg 8 negotiates it: the sample formats and rates
   // that the encoder lists, and the channel layout that FFmpeg gives the job's channel count, the
@@ -1191,7 +1192,7 @@ public class FfmpegCommandBuilder {
   // writes 32 bits at experimental compliance where it otherwise writes 24, so a rendition's
   // encode would depend on the tracks beside it.
   private static List<String> complianceArgs(TranscodeDecision decision) {
-    if (writesATrueHdRendition(decision)) {
+    if (writesATrueHdRendition(decision) || copiesTrueHdIntoTheVariant(decision)) {
       return List.of("-f_strict", "experimental");
     }
 
@@ -1205,7 +1206,12 @@ public class FfmpegCommandBuilder {
 
   private static boolean writesATrueHdRendition(TranscodeDecision decision) {
     return decision.renditions().stream()
-        .anyMatch(rendition -> "truehd".equals(rendition.decision().codec()));
+        .anyMatch(rendition -> TRUEHD.equals(rendition.decision().codec()));
+  }
+
+  private static boolean copiesTrueHdIntoTheVariant(TranscodeDecision decision) {
+    var audio = decision.audioDecision();
+    return audio.mode() == AudioMode.COPY && TRUEHD.equals(audio.codec());
   }
 
   // A copy that keeps every packet's bytes passes the source's samples and decoder configuration
