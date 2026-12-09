@@ -60,7 +60,7 @@ final class SubtitleExtractionReportCall {
     var metadata =
         SubtitleExtractionAttemptReportMetadata.newBuilder()
             .setSubtitleExtractionAttemptId(attemptId);
-    try (cancellation) {
+    try {
       var call = opener.open(metadata, cancellation);
       if (call.isEmpty()) {
         return false;
@@ -68,6 +68,8 @@ final class SubtitleExtractionReportCall {
 
       sendOn(call.get(), metadata);
       return true;
+    } finally {
+      cancellation.close();
     }
   }
 

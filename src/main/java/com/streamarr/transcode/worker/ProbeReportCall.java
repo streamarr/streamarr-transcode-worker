@@ -65,7 +65,7 @@ final class ProbeReportCall {
         ProbeAttemptReportMetadata.newBuilder()
             .setProbeAttemptId(toProto(probeAttemptId))
             .setReportLengthBytes(encoded.size());
-    try (cancellation) {
+    try {
       var call = opener.open(metadata, cancellation);
       if (call.isEmpty()) {
         return false;
@@ -73,6 +73,8 @@ final class ProbeReportCall {
 
       sendOn(call.get(), metadata);
       return true;
+    } finally {
+      cancellation.close();
     }
   }
 
