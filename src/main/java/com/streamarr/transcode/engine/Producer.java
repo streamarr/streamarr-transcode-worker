@@ -749,7 +749,7 @@ public final class Producer {
     ffmpeg.requestTermination();
     if (!ffmpeg.tryAwaitExitWithinGracePeriod()) {
       ffmpeg.endForcibly();
-      return new Completed(new SourceEnd(List.of(), Optional.empty()));
+      return new Completed(NO_REPORT_OF_THE_SOURCE);
     }
 
     var chosenSourceStreams = ffmpeg.chosenSourceStreams();
