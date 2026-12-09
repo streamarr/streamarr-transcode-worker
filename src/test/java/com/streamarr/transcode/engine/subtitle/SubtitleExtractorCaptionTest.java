@@ -190,6 +190,43 @@ class SubtitleExtractorCaptionTest {
     assertThat(lostLines(track)).containsExactly(0, 0, 1);
   }
 
+  // Matroska and MP4 files start below zero when an audio codec's delay comes before the video.
+  @Test
+  @DisplayName(
+      "Should start the first cue at the first frame that carries caption data when the media file"
+          + " starts below zero")
+  void shouldStartTheFirstCueAtTheFirstFrameThatCarriesCaptionDataWhenTheMediaFileStartsBelowZero()
+      throws InterruptedException {
+    var tools =
+        captionTools("\"format\": {\"start_time\": \"-0.007000\"}")
+            .captions(
+                VIDEO,
+                """
+                WEBVTT
+
+                00:00.000 --> 00:02.000
+                HELLO
+
+                00:02.000 --> 00:03.000
+                WORLD
+                """)
+            .firstCaptionFrame(VIDEO, "1.000000");
+
+    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
+
+    assertThat(extracted(extraction, 0).webVttDocument())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            00:01.007 --> 00:02.007
+            HELLO
+
+            00:02.007 --> 00:03.007
+            WORLD
+            """);
+  }
+
   @Test
   @DisplayName("Should write each hard space as a no-break space when a caption line is indented")
   void shouldWriteEachHardSpaceAsANoBreakSpaceWhenACaptionLineIsIndented()
