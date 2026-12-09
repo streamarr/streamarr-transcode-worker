@@ -3,6 +3,7 @@ package com.streamarr.transcode.engine.subtitle;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
 import lombok.NonNull;
@@ -13,6 +14,7 @@ import lombok.NonNull;
  */
 final class CaptionCues {
 
+  private static final Pattern BLANK_LINES = Pattern.compile("\n\n+");
   private static final String TIMING_ARROW = " --> ";
   private static final Pattern TIMING_LINE =
       Pattern.compile(
@@ -37,12 +39,13 @@ final class CaptionCues {
   static byte[] retimed(
       byte @NonNull [] document, long firstFrameMicros, @NonNull OptionalLong mediaStartMicros) {
     var clock = new CueClock(firstFrameMicros, mediaStartMicros.orElse(0));
-    var lines = new ArrayList<String>();
-    for (var line : new String(document, UTF_8).split("\n", -1)) {
-      lines.add(clock.retimed(line));
+    var blocks = BLANK_LINES.split(new String(document, UTF_8), -1);
+    var retimed = new ArrayList<>(List.of(blocks[0]));
+    for (var block = 1; block < blocks.length; block++) {
+      retimed.add(clock.retimed(blocks[block]));
     }
 
-    return String.join("\n", lines).getBytes(UTF_8);
+    return String.join("\n\n", retimed).getBytes(UTF_8);
   }
 
   private static final class CueClock {
@@ -54,10 +57,18 @@ final class CaptionCues {
       this.mediaStartMicros = mediaStartMicros;
     }
 
-    String retimed(String line) {
+    String retimed(String block) {
+      var lines =
+          new ArrayList<>(List.of(block.replace(HARD_SPACE, NO_BREAK_SPACE).split("\n", -1)));
+      WebVttCueText.timingLineIndex(lines)
+          .ifPresent(timingLine -> lines.set(timingLine, retimedTiming(lines.get(timingLine))));
+      return String.join("\n", lines);
+    }
+
+    private String retimedTiming(String line) {
       var timing = TIMING_LINE.matcher(line);
       if (!timing.matches()) {
-        return line.replace(HARD_SPACE, NO_BREAK_SPACE);
+        return line;
       }
 
       var startMicros = Math.max(micros(timing.group("start")), earliestStartMicros);

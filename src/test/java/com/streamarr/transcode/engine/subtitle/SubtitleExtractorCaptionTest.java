@@ -129,6 +129,68 @@ class SubtitleExtractorCaptionTest {
   }
 
   @Test
+  @DisplayName(
+      "Should keep a caption line that reads like a timing line as text when it follows a cue's"
+          + " timing line")
+  void shouldKeepACaptionLineThatReadsLikeATimingLineAsTextWhenItFollowsACuesTimingLine()
+      throws InterruptedException {
+    var tools =
+        captionTools(FAR_FROM_ZERO)
+            .captions(
+                VIDEO,
+                """
+                WEBVTT
+
+                01:00:03.400 --> 01:00:04.400
+                01:00:20.000 --> 01:00:21.000
+                """)
+            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
+
+    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
+
+    assertThat(extracted(extraction, 0).webVttDocument())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            00:02.000 --> 00:03.000
+            01:00:20.000 --&gt; 01:00:21.000
+            """);
+  }
+
+  @Test
+  @DisplayName("Should count a caption cue as lost when its timing line holds no end time")
+  void shouldCountACaptionCueAsLostWhenItsTimingLineHoldsNoEndTime() throws InterruptedException {
+    var tools =
+        captionTools(FAR_FROM_ZERO)
+            .captions(
+                VIDEO,
+                """
+                WEBVTT
+
+                01:00:03.400 --> soon
+                HELLO
+
+                01:00:04.400 --> 01:00:05.400
+                WORLD
+                """)
+            .firstCaptionFrame(VIDEO, FIRST_CAPTION_FRAME);
+
+    var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
+
+    var track = extracted(extraction, 0);
+    assertThat(track.webVttDocument())
+        .isEqualTo(
+            """
+            WEBVTT
+
+            00:03.000 --> 00:04.000
+            WORLD
+            """);
+    assertThat(lostLines(track)).containsExactly(0, 0, 1);
+  }
+
+  @Test
   @DisplayName("Should write each hard space as a no-break space when a caption line is indented")
   void shouldWriteEachHardSpaceAsANoBreakSpaceWhenACaptionLineIsIndented()
       throws InterruptedException {
