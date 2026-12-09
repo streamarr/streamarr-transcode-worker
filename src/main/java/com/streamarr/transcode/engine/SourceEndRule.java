@@ -63,9 +63,7 @@ record SourceEndRule(
         lastSegmentWithSourceMedia(streams, lastDeliveredMediaSegment)
             .filter(segment -> segment >= 0 && segment < mediaSegmentCount - 1L)
             .map(segment -> endedEarlyIn(segment, streams));
-    var paddedWithoutSamples =
-        streamsWithoutSamples(chosen).filter(stream -> pads(stream.streamIndex())).toList();
-    return new SourceEnd(ends, endedEarly, paddedWithoutSamples);
+    return new SourceEnd(ends, endedEarly, paddedStreamsWithoutSamples(chosen));
   }
 
   /**
@@ -74,10 +72,7 @@ record SourceEndRule(
    * that has no sample for the attempt and that the attempt pads with silence.
    */
   SourceEnd reportAtAdvertisedEnd(ChosenSourceStreams chosen) {
-    return new SourceEnd(
-        List.of(),
-        Optional.empty(),
-        streamsWithoutSamples(chosen).filter(stream -> pads(stream.streamIndex())).toList());
+    return new SourceEnd(List.of(), Optional.empty(), paddedStreamsWithoutSamples(chosen));
   }
 
   /**
@@ -89,6 +84,10 @@ record SourceEndRule(
         .filter(stream -> !pads(stream.streamIndex()))
         .filter(stream -> !holdsTheLastFrameOf(stream.streamIndex()))
         .toList();
+  }
+
+  private List<StreamWithoutSamples> paddedStreamsWithoutSamples(ChosenSourceStreams chosen) {
+    return streamsWithoutSamples(chosen).filter(stream -> pads(stream.streamIndex())).toList();
   }
 
   private Stream<StreamWithoutSamples> streamsWithoutSamples(ChosenSourceStreams chosen) {
