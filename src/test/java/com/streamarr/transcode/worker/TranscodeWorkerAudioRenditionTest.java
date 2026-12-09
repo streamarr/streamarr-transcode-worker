@@ -1032,19 +1032,18 @@ class TranscodeWorkerAudioRenditionTest {
   }
 
   // ffprobe prints the times of Opus's frames in Matroska's whole milliseconds. The first frame
-  // lacks the 312 samples of the encoder's delay.
+  // lacks the 312 samples of the encoder's delay. Three frames show one length after the first.
   @ParameterizedTest(name = "{0}")
   @MethodSource("encodesOfAnOpusTrack")
   @DisplayName(
       "Should place each decoded frame on the frames that ffprobe read of the track when an"
           + " encoded rendition's track holds frames of one length after the first")
   void shouldPlaceEachDecodedFrameOnTheFramesThatFfprobeReadWhenTheyHoldOneLengthAfterTheFirst(
-      String encode, AudioDecision.Builder decision) throws Exception {
+      String encode, AudioDecision.Builder decision, String frames) throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionOf(decision));
 
-    var connection =
-        start(launcher, ffprobeAnswering(Map.of("2", opusDecodedAs(OPUS_FRAMES))), job);
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", opusDecodedAs(frames))), job);
 
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
     assertThat(optionOf(launcher, job, "-filter:a:1"))
@@ -1058,8 +1057,10 @@ class TranscodeWorkerAudioRenditionTest {
     var inANamedLayout =
         encoded("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
     return Stream.of(
-        Arguments.of("in a named layout", inANamedLayout),
-        Arguments.of("to FLAC of a channel count", encoded("flac")));
+        Arguments.of("in a named layout", inANamedLayout, OPUS_FRAMES),
+        Arguments.of("to FLAC of a channel count", encoded("flac"), OPUS_FRAMES),
+        Arguments.of(
+            "in a named layout, from three frames", inANamedLayout, framesHolding(648, 960, 960)));
   }
 
   @ParameterizedTest(name = "{0}")
