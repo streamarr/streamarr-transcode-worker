@@ -397,15 +397,7 @@ class FfmpegTranscodeEngineTest {
       "Should deliver each rendition's segments under its source stream index, and the variant's"
           + " without audio, when the job names renditions")
   void shouldDeliverEachRenditionsSegmentsUnderItsSourceStreamIndexWhenTheJobNamesRenditions() {
-    var output =
-        IsoBoxes.concat(
-            IsoBoxes.ftyp(),
-            IsoBoxes.moov(
-                IsoBoxes.Track.video().build(),
-                IsoBoxes.Track.audio().build(),
-                IsoBoxes.Track.audio().trackId(3).build()),
-            oneSecondOfVideoWithTwoSoundTracks(0),
-            oneSecondOfVideoWithTwoSoundTracks(1));
+    var output = RenditionOutputs.videoWithSoundTracks(2, 2);
     executor =
         engineLaunching(
             ScriptedProcess.builder().output(output).build(),
@@ -461,23 +453,6 @@ class FfmpegTranscodeEngineTest {
         .streamIndex(streamIndex)
         .decision(AudioDecision.builder().mode(AudioMode.COPY).codec("aac").channels(2).build())
         .build();
-  }
-
-  // A fragment of the second's video from a keyframe and one 1 s sample of each of the sound
-  // tracks 2 and 3.
-  private static byte[] oneSecondOfVideoWithTwoSoundTracks(int second) {
-    return IsoBoxes.concat(
-        IsoBoxes.moof(
-            oneSecondOfVideoFrom(second),
-            oneSecondOfSoundFrom(second).build(),
-            oneSecondOfSoundFrom(second).trackId(3).build()),
-        IsoBoxes.mdat(3));
-  }
-
-  private static IsoBoxes.TrackFragment.TrackFragmentBuilder oneSecondOfSoundFrom(int second) {
-    return IsoBoxes.audioTraf()
-        .baseMediaDecodeTime(second * 48_000L)
-        .sampleDurations(List.of(48_000));
   }
 
   // A fragment of the second's video from a keyframe and the audio samples it carries from the
