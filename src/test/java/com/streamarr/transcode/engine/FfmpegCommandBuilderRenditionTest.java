@@ -1109,8 +1109,9 @@ class FfmpegCommandBuilderRenditionTest {
   // The filter that moves each decoded frame onto its track's frames. The track's frames start at
   // the end of its first frame and follow one another the step apart. A decoded frame moves by the
   // distance from its boundary to the nearest of the track's frame boundaries, when that distance
-  // lies within the bound. The boundary is the end of the first decoded frame, and the start of
-  // each later one.
+  // lies within the bound. The filter rounds the distance to a whole sample before comparing it
+  // with the bound. The boundary is the end of the first decoded frame, and the start of each later
+  // one.
   private static String placedOnTheTracksFrames(String firstFrameEnd, int step, String bound) {
     var boundary = "PTS*TB*SR+if(eq(N,0),NB_SAMPLES,0)";
     var distance =
@@ -1126,7 +1127,11 @@ class FfmpegCommandBuilderRenditionTest {
             + "-("
             + boundary
             + ")";
-    return "asetpts='PTS+if(lte(abs(st(1," + distance + "))," + bound + "),round(ld(1)/SR/TB),0)'";
+    return "asetpts='PTS+if(lte(abs(st(1,round("
+        + distance
+        + "))),"
+        + bound
+        + "),round(ld(1)/SR/TB),0)'";
   }
 
   // The filters that start an encoder's input at the sample that the expression of SR gives.

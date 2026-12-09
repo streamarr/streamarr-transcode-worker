@@ -1048,9 +1048,9 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
     assertThat(optionOf(launcher, job, "-filter:a:1"))
         .as("%s: frames 960 samples apart from the end of a first frame of 648 at 501 ms", encode)
-        .startsWith("asetpts='PTS+if(lte(abs(st(1,(round(501*SR/1000)+648)+round((")
+        .startsWith("asetpts='PTS+if(lte(abs(st(1,round((round(501*SR/1000)+648)+round((")
         .contains(")/960)*960-(")
-        .contains(")),1*SR/1000+1),round(ld(1)/SR/TB),0)',");
+        .contains("))),1*SR/1000+1),round(ld(1)/SR/TB),0)',");
   }
 
   private static Stream<Arguments> encodesOfAnOpusTrack() {
