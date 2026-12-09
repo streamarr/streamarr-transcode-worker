@@ -399,9 +399,9 @@ class ProcessBuilderLauncherTest {
   @Test
   @Timeout(value = 10, unit = TimeUnit.SECONDS)
   @DisplayName(
-      "Should read the framecrc record that FFmpeg writes after the termination request once"
+      "Should read the framecrc record that FFmpeg writes after the termination request when"
           + " FFmpeg exits")
-  void shouldReadTheFramecrcRecordThatFfmpegWritesAfterTheTerminationRequestOnceItExits()
+  void shouldReadTheFramecrcRecordThatFfmpegWritesAfterTheTerminationRequestWhenFfmpegExits()
       throws IOException {
     var ffmpeg =
         ffmpegRunning(
@@ -684,7 +684,8 @@ class ProcessBuilderLauncherTest {
     }
   }
 
-  // An FFmpeg that is this bash script, to give its grace period and start.
+  // A builder of an FFmpeg that runs this bash script. The test sets the grace period and starts
+  // the process.
   private FfmpegProcess.FfmpegProcessBuilder ffmpegRunning(String script) {
     return FfmpegProcess.builder()
         .launcher(launcher)

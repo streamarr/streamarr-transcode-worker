@@ -636,7 +636,6 @@ class TranscodeWorkerAudioRenditionTest {
             streamEnd(2, Duration.ofMillis(2_022)));
   }
 
-  // The attempt starts at segment 0, at 0 s.
   @Test
   @DisplayName(
       "Should fail the attempt as a stream without samples, naming the stream and the first"
@@ -658,7 +657,6 @@ class TranscodeWorkerAudioRenditionTest {
         .containsExactly(streamWithoutSamples(2, Duration.ZERO));
   }
 
-  // The attempt starts at segment 0, at 0 s.
   @Test
   @DisplayName(
       "Should complete the attempt and list the stream without samples from the first segment's"
