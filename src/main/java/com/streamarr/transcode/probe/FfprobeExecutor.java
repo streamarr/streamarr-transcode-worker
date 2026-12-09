@@ -76,6 +76,8 @@ public final class FfprobeExecutor {
           "%+#" + FirstAudioFrames.PACKETS_READ,
           SHOW_ENTRIES,
           "frame=pts,nb_samples");
+  private static final List<String> FIRST_FRAMES_WITHIN_READ_LIMITS =
+      Stream.concat(READ_LIMITS.stream(), FIRST_FRAMES.stream()).toList();
 
   private static final List<String> LOWEST_CPU_PRIORITY = List.of("nice", "-n", "19");
 
@@ -191,7 +193,7 @@ public final class FfprobeExecutor {
   public ChosenAudioStream readChosenAudioAndItsFirstFrames(
       @NonNull Path source, @NonNull String streamSpecifier, @NonNull InputStart inputStart)
       throws ExecutionException, InterruptedException {
-    return readWithFirstFrames(source, streamSpecifier, List.of(), inputStart);
+    return chosenAudioStreamOf(readAudioStream(source, streamSpecifier, FIRST_FRAMES), inputStart);
   }
 
   /**
@@ -207,12 +209,15 @@ public final class FfprobeExecutor {
   public ChosenAudioStream readChosenAudioWithItsSampleRate(
       @NonNull Path source, @NonNull String streamSpecifier, @NonNull InputStart inputStart)
       throws ExecutionException, InterruptedException {
-    var stream = readWithFirstFrames(source, streamSpecifier, List.of(), inputStart);
+    var stream =
+        chosenAudioStreamOf(readAudioStream(source, streamSpecifier, FIRST_FRAMES), inputStart);
     if (stream.facts().hasSampleRateHz()) {
       return stream;
     }
 
-    var late = readWithFirstFrames(source, streamSpecifier, READ_LIMITS, inputStart);
+    var late =
+        chosenAudioStreamOf(
+            readAudioStream(source, streamSpecifier, FIRST_FRAMES_WITHIN_READ_LIMITS), inputStart);
     if (!late.facts().hasSampleRateHz()) {
       throw new ChosenAudioException("ffprobe named no sample rate for the stream");
     }
@@ -220,13 +225,10 @@ public final class FfprobeExecutor {
     return late;
   }
 
-  private ChosenAudioStream readWithFirstFrames(
-      Path source, String streamSpecifier, List<String> readLimits, InputStart inputStart)
-      throws ExecutionException, InterruptedException {
-    var arguments = new ArrayList<>(readLimits);
-    arguments.addAll(FIRST_FRAMES);
-    var output = readAudioStream(source, streamSpecifier, arguments);
-    return new ChosenAudioStream(audioStreamOf(output), FirstAudioFrames.read(output, inputStart));
+  private static ChosenAudioStream chosenAudioStreamOf(
+      JsonNode ffprobeOutput, InputStart inputStart) {
+    return new ChosenAudioStream(
+        audioStreamOf(ffprobeOutput), FirstAudioFrames.read(ffprobeOutput, inputStart));
   }
 
   private JsonNode readAudioStream(Path source, String streamSpecifier, List<String> options)
