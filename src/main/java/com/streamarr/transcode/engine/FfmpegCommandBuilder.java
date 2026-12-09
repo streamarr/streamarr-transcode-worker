@@ -1311,8 +1311,9 @@ public class FfmpegCommandBuilder {
           .outputOptions();
     }
 
+    var frames = framesOf(audio.codec());
     var args = new ArrayList<String>();
-    audioFilter(output, request).ifPresent(filter -> args.addAll(List.of("-af", filter)));
+    audioFilter(output, request, frames).ifPresent(filter -> args.addAll(List.of("-af", filter)));
     args.addAll(List.of("-c:a", audio.codec()));
     args.addAll(List.of("-ac", String.valueOf(audio.channels())));
     args.addAll(List.of("-b:a", audio.bitrate() / 1000 + "k"));
@@ -1331,9 +1332,9 @@ public class FfmpegCommandBuilder {
 
   // The padding, the frame-aligned shift and the filters that start the input on a grid read the
   // sample rate that the encoder takes, so the conversion to the encoder's input runs before them.
-  private static Optional<String> audioFilter(OutputAudio output, TranscodeRequest request) {
+  private static Optional<String> audioFilter(
+      OutputAudio output, TranscodeRequest request, Optional<AudioFrames> frames) {
     var audio = output.decision();
-    var frames = framesOf(audio.codec());
     var timing = timingFilter(output, request, frames);
     var shifts =
         firstSegmentStartOfALaterAttempt(request)

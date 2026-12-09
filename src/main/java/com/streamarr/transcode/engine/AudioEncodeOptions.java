@@ -118,7 +118,11 @@ record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<Stri
       return List.of();
     }
 
-    return List.of("-frame_size:a", String.valueOf(written.getAsInt() / FLAC_FRAMES_PER_SECOND));
+    return List.of("-frame_size:a", String.valueOf(flacFrameSamples(written.getAsInt())));
+  }
+
+  static int flacFrameSamples(int sampleRate) {
+    return sampleRate / FLAC_FRAMES_PER_SECOND;
   }
 
   // A downmix mixes in floating point, so the format stage follows it. Otherwise the format stage
