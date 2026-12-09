@@ -17,7 +17,10 @@ import static org.assertj.core.api.Assertions.within;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import build.buf.gen.streamarr.transcode.v1.AudioChannelLayout;
+import build.buf.gen.streamarr.transcode.v1.AudioDecision;
 import build.buf.gen.streamarr.transcode.v1.AudioMode;
+import build.buf.gen.streamarr.transcode.v1.AudioRendition;
+import build.buf.gen.streamarr.transcode.v1.AudioRenditions;
 import build.buf.gen.streamarr.transcode.v1.CompatibleBase;
 import build.buf.gen.streamarr.transcode.v1.Deinterlace;
 import build.buf.gen.streamarr.transcode.v1.DeinterlaceOutput;
@@ -50,6 +53,7 @@ import build.buf.gen.streamarr.transcode.v1.ProbeRequest;
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
 import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptRequest;
 import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptResponse;
+import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.SourceEndedEarly;
 import build.buf.gen.streamarr.transcode.v1.SourceStreamEnd;
 import build.buf.gen.streamarr.transcode.v1.StartVariantCommand;
@@ -1729,6 +1733,150 @@ class WorkerMediaSmokeTest {
               assertThat(audio.getCodec()).isEqualTo(audioCodec);
               assertThat(audio.getSampleRateHz()).isEqualTo(44_100);
             });
+  }
+
+  // The source's audio tracks are AAC at 48 kHz, tagged eng, and AC-3 at 44.1 kHz, tagged jpn.
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = TranscodeMode.class,
+      names = {"TRANSCODE_MODE_REMUX", "TRANSCODE_MODE_VIDEO_TRANSCODE"})
+  @DisplayName(
+      "Should upload the video alone in the variant's segments and each copied track in its own"
+          + " rendition's segments when a job of a real source names two copied renditions")
+  void shouldUploadTheVideoAloneAndEachCopiedTrackInItsOwnRenditionWhenAJobNamesTwoCopiedRenditions(
+      TranscodeMode mode) throws Exception {
+    var source = sourceWithTwoAudioTracks();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, copiedRendition("ac3"))
+            .setDefaultTrackStreamIndex(1);
+
+    var uploads =
+        execute(engine(softwareCapabilities()), root, renditionJob(mode, source, renditions));
+
+    assertThat(uploads.names())
+        .containsExactlyInAnyOrderElementsOf(namesOfTheVariantAndRenditions(1, 2));
+    var variant = playable(uploads.contentOf(uploadNames(FIXTURE_SEGMENT_COUNT)));
+    assertDecodes(variant);
+    assertThat(streams(variant)).extracting(ProbeStreamInfo::getCodecType).containsExactly("video");
+    assertThat(renditionOf(uploads, 1)).containsExactly("aac,audio,48000,2");
+    assertThat(renditionOf(uploads, 2)).containsExactly("ac3,audio,44100,2");
+  }
+
+  // The worker reads the second track with ffprobe before FFmpeg starts, as its encode names a
+  // layout. Only that track holds 44.1 kHz audio, and the AAC encoder keeps the source's rate.
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = TranscodeMode.class,
+      names = {"TRANSCODE_MODE_AUDIO_TRANSCODE", "TRANSCODE_MODE_FULL_TRANSCODE"})
+  @DisplayName(
+      "Should upload a copied rendition beside a rendition encoded in a named layout when a job of"
+          + " a real source names both")
+  void shouldUploadACopiedRenditionBesideOneEncodedInANamedLayoutWhenAJobNamesBoth(
+      TranscodeMode mode) throws Exception {
+    var source = sourceWithTwoAudioTracks();
+    var stereoAac =
+        AudioDecision.newBuilder()
+            .setMode(AudioMode.AUDIO_MODE_TRANSCODE)
+            .setCodec("aac")
+            .setChannels(2)
+            .setBitrateBitsPerSecond(128_000)
+            .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(
+                2, AudioRendition.newBuilder().setDecision(stereoAac).build())
+            .setDefaultTrackStreamIndex(1);
+
+    var uploads =
+        execute(engine(softwareCapabilities()), root, renditionJob(mode, source, renditions));
+
+    assertThat(uploads.names())
+        .containsExactlyInAnyOrderElementsOf(namesOfTheVariantAndRenditions(1, 2));
+    var variant = playable(uploads.contentOf(uploadNames(FIXTURE_SEGMENT_COUNT)));
+    assertDecodes(variant);
+    assertThat(streams(variant)).extracting(ProbeStreamInfo::getCodecType).containsExactly("video");
+    assertThat(renditionOf(uploads, 1)).containsExactly("aac,audio,48000,2");
+    assertThat(renditionOf(uploads, 2)).containsExactly("aac,audio,44100,2");
+  }
+
+  @Test
+  @DisplayName(
+      "Should declare the undetermined language on every rendition's track when the source tags"
+          + " its audio tracks with languages")
+  void shouldDeclareTheUndeterminedLanguageOnEveryRenditionsTrackWhenTheSourceTagsItsAudioTracks()
+      throws Exception {
+    var source = sourceWithTwoAudioTracks();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, copiedRendition("ac3"))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, source, renditions);
+
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    assertThat(audioLanguagesOf(source)).containsExactly("eng", "jpn");
+    for (var streamIndex : List.of(1, 2)) {
+      var rendition = playable(uploads.contentOf(renditionNames(streamIndex)));
+      assertThat(audioLanguagesOf(rendition)).containsExactly("und");
+    }
+  }
+
+  // The language tag of each audio stream, the first field of its line in ffprobe's CSV.
+  private static List<String> audioLanguagesOf(Path media) throws Exception {
+    var language = List.of("-select_streams", "a", "-show_entries", "stream_tags=language");
+    return ffprobe(language, media).lines().map(line -> line.split(",")[0]).toList();
+  }
+
+  private static AudioRendition copiedRendition(String codec) {
+    return AudioRendition.newBuilder()
+        .setDecision(
+            AudioDecision.newBuilder()
+                .setMode(AudioMode.AUDIO_MODE_COPY)
+                .setCodec(codec)
+                .setChannels(2))
+        .build();
+  }
+
+  // A job of the two-track source that delivers its audio as renditions.
+  private static VariantJob renditionJob(
+      TranscodeMode mode, Path source, AudioRenditions.Builder renditions) {
+    var job = variantJobBuilder(mode);
+    withVideo(job, h264VideoFor(mode, FIXTURE));
+    job.getSourceBuilder().setRelativeKey(source.getFileName().toString());
+    job.getDecisionBuilder().setAudioRenditions(renditions);
+    job.getVariantBuilder().setWidth(320).setHeight(180).setBitrateBitsPerSecond(500_000);
+    job.getExecutionBuilder().setMediaSegmentCount(FIXTURE_SEGMENT_COUNT);
+    return job.build();
+  }
+
+  // The codec, type, sample rate and channel count of each stream in the rendition's uploads, which
+  // must decode. They are the first four fields of the stream's line in ffprobe's CSV.
+  private List<String> renditionOf(MediaUploads uploads, int streamIndex) throws Exception {
+    var rendition = playable(uploads.contentOf(renditionNames(streamIndex)));
+    assertDecodes(rendition);
+    var facts = List.of("-show_entries", "stream=codec_name,codec_type,sample_rate,channels");
+    return ffprobe(facts, rendition)
+        .lines()
+        .map(line -> Stream.of(line.split(",")).limit(4).collect(Collectors.joining(",")))
+        .toList();
+  }
+
+  // The control plane names a rendition's upload by its source stream index and its segment name.
+  private static List<String> renditionNames(int streamIndex) {
+    return uploadNames(FIXTURE_SEGMENT_COUNT).stream()
+        .map(name -> streamIndex + "/" + name)
+        .toList();
+  }
+
+  private static List<String> namesOfTheVariantAndRenditions(Integer... streamIndexes) {
+    return Stream.concat(
+            uploadNames(FIXTURE_SEGMENT_COUNT).stream(),
+            Stream.of(streamIndexes).flatMap(streamIndex -> renditionNames(streamIndex).stream()))
+        .toList();
   }
 
   @ParameterizedTest(name = "{0} naming stream {1} with subtitles {2}")
@@ -13763,7 +13911,7 @@ class WorkerMediaSmokeTest {
         @Override
         public void onNext(UploadSegmentRequest request) {
           if (request.hasMetadata()) {
-            name = request.getMetadata().getSegmentName();
+            name = placeOf(request.getMetadata());
             uploadStarted.accept(name);
             return;
           }
@@ -13785,6 +13933,16 @@ class WorkerMediaSmokeTest {
           responseObserver.onCompleted();
         }
       };
+    }
+
+    // A rendition's segment shares its name with the variant's segment of the same number, so the
+    // rendition's source stream index comes before it.
+    private static String placeOf(SegmentUploadMetadata metadata) {
+      if (!metadata.hasAudioRenditionSegment()) {
+        return metadata.getSegmentName();
+      }
+
+      return metadata.getAudioRenditionSegment().getStreamIndex() + "/" + metadata.getSegmentName();
     }
 
     @Override
