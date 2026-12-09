@@ -11,6 +11,7 @@ import com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames;
 import com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames.Frame;
 import com.streamarr.transcode.fixtures.SubtitleBurnInTestFrames.Picture;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -26,11 +27,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/**
- * Detects the image subtitle formats that a worker burns in (ADR 0097) with an FFmpeg whose decoder
- * list and burn-in tests each test scripts. A burn-in test draws a white canvas on a black picture
- * of one kind and writes the frame; {@link SubtitleBurnInTestFrames} writes such frames.
- */
 @Tag("UnitTest")
 @DisplayName("Transcode Capability Service Subtitle Burn-In Tests")
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
@@ -49,6 +45,9 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
        S..... subrip               SubRip subtitle
       """;
   private static final int FAILED_EXIT_CODE = 187;
+  // A burn-in test may run for ten seconds.
+  private static final Duration A_SECOND_TO_SPARE = Duration.ofSeconds(9);
+  private static final Duration A_SECOND_TOO_LONG = Duration.ofSeconds(11);
 
   @Test
   @DisplayName(
@@ -64,8 +63,8 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
 
   @ParameterizedTest(name = "without {0}")
   @MethodSource("missingDecoders")
-  @DisplayName("Should list only the formats whose decoder FFmpeg lists")
-  void shouldListOnlyTheFormatsWhoseDecoderFfmpegLists(
+  @DisplayName("Should list only the other formats when FFmpeg lists no decoder for one format")
+  void shouldListOnlyTheOtherFormatsWhenFfmpegListsNoDecoderForOneFormat(
       String missingDecoder, Set<ImageSubtitleFormat> listed) {
     var service = serviceWhoseBurnInTestsRun(decodersWithout(missingDecoder), BurnInTest::faithful);
 
@@ -81,7 +80,6 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
         Arguments.of("dvbsub", Set.of(PGS, VOBSUB)));
   }
 
-  // A decoder of another kind with a subtitle decoder's name burns in nothing.
   @Test
   @DisplayName("Should not list a format when the decoder of its name is not a subtitle decoder")
   void shouldNotListAFormatWhenTheDecoderOfItsNameIsNotASubtitleDecoder() {
@@ -164,14 +162,30 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
             Picture.HLG,
             picture -> new FakeProcess(burnedIn(picture).build().bytes(), FAILED_EXIT_CODE)),
         failed(
-            "the PQ test still runs at its deadline",
+            "the PQ test draws its frame a second after its deadline",
             Picture.PQ,
-            _ -> HungFfmpegRun.thatNeverExits()));
+            picture -> new LongFfmpegRun(burnedIn(picture).build().bytes(), A_SECOND_TOO_LONG)));
   }
 
   @Test
-  @DisplayName("Should stop a burn-in test that still runs at its deadline")
-  void shouldStopABurnInTestThatStillRunsAtItsDeadline() {
+  @DisplayName(
+      "Should list PGS, VobSub and DVB when every burn-in test draws its frame a second before its"
+          + " deadline")
+  void shouldListPgsVobSubAndDvbWhenEveryBurnInTestDrawsItsFrameASecondBeforeItsDeadline() {
+    var service =
+        serviceWhoseBurnInTestsRun(
+            EVERY_DECODER,
+            test -> new LongFfmpegRun(burnedIn(test.picture()).build().bytes(), A_SECOND_TO_SPARE));
+
+    service.detectCapabilities();
+
+    assertThat(service.burnInSubtitleFormats()).containsExactlyInAnyOrder(PGS, VOBSUB, DVB);
+  }
+
+  @Test
+  @DisplayName(
+      "Should stop the burn-in test and list no format when the test still runs at its deadline")
+  void shouldStopTheBurnInTestAndListNoFormatWhenTheTestStillRunsAtItsDeadline() {
     var hung = HungFfmpegRun.thatNeverExits();
     var service =
         serviceWhoseBurnInTestsRun(
@@ -186,6 +200,7 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
 
     service.detectCapabilities();
 
+    assertThat(service.burnInSubtitleFormats()).isEmpty();
     assertThat(hung.isAlive()).isFalse();
   }
 

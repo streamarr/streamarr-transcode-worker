@@ -3,9 +3,9 @@ package com.streamarr.transcode.engine;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
-// An FFmpeg run that writes its output and exits after its run time, on the clock of a bounded
-// wait for it: a wait whose bound is at least the run time sees it exit, and a shorter one finds
-// it still at work.
+// An FFmpeg run that writes its output and exits after its run time, on the clock of a wait for
+// it: a wait without a bound, or with a bound of at least the run time, sees it exit, and a
+// shorter one finds it still at work.
 final class LongFfmpegRun extends FakeProcess {
 
   private final Duration runTime;
@@ -14,6 +14,12 @@ final class LongFfmpegRun extends FakeProcess {
   LongFfmpegRun(byte[] output, Duration runTime) {
     super(output, 0);
     this.runTime = runTime;
+  }
+
+  @Override
+  public int waitFor() throws InterruptedException {
+    alive = false;
+    return super.waitFor();
   }
 
   @Override
