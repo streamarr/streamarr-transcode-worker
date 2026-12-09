@@ -60,6 +60,27 @@ class SourceStreamObservationTest {
       #tb 2: 1/48000
       """;
 
+  // The mapping of a command with audio renditions that encodes the rendition of stream 1 and
+  // copies the rendition of stream 2: its framecrc carries the decoded samples of the first and
+  // the packets of the second.
+  private static final String RENDITIONS_MAPPING =
+      """
+      Stream mapping:
+        Stream #0:0 -> #0:0 (copy)
+        Stream #1:1 -> #0:1 (ac3 (native) -> aac (native))
+        Stream #1:2 -> #0:2 (copy)
+        Stream #0:0 -> #1:0 (copy)
+        Stream #1:1 -> #1:1 (ac3 (native) -> pcm_f32le (native))
+        Stream #1:2 -> #1:2 (copy)
+      """;
+
+  private static final String RENDITIONS_HEADER =
+      """
+      #tb 0: 1/1000
+      #tb 1: 1/48000
+      #tb 2: 1/1000
+      """;
+
   // The mapping of a command with audio renditions, whose framecrc copies the video and seven
   // audio streams and decodes four of them: twelve streams, so two carry an index of two digits.
   private static final String TWELVE_STREAM_MAPPING =
@@ -201,6 +222,44 @@ class SourceStreamObservationTest {
                 .lastStart(new MediaTime(575_488, new TimeBase(1, 48_000)))
                 .end(MediaTime.of(Duration.ofMillis(11_995)))
                 .lastKeyframeStart(Optional.of(new MediaTime(575_488, new TimeBase(1, 48_000))))
+                .build());
+  }
+
+  @Test
+  @DisplayName(
+      "Should end a stream where its decoded samples end, in the order of the framecrc's streams,"
+          + " when the framecrc carries the stream's decoded samples and none of its packets")
+  void shouldEndAStreamWhereItsDecodedSamplesEndWhenTheFramecrcCarriesNoneOfItsPackets() {
+    readAll(
+        RENDITIONS_MAPPING
+            + RENDITIONS_HEADER
+            + """
+            0,    11958,      11958,       42,      400, 0x0a1b2c3d
+            1,   572928,     572928,     1536,    12288, 0x0a1b2c3d
+            2,    11936,      11936,       32,      384, 0x0a1b2c3d
+            1,   574464,     574464,     1536,    12288, 0x0a1b2c3d
+            2,    11968,      11968,       32,      384, 0x0a1b2c3d
+            """);
+
+    assertThat(observation.streams())
+        .containsExactly(
+            ObservedSourceStream.builder()
+                .sourceIndex(0)
+                .lastStart(MediaTime.of(Duration.ofMillis(11_958)))
+                .end(MediaTime.of(Duration.ofMillis(12_000)))
+                .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ofMillis(11_958))))
+                .build(),
+            ObservedSourceStream.builder()
+                .sourceIndex(1)
+                .lastStart(new MediaTime(574_464, SAMPLES_AT_48_KHZ))
+                .end(new MediaTime(576_000, SAMPLES_AT_48_KHZ))
+                .lastKeyframeStart(Optional.of(new MediaTime(574_464, SAMPLES_AT_48_KHZ)))
+                .build(),
+            ObservedSourceStream.builder()
+                .sourceIndex(2)
+                .lastStart(MediaTime.of(Duration.ofMillis(11_968)))
+                .end(MediaTime.of(Duration.ofMillis(12_000)))
+                .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ofMillis(11_968))))
                 .build());
   }
 
