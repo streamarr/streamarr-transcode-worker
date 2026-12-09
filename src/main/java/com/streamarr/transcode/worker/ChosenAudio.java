@@ -2,6 +2,7 @@ package com.streamarr.transcode.worker;
 
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
 import com.streamarr.transcode.engine.SourceAudio;
+import com.streamarr.transcode.engine.StreamTime;
 import com.streamarr.transcode.probe.DownmixLevels;
 import java.util.Map;
 import java.util.Optional;
@@ -16,13 +17,18 @@ sealed interface ChosenAudio {
   record Read(SourceAudio facts) implements ChosenAudio {}
 
   /**
-   * The facts of each audio rendition that the job encodes in a layout that it names, by the
-   * rendition's source stream index.
+   * The facts of each audio rendition that the job encodes in a layout that it names, and the time
+   * of the first sample of each rendition that the job copies, by the rendition's source stream
+   * index.
    */
-  record RenditionsRead(Map<Integer, SourceAudio> factsByStreamIndex) implements ChosenAudio {
+  record RenditionsRead(
+      Map<Integer, SourceAudio> factsByStreamIndex,
+      Map<Integer, StreamTime> firstSamplesByStreamIndex)
+      implements ChosenAudio {
 
     public RenditionsRead {
       factsByStreamIndex = Map.copyOf(factsByStreamIndex);
+      firstSamplesByStreamIndex = Map.copyOf(firstSamplesByStreamIndex);
     }
   }
 
@@ -39,8 +45,15 @@ sealed interface ChosenAudio {
 
   /** The facts of the rendition's stream, when the worker read that stream. */
   default Optional<SourceAudio> renditionAudio(int streamIndex) {
-    return this instanceof RenditionsRead(var facts)
+    return this instanceof RenditionsRead(var facts, var _)
         ? Optional.ofNullable(facts.get(streamIndex))
+        : Optional.empty();
+  }
+
+  /** The time of the first sample of the rendition's stream, when the worker read it. */
+  default Optional<StreamTime> renditionFirstSample(int streamIndex) {
+    return this instanceof RenditionsRead(var _, var firstSamples)
+        ? Optional.ofNullable(firstSamples.get(streamIndex))
         : Optional.empty();
   }
 

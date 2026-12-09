@@ -179,6 +179,36 @@ public final class FfprobeExecutor {
   }
 
   /**
+   * The time of the first sample of the audio stream that {@code streamSpecifier} specifies, as one
+   * ffprobe run reads it: the run reads the source up to the stream's first packet. Every job
+   * attempt of a stream session reads the same packet, whatever segment the attempt starts at.
+   * Empty when the stream holds no packet with a presentation time.
+   *
+   * @throws ChosenAudioException when ffprobe fails
+   * @throws NotAnAudioStreamException when the specifier specifies no audio stream of the source
+   */
+  public Optional<FirstSampleTime> readFirstSampleTime(
+      @NonNull Path source, @NonNull String streamSpecifier)
+      throws ExecutionException, InterruptedException {
+    var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
+    arguments.addAll(
+        List.of(
+            "-select_streams",
+            streamSpecifier,
+            "-read_intervals",
+            "%+#1",
+            "-show_entries",
+            "format=start_time:stream=codec_type,time_base:packet=pts",
+            source.toString()));
+    var output = run(arguments);
+    if (output.exitCode() != 0) {
+      throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
+    }
+
+    return FirstSampleTime.read(objectMapper.readTree(output.stdout()));
+  }
+
+  /**
    * The centre and surround levels of the Lo/Ro downmix that the first frame of the audio stream
    * that {@code streamSpecifier} specifies signals, as FFmpeg's AC-3 and E-AC-3 decoders export
    * them (ADR 0050). Every job attempt of a stream session reads the same frame, so every attempt
