@@ -13,7 +13,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
@@ -143,13 +142,13 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
             "the HLG test exits with an error",
             Picture.HLG,
             picture -> new FakeProcess(SubtitleBurnInTestFrames.fitted(picture), FAILED_EXIT_CODE)),
-        failed("the PQ test still runs at its deadline", Picture.PQ, _ -> new HungBurnInTest()));
+        failed("the PQ test still runs at its deadline", Picture.PQ, _ -> HungFfmpegRun.thatNeverExits()));
   }
 
   @Test
   @DisplayName("Should stop a burn-in test that still runs at its deadline")
   void shouldStopABurnInTestThatStillRunsAtItsDeadline() {
-    var hung = new HungBurnInTest();
+    var hung = HungFfmpegRun.thatNeverExits();
     var service =
         serviceWhoseBurnInTestsRun(
             EVERY_DECODER,
@@ -276,31 +275,6 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
 
     private Process faithful() {
       return writing(SubtitleBurnInTestFrames.fitted(picture));
-    }
-  }
-
-  // A burn-in test that writes nothing and never exits until it is killed.
-  private static final class HungBurnInTest extends FakeProcess {
-
-    private boolean alive = true;
-
-    private HungBurnInTest() {
-      super("", 0);
-    }
-
-    @Override
-    public boolean waitFor(long timeout, TimeUnit unit) {
-      return !alive;
-    }
-
-    @Override
-    public boolean isAlive() {
-      return alive;
-    }
-
-    @Override
-    public void destroy() {
-      alive = false;
     }
   }
 }
