@@ -1481,10 +1481,9 @@ public class FfmpegCommandBuilder {
         + ")";
   }
 
-  // FFmpeg's mod takes the sign of its first operand, so a second mod makes the remainder positive.
+  // FFmpeg's mod rounds its quotient down, so the remainder of a negative count is not negative.
   private static String remainderOfAFrame(String samples, AudioFrames frames) {
-    var frame = "(" + frames.samples() + ")";
-    return "mod(mod(" + samples + "," + frame + ")+" + frame + "," + frame + ")";
+    return "mod(" + samples + ",(" + frames.samples() + "))";
   }
 
   // The first sample at or after the first segment's exact start.
