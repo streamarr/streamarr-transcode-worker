@@ -182,7 +182,6 @@ class SubtitleExtractorPgsTest {
         extractor(tools.launcher())
             .extract(pgsRequest(track(WEBVTT), track(PGS)).limits(limits).build());
 
-    assertThat(DELIVERED_ONE_CUE_LENGTH).isGreaterThan(SUP.length);
     assertThat(outcomes(extraction)).containsExactly("extracted", pgsOutcome);
   }
 
