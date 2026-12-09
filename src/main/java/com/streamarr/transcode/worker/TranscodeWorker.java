@@ -90,6 +90,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -730,23 +731,26 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   // Reads the first sample of each rendition's track, from which the renditions' grids count (ADR
-  // 0043), and, in ascending source stream index, the stream of each rendition that the job
-  // encodes in a layout that it names. It then reads the stream of each rendition that the job
-  // encodes to FLAC without naming a layout, whose frames follow the track's sample rate.
+  // 0043), and then, in ascending source stream index, the stream of each rendition that the job
+  // encodes in a layout that it names or to FLAC. A FLAC frame holds its track's sample rate
+  // divided by 20, so the read of a FLAC rendition's stream must name that rate.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
     var firstSamples = readFirstSamples(job, source);
+    var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
+    var flac = WorkerVariantJobMapper.flacRenditionsOf(job);
+    var streams = new TreeSet<>(layouts.keySet());
+    streams.addAll(flac);
     var facts = new TreeMap<Integer, SourceAudio>();
-    for (var layout : WorkerVariantJobMapper.renditionLayoutsOf(job).entrySet()) {
-      var streamIndex = layout.getKey();
-      facts.put(streamIndex, readStream(source, String.valueOf(streamIndex), layout.getValue()));
-    }
-
-    for (var streamIndex : WorkerVariantJobMapper.flacRenditionsWithoutLayoutOf(job)) {
+    for (var streamIndex : streams) {
       var specifier = String.valueOf(streamIndex);
-      var read = new StreamRead(source, specifier, ffprobe.readChosenAudio(source, specifier));
-      facts.put(streamIndex, factsOf(read, Optional.empty()));
+      var stream =
+          flac.contains(streamIndex)
+              ? ffprobe.readChosenAudioWithItsSampleRate(source, specifier)
+              : ffprobe.readChosenAudio(source, specifier);
+      var read = new StreamRead(source, specifier, stream);
+      facts.put(streamIndex, factsOf(read, Optional.ofNullable(layouts.get(streamIndex))));
     }
 
     return new ChosenAudio.RenditionsRead(facts, firstSamples);

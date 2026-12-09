@@ -1339,19 +1339,15 @@ public class FfmpegCommandBuilder {
   }
 
   // ADR 0043: a rendition's FLAC frames hold its sample rate divided by 20, rounded down. An encode
-  // to a channel count keeps the track's rate, which the worker read; without that rate, and in a
-  // job without renditions, FLAC's encoder keeps its own frames.
+  // to a channel count keeps the track's rate, which a rendition that encodes FLAC carries
+  // (AudioRendition). In a job without renditions, FLAC's encoder keeps its own frames.
   private static OptionalInt flacFrameSizeOnAGrid(OutputAudio output) {
     if (output.grid().isEmpty() || !FLAC.equals(output.decision().codec())) {
       return OptionalInt.empty();
     }
 
-    var rate = output.source().map(SourceAudio::sampleRate).orElse(OptionalInt.empty());
-    if (rate.isEmpty()) {
-      return OptionalInt.empty();
-    }
-
-    return OptionalInt.of(AudioEncodeOptions.flacFrameSamples(rate.getAsInt()));
+    var rate = output.source().orElseThrow().sampleRate().orElseThrow();
+    return OptionalInt.of(AudioEncodeOptions.flacFrameSamples(rate));
   }
 
   // A job that names its output layout encodes in it (ADR 0050); any other keeps -ac.

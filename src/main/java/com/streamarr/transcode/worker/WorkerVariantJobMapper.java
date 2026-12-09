@@ -603,28 +603,26 @@ final class WorkerVariantJobMapper {
   }
 
   /**
-   * The source stream index of each audio rendition that the job encodes to FLAC without naming a
-   * layout, in ascending order. Such an encode keeps its track's sample rate, which sets the length
-   * of its frames.
+   * The source stream index of each audio rendition that the job encodes to FLAC, in ascending
+   * order. The track's sample rate sets the length of such an encode's frames, so the encode needs
+   * that rate.
    *
    * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
    */
-  static SortedSet<Integer> flacRenditionsWithoutLayoutOf(VariantJob job) {
+  static SortedSet<Integer> flacRenditionsOf(VariantJob job) {
     var streams = new TreeSet<Integer>();
     renditionDecisions(job.getDecision())
         .forEach(
             (streamIndex, rendition) -> {
-              if (encodesFlacWithoutLayout(rendition)) {
+              if (encodesFlac(rendition)) {
                 streams.add(streamIndex);
               }
             });
     return streams;
   }
 
-  private static boolean encodesFlacWithoutLayout(AudioDecision rendition) {
-    return rendition.mode() == AudioMode.TRANSCODE
-        && "flac".equals(rendition.codec())
-        && rendition.channelLayout().isEmpty();
+  private static boolean encodesFlac(AudioDecision rendition) {
+    return rendition.mode() == AudioMode.TRANSCODE && "flac".equals(rendition.codec());
   }
 
   /**
