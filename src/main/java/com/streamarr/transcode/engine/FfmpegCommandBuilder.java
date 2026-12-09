@@ -1777,7 +1777,9 @@ public class FfmpegCommandBuilder {
     // frame boundaries, which start at the end of the track's first frame and follow one another
     // the frames' step apart. The boundary of the first decoded frame is its end, which a seek's
     // trim leaves in place. The boundary of each later frame is its start. A frame whose distance
-    // exceeds the bound, a tick and a sample, keeps its decoded time.
+    // exceeds the bound, a tick and a sample, keeps its decoded time. FFmpeg computes a boundary
+    // from the frame's time in seconds. That arithmetic can miss a whole sample by a rounding
+    // error, so the filter rounds the distance to a whole sample before the comparison.
     String filter() {
       var start = frames.firstFrameStart();
       var firstFrameEnd =
@@ -1798,9 +1800,9 @@ public class FfmpegCommandBuilder {
               + boundary
               + ")";
       var bound = start.timeBaseNumerator() + "*SR/" + start.timeBaseDenominator() + "+1";
-      return "asetpts='PTS+if(lte(abs(st(1,"
+      return "asetpts='PTS+if(lte(abs(st(1,round("
           + distance
-          + ")),"
+          + "))),"
           + bound
           + "),round(ld(1)/SR/TB),0)'";
     }
