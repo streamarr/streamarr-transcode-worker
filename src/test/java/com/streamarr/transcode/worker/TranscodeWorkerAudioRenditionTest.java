@@ -34,6 +34,8 @@ import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.ProbeCommand;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.SilentFfprobe;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -667,7 +669,8 @@ class TranscodeWorkerAudioRenditionTest {
                 assertThat(startTimes)
                     .doesNotContain("-select_streams", "-read_intervals")
                     .containsSubsequence(
-                        "-show_entries", "format=format_name,start_time:stream=index,start_time"),
+                        "-show_entries",
+                        "format=format_name,start_time:stream=index,start_time,start_pts,time_base"),
             firstPacketOfStream2 ->
                 assertThat(firstPacketOfStream2)
                     .containsSubsequence("-select_streams", "2", "-read_intervals", "%+#1"),
@@ -678,9 +681,9 @@ class TranscodeWorkerAudioRenditionTest {
 
   @Test
   @DisplayName(
-      "Should read each encoded rendition's stream, and neither the source's start times nor a"
+      "Should read the source's start times once, then each encoded rendition's stream, and no"
           + " first packet, when the job copies no rendition")
-  void shouldReadNeitherStartTimesNorAFirstPacketWhenTheJobCopiesNoRendition() throws Exception {
+  void shouldReadTheStartTimesOnceAndNoFirstPacketWhenTheJobCopiesNoRendition() throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var stereo =
         renditionOf(
@@ -699,35 +702,147 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(probeCommands)
         .filteredOn(command -> command.tool() == ProbeCommand.ProbeTool.FFPROBE)
         .extracting(ProbeCommand::arguments)
-        .hasSize(2)
-        .allSatisfy(
-            arguments ->
-                assertThat(arguments)
-                    .contains("-select_streams")
+        .satisfiesExactly(
+            startTimes ->
+                assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"),
+            ffprobeOfStream2 ->
+                assertThat(ffprobeOfStream2)
+                    .containsSubsequence("-select_streams", "2")
+                    .doesNotContain("-read_intervals"),
+            ffprobeOfStream4 ->
+                assertThat(ffprobeOfStream4)
+                    .containsSubsequence("-select_streams", "4")
                     .doesNotContain("-read_intervals"));
   }
 
   @Test
   @DisplayName(
-      "Should start FFmpeg without reading the source when the job encodes every rendition"
+      "Should read the source's start times and nothing else when the job encodes every rendition"
           + " without naming a layout")
-  void shouldStartFfmpegWithoutReadingTheSourceWhenEveryRenditionsEncodeNamesNoLayout()
+  void shouldReadTheStartTimesAndNothingElseWhenEveryRenditionsEncodeNamesNoLayout()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
-    var renditions =
-        AudioRenditions.newBuilder()
-            .putRenditionsByStreamIndex(1, renditionOf(encoded("aac")))
-            .putRenditionsByStreamIndex(2, renditionOf(encoded("ac3")))
-            .setDefaultTrackStreamIndex(1);
-    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
+    var job = twoEncodedRenditions();
 
     var connection = start(launcher, ffprobeAnswering(Map.of()), job);
 
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
-    assertThat(probeCommands).isEmpty();
+    assertThat(probeCommands)
+        .extracting(ProbeCommand::arguments)
+        .satisfiesExactly(
+            startTimes ->
+                assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"));
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSequence("-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "128k")
         .containsSequence("-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "128k");
+  }
+
+  @Test
+  @DisplayName(
+      "Should count an encoded rendition's grid from the copied default track's first packet, and"
+          + " the rendition's own start from its stream's probed start, when the job encodes a"
+          + " rendition beside the copied default track")
+  void shouldCountAnEncodesGridFromTheCopiedDefaultTracksFirstPacketWhenTheJobCopiesTheDefault()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = aacEncodeOfStream2BesideTheCopiedDefaultTrack();
+
+    var connection = start(launcher, matroskaWhoseStream2StartsAtHalfASecond(), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:1"))
+        .as("stream 2 starts 500 ms, and the copy's first packet -21 ms, after the source's start")
+        .contains("round(500*SR/1000)-round(-21*SR/1000)+");
+  }
+
+  // FFmpeg starts the timeline of an MPEG-TS at the earliest start among the streams that the job
+  // uses: here stream 1, at 1.41 s, which is 126,900 ticks of 90 kHz. Stream 2 starts 498 ticks
+  // later, and the unused stream 3 starts before both.
+  @Test
+  @DisplayName(
+      "Should count every encoded rendition's grid from the default track's probed start, on the"
+          + " timeline that starts at the earliest used stream, when the job encodes the default"
+          + " track of a source whose timestamps may jump")
+  void shouldCountEveryEncodesGridFromTheDefaultTracksProbedStartWhenTheJobEncodesTheDefault()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = twoEncodedRenditions();
+    var starts = Map.of(0, "1.421333", 1, "1.410000", 2, "1.415533", 3, "1.400000");
+    var ffprobe = ffprobeOfSource(starts("mpegts", "1.400000", starts), Map.of());
+
+    var connection = start(launcher, ffprobe, job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:0"))
+        .contains("round(0*SR/90000)-round(0*SR/90000)+");
+    assertThat(optionOf(launcher, job, "-filter:a:1"))
+        .contains("round(498*SR/90000)-round(0*SR/90000)+");
+  }
+
+  @Test
+  @DisplayName(
+      "Should count an encoded rendition's grid from the same first packet, and read the source"
+          + " alike, when a second attempt of the same source starts at a later segment")
+  void shouldCountAnEncodesGridFromTheSameFirstPacketWhenAnAttemptStartsAtALaterSegment()
+      throws Exception {
+    var fromSegment0 = aacEncodeOfStream2BesideTheCopiedDefaultTrack();
+    var later = fromSegment0.toBuilder().setJobAttemptId(randomUuid());
+    later.getExecutionBuilder().setStartSequenceNumber(1).getSeekPositionBuilder().setSeconds(1);
+    var fromSegment1 = later.build();
+    var launcher = writingTwoSecondsOfTwoSoundTracks();
+    var connection = start(launcher, matroskaWhoseStream2StartsAtHalfASecond(), fromSegment0);
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    var readsOfTheFirstAttempt = List.copyOf(probeCommands);
+
+    startVariant(connection, fromSegment1);
+
+    awaitEvents(
+        connection,
+        EventCase.JOB_ATTEMPT_STARTED,
+        EventCase.JOB_ATTEMPT_COMPLETED,
+        EventCase.JOB_ATTEMPT_STARTED,
+        EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(optionOf(launcher, fromSegment0, "-filter:a:1")).contains("-round(-21*SR/1000)+");
+    assertThat(optionOf(launcher, fromSegment1, "-filter:a:1"))
+        .as("the first grid point at or after the first segment's start, at 1 s")
+        .contains("1*SR+mod(mod(round(-21*SR/1000)-1*SR,");
+    assertThat(probeCommands.subList(readsOfTheFirstAttempt.size(), probeCommands.size()))
+        .as("the second attempt's reads name neither its first segment nor its seek")
+        .isEqualTo(readsOfTheFirstAttempt);
+  }
+
+  @Test
+  @DisplayName(
+      "Should encode a rendition without the grid's filters when ffprobe prints no start time for"
+          + " the rendition's stream")
+  void shouldEncodeARenditionWithoutTheGridsFiltersWhenFfprobePrintsNoStartForItsStream()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = aacEncodeOfStream2BesideTheCopiedDefaultTrack();
+    var starts = starts("matroska,webm", "0.000000", Map.of(1, "0.000000", 2, ""));
+
+    var connection = start(launcher, ffprobeOfSource(starts, Map.of()), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(launcher.command(fromProto(job.getJobAttemptId())))
+        .containsSequence("-c:a:1", "aac", "-ac:a:1", "2", "-b:a:1", "128k")
+        .doesNotContain("-filter:a:1");
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt at startup and start no FFmpeg when ffprobe cannot read the start"
+          + " times of a source whose job encodes every rendition")
+  void shouldFailTheAttemptAtStartupWhenFfprobeCannotReadTheStartTimesForAJobOfEncodes()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var ffprobe =
+        ffprobeStarting(_ -> ScriptedProcess.builder().output(new byte[0]).exitCode(1).build());
+
+    var connection = start(launcher, ffprobe, twoEncodedRenditions());
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+    assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
   @Test
@@ -875,6 +990,39 @@ class TranscodeWorkerAudioRenditionTest {
     var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, renditions);
     job.getExecutionBuilder().setTargetSegmentDurationSeconds(1);
     return job.build();
+  }
+
+  // AAC and AC-3 encodes, to a channel count, of streams 1, the default track, and 2.
+  private static VariantJob twoEncodedRenditions() {
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, renditionOf(encoded("aac")))
+            .putRenditionsByStreamIndex(2, renditionOf(encoded("ac3")))
+            .setDefaultTrackStreamIndex(1);
+    return renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
+  }
+
+  // A copy of stream 1, the default track, beside an AAC encode of stream 2, in segments of 1 s.
+  private static VariantJob aacEncodeOfStream2BesideTheCopiedDefaultTrack() {
+    var job =
+        jobWithStream2As(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionOf(encoded("aac")))
+            .toBuilder();
+    job.getExecutionBuilder().setTargetSegmentDurationSeconds(1);
+    return job.build();
+  }
+
+  // A Matroska source whose stream 1 holds its first packet 21 ms before the source's start, as an
+  // AAC priming packet lies, and whose stream 2 starts half a second after that start.
+  private FfprobeExecutor matroskaWhoseStream2StartsAtHalfASecond() {
+    return ffprobeOfSource(
+        starts("matroska,webm", "0.000000", Map.of(1, "0.000000", 2, "0.500000")),
+        Map.of("1", firstPacket(-21, "1/1000")));
+  }
+
+  private static String optionOf(ScriptedProcessLauncher launcher, VariantJob job, String option) {
+    var command = launcher.command(fromProto(job.getJobAttemptId()));
+    assertThat(command).containsOnlyOnce(option);
+    return command.get(command.indexOf(option) + 1);
   }
 
   private static ScriptedProcessLauncher writingTwoSecondsOfTwoSoundTracks() {
@@ -1059,25 +1207,35 @@ class TranscodeWorkerAudioRenditionTest {
         .formatted(pts, timeBase);
   }
 
-  // What the pinned ffprobe prints for the read of a source's start time and of its streams'. It
-  // prints no start time for a stream that has none, here one whose start is empty.
+  // What the pinned ffprobe prints for the read of a source's start time and of its streams', in
+  // ticks of 1 ms for Matroska and of 90 kHz for any other format. It prints no start for a stream
+  // that has none, here one whose start is empty.
   private static String starts(
       String formatName, String containerStart, Map<Integer, String> startsByStreamIndex) {
     var streams =
         startsByStreamIndex.entrySet().stream()
             .sorted(Map.Entry.comparingByKey())
-            .map(
-                start ->
-                    start.getValue().isEmpty()
-                        ? "{\"index\":%d}".formatted(start.getKey())
-                        : "{\"index\":%d,\"start_time\":\"%s\"}"
-                            .formatted(start.getKey(), start.getValue()))
+            .map(start -> streamStart(formatName, start))
             .collect(Collectors.joining(","));
     return """
         {"programs":[],"stream_groups":[],"streams":[%s],
           "format":{"format_name":"%s","start_time":"%s"}}
         """
         .formatted(streams, formatName, containerStart);
+  }
+
+  private static String streamStart(String formatName, Map.Entry<Integer, String> start) {
+    if (start.getValue().isEmpty()) {
+      return "{\"index\":%d}".formatted(start.getKey());
+    }
+
+    var ticksPerSecond = formatName.startsWith("matroska") ? 1_000 : 90_000;
+    var startPts =
+        new BigDecimal(start.getValue())
+            .multiply(BigDecimal.valueOf(ticksPerSecond))
+            .setScale(0, RoundingMode.HALF_UP);
+    return "{\"index\":%d,\"start_pts\":%s,\"start_time\":\"%s\",\"time_base\":\"1/%d\"}"
+        .formatted(start.getKey(), startPts, start.getValue(), ticksPerSecond);
   }
 
   // ffprobe answers for stream 2, and the given process is its read of stream 4.
