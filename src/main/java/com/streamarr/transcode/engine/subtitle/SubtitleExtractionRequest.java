@@ -14,13 +14,15 @@ import lombok.NonNull;
  * @param mediaFile the media file, resolved under the source root; empty when it did not resolve
  * @param tracks the tracks, each named by its position in the list, counted from 0
  * @param limits the limits that the server stated when it accepted the worker session
+ * @param extractsPgsTracks whether a PGS track of the media file is extracted as its SUP document
  */
 @Builder
 public record SubtitleExtractionRequest(
     @NonNull UUID attemptId,
     @NonNull Optional<Path> mediaFile,
     @NonNull List<SubtitleTrackRequest> tracks,
-    @NonNull SubtitleExtractionLimits limits) {
+    @NonNull SubtitleExtractionLimits limits,
+    boolean extractsPgsTracks) {
 
   public SubtitleExtractionRequest {
     tracks = List.copyOf(tracks);

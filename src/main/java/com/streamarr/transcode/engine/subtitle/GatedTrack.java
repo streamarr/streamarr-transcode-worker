@@ -12,7 +12,7 @@ record GatedTrack(
     int requestIndex,
     int streamIndex,
     @NonNull SubtitleTrackRequest request,
-    @NonNull TextSubtitleCodec codec) {
+    @NonNull SubtitleCodec codec) {
 
   FailedSubtitleTrack failed(
       @NonNull SubtitleTrackFailureReason reason, @NonNull String diagnostic) {

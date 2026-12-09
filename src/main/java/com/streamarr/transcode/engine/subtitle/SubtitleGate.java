@@ -18,17 +18,17 @@ final class SubtitleGate {
    * order; a subtitle file track is left to the subtitle file's own run.
    */
   static List<GatedTrack> gate(
-      @NonNull List<SubtitleTrackRequest> tracks,
+      @NonNull SubtitleExtractionRequest request,
       @NonNull List<ProbedStream> streams,
       @NonNull TrackResults results) {
     var gated = new ArrayList<GatedTrack>();
-    for (var requestIndex = 0; requestIndex < tracks.size(); requestIndex++) {
-      var track = tracks.get(requestIndex);
+    for (var requestIndex = 0; requestIndex < request.tracks().size(); requestIndex++) {
+      var track = request.tracks().get(requestIndex);
       if (!(track.source() instanceof MediaStream(var streamIndex))) {
         continue;
       }
 
-      switch (decideStream(streamIndex, streams)) {
+      switch (decideStream(streamIndex, streams, request.extractsPgsTracks())) {
         case Passed(_, var codec) ->
             gated.add(new GatedTrack(requestIndex, streamIndex, track, codec));
         case Failed(var reason, var diagnostic) ->
@@ -48,10 +48,11 @@ final class SubtitleGate {
           "the subtitle file has no subtitle stream");
     }
 
-    return decideCodec(first.get(), "the subtitle file's stream");
+    return decideCodec(first.get(), "the subtitle file's stream", false);
   }
 
-  private static Decision decideStream(int streamIndex, List<ProbedStream> streams) {
+  private static Decision decideStream(
+      int streamIndex, List<ProbedStream> streams, boolean extractsPgsTracks) {
     var stream = streams.stream().filter(probed -> probed.index() == streamIndex).findFirst();
     if (stream.isEmpty()) {
       return new Failed(
@@ -67,16 +68,21 @@ final class SubtitleGate {
           streamName + " has the codec type '" + codecType + "'");
     }
 
-    return decideCodec(stream.get(), streamName);
+    return decideCodec(stream.get(), streamName, extractsPgsTracks);
   }
 
-  private static Decision decideCodec(ProbedStream stream, String streamName) {
+  private static Decision decideCodec(
+      ProbedStream stream, String streamName, boolean extractsPgsTracks) {
     var codecName = stream.codecName();
+    if (extractsPgsTracks && codecName.equals("hdmv_pgs_subtitle")) {
+      return new Passed(stream.index(), SubtitleCodec.PGS);
+    }
+
     return switch (codecName) {
-      case "subrip" -> new Passed(stream.index(), TextSubtitleCodec.SUBRIP);
-      case "ass", "ssa" -> new Passed(stream.index(), TextSubtitleCodec.ASS);
-      case "webvtt" -> new Passed(stream.index(), TextSubtitleCodec.WEBVTT);
-      case "mov_text" -> new Passed(stream.index(), TextSubtitleCodec.MOV_TEXT);
+      case "subrip" -> new Passed(stream.index(), SubtitleCodec.SUBRIP);
+      case "ass", "ssa" -> new Passed(stream.index(), SubtitleCodec.ASS);
+      case "webvtt" -> new Passed(stream.index(), SubtitleCodec.WEBVTT);
+      case "mov_text" -> new Passed(stream.index(), SubtitleCodec.MOV_TEXT);
       case "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub" ->
           new Failed(
               SubtitleTrackFailureReason.IMAGE_SUBTITLE_CODEC,
@@ -90,7 +96,7 @@ final class SubtitleGate {
 
   sealed interface Decision {}
 
-  record Passed(int streamIndex, TextSubtitleCodec codec) implements Decision {}
+  record Passed(int streamIndex, SubtitleCodec codec) implements Decision {}
 
   record Failed(SubtitleTrackFailureReason reason, String diagnostic) implements Decision {}
 }

@@ -1,6 +1,7 @@
 package com.streamarr.transcode.worker;
 
 import static build.buf.gen.streamarr.transcode.v1.SubtitleDocumentFormat.SUBTITLE_DOCUMENT_FORMAT_ASS;
+import static build.buf.gen.streamarr.transcode.v1.SubtitleDocumentFormat.SUBTITLE_DOCUMENT_FORMAT_PGS;
 import static build.buf.gen.streamarr.transcode.v1.SubtitleDocumentFormat.SUBTITLE_DOCUMENT_FORMAT_SUBRIP;
 import static build.buf.gen.streamarr.transcode.v1.SubtitleDocumentFormat.SUBTITLE_DOCUMENT_FORMAT_WEBVTT;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMESPACE_ID;
@@ -32,6 +33,7 @@ import build.buf.gen.streamarr.transcode.v1.SubtitleTrackResult;
 import build.buf.gen.streamarr.transcode.v1.SubtitleTrackResults;
 import build.buf.gen.streamarr.transcode.v1.VideoStreamCaptions;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
+import build.buf.gen.streamarr.transcode.v1.WorkerSessionAccepted;
 import com.google.protobuf.ByteString;
 import com.streamarr.transcode.engine.ProcessLauncher;
 import com.streamarr.transcode.engine.subtitle.ScriptedSubtitleTools;
@@ -176,6 +178,7 @@ class TranscodeWorkerSubtitleExtractionTest {
   private static final String ONE_CUE = "WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n\n";
 
   private static final byte[] OPENTYPE_BYTES = bytes(1028, 0x4F);
+  private static final byte[] SUP_DOCUMENT = bytes(2500, 0xB7);
 
   @TempDir Path root;
 
@@ -625,6 +628,110 @@ class TranscodeWorkerSubtitleExtractionTest {
     assertThat(report.result()).isEqualTo(tracks(extracted(1)));
   }
 
+  @Test
+  @DisplayName(
+      "Should report a PGS track's SUP document and its result without cues when a version 3"
+          + " request names it")
+  void shouldReportAPgsTracksSupDocumentAndItsResultWithoutCuesWhenAVersion3RequestNamesIt()
+      throws Exception {
+    var limited =
+        ScriptedWorkerRuntime.accepting(
+            subtitleLimits().setSubtitleReportDataLengthLimitBytes(1000));
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(STREAMS)
+            .document(PGS, SUP_DOCUMENT)
+            .document(WEBVTT, utf8(WEBVTT_DOCUMENT));
+    var request = version3PgsRequest().addTracks(streamTrack(WEBVTT));
+
+    var report = extract(limited, tools.launcher(), request);
+
+    assertThat(report.documents())
+        .extracting(
+            document -> document.header().getTrackIndex(),
+            document -> document.header().getFormat(),
+            Document::content)
+        .containsExactly(
+            tuple(0, SUBTITLE_DOCUMENT_FORMAT_PGS, ByteString.copyFrom(SUP_DOCUMENT)),
+            tuple(1, SUBTITLE_DOCUMENT_FORMAT_WEBVTT, ByteString.copyFromUtf8(DELIVERED_WEBVTT)));
+    assertThat(report.result()).isEqualTo(tracks(extracted(0), extracted(1)));
+  }
+
+  @ParameterizedTest(name = "version {0}")
+  @ValueSource(ints = {1, 2})
+  @DisplayName("Should fail a PGS track by its codec when a version 1 or 2 request names it")
+  void shouldFailAPgsTrackByItsCodecWhenAVersion1Or2RequestNamesIt(int version) throws Exception {
+    var tools = new ScriptedSubtitleTools().probing(STREAMS);
+    var request =
+        extractionRequestBuilder()
+            .setSubtitleExtractionVersion(version)
+            .addTracks(streamTrack(PGS));
+
+    var report = extract(tools.launcher(), request);
+
+    assertThat(report.documents()).isEmpty();
+    assertThat(report.result())
+        .isEqualTo(
+            tracks(failed(SubtitleTrackFailure.SUBTITLE_TRACK_FAILURE_IMAGE_SUBTITLE_CODEC)));
+  }
+
+  // The server states a text document limit of 1 byte throughout, which no SUP document fits.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("pgsDocumentLimits")
+  @DisplayName(
+      "Should hold a PGS track to the PGS document length limit that the server stated when a"
+          + " version 3 request names it")
+  void shouldHoldAPgsTrackToThePgsDocumentLengthLimitThatTheServerStated(
+      Consumer<WorkerSessionAccepted.Builder> pgsLimit, SubtitleTrackResult result)
+      throws Exception {
+    var accepted = subtitleLimits().setSubtitleDocumentLengthLimitBytes(1);
+    pgsLimit.accept(accepted);
+    var tools = new ScriptedSubtitleTools().probing(STREAMS).document(PGS, SUP_DOCUMENT);
+
+    var report =
+        extract(ScriptedWorkerRuntime.accepting(accepted), tools.launcher(), version3PgsRequest());
+
+    assertThat(report.result()).isEqualTo(tracks(result));
+  }
+
+  static Stream<Arguments> pgsDocumentLimits() {
+    var tooLarge = failed(SubtitleTrackFailure.SUBTITLE_TRACK_FAILURE_DOCUMENT_TOO_LARGE);
+    return Stream.of(
+        pgsDocumentLimit("no PGS limit", _ -> {}, extracted(0)),
+        pgsDocumentLimit(
+            "a PGS limit of the document's length",
+            limits -> limits.setSubtitlePgsDocumentLengthLimitBytes(SUP_DOCUMENT.length),
+            extracted(0)),
+        pgsDocumentLimit(
+            "a PGS limit a byte short of the document's length",
+            limits -> limits.setSubtitlePgsDocumentLengthLimitBytes(SUP_DOCUMENT.length - 1L),
+            tooLarge),
+        pgsDocumentLimit(
+            "a PGS limit of 2^64 - 1 bytes",
+            limits -> limits.setSubtitlePgsDocumentLengthLimitBytes(-1L),
+            extracted(0)),
+        pgsDocumentLimit(
+            "a data length limit of 0",
+            limits -> limits.setSubtitleReportDataLengthLimitBytes(0),
+            tooLarge));
+  }
+
+  private static Arguments pgsDocumentLimit(
+      String name, Consumer<WorkerSessionAccepted.Builder> limit, SubtitleTrackResult result) {
+    return Arguments.of(Named.of(name, limit), result);
+  }
+
+  @Test
+  @DisplayName("Should send no document header for a PGS track when its SUP document is empty")
+  void shouldSendNoDocumentHeaderForAPgsTrackWhenItsSupDocumentIsEmpty() throws Exception {
+    var tools = new ScriptedSubtitleTools().probing(STREAMS).document(PGS, new byte[0]);
+
+    var report = extract(tools.launcher(), version3PgsRequest());
+
+    assertThat(report.documents()).isEmpty();
+    assertThat(report.result()).isEqualTo(tracks(extracted(0)));
+  }
+
   @ParameterizedTest(name = "{0}")
   @ValueSource(strings = {"missing.srt", "../movie.en.srt", "subtitles"})
   @DisplayName(
@@ -789,10 +896,10 @@ class TranscodeWorkerSubtitleExtractionTest {
   // A later version may change the rules of the request, so the version decides first.
   static Stream<Named<Consumer<SubtitleExtractionRequest.Builder>>> requestsOfAnUnknownVersion() {
     return Stream.of(
-        Named.of("version 3", request -> request.setSubtitleExtractionVersion(3)),
+        Named.of("version 4", request -> request.setSubtitleExtractionVersion(4)),
         Named.of(
-            "version 3 with no track",
-            request -> request.setSubtitleExtractionVersion(3).clearTracks()));
+            "version 4 with no track",
+            request -> request.setSubtitleExtractionVersion(4).clearTracks()));
   }
 
   @ParameterizedTest(name = "a limit of {0} and {1} track(s)")
@@ -931,6 +1038,10 @@ class TranscodeWorkerSubtitleExtractionTest {
     assertThat(report.fonts()).isEmpty();
     assertThat(report.result())
         .isEqualTo(SubtitleExtractionAttemptResult.newBuilder().setFailure(failure).build());
+  }
+
+  private static SubtitleExtractionRequest.Builder version3PgsRequest() {
+    return extractionRequestBuilder().setSubtitleExtractionVersion(3).addTracks(streamTrack(PGS));
   }
 
   private static SubtitleExtractionRequest.Builder twoTrackRequest() {

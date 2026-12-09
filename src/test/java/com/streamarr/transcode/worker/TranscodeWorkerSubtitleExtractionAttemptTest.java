@@ -228,9 +228,9 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
 
   @Test
   @DisplayName(
-      "Should advertise subtitle extraction versions 1 and 2 and the worker's capacity when the worker"
-          + " registers")
-  void shouldAdvertiseSubtitleExtractionVersions1And2AndTheWorkersCapacityWhenTheWorkerRegisters()
+      "Should advertise subtitle extraction versions 1, 2 and 3 and the worker's capacity when the"
+          + " worker registers")
+  void shouldAdvertiseSubtitleExtractionVersions1To3AndTheWorkersCapacityWhenTheWorkerRegisters()
       throws Exception {
     try (var worker =
         worker(configurationBuilder().subtitleExtractionCapacity(3).build(), tools().launcher())) {
@@ -239,7 +239,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
       var registration = runtime.connection().registration();
 
       assertThat(registration.getCapabilities().getSubtitleExtractionVersionsList())
-          .containsExactly(1, 2);
+          .containsExactly(1, 2, 3);
       assertThat(registration.getSubtitleExtractionCapacity()).isEqualTo(3);
     }
   }
@@ -495,7 +495,7 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
 
   // Refused without any process, so its attempt goes straight to its report call.
   private static SubtitleExtractionRequest.Builder refusedRequest() {
-    return request().setSubtitleExtractionVersion(3);
+    return request().setSubtitleExtractionVersion(4);
   }
 
   @Test

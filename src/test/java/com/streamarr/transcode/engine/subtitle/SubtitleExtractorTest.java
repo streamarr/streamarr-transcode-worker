@@ -1018,8 +1018,6 @@ class SubtitleExtractorTest {
   // Lombok's builders refuse null themselves, so these values are built without the component.
   static Stream<Arguments> extractionValuesLackingARequiredComponent() {
     var launcher = new ScriptedSubtitleTools().launcher();
-    var media = Optional.of(MEDIA);
-    var limits = limits().build();
     var noOriginal = Optional.<OriginalSubtitleDocument>empty();
     return Stream.of(
         lacking(
@@ -1032,15 +1030,16 @@ class SubtitleExtractorTest {
             "ffprobePath",
             () -> SubtitleExtractor.builder().launcher(launcher).ffmpegPath(FFMPEG).build()),
         lacking("request", () -> extractor(launcher).extract(null)),
-        lacking("attemptId", () -> new SubtitleExtractionRequest(null, media, List.of(), limits)),
-        lacking(
-            "mediaFile", () -> new SubtitleExtractionRequest(ATTEMPT_ID, null, List.of(), limits)),
-        lacking("tracks", () -> new SubtitleExtractionRequest(ATTEMPT_ID, media, null, limits)),
-        lacking("limits", () -> new SubtitleExtractionRequest(ATTEMPT_ID, media, List.of(), null)),
+        lacking("attemptId", () -> request().attemptId(null).build()),
+        lacking("mediaFile", () -> request().mediaFile(null).build()),
+        lacking("tracks", () -> request().tracks(null).build()),
+        lacking("limits", () -> request().limits(null).build()),
         lacking("documentLengthLimit", () -> limits().documentLengthLimit(null).build()),
+        lacking("pgsDocumentLengthLimit", () -> limits().pgsDocumentLengthLimit(null).build()),
         lacking("fontLengthLimit", () -> limits().fontLengthLimit(null).build()),
         lacking("webVttDocument", () -> new ExtractedSubtitleTrack(null, noOriginal, 0, 0, 0, 0)),
         lacking("originalDocument", () -> new ExtractedSubtitleTrack("WEBVTT\n", null, 0, 0, 0, 0)),
+        lacking("supDocument", () -> new ExtractedPgsTrack(null)),
         lacking("tracks", () -> new SubtitleExtraction(null, List.of())),
         lacking("fonts", () -> new SubtitleExtraction(List.of(), null)));
   }

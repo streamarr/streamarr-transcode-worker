@@ -22,6 +22,7 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
       "noise=drop=lte(pts+duration\\,0)"
           + ",setts=duration=if(lt(PTS\\,0)\\,PTS+DURATION\\,DURATION)"
           + ":pts=max(PTS\\,0):dts=max(DTS\\,0)";
+  private static final String CLAMP_AT_ZERO = "setts=pts=max(PTS\\,0):dts=max(DTS\\,0)";
 
   /**
    * Lists every stream of a media or subtitle file by its index, codec type and codec name, and the
@@ -62,21 +63,28 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
     tracks.forEach(track -> arguments.addAll(List.of("-map", "0:" + track.streamIndex())));
     arguments.addAll(List.of("-map", "1:a", "-c", "copy"));
     for (var position = 0; position < tracks.size(); position++) {
-      if (tracks.get(position).codec() == TextSubtitleCodec.MOV_TEXT) {
+      if (tracks.get(position).codec() == SubtitleCodec.MOV_TEXT) {
         arguments.addAll(List.of("-c:s:" + position, WEBVTT));
       }
     }
 
-    arguments.addAll(
-        List.of(
-            "-bsf:s", DROP_BEFORE_ZERO_THEN_CLAMP, "-map_metadata", "-1", "-map_chapters", "-1"));
+    arguments.addAll(List.of("-bsf:s", DROP_BEFORE_ZERO_THEN_CLAMP));
+    // A display set has no duration, so the drop above would lose one at media time zero. FFmpeg
+    // uses the last -bsf that matches a stream, so a PGS stream only clamps its times.
+    for (var position = 0; position < tracks.size(); position++) {
+      if (tracks.get(position).codec() == SubtitleCodec.PGS) {
+        arguments.addAll(List.of("-bsf:s:" + position, CLAMP_AT_ZERO));
+      }
+    }
+
+    arguments.addAll(List.of("-map_metadata", "-1", "-map_chapters", "-1"));
     arguments.addAll(List.of("-avoid_negative_ts", "disabled", "-max_error_rate", "1"));
     arguments.addAll(toStandardOutput(CARRIER_FORMAT));
     return ffmpeg(arguments);
   }
 
   /** Writes the document of the carrier's track at the position, from standard input. */
-  List<String> document(int position, @NonNull TextSubtitleCodec codec) {
+  List<String> document(int position, @NonNull SubtitleCodec codec) {
     var arguments = new ArrayList<>(fromStandardInput(CARRIER_FORMAT));
     arguments.addAll(List.of("-map", "0:" + position, "-c", "copy"));
     arguments.addAll(toStandardOutput(codec.format()));
@@ -88,10 +96,10 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
    * mov_text stream is encoded to WebVTT as the document is written.
    */
   List<String> subtitleFileDocument(
-      @NonNull Path file, int streamIndex, @NonNull TextSubtitleCodec codec) {
+      @NonNull Path file, int streamIndex, @NonNull SubtitleCodec codec) {
     var arguments = new ArrayList<>(List.of("-i", file.toString(), "-map", "0:" + streamIndex));
     arguments.addAll(
-        codec == TextSubtitleCodec.MOV_TEXT
+        codec == SubtitleCodec.MOV_TEXT
             ? List.of("-c:s", WEBVTT, "-max_error_rate", "1")
             : List.of("-c", "copy"));
     arguments.addAll(toStandardOutput(codec.format()));
@@ -175,7 +183,7 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
   }
 
   /** Converts a SubRip or ASS document on standard input to WebVTT. */
-  List<String> conversion(@NonNull TextSubtitleCodec codec) {
+  List<String> conversion(@NonNull SubtitleCodec codec) {
     var arguments = new ArrayList<>(fromStandardInput(codec.format()));
     arguments.addAll(List.of("-c:s", WEBVTT));
     arguments.addAll(toStandardOutput(WEBVTT));

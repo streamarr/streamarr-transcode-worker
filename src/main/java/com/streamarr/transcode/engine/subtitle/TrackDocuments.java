@@ -14,25 +14,28 @@ import lombok.NonNull;
 /**
  * Delivers each track as a WebVTT document, with its original document and the source lines that
  * the WebVTT document lacks (streamarr/streamarr-server#60): a carrier's track from the carrier, a
- * subtitle file's track from its file's own document run.
+ * subtitle file's track from its file's own document run. A PGS track's SUP document is delivered
+ * as FFmpeg writes it, never read as text.
  */
 final class TrackDocuments {
 
   private final ExtractionProcesses processes;
   private final SubtitleCommands commands;
   private final FileProbe probe;
+  private final SubtitleExtractionLimits limits;
   private final long documentLengthLimit;
-  private final long outputLimit;
+  private final long textOutputLimit;
 
   TrackDocuments(
       @NonNull ExtractionProcesses processes,
       @NonNull SubtitleCommands commands,
-      @NonNull OptionalLong documentLengthLimit) {
+      @NonNull SubtitleExtractionLimits limits) {
     this.processes = processes;
     this.commands = commands;
     this.probe = new FileProbe(processes, commands);
-    this.documentLengthLimit = documentLengthLimit.orElse(Long.MAX_VALUE);
-    this.outputLimit = OutputLimit.forDocuments(1, documentLengthLimit);
+    this.limits = limits;
+    this.documentLengthLimit = limits.documentLengthLimit().orElse(Long.MAX_VALUE);
+    this.textOutputLimit = OutputLimit.forDocuments(List.of(limits.documentLengthLimit()));
   }
 
   void deliverEach(@NonNull PassCarrier carrier, @NonNull TrackResults results)
@@ -46,6 +49,7 @@ final class TrackDocuments {
   /** Runs a subtitle file's document from the file itself and delivers its track from it. */
   SubtitleTrackResult deliverFileTrack(@NonNull GatedTrack track, @NonNull Path file)
       throws InterruptedException {
+    var outputLimit = outputLimitOf(track.codec());
     var errors = new PassErrors(List.of(track.streamIndex()));
     var run =
         processes.run(
@@ -55,7 +59,7 @@ final class TrackDocuments {
                 .outputLimit(outputLimit)
                 .errorLines(errors::read)
                 .build());
-    var failure = failure(run);
+    var failure = failure(run, outputLimit);
     if (failure.isPresent()) {
       return failure.get();
     }
@@ -70,7 +74,7 @@ final class TrackDocuments {
   SubtitleTrackResult deliverCaptions(@NonNull CaptionRead read, boolean rightToLeft)
       throws InterruptedException {
     var run = run(commands.captions(read.media(), read.videoStreamIndex()), ByteBuffer.allocate(0));
-    var failure = failure(run, run.mediaFailureReason());
+    var failure = failure(run, run.mediaFailureReason(), textOutputLimit);
     if (failure.isPresent()) {
       return failure.get();
     }
@@ -94,8 +98,9 @@ final class TrackDocuments {
   private SubtitleTrackResult delivered(PassCarrier carrier, int carrierStream)
       throws InterruptedException {
     var track = carrier.tracks().get(carrierStream);
-    var run = run(commands.document(carrierStream, track.codec()), carrier.carrier());
-    var failure = failure(run);
+    var outputLimit = outputLimitOf(track.codec());
+    var run = run(commands.document(carrierStream, track.codec()), carrier.carrier(), outputLimit);
+    var failure = failure(run, outputLimit);
     if (failure.isPresent()) {
       return failure.get();
     }
@@ -112,7 +117,18 @@ final class TrackDocuments {
       case ASS -> converted(track, ConvertibleDocument.ass(document, codePage));
       case WEBVTT -> copied(document, track.request().rightToLeft(), 0);
       case MOV_TEXT -> copied(document, track.request().rightToLeft(), decodeErrors);
+      case PGS -> pgsTrack(document, limits.documentLengthLimitOf(track.codec()));
     };
+  }
+
+  private SubtitleTrackResult pgsTrack(byte[] document, OptionalLong limit) {
+    if (limit.isPresent() && document.length > limit.getAsLong()) {
+      return new FailedSubtitleTrack(
+          SubtitleTrackFailureReason.DOCUMENT_TOO_LARGE,
+          "a document holds " + document.length + " bytes, over the limit of " + limit.getAsLong());
+    }
+
+    return new ExtractedPgsTrack(ByteBuffer.wrap(document));
   }
 
   private SubtitleTrackResult converted(GatedTrack track, ConvertibleDocument source)
@@ -124,7 +140,7 @@ final class TrackDocuments {
 
     var input = ByteBuffer.wrap(source.conversionInput().getBytes(UTF_8));
     var conversion = run(commands.conversion(track.codec()), input);
-    var failure = failure(conversion);
+    var failure = failure(conversion, textOutputLimit);
     if (failure.isPresent()) {
       return failure.get();
     }
@@ -151,6 +167,11 @@ final class TrackDocuments {
   }
 
   private ProcessOutcome run(List<String> command, ByteBuffer input) throws InterruptedException {
+    return run(command, input, textOutputLimit);
+  }
+
+  private ProcessOutcome run(List<String> command, ByteBuffer input, long outputLimit)
+      throws InterruptedException {
     return processes.run(
         ProcessRun.builder()
             .command(command)
@@ -160,12 +181,16 @@ final class TrackDocuments {
             .build());
   }
 
-  private Optional<FailedSubtitleTrack> failure(ProcessOutcome run) {
-    return failure(run, SubtitleTrackFailureReason.EXTRACTION_FAILED);
+  private long outputLimitOf(SubtitleCodec codec) {
+    return OutputLimit.forDocuments(List.of(limits.documentLengthLimitOf(codec)));
+  }
+
+  private Optional<FailedSubtitleTrack> failure(ProcessOutcome run, long outputLimit) {
+    return failure(run, SubtitleTrackFailureReason.EXTRACTION_FAILED, outputLimit);
   }
 
   private Optional<FailedSubtitleTrack> failure(
-      ProcessOutcome run, SubtitleTrackFailureReason exitReason) {
+      ProcessOutcome run, SubtitleTrackFailureReason exitReason, long outputLimit) {
     if (run.outputExceeded()) {
       return Optional.of(
           new FailedSubtitleTrack(

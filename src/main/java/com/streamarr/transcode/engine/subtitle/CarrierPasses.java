@@ -4,7 +4,6 @@ import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalLong;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 
@@ -14,7 +13,7 @@ final class CarrierPasses {
 
   @NonNull private final ExtractionProcesses processes;
   @NonNull private final SubtitleCommands commands;
-  @NonNull private final OptionalLong documentLengthLimit;
+  @NonNull private final SubtitleExtractionLimits limits;
 
   /**
    * After a failed pass, the tracks whose streams its error output names fail, and a further pass
@@ -28,7 +27,11 @@ final class CarrierPasses {
     var remaining = tracks;
     while (!remaining.isEmpty()) {
       var errors = new PassErrors(remaining.stream().map(GatedTrack::streamIndex).toList());
-      var outputLimit = OutputLimit.forDocuments(remaining.size(), documentLengthLimit);
+      var outputLimit =
+          OutputLimit.forDocuments(
+              remaining.stream()
+                  .map(track -> limits.documentLengthLimitOf(track.codec()))
+                  .toList());
       var pass =
           processes.run(
               ProcessRun.builder()
