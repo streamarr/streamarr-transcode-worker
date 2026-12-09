@@ -1013,10 +1013,13 @@ public class FfmpegCommandBuilder {
     addNamedAudioStreamExclusions(cmd, renditions.getFirst().decision(), input);
   }
 
+  // The streams that the attempt's own command reads: the video, and the variant's audio or every
+  // rendition's.
   private static void addChosenSourceStreams(
       List<String> cmd, TranscodeDecision decision, int input) {
     cmd.addAll(List.of("-map", input + ":" + decision.videoDecision().streamIndex()));
     addAudioStreamSelection(cmd, decision.audioDecision(), input);
+    addRenditionStreamSelection(cmd, decision, input);
   }
 
   // A negative map undoes the maps before it that it matches, so a named subtitle, data,
