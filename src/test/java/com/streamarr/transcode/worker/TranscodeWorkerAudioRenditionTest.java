@@ -217,7 +217,8 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(probeCommands)
         .extracting(ProbeCommand::arguments)
         .satisfiesExactly(
-            startTimes -> assertThat(startTimes).doesNotContain("-select_streams"),
+            startTimes ->
+                assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"),
             firstPacketOfStream1 ->
                 assertThat(firstPacketOfStream1)
                     .containsSubsequence("-select_streams", "1", "-read_intervals", "%+#1"),
@@ -373,7 +374,8 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(probeCommands)
         .extracting(ProbeCommand::arguments)
         .satisfiesExactly(
-            startTimes -> assertThat(startTimes).doesNotContain("-select_streams"),
+            startTimes ->
+                assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"),
             firstPacketOfStream1 ->
                 assertThat(firstPacketOfStream1).containsSubsequence("-select_streams", "1"),
             ffprobeOfStream2 ->
@@ -626,7 +628,7 @@ class TranscodeWorkerAudioRenditionTest {
   static Stream<Arguments> jumpingSourcesWhoseUsedStreamsStartAt152() {
     var videoFirst = Map.of(0, "1.520000", 1, "1.400000", 2, "1.521000", 5, "1.600000");
     var otherRenditionFirst = Map.of(0, "1.600000", 1, "1.400000", 2, "1.521000", 5, "1.520000");
-    var renditionItselfFirst = Map.of(1, "1.400000", 2, "1.520000", 5, "1.600000");
+    var renditionItselfFirst = Map.of(0, "", 1, "1.400000", 2, "1.520000", 5, "1.600000");
     return Stream.of(
         Arguments.of(
             "an MPEG-TS whose unused stream 1 starts before the video",
@@ -672,6 +674,60 @@ class TranscodeWorkerAudioRenditionTest {
             firstPacketOfStream5 ->
                 assertThat(firstPacketOfStream5)
                     .containsSubsequence("-select_streams", "5", "-read_intervals", "%+#1"));
+  }
+
+  @Test
+  @DisplayName(
+      "Should read each encoded rendition's stream, and neither the source's start times nor a"
+          + " first packet, when the job copies no rendition")
+  void shouldReadNeitherStartTimesNorAFirstPacketWhenTheJobCopiesNoRendition() throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var stereo =
+        renditionOf(
+            encoded("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO));
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(2, stereo)
+            .putRenditionsByStreamIndex(4, stereo)
+            .setDefaultTrackStreamIndex(2);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
+    var ffprobe = ffprobeAnswering(Map.of("2", AC3_SIDE_SURROUND, "4", HI_RES_FLAC));
+
+    var connection = start(launcher, ffprobe, job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(probeCommands)
+        .filteredOn(command -> command.tool() == ProbeCommand.ProbeTool.FFPROBE)
+        .extracting(ProbeCommand::arguments)
+        .hasSize(2)
+        .allSatisfy(
+            arguments ->
+                assertThat(arguments)
+                    .contains("-select_streams")
+                    .doesNotContain("-read_intervals"));
+  }
+
+  @Test
+  @DisplayName(
+      "Should start FFmpeg without reading the source when the job encodes every rendition"
+          + " without naming a layout")
+  void shouldStartFfmpegWithoutReadingTheSourceWhenEveryRenditionsEncodeNamesNoLayout()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, renditionOf(encoded("aac")))
+            .putRenditionsByStreamIndex(2, renditionOf(encoded("ac3")))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
+
+    var connection = start(launcher, ffprobeAnswering(Map.of()), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(probeCommands).isEmpty();
+    assertThat(launcher.command(fromProto(job.getJobAttemptId())))
+        .containsSequence("-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "128k")
+        .containsSequence("-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "128k");
   }
 
   @Test
@@ -984,7 +1040,8 @@ class TranscodeWorkerAudioRenditionTest {
         .formatted(pts, timeBase);
   }
 
-  // What the pinned ffprobe prints for the read of a source's start time and of its streams'.
+  // What the pinned ffprobe prints for the read of a source's start time and of its streams'. It
+  // prints no start time for a stream that has none, here one whose start is empty.
   private static String starts(
       String formatName, String containerStart, Map<Integer, String> startsByStreamIndex) {
     var streams =
@@ -992,8 +1049,10 @@ class TranscodeWorkerAudioRenditionTest {
             .sorted(Map.Entry.comparingByKey())
             .map(
                 start ->
-                    "{\"index\":%d,\"start_time\":\"%s\"}"
-                        .formatted(start.getKey(), start.getValue()))
+                    start.getValue().isEmpty()
+                        ? "{\"index\":%d}".formatted(start.getKey())
+                        : "{\"index\":%d,\"start_time\":\"%s\"}"
+                            .formatted(start.getKey(), start.getValue()))
             .collect(Collectors.joining(","));
     return """
         {"programs":[],"stream_groups":[],"streams":[%s],
