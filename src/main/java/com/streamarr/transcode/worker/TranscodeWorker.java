@@ -71,7 +71,6 @@ import com.streamarr.transcode.engine.StreamTime;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import com.streamarr.transcode.engine.UnadvertisedCodecFamilyException;
 import com.streamarr.transcode.engine.subtitle.SubtitleExtractor;
-import com.streamarr.transcode.probe.DownmixLevels;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.FirstSampleTime;
 import com.streamarr.transcode.protocol.ProtoUuid;
@@ -745,8 +744,9 @@ public final class TranscodeWorker implements AutoCloseable {
     }
 
     for (var streamIndex : WorkerVariantJobMapper.flacRenditionsWithoutLayoutOf(job)) {
-      var stream = ffprobe.readChosenAudio(source, String.valueOf(streamIndex));
-      facts.put(streamIndex, ChosenAudio.factsOf(stream, Optional.empty()));
+      var specifier = String.valueOf(streamIndex);
+      var read = new StreamRead(source, specifier, ffprobe.readChosenAudio(source, specifier));
+      facts.put(streamIndex, factsOf(read, Optional.empty()));
     }
 
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
@@ -778,12 +778,20 @@ public final class TranscodeWorker implements AutoCloseable {
 
   private SourceAudio readStream(Path source, String specifier, SpeakerLayout output)
       throws ExecutionException, InterruptedException {
-    var stream = ffprobe.readChosenAudio(source, specifier);
-    var levels =
-        mixesWithLoRoLevels(stream, output)
-            ? Optional.of(ffprobe.readDownmixLevels(source, specifier))
-            : Optional.<DownmixLevels>empty();
-    return ChosenAudio.factsOf(stream, levels);
+    var read = new StreamRead(source, specifier, ffprobe.readChosenAudio(source, specifier));
+    return factsOf(read, Optional.of(output));
+  }
+
+  // The stream's facts, with the levels of its downmix when the encode names a layout that mixes
+  // with them.
+  private SourceAudio factsOf(StreamRead read, Optional<SpeakerLayout> output)
+      throws ExecutionException, InterruptedException {
+    if (output.filter(layout -> mixesWithLoRoLevels(read.stream(), layout)).isEmpty()) {
+      return ChosenAudio.factsOf(read.stream(), Optional.empty());
+    }
+
+    var levels = ffprobe.readDownmixLevels(read.source(), read.specifier());
+    return ChosenAudio.factsOf(read.stream(), Optional.of(levels));
   }
 
   // ADR 0050: a stereo or mono downmix of AC-3 or E-AC-3 mixes its centre and surrounds at the
@@ -1810,6 +1818,9 @@ public final class TranscodeWorker implements AutoCloseable {
 
   private record ClaimedStop(
       ActiveAttempt attempt, StreamObserver<EstablishWorkerSessionRequest> session) {}
+
+  // What ffprobe read of one audio stream of a job's source, which the specifier names.
+  private record StreamRead(Path source, String specifier, ProbeStreamInfo stream) {}
 
   /**
    * An attempt whose thread reads the job's audio stream, or searches the source for the keyframe
