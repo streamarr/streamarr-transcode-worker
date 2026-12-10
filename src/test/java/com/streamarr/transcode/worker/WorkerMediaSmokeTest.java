@@ -7565,6 +7565,57 @@ class WorkerMediaSmokeTest {
     }
   }
 
+  // A -6 dBFS tone in every channel of a 5.1 track sums above full scale in a stereo downmix. The
+  // job copies the source's stereo AAC track as the default track and downmixes the loud track to
+  // a stereo rendition, whose limiter must hold the codec's ceiling. No decoded sample may reach
+  // full scale. The rendition drops the frame before zero, as #503 requires, so a lossy decoder
+  // starts without that frame's overlap: the true peak reads from the rendition's second frame on.
+  @ParameterizedTest(name = "5.1 to {0}")
+  @MethodSource("stereoDownmixes")
+  @DisplayName(
+      "Should decode no sample above full scale and hold the codec's ceiling from the second frame"
+          + " on when a rendition downmixes a loud 5.1 track to stereo beside a copied track")
+  void shouldDecodeNoSampleAboveFullScaleAndHoldTheCodecsCeilingWhenARenditionDownmixesALoudTrack(
+      Downmix downmix) throws Exception {
+    var source =
+        sourceWithAStereoTrackBefore(
+            everyChannel("intersample-loud-5.1", "5.1", INTERSAMPLE_LOUD_TONE).build());
+    var stereo =
+        encodedTo(downmix.codec())
+            .setChannelLayout(downmix.contractLayout())
+            .setBitrateBitsPerSecond(192_000);
+    downmix.bitDepth().ifPresent(stereo::setOutputBitDepth);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, renditionWith(stereo))
+            .setDefaultTrackStreamIndex(1);
+
+    var uploads =
+        execute(
+            engine(realCapabilities()), seekableSources, seekableRenditionJob(source, renditions));
+
+    var delivered = decodedFloatChannels(renditionFile(uploads, 2), 2, List.of());
+    var ceiling = downmix.isLossless() ? LOSSLESS_CEILING_DBTP : LOSSY_192K_CEILING_DBTP;
+    for (var side = 0; side < 2; side++) {
+      assertThat(samplePeak(delivered[side])).as("side %d's sample peak", side).isLessThan(1.0);
+      assertThat(AnnexTwoMeter.truePeakDb(delivered[side], renditionFrameSamples(downmix.codec())))
+          .as("side %d's true peak from the second frame on, dBTP", side)
+          .isLessThan(ceiling);
+    }
+  }
+
+  // Returns the number of samples in one frame of the codec's stereo rendition at 48 kHz.
+  private static int renditionFrameSamples(String codec) {
+    return switch (codec) {
+      case "aac" -> 1_024;
+      case "ac3", "eac3" -> 1_536;
+      case "flac" -> FLAC_FRAME_SAMPLES_AT_48_KHZ;
+      case "alac" -> ALAC_FRAME_SAMPLES;
+      default -> throw new IllegalArgumentException("no rendition frame length for " + codec);
+    };
+  }
+
   // Returns a source that holds the scene's video, a 48 kHz stereo AAC tone as stream 1 and the
   // scene's track as stream 2.
   private static synchronized Path sourceWithAStereoTrackBefore(MatrixSource scene)
