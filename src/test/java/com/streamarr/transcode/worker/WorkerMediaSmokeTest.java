@@ -1818,13 +1818,16 @@ class WorkerMediaSmokeTest {
 
   // The job copies the source's AAC track as the default track and encodes its AC-3 track to AAC.
   // FFmpeg lists the av01 brand in the ftyp box of an output that holds AV1 video, and each
-  // rendition's initialization segment must leave that brand out.
+  // rendition's initialization segment must leave that brand out. The scripted control plane keeps
+  // only the last upload under a name, so the test also checks that each attempt uploads each
+  // rendition's initialization segment once.
   @Test
   @DisplayName(
-      "Should upload the same initialization segment of each rendition when the variants copy the"
-          + " video, encode H.264 at two sizes or encode AV1, and when an attempt starts at segment 1")
-  void shouldUploadTheSameInitializationSegmentOfEachRenditionAcrossVariantsVideoCodecsAndAttempts()
-      throws Exception {
+      "Should upload each rendition's initialization segment once with the same bytes when attempts"
+          + " copy the video, encode H.264 at two sizes or AV1, or start at segment 1")
+  void
+      shouldUploadEachRenditionsInitializationSegmentOnceWithTheSameBytesWhenAttemptsCopyOrEncodeTheVideoOrStartLater()
+          throws Exception {
     var source = sourceWithTwoAudioTracks();
     var stereoAac =
         encodedTo("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
@@ -1860,12 +1863,17 @@ class WorkerMediaSmokeTest {
     for (var streamIndex : List.of(1, 2)) {
       var name = streamIndex + "/init.mp4";
       var initialization = fromTheCopy.segments().get(name);
+      assertThat(fromTheCopy.names()).as("the uploads of the copy").containsOnlyOnce(name);
       assertThat(brandsOf(initialization)).as("the brands of %s", name).doesNotContain("av01");
       fromTheOthers.forEach(
-          (variant, uploads) ->
-              assertThat(uploads.segments())
-                  .as("%s of the attempt that writes %s", name, variant)
-                  .containsEntry(name, initialization));
+          (variant, uploads) -> {
+            assertThat(uploads.names())
+                .as("the uploads of the attempt that writes %s", variant)
+                .containsOnlyOnce(name);
+            assertThat(uploads.segments())
+                .as("%s of the attempt that writes %s", name, variant)
+                .containsEntry(name, initialization);
+          });
     }
   }
 
