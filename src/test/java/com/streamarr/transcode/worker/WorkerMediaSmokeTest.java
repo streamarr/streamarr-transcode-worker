@@ -2494,6 +2494,94 @@ class WorkerMediaSmokeTest {
         .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
   }
 
+  // The attempt from segment 2 seeks its audio to 3 s, and reads ALAC packets whose times Matroska
+  // rounded.
+  @Test
+  @DisplayName(
+      "Should keep a copied ALAC rendition's frames on the grid of its first packet when an attempt"
+          + " starts at segment 0 or later")
+  void
+      shouldKeepACopiedAlacRenditionsFramesOnTheGridOfItsFirstPacketWhenAnAttemptStartsAtSegment0OrLater()
+          throws Exception {
+    var source = sourceWithALateStereoAlacTrack();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, copiedRendition("alac"))
+            .setDefaultTrackStreamIndex(1);
+    var job =
+        inSegmentsOf3Seconds(renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, source, renditions));
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
+
+    assertThat(renditionOf(uploads, 2)).containsExactly("alac,audio,44100,2");
+    assertEveryFrameStartsOnTheGrid(
+        uploads, 2, new FrameGrid(firstSampleOf(source, 2, 44_100), ALAC_FRAME_SAMPLES));
+    assertThat(renditionSamplesOf(laterUploads, 2, 2))
+        .as("the samples of segment 2 that the attempt from segment 2 writes")
+        .isNotEmpty()
+        .containsExactlyElementsOf(renditionSamplesOf(uploads, 2, 2));
+  }
+
+  // Each encode names the stereo layout, so the worker reads the ALAC track's first frames before
+  // FFmpeg starts. Every encoder here keeps the track's 44.1 kHz but libopus, whose output holds 48
+  // kHz. The attempt from segment 2 seeks its audio to 3 s, and reads ALAC packets whose times
+  // Matroska rounded.
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "aac, aac, 44100, 1024",
+    "ac3, ac3, 44100, 1536",
+    "eac3, eac3, 44100, 1536",
+    "flac, flac, 44100, 2205",
+    "alac, alac, 44100, 4096",
+    "libopus, opus, 48000, 960"
+  })
+  @DisplayName(
+      "Should start every frame of an ALAC track's encoded rendition on the copied default track's"
+          + " grid when an attempt starts at segment 0 or later")
+  void
+      shouldStartEveryFrameOfAnAlacTracksEncodedRenditionOnTheCopiedDefaultTracksGridWhenAnAttemptStartsAtSegment0OrLater(
+          String encoder, String codec, int rate, int frameSamples) throws Exception {
+    var source = sourceWithALateStereoAlacTrack();
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, stereo(encoder)));
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
+
+    assertThat(renditionOf(uploads, 2)).containsExactly("%s,audio,%d,2".formatted(codec, rate));
+    assertEveryFrameStartsOnTheGrid(
+        uploads, 2, new FrameGrid(firstSampleOf(source, 1, rate), frameSamples));
+    assertThat(frameStartsOf(laterUploads, 2, 2))
+        .as("the frames of segment 2 that the attempt from segment 2 writes")
+        .isNotEmpty()
+        .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
+  }
+
+  // FLAC and ALAC keep every sample of the ALAC track. Each encode names the stereo layout, so the
+  // worker reads the track's first frames and places each decoded frame on them. The attempt from
+  // segment 2 seeks its audio to 3 s, and FFmpeg's decoder gives the first frame that the seek
+  // reads its packet's rounded time.
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"flac", "alac"})
+  @DisplayName(
+      "Should decode segment 2 of an ALAC track's lossless encode to the same samples when an"
+          + " attempt starts at segment 2")
+  void shouldDecodeSegment2OfAnAlacTracksLosslessEncodeToTheSameSamplesWhenAnAttemptStartsThere(
+      String encoder) throws Exception {
+    var source = sourceWithALateStereoAlacTrack();
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, stereo(encoder)));
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
+
+    var segment2 = List.of("2/init.mp4", "2/segment2.m4s");
+    assertThat(decodedAudio(laterUploads.contentOf(segment2)))
+        .as("the decoded samples of segment 2 that the attempt from segment 2 writes")
+        .isNotEmpty()
+        .isEqualTo(decodedAudio(uploads.contentOf(segment2)));
+  }
+
   // The MPEG-TS source's second track starts 12 s after the source's start. Within its own read
   // limits, ffprobe reads no packet of the track and names no sample rate for it. The source's
   // start time differs from one run of FFmpeg to the next, so the grid counts from the default
@@ -2777,6 +2865,10 @@ class WorkerMediaSmokeTest {
         .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO);
   }
 
+  private static AudioDecision.Builder stereo(String codec) {
+    return encodedTo(codec).setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+  }
+
   private static AudioRendition renditionWith(AudioDecision.Builder decision) {
     return AudioRendition.newBuilder().setDecision(decision).build();
   }
@@ -2793,6 +2885,13 @@ class WorkerMediaSmokeTest {
 
   private static List<String> toneInput(int rate) {
     return List.of("-f", "lavfi", "-i", "sine=frequency=660:sample_rate=" + rate + ":duration=9");
+  }
+
+  // The second track is a 44.1 kHz tone in stereo as 24-bit ALAC, 0.5 s late. ALAC codes 4,096
+  // samples a frame, about 92.9 ms, and Matroska writes each packet's time in whole milliseconds.
+  private Path sourceWithALateStereoAlacTrack() throws Exception {
+    return sourceWhoseSecondTrackStartsLate(
+        toneInput(44_100), List.of("-c:a:1", "alac", "-sample_fmt:a:1", "s32p", "-ac:a:1", "2"));
   }
 
   // The fixture's video, a 48 kHz tone as an AAC track whose first packet starts before zero, and
