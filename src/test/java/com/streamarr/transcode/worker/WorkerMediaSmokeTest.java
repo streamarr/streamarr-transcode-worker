@@ -2607,24 +2607,25 @@ class WorkerMediaSmokeTest {
         .isDeepEqualTo(fromSegment0);
   }
 
-  // The job copies the 48 kHz default track and encodes the 44.1 kHz track to AAC and the 96 kHz
-  // track to FLAC, each in mono, and each encode keeps its track's rate. A player that switches
-  // renditions at a
-  // segment's start plays one rendition to the end of its previous segment, then the other from
-  // the start of its segment. When each rendition opens each segment within one of its own frames
-  // after the segment's start, the switch skips or repeats less than one frame of either rendition.
+  // A stream session's audio renditions all hold the session's codec, so the job encodes each
+  // track to mono FLAC, and each encode keeps its track's rate. The worker sets each FLAC frame to
+  // a twentieth of a second. A player that switches renditions at a segment's start plays the old
+  // rendition to the end of the previous segment, then the new rendition from the start of its
+  // segment. When each rendition opens each segment within one of its own frames after the
+  // segment's start, the switch skips less than one frame of the new rendition and repeats less
+  // than one frame of the old rendition.
   @Test
   @DisplayName(
-      "Should open each rendition's media segments within one of its frames after each segment's"
-          + " start when the renditions run at 44.1, 48 and 96 kHz")
+      "Should open each FLAC rendition's media segments within one of its frames after each"
+          + " segment's start when the renditions run at 44.1, 48 and 96 kHz")
   void
-      shouldOpenEachRenditionsMediaSegmentsWithinOneOfItsFramesAfterEachSegmentsStartWhenTheRenditionsRunAtThreeRates()
+      shouldOpenEachFlacRenditionsMediaSegmentsWithinOneOfItsFramesAfterEachSegmentsStartWhenTheRenditionsRunAtThreeRates()
           throws Exception {
     var source = sourceWithTracksAtThreeRates();
     var renditions =
         AudioRenditions.newBuilder()
-            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
-            .putRenditionsByStreamIndex(2, renditionWith(mono("aac")))
+            .putRenditionsByStreamIndex(1, renditionWith(monoFlac()))
+            .putRenditionsByStreamIndex(2, renditionWith(monoFlac()))
             .putRenditionsByStreamIndex(3, renditionWith(monoFlac()))
             .setDefaultTrackStreamIndex(1);
     var job =
@@ -2634,17 +2635,26 @@ class WorkerMediaSmokeTest {
 
     var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
 
-    assertThat(Stream.of(1, 2, 3).map(streamIndex -> renditionRateOf(uploads, streamIndex)))
-        .containsExactly(48_000, 44_100, 96_000);
-    for (var streamIndex : List.of(1, 2, 3)) {
-      var rate = renditionRateOf(uploads, streamIndex);
-      var frameSamples = renditionSamplesOf(uploads, streamIndex, 0).getFirst().duration();
+    var renditionsAtThreeRates =
+        List.of(
+            new FlacRendition(1, 48_000, 2_400),
+            new FlacRendition(2, 44_100, 2_205),
+            new FlacRendition(3, 96_000, 4_800));
+    for (var rendition : renditionsAtThreeRates) {
+      var streamIndex = rendition.streamIndex();
+      assertThat(renditionRateOf(uploads, streamIndex))
+          .as("stream %d's rate", streamIndex)
+          .isEqualTo(rendition.rate());
+      assertThat(renditionSamplesOf(uploads, streamIndex, 1))
+          .as("the lengths of stream %d's frames in segment 1", streamIndex)
+          .extracting(PlacedSample::duration)
+          .containsOnly((long) rendition.frameSamples());
       for (var sequenceNumber = 1; sequenceNumber < 4; sequenceNumber++) {
-        var segmentStart = 3L * sequenceNumber * rate;
+        var segmentStart = 3L * sequenceNumber * rendition.rate();
         var start = frameStartsOf(uploads, streamIndex, sequenceNumber).getFirst();
         assertThat(start)
             .as("the start of stream %d's segment %d", streamIndex, sequenceNumber)
-            .isBetween(segmentStart, segmentStart + frameSamples - 1);
+            .isBetween(segmentStart, segmentStart + rendition.frameSamples() - 1);
         assertThat(endOfRenditionSegment(uploads, streamIndex, sequenceNumber - 1))
             .as("the end of stream %d's segment %d", streamIndex, sequenceNumber - 1)
             .isEqualTo(start);
@@ -2655,6 +2665,8 @@ class WorkerMediaSmokeTest {
           .isEqualTo(endOfRenditionSegment(uploads, streamIndex, 1));
     }
   }
+
+  private record FlacRendition(int streamIndex, int rate, int frameSamples) {}
 
   // The MPEG-TS source's second track starts 12 s after the source's start. Within its own read
   // limits, ffprobe reads no packet of the track and names no sample rate for it. The source's
@@ -2934,11 +2946,7 @@ class WorkerMediaSmokeTest {
   }
 
   private static AudioDecision.Builder monoFlac() {
-    return mono("flac");
-  }
-
-  private static AudioDecision.Builder mono(String codec) {
-    return encodedTo(codec)
+    return encodedTo("flac")
         .setChannels(1)
         .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO);
   }
@@ -2972,8 +2980,8 @@ class WorkerMediaSmokeTest {
         toneInput(44_100), List.of("-c:a:1", "alac", "-sample_fmt:a:1", "s32p", "-ac:a:1", "2"));
   }
 
-  // The fixture's video, then a 48 kHz tone as an AAC track, a 44.1 kHz tone as an AAC track and a
-  // 96 kHz tone as a FLAC track.
+  // Returns a source that holds the fixture's video, a 48 kHz tone as an AAC track, a 44.1 kHz tone
+  // as an AAC track and a 96 kHz tone as a FLAC track.
   private Path sourceWithTracksAtThreeRates() throws Exception {
     copyMedia();
     var source = root.resolve("three-rates.mkv");
@@ -3013,7 +3021,6 @@ class WorkerMediaSmokeTest {
     return source;
   }
 
-  // The end of the last sample of the rendition's media segment, in samples of its rate.
   private static long endOfRenditionSegment(
       MediaUploads uploads, int streamIndex, int sequenceNumber) {
     var last = renditionSamplesOf(uploads, streamIndex, sequenceNumber).getLast();
