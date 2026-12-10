@@ -7518,7 +7518,9 @@ class WorkerMediaSmokeTest {
           + " rendition downmixes a 5.1 track to AAC stereo beside a copied track")
   void shouldWriteTheDialogueAtMinus3DbOnEachSideWhenARenditionDownmixes51ToAacStereoBesideACopy()
       throws Exception {
-    var source = sourceWithAStereoTrackBeforeTheDialogueTrack();
+    var source =
+        sourceWithAStereoTrackBefore(
+            matrixSource("dialogue-5.1", "5.1").channels(Map.of("FC", DIALOGUE_TONE)).build());
     var stereoAac =
         encodedTo("aac")
             .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO)
@@ -7555,13 +7557,12 @@ class WorkerMediaSmokeTest {
     }
   }
 
-  // Returns a source that holds the 5.1 dialogue scene's video, a 48 kHz stereo AAC tone as
-  // stream 1 and the 5.1 dialogue track as stream 2.
-  private static synchronized Path sourceWithAStereoTrackBeforeTheDialogueTrack() throws Exception {
-    var dialogue =
-        matrixSourceFile(
-            matrixSource("dialogue-5.1", "5.1").channels(Map.of("FC", DIALOGUE_TONE)).build());
-    var source = seekableSources.resolve("stereo-then-dialogue-5.1.mkv");
+  // Returns a source that holds the scene's video, a 48 kHz stereo AAC tone as stream 1 and the
+  // scene's track as stream 2.
+  private static synchronized Path sourceWithAStereoTrackBefore(MatrixSource scene)
+      throws Exception {
+    var sceneFile = matrixSourceFile(scene);
+    var source = seekableSources.resolve("stereo-then-" + scene.name() + ".mkv");
     if (generatedSeekableSources.contains(source)) {
       return source;
     }
@@ -7569,7 +7570,7 @@ class WorkerMediaSmokeTest {
     runFfmpeg(
         List.of(
             "-i",
-            dialogue.toString(),
+            sceneFile.toString(),
             "-f",
             "lavfi",
             "-i",
