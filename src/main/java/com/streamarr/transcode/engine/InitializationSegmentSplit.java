@@ -23,6 +23,10 @@ import lombok.NonNull;
  * another track earns, and the output's {@code moov} with that track's {@code trak} and {@code
  * trex} alone, where the track is track 1, enabled, in the alternate group that FFmpeg gives a lone
  * track of its type. Every box it writes has a compact header, as FFmpeg writes them.
+ *
+ * <p>An Opus track's {@code dOps} box names a pre-skip of 0. FFmpeg places an Opus track's priming
+ * samples before media time zero, and a rendition drops every frame before zero, so a decoder must
+ * discard none of the samples that the rendition keeps.
  */
 final class InitializationSegmentSplit {
 
@@ -45,6 +49,9 @@ final class InitializationSegmentSplit {
   private static final int FULL_BOX_FIELDS = 4;
   // An stsd's version, flags and entry_count, before its sample entries.
   private static final int SAMPLE_DESCRIPTION_FIELDS = 8;
+  // A dOps box's PreSkip, after its Version and OutputChannelCount (Encapsulation of Opus in ISO
+  // Base Media File Format, 4.3.2).
+  private static final int OPUS_PRE_SKIP = 2;
   private static final int LONE_TRACK_ID = 1;
 
   private InitializationSegmentSplit() {}
@@ -192,10 +199,14 @@ final class InitializationSegmentSplit {
       makeLone(copy.requiredChild("tkhd"), alternateGroupOf(handler));
       var sampleEntries = sampleEntriesOf(copy);
       if (handler.equals(SOUND_HANDLER)) {
-        sampleEntries.stream()
-            .flatMap(
-                entry -> CodecConfigurationReader.audioChildrenOf(entry).children("esds").stream())
+        var configurations =
+            sampleEntries.stream().map(CodecConfigurationReader::audioChildrenOf).toList();
+        configurations.stream()
+            .flatMap(children -> children.children("esds").stream())
             .forEach(LoneTrak::renumberElementaryStream);
+        configurations.stream()
+            .flatMap(children -> children.children("dOps").stream())
+            .forEach(LoneTrak::clearPreSkip);
       }
 
       return LoneTrak.builder()
@@ -257,6 +268,15 @@ final class InitializationSegmentSplit {
       }
 
       esds.body().putShort(esds.body().remaining() - fields.remaining(), (short) LONE_TRACK_ID);
+    }
+
+    private static void clearPreSkip(BoxView dOps) {
+      var fields = dOps.body();
+      if (fields.remaining() < OPUS_PRE_SKIP + Short.BYTES) {
+        throw FragmentedMp4Exception.malformed("dOps ends before its PreSkip");
+      }
+
+      fields.putShort(OPUS_PRE_SKIP, (short) 0);
     }
   }
 

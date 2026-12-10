@@ -18,6 +18,7 @@ import com.streamarr.transcode.engine.IsoBoxes.Track;
 import com.streamarr.transcode.fixtures.TopLevelBoxes;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Splits initialization segments that the pinned worker image wrote;
@@ -43,9 +45,12 @@ class InitializationSegmentSplitTest {
 
   // The recordings write compact box headers only.
   private static final int BOX_HEADER_BYTES = 8;
+  private static final int BOX_TYPE_BYTES = 4;
   // An stsd's version, flags and entry_count, before its sample entries.
   private static final int SAMPLE_DESCRIPTION_FIELDS = 8;
   private static final int ESDS_BYTES_BEFORE_ES_ID = 9;
+  // A dOps box's Version and OutputChannelCount, before its PreSkip.
+  private static final int DOPS_FIELDS_BEFORE_PRE_SKIP = 2;
   // The split reads only whether a copy strips Dolby Vision, which no encode does.
   private static final VideoDecision ENCODE = VideoDecisionFixtures.encodeBuilder().build();
 
@@ -64,9 +69,7 @@ class InitializationSegmentSplitTest {
         .hasEntrySatisfying(
             track.trackId(),
             segment ->
-                assertThat(segment.bytes())
-                    .inHexadecimal()
-                    .isEqualTo(bytesOfInitializationSegment(track.alone())));
+                assertThat(segment.bytes()).inHexadecimal().isEqualTo(track.expectedAlone()));
   }
 
   static Stream<TrackOfOutput> tracksOfRecordedOutputs() {
@@ -139,7 +142,7 @@ class InitializationSegmentSplitTest {
             .entryCount(2)
             .entries(2)
             .build()
-            .appliedTo(bytesOfInitializationSegment(track.alone()));
+            .appliedTo(track.expectedAlone());
     assertThat(split)
         .hasEntrySatisfying(
             track.trackId(),
@@ -164,6 +167,48 @@ class InitializationSegmentSplitTest {
     assertThat(split)
         .hasEntrySatisfying(
             2L, segment -> assertThat(elementaryStreamIdsOf(segment)).containsExactly(1, 1));
+  }
+
+  // A rendition drops every frame before media time zero, and the frames before zero hold the Opus
+  // encoder's priming samples. A pre-skip above 0 would make a decoder discard source samples.
+  @ParameterizedTest(name = "{0} sample entries")
+  @ValueSource(ints = {1, 2})
+  @DisplayName(
+      "Should write a pre-skip of 0 in every sample entry of an Opus track when the output holds an"
+          + " Opus track")
+  void shouldWriteAPreSkipOf0InEverySampleEntryOfAnOpusTrackWhenTheOutputHoldsAnOpusTrack(
+      int entries) {
+    var output =
+        SampleDescription.builder()
+            .trackId(2)
+            .entryCount(entries)
+            .entries(entries)
+            .build()
+            .appliedTo(bytesOfInitializationSegment("renditions-libsvtav1-opus-eac3-alac.mp4"));
+
+    var split = InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output));
+
+    assertThat(split)
+        .hasEntrySatisfying(
+            2L,
+            segment ->
+                assertThat(opusPreSkipsOf(segment)).isEqualTo(Collections.nCopies(entries, 0)));
+  }
+
+  @Test
+  @DisplayName("Should refuse the output when an Opus specific box ends before its pre-skip")
+  void shouldRefuseTheOutputWhenAnOpusSpecificBoxEndsBeforeItsPreSkip() {
+    var sampleEntry = box("Opus", new byte[28], box("dOps", new byte[] {0, 2, 1}));
+    var output =
+        new InitializationSegment(
+            concat(
+                ftyp(),
+                moov(Track.video().build(), Track.audio().sampleEntry(sampleEntry).build())));
+
+    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(ENCODE, output))
+        .isInstanceOfSatisfying(
+            FragmentedMp4Exception.class,
+            exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -384,6 +429,20 @@ class InitializationSegmentSplitTest {
         .toList();
   }
 
+  // The PreSkip of each sample entry's dOps box, which follows the box's Version and
+  // OutputChannelCount (Encapsulation of Opus in ISO Base Media File Format, 4.3.2).
+  private static List<Integer> opusPreSkipsOf(InitializationSegment segment) {
+    return sampleEntriesOf(segment).stream()
+        .map(
+            entry ->
+                CodecConfigurationReader.audioChildrenOf(entry)
+                    .requiredChild("dOps")
+                    .fields()
+                    .skip(DOPS_FIELDS_BEFORE_PRE_SKIP)
+                    .u16())
+        .toList();
+  }
+
   // Returns every sample entry of the segment's one track.
   private static List<BoxView> sampleEntriesOf(InitializationSegment segment) {
     return new BoxView("initialization segment", ByteBuffer.wrap(segment.bytes()))
@@ -395,6 +454,17 @@ class InitializationSegmentSplitTest {
         .requiredChild("stsd")
         .after(SAMPLE_DESCRIPTION_FIELDS)
         .children();
+  }
+
+  // Returns the position of the first occurrence of the target in the bytes, or -1.
+  private static int indexOf(byte[] bytes, byte[] target) {
+    for (var start = 0; start <= bytes.length - target.length; start++) {
+      if (Arrays.equals(bytes, start, start + target.length, target, 0, target.length)) {
+        return start;
+      }
+    }
+
+    return -1;
   }
 
   /**
@@ -468,6 +538,20 @@ class InitializationSegmentSplitTest {
 
   @Builder
   record TrackOfOutput(String output, VideoDecision video, long trackId, String alone) {
+
+    // Returns FFmpeg's own output of the track alone, except that an Opus track's dOps box names a
+    // pre-skip of 0, because a rendition drops the frame that holds the encoder's priming samples.
+    byte[] expectedAlone() {
+      var bytes = bytesOfInitializationSegment(alone);
+      var type = indexOf(bytes, "dOps".getBytes(StandardCharsets.US_ASCII));
+      if (type < 0) {
+        return bytes;
+      }
+
+      ByteBuffer.wrap(bytes)
+          .putShort(type + BOX_TYPE_BYTES + DOPS_FIELDS_BEFORE_PRE_SKIP, (short) 0);
+      return bytes;
+    }
 
     @Override
     public String toString() {

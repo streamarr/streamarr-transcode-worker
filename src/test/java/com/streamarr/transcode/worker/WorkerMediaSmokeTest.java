@@ -8515,11 +8515,7 @@ class WorkerMediaSmokeTest {
     var delivered = deliveredToneRendition(encode);
 
     assertThat(opusChannelMappingFamilyOf(Files.readAllBytes(delivered))).isEqualTo(1);
-    // The rendition drops the Opus frame that contains the encoder's priming samples, but the
-    // rendition's dOps box keeps the encoder's pre-skip of 312 samples. A decoder therefore
-    // discards the first 312 samples of the source's audio. Until the rendition writes a pre-skip
-    // of 0, the decode fills those samples with silence.
-    assertTonesLandAtTheirGains(encode, delivered, this::decodedChannelFilledFromZero);
+    assertTonesLandAtTheirGains(encode, delivered);
   }
 
   // Returns the ChannelMappingFamily field of the Opus sample entry's dOps box. The field follows
@@ -8848,11 +8844,6 @@ class WorkerMediaSmokeTest {
   // The file decodes in the expected layout, and each source tone reads in each output channel at
   // the sum of its routes' gains within 1 dB, in the source's phase, or not at all.
   private void assertTonesLandAtTheirGains(ToneEncode encode, Path delivered) throws Exception {
-    assertTonesLandAtTheirGains(encode, delivered, this::decodedChannelFromZero);
-  }
-
-  private void assertTonesLandAtTheirGains(
-      ToneEncode encode, Path delivered, ChannelDecoder decoder) throws Exception {
     // ffprobe's CSV ends an AC-3 or E-AC-3 stream's fields with an empty one.
     assertThat(
             ffprobe(
@@ -8868,7 +8859,7 @@ class WorkerMediaSmokeTest {
             .distinct()
             .toList();
     for (var speaker : LAYOUT_CHANNELS.get(encode.decodedLayout())) {
-      var samples = decoder.decode(delivered, speaker);
+      var samples = decodedChannelFromZero(delivered, speaker);
       for (var frequency : frequencies) {
         var routes =
             encode.routes().stream()
@@ -8901,34 +8892,24 @@ class WorkerMediaSmokeTest {
   // decoded samples line up with the source's. Without -copyts, FFmpeg would move the file's first
   // sample to zero.
   private int[] decodedChannelFromZero(Path file, String channel) throws Exception {
-    return decodedChannel(file, "atrim=start=0,pan=mono|c0=" + channel);
-  }
-
-  // Returns the file's channel as decodedChannelFromZero decodes it, except that the resampler
-  // fills the time from zero to the first decoded sample with silence. Each decoded sample then
-  // keeps its time. The resampler also fills or trims any later gap in the decoded samples, so only
-  // a test that allows for audio missing at the start decodes this way.
-  private int[] decodedChannelFilledFromZero(Path file, String channel) throws Exception {
-    return decodedChannel(
-        file,
-        "atrim=start=0,aresample=async=1:min_hard_comp=0.001:first_pts=0,pan=mono|c0=" + channel);
-  }
-
-  private int[] decodedChannel(Path file, String filter) throws Exception {
-    var pcm = root.resolve(file.getFileName() + ".channel.s32");
+    var pcm = root.resolve(file.getFileName() + "." + channel + ".s32");
     runFfmpeg(
-        List.of("-copyts", "-i", file.toString(), "-map", "0:a:0", "-af", filter, "-f", "s32le"),
+        List.of(
+            "-copyts",
+            "-i",
+            file.toString(),
+            "-map",
+            "0:a:0",
+            "-af",
+            "atrim=start=0,pan=mono|c0=" + channel,
+            "-f",
+            "s32le"),
         pcm);
     var samples =
         ByteBuffer.wrap(Files.readAllBytes(pcm)).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
     var decoded = new int[samples.remaining()];
     samples.get(decoded);
     return decoded;
-  }
-
-  @FunctionalInterface
-  private interface ChannelDecoder {
-    int[] decode(Path file, String channel) throws Exception;
   }
 
   /**
