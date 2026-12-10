@@ -99,7 +99,7 @@ public class FfmpegTranscodeEngine {
             .requiresSoundTrack(namesItsAudioStream(request))
             .renditionStreamIndexes(renditionStreamIndexesOf(request))
             .copiedRenditionOrigins(copiedRenditionOriginsOf(request))
-            .unprimedRenditionStreamIndexes(renditionStreamIndexesOf(request))
+            .unprimedRenditionStreamIndexes(unprimedRenditionStreamIndexesOf(request))
             .copiedRenditionStreamIndexes(copiedRenditionStreamIndexesOf(request))
             .paddedAudioEnd(paddedAudioEndOf(request))
             .paddedRenditionStreamIndexes(paddedRenditionStreamIndexesOf(request))
@@ -261,6 +261,22 @@ public class FfmpegTranscodeEngine {
             Collectors.toMap(
                 AudioRendition::streamIndex,
                 rendition -> rendition.firstSample().orElseThrow().mediaTime()));
+  }
+
+  // A copy's first packet holds the track's priming samples. Every attempt drops that packet when
+  // it starts before zero. A copy whose first packet starts at or after zero, or whose first sample
+  // the worker did not read, keeps FFmpeg's pre-skip, as the variant does. An encode's first packet
+  // starts before zero unless the encode's track starts late, and its priming then covers the
+  // silence that the encode writes before the track.
+  private static Set<Integer> unprimedRenditionStreamIndexesOf(TranscodeRequest request) {
+    return request.transcodeDecision().renditions().stream()
+        .filter(rendition -> rendition.encodes() || startsBeforeZero(rendition))
+        .map(AudioRendition::streamIndex)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  private static boolean startsBeforeZero(AudioRendition rendition) {
+    return rendition.firstSample().filter(firstSample -> firstSample.ticks() < 0).isPresent();
   }
 
   private static Set<Integer> copiedRenditionStreamIndexesOf(TranscodeRequest request) {

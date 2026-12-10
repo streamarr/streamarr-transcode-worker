@@ -15,11 +15,21 @@ public final class RenditionOutputs {
    * keyframe of one second and one sample of one second of each sound track.
    */
   public static byte[] videoWithSoundTracks(int soundTracks, int seconds) {
+    return videoWithSoundTracksOf(IsoBoxes.Track.audio(), soundTracks, seconds);
+  }
+
+  /** The same output, whose sound tracks each hold the sample entry. */
+  static byte[] videoWithSoundTracks(int soundTracks, int seconds, byte[] sampleEntry) {
+    return videoWithSoundTracksOf(
+        IsoBoxes.Track.audio().sampleEntry(sampleEntry), soundTracks, seconds);
+  }
+
+  private static byte[] videoWithSoundTracksOf(
+      IsoBoxes.Track.TrackBuilder soundTrack, int soundTracks, int seconds) {
     var tracks =
         Stream.concat(
                 Stream.of(IsoBoxes.Track.video().build()),
-                soundTrackIds(soundTracks)
-                    .mapToObj(trackId -> IsoBoxes.Track.audio().trackId(trackId).build()))
+                soundTrackIds(soundTracks).mapToObj(trackId -> soundTrack.trackId(trackId).build()))
             .toArray(IsoBoxes.Track[]::new);
     var initialization = IsoBoxes.concat(IsoBoxes.ftyp(), IsoBoxes.moov(tracks));
     var fragments =

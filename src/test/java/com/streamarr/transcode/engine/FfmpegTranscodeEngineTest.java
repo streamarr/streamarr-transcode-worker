@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import static com.streamarr.transcode.engine.FfmpegRecordings.bytesOf;
 import static com.streamarr.transcode.engine.FfmpegRecordings.recording;
+import static com.streamarr.transcode.engine.InitializationSegmentFixtures.opusPreSkipsOf;
 import static com.streamarr.transcode.fixtures.FfmpegMuxerHelpFixtures.FRAGMENTED_MP4_MUXER_HELP;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
@@ -41,6 +42,15 @@ class FfmpegTranscodeEngineTest {
       new SourceEnd(List.of(), Optional.empty());
 
   private static final Duration OUTCOME_LIMIT = Duration.ofSeconds(10);
+  // An Opus sample entry holds 28 bytes of AudioSampleEntry fields and then a dOps box, which names
+  // 2 channels, libopus's pre-skip of 312 samples and an input rate of 48 kHz.
+  private static final int LIBOPUS_PRE_SKIP = 312;
+  private static final byte[] OPUS_ENTRY =
+      IsoBoxes.box(
+          "Opus",
+          new byte[28],
+          IsoBoxes.box(
+              "dOps", new byte[] {0, 2, 0x01, 0x38, 0, 0, (byte) 0xBB, (byte) 0x80, 0, 0, 0}));
 
   private ScriptedProcessLauncher launcher;
   private FfmpegTranscodeEngine executor;
@@ -475,13 +485,74 @@ class FfmpegTranscodeEngineTest {
         .containsExactly(List.of(0L), List.of(48_000L));
   }
 
+  // Each sound track holds an Opus sample entry whose dOps box names libopus's pre-skip. Stream 2's
+  // first packet, at -7 ms, lies before zero, so every attempt drops that packet and the priming
+  // samples in it. Stream 3's first packet, at zero, holds its priming in segment 0. The worker
+  // read no first sample of stream 4.
+  @Test
+  @DisplayName(
+      "Should write a pre-skip of 0 for an encode and for a copy whose first sample lies before"
+          + " zero, and keep FFmpeg's pre-skip for every other copy")
+  void shouldWriteAPreSkipOf0ForAnEncodeAndACopyFromBeforeZeroAndKeepFfmpegsForEveryOtherCopy() {
+    executor =
+        engineLaunching(
+            ScriptedProcess.builder()
+                .output(RenditionOutputs.videoWithSoundTracks(4, 2, OPUS_ENTRY))
+                .build(),
+            createCapabilityService(true, noHardware()));
+    var renditions =
+        AudioRenditions.builder()
+            .rendition(copiedOpusFrom(2, new StreamTime(-7, 1, 1000)))
+            .rendition(copiedOpusFrom(3, new StreamTime(0, 1, 1000)))
+            .rendition(copiedOpusBuilder(4).build())
+            .rendition(
+                AudioRendition.builder()
+                    .streamIndex(5)
+                    .decision(stereoAac().codec("opus").build())
+                    .build())
+            .defaultTrackStreamIndex(2)
+            .build();
+    var sink = new RecordingSegmentSink();
+
+    var producer =
+        executor.startProducer(
+            oneSecondSegmentsOf(TranscodeMode.AUDIO_TRANSCODE, renditions),
+            sink,
+            SegmentMemoryBudget.forSlots(1));
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
+    assertThat(
+            Stream.of(2, 3, 4, 5)
+                .map(
+                    stream ->
+                        opusPreSkipsOf(
+                            new InitializationSegment(sink.contentOf(stream + "/init.mp4")))))
+        .containsExactly(
+            List.of(0), List.of(LIBOPUS_PRE_SKIP), List.of(LIBOPUS_PRE_SKIP), List.of(0));
+  }
+
+  private static AudioRendition copiedOpusFrom(int streamIndex, StreamTime firstSample) {
+    return copiedOpusBuilder(streamIndex).firstSample(Optional.of(firstSample)).build();
+  }
+
+  private static AudioRendition.AudioRenditionBuilder copiedOpusBuilder(int streamIndex) {
+    return AudioRendition.builder()
+        .streamIndex(streamIndex)
+        .decision(AudioDecision.builder().mode(AudioMode.COPY).codec("opus").channels(2).build());
+  }
+
   private static TranscodeRequest remuxOfOneSecondSegments(AudioRenditions renditions) {
-    return requestBuilder(TranscodeMode.REMUX, "h264")
+    return oneSecondSegmentsOf(TranscodeMode.REMUX, renditions);
+  }
+
+  private static TranscodeRequest oneSecondSegmentsOf(
+      TranscodeMode mode, AudioRenditions renditions) {
+    return requestBuilder(mode, "h264")
         .transcodeDecision(
             TranscodeDecision.builder()
-                .transcodeMode(TranscodeMode.REMUX)
+                .transcodeMode(mode)
                 .videoCodecFamily("h264")
-                .videoDecision(VideoDecisionFixtures.forMode(TranscodeMode.REMUX))
+                .videoDecision(VideoDecisionFixtures.forMode(mode))
                 .audioRenditions(Optional.of(renditions))
                 .subtitleDecision(SubtitleDecisions.EXCLUDED)
                 .build())

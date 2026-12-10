@@ -2466,6 +2466,53 @@ class WorkerMediaSmokeTest {
         Arguments.of("DTS", "0.5", List.of("-c:a:1", "dca", "-strict:a:1", "-2")));
   }
 
+  // The source's second track is a 660 Hz tone that libopus coded, and the job copies the track.
+  // libopus primes 312 samples, so the track's first packet starts 312 samples before the tone. A
+  // track that starts with the source holds that packet before zero, where every attempt drops the
+  // packet. A track that starts 0.5 s late holds the packet in segment 0.
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({"starts with the source, 0, 0", "starts 0.5 s late, 0.5, 312"})
+  @DisplayName(
+      "Should start the decode of a copied Opus rendition after the priming samples that its first"
+          + " packet holds, and write one initialization segment for every attempt")
+  void shouldStartTheDecodeOfACopiedOpusRenditionAfterThePrimingSamplesThatItsFirstPacketHolds(
+      String name, String lateBy, int primingSamples) throws Exception {
+    var source =
+        sourceWhoseSecondTrackTakesTimes(
+            "PTS+" + lateBy + "/TB",
+            toneInput(COUNTED_AUDIO_SAMPLE_RATE),
+            List.of("-c:a:1", "libopus"));
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, copiedRendition("opus"))
+            .setDefaultTrackStreamIndex(1);
+    var job =
+        inSegmentsOf3Seconds(renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, source, renditions));
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
+
+    var firstPacket = renditionSamplesOf(uploads, 2, 0).getFirst().decodeTime();
+    assertThat(firstDecodedSampleOf(playable(uploads.contentOf(uploadsOfRendition(uploads, 2)))))
+        .as("%s: the time of the first decoded sample", name)
+        .isEqualTo(firstPacket + primingSamples);
+    assertThat(laterUploads.contentOf(List.of("2/init.mp4")))
+        .as("%s: the initialization segment of the attempt from segment 2", name)
+        .isEqualTo(uploads.contentOf(List.of("2/init.mp4")));
+  }
+
+  // Returns the time of the media's first decoded audio sample, in samples at 48 kHz. The decoder
+  // gives its first frame the time of the first sample that it keeps after the track's pre-skip.
+  private static long firstDecodedSampleOf(Path media) throws Exception {
+    assertThat(
+            ffprobe(List.of("-select_streams", "a:0", "-show_entries", "stream=time_base"), media))
+        .as("the time base of the media's audio")
+        .isEqualTo("1/48000");
+    var frames = ffprobe(List.of("-select_streams", "a:0", "-show_entries", "frame=pts"), media);
+    return Long.parseLong(frames.lines().findFirst().orElseThrow().split(",")[0]);
+  }
+
   // The second track is the counted source's audio, 0.5 s late, as 24-bit ALAC. ALAC codes 4,096
   // samples a frame, 85 1/3 ms at 48 kHz, so Matroska's whole milliseconds hold only every third
   // packet's time exactly. The attempt from segment 3 seeks to 6 s, and the first packet of the
