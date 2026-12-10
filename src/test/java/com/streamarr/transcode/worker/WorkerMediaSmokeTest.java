@@ -2582,6 +2582,55 @@ class WorkerMediaSmokeTest {
         .isEqualTo(decodedAudio(uploads.contentOf(segment2)));
   }
 
+  // The job copies the 48 kHz default track and encodes the 44.1 kHz track to AAC and the 96 kHz
+  // track to FLAC, each in mono, and each encode keeps its track's rate. A player that switches
+  // renditions at a
+  // segment's start plays one rendition to the end of its previous segment, then the other from
+  // the start of its segment. When each rendition opens each segment within one of its own frames
+  // after the segment's start, the switch skips or repeats less than one frame of either rendition.
+  @Test
+  @DisplayName(
+      "Should open each rendition's media segments within one of its frames after each segment's"
+          + " start when the renditions run at 44.1, 48 and 96 kHz")
+  void
+      shouldOpenEachRenditionsMediaSegmentsWithinOneOfItsFramesAfterEachSegmentsStartWhenTheRenditionsRunAtThreeRates()
+          throws Exception {
+    var source = sourceWithTracksAtThreeRates();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, renditionWith(mono("aac")))
+            .putRenditionsByStreamIndex(3, renditionWith(monoFlac()))
+            .setDefaultTrackStreamIndex(1);
+    var job =
+        inSegmentsOf3Seconds(
+            renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, renditions));
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
+
+    assertThat(Stream.of(1, 2, 3).map(streamIndex -> renditionRateOf(uploads, streamIndex)))
+        .containsExactly(48_000, 44_100, 96_000);
+    for (var streamIndex : List.of(1, 2, 3)) {
+      var rate = renditionRateOf(uploads, streamIndex);
+      var frameSamples = renditionSamplesOf(uploads, streamIndex, 0).getFirst().duration();
+      for (var sequenceNumber = 1; sequenceNumber < 4; sequenceNumber++) {
+        var segmentStart = 3L * sequenceNumber * rate;
+        var start = frameStartsOf(uploads, streamIndex, sequenceNumber).getFirst();
+        assertThat(start)
+            .as("the start of stream %d's segment %d", streamIndex, sequenceNumber)
+            .isBetween(segmentStart, segmentStart + frameSamples - 1);
+        assertThat(endOfRenditionSegment(uploads, streamIndex, sequenceNumber - 1))
+            .as("the end of stream %d's segment %d", streamIndex, sequenceNumber - 1)
+            .isEqualTo(start);
+      }
+
+      assertThat(frameStartsOf(laterUploads, streamIndex, 2).getFirst())
+          .as("the start of stream %d's segment 2 in the attempt from segment 2", streamIndex)
+          .isEqualTo(endOfRenditionSegment(uploads, streamIndex, 1));
+    }
+  }
+
   // The MPEG-TS source's second track starts 12 s after the source's start. Within its own read
   // limits, ffprobe reads no packet of the track and names no sample rate for it. The source's
   // start time differs from one run of FFmpeg to the next, so the grid counts from the default
@@ -2860,7 +2909,11 @@ class WorkerMediaSmokeTest {
   }
 
   private static AudioDecision.Builder monoFlac() {
-    return encodedTo("flac")
+    return mono("flac");
+  }
+
+  private static AudioDecision.Builder mono(String codec) {
+    return encodedTo(codec)
         .setChannels(1)
         .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO);
   }
@@ -2892,6 +2945,54 @@ class WorkerMediaSmokeTest {
   private Path sourceWithALateStereoAlacTrack() throws Exception {
     return sourceWhoseSecondTrackStartsLate(
         toneInput(44_100), List.of("-c:a:1", "alac", "-sample_fmt:a:1", "s32p", "-ac:a:1", "2"));
+  }
+
+  // The fixture's video, then a 48 kHz tone as an AAC track, a 44.1 kHz tone as an AAC track and a
+  // 96 kHz tone as a FLAC track.
+  private Path sourceWithTracksAtThreeRates() throws Exception {
+    copyMedia();
+    var source = root.resolve("three-rates.mkv");
+    runFfmpeg(
+        List.of(
+            "-i",
+            root.resolve("movie.mkv").toString(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:sample_rate=44100:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=96000:duration=10",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "2:a:0",
+            "-map",
+            "3:a:0",
+            "-c:v",
+            "copy",
+            "-c:a:0",
+            "aac",
+            "-c:a:1",
+            "aac",
+            "-c:a:2",
+            "flac"),
+        source);
+    return source;
+  }
+
+  // The end of the last sample of the rendition's media segment, in samples of its rate.
+  private static long endOfRenditionSegment(
+      MediaUploads uploads, int streamIndex, int sequenceNumber) {
+    var last = renditionSamplesOf(uploads, streamIndex, sequenceNumber).getLast();
+    return last.decodeTime() + last.duration();
   }
 
   // The fixture's video, a 48 kHz tone as an AAC track whose first packet starts before zero, and
