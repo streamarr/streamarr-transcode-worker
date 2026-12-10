@@ -786,15 +786,21 @@ public final class TranscodeWorker implements AutoCloseable {
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
   }
 
-  // Returns the copied default track's stream when the track is not Opus and its first packet
-  // starts before zero. The worker reads a copied Opus track's first packets instead of its frames.
+  // Returns the copied default track's stream when the job encodes a rendition, the track is not
+  // Opus, and the track's first packet starts before zero. Only an encoded rendition counts a grid.
+  // The worker reads a copied Opus track's first packets instead of its frames.
   private static Optional<Integer> copiedDefaultFromBeforeZero(
       VariantJob job, Map<Integer, StreamTime> firstSamples) {
+    var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
+    if (copies.containsAll(WorkerVariantJobMapper.renditionStreamsOf(job))) {
+      return Optional.empty();
+    }
+
     var defaultTrack = job.getDecision().getAudioRenditions().getDefaultTrackStreamIndex();
     return Optional.ofNullable(firstSamples.get(defaultTrack))
         .filter(firstSample -> firstSample.ticks() < 0)
         .map(_ -> defaultTrack)
-        .filter(WorkerVariantJobMapper.copiedRenditionStreamsOf(job)::contains)
+        .filter(copies::contains)
         .filter(
             streamIndex ->
                 !WorkerVariantJobMapper.copiedOpusRenditionStreamsOf(job).contains(streamIndex));

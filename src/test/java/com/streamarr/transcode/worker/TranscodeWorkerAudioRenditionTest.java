@@ -1016,6 +1016,27 @@ class TranscodeWorkerAudioRenditionTest {
         .contains("-round(48*SR/48000)+");
   }
 
+  // Only an encoded rendition counts a grid, so a job that copies every rendition needs no origin.
+  @Test
+  @DisplayName(
+      "Should start the attempt without decoding the copied default track when the job copies every"
+          + " rendition")
+  void shouldStartTheAttemptWithoutDecodingTheCopiedDefaultTrackWhenTheJobCopiesEveryRendition()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_REMUX, copied("ac3"));
+    var ffprobe =
+        ffprobeStarting(
+            command ->
+                decodesStream1(command)
+                    ? ScriptedProcess.builder().output(new byte[0]).exitCode(1).build()
+                    : printing(copiedAacAnswerOf(command)));
+
+    var connection = start(launcher, ffprobe, job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+  }
+
   @Test
   @DisplayName(
       "Should count an encoded rendition's grid from the copied default track's first packet when"
@@ -1582,6 +1603,12 @@ class TranscodeWorkerAudioRenditionTest {
     return command.arguments().contains(FIRST_PACKET_ONLY)
         ? firstPacket(-21, "1/1000")
         : AAC_FROM_BEFORE_ZERO;
+  }
+
+  private static boolean decodesStream1(ProbeCommand command) {
+    return selectsAStream(command)
+        && "1".equals(selectedStreamOf(command))
+        && !command.arguments().contains(FIRST_PACKET_ONLY);
   }
 
   private static String optionOf(ScriptedProcessLauncher launcher, VariantJob job, String option) {
