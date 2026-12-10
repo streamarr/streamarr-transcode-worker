@@ -3,6 +3,7 @@ package com.streamarr.transcode.engine;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
+import com.streamarr.transcode.engine.AttemptOutcome.StreamsWithoutSamples;
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import com.streamarr.transcode.engine.ReadingEnding.Abandoned;
 import com.streamarr.transcode.engine.ReadingEnding.AdvertisedEnd;
@@ -11,6 +12,7 @@ import com.streamarr.transcode.engine.ReadingEnding.EndOfOutput;
 import com.streamarr.transcode.engine.ReadingEnding.EndOfOutputWithFailedExit;
 import com.streamarr.transcode.engine.ReadingEnding.EndOfOutputWithoutExit;
 import com.streamarr.transcode.engine.ReadingEnding.TruncatedOutput;
+import com.streamarr.transcode.engine.ReadingEnding.UnsizedBox;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -76,6 +78,8 @@ public final class Producer {
 
   private static final long NANOSECONDS_PER_SECOND = Duration.ofSeconds(1).toNanos();
   private static final Duration BEFORE_ANY_SAMPLE = Duration.ofSeconds(Long.MIN_VALUE);
+  private static final SourceEnd NO_REPORT_OF_THE_SOURCE =
+      new SourceEnd(List.of(), Optional.empty());
 
   private final FfmpegProcess ffmpeg;
   private final ProcessLauncher launcher;
@@ -94,7 +98,6 @@ public final class Producer {
   private final MonotonicClock clock;
   private final String threadName;
   private final SourceEndRule sourceEndRule;
-  private final int startSequenceNumber;
   private final CompletableFuture<AttemptOutcome> outcome = new CompletableFuture<>();
   private final Object lock = new Object();
   // The latest video or audio sample end that the reader has read, and the latest one taken.
@@ -102,8 +105,8 @@ public final class Producer {
   private final AtomicReference<Duration> takenOutputEnd = new AtomicReference<>(BEFORE_ANY_SAMPLE);
   private final AtomicLong takenBytesRead = new AtomicLong();
 
-  // Guarded by lock. The first outcome decided is the only one the producer settles.
-  private Optional<AttemptOutcome> decision = Optional.empty();
+  // Guarded by lock. The first caller that decides the attempt is the only one that settles it.
+  private boolean decided;
   private Optional<Delivery> deliveryInFlight = Optional.empty();
   private long readerHeldBytes;
   private OptionalInt lastDeliveredMediaSegment = OptionalInt.empty();
@@ -142,7 +145,6 @@ public final class Producer {
     this.jobAttemptId = settings.jobAttemptId();
     this.threadName = "producer-" + settings.jobAttemptId();
     this.sourceEndRule = settings.sourceEndRule();
-    this.startSequenceNumber = settings.startSequenceNumber();
   }
 
   /**
@@ -177,6 +179,8 @@ public final class Producer {
    *     places whole in the segment whose interval holds their start
    * @param copiedRenditionStreamIndexes the source stream index of each rendition that the attempt
    *     copies, whose packets the producer also places whole by their start
+   * @param paddedRenditionStreamIndexes the source stream index of each rendition that the attempt
+   *     pads with silence to the advertised end
    * @param memoryBudget the worker's segment memory, which every producer of the worker shares
    * @param pauses the tally of pauses and holds that every producer of the engine keeps
    * @param clock the clock that times each media segment's production
@@ -203,6 +207,7 @@ public final class Producer {
       @Singular Map<Integer, MediaTime> copiedRenditionOrigins,
       @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes,
       @NonNull Optional<Duration> paddedAudioEnd,
+      @Singular("paddedRenditionStreamIndex") Set<Integer> paddedRenditionStreamIndexes,
       @NonNull SegmentMemoryBudget memoryBudget,
       @NonNull ProducerPauses pauses,
       @NonNull SegmentSink sink,
@@ -234,13 +239,15 @@ public final class Producer {
             .sourceEndRule(
                 SourceEndRule.builder()
                     .intervals(intervals)
+                    .startSequenceNumber(startSequenceNumber)
                     .mediaSegmentCount(mediaSegmentCount)
                     .video(videoDecision)
                     .copiesAudio(copiesAudio)
                     .renditionStreamIndexes(renditionStreamIndexes)
                     .copiedRenditionStreamIndexes(copiedRenditionStreamIndexes)
+                    .padsAudio(paddedAudioEnd.isPresent())
+                    .paddedRenditionStreamIndexes(paddedRenditionStreamIndexes)
                     .build())
-            .startSequenceNumber(startSequenceNumber)
             .build();
     var ffmpeg =
         FfmpegProcess.builder()
@@ -552,7 +559,7 @@ public final class Producer {
    * the grace period, and settles the stop after FFmpeg has exited.
    */
   public void requestStop() {
-    if (!tryDecide(new Stopped())) {
+    if (!tryDecide()) {
       return;
     }
 
@@ -579,18 +586,17 @@ public final class Producer {
     settle(new Stopped());
   }
 
-  // Records the attempt's outcome unless another is already recorded; the caller that records it
-  // settles it once FFmpeg has exited, or starts the thread that does. The reader admits and
-  // delivers nothing afterwards, so what it holds is dropped and released at once, even while it
-  // waits on the pipe.
-  private boolean tryDecide(AttemptOutcome decided) {
+  // Decides the attempt unless another caller already has; the caller that decides it settles it
+  // once FFmpeg has exited, or starts the thread that does. The reader admits and delivers nothing
+  // afterwards, so what it holds is dropped and released at once, even while it waits on the pipe.
+  private boolean tryDecide() {
     long readerReleasedBytes;
     synchronized (lock) {
-      if (decision.isPresent()) {
+      if (decided) {
         return false;
       }
 
-      decision = Optional.of(decided);
+      decided = true;
       pausesEnded = true;
       releaseHold();
       resumePausedFfmpeg();
@@ -608,7 +614,7 @@ public final class Producer {
 
   private boolean isDecided() {
     synchronized (lock) {
-      return decision.isPresent();
+      return decided;
     }
   }
 
@@ -672,7 +678,7 @@ public final class Producer {
   }
 
   private void failAndTerminateFfmpeg(Failed failure) {
-    if (!tryDecide(failure)) {
+    if (!tryDecide()) {
       return;
     }
 
@@ -722,25 +728,43 @@ public final class Producer {
           case EndOfOutputWithoutExit() -> () -> failAndTerminateFfmpeg(notExited());
           case AdvertisedEnd() -> this::completeAtAdvertisedEnd;
           case TruncatedOutput(var failure) -> () -> settleTruncatedOutputAtExit(failure);
+          case UnsizedBox(var failure) -> () -> settleUnsizedBoxAtExit(failure);
           case Abandoned(var failure) -> () -> abandon(failure);
           case Decided() -> ffmpeg::discardRemainingOutput;
         };
     conclusion.run();
   }
 
+  // The attempt is decided only once its outcome is known, as at FFmpeg's own end. An unexpected
+  // failure before then reaches the reader's failure handler, which fails the attempt, and a stop
+  // meanwhile settles the attempt instead.
   private void completeAtAdvertisedEnd() {
-    if (!tryAwaitAcceptanceOfDeliveryInFlight()) {
-      return;
+    if (tryAwaitAcceptanceOfDeliveryInFlight()) {
+      settleUnlessDecided(outcomeAtAdvertisedEnd());
     }
+  }
 
-    var completed = new Completed(new SourceEnd(List.of(), Optional.empty()));
-    if (!tryDecide(completed)) {
-      return;
-    }
-
+  // FFmpeg writes the framecrc records that its muxer holds as it ends, so the framecrc shows the
+  // samples that the attempt read only once FFmpeg has exited. A forced end loses those records, so
+  // the attempt then completes without a report of the source.
+  private AttemptOutcome outcomeAtAdvertisedEnd() {
     ffmpeg.requestTermination();
-    ffmpeg.awaitExitWithinGracePeriod();
-    settle(completed);
+    if (!ffmpeg.tryAwaitExitWithinGracePeriod()) {
+      ffmpeg.endForcibly();
+      return new Completed(NO_REPORT_OF_THE_SOURCE);
+    }
+
+    var chosenSourceStreams = ffmpeg.chosenSourceStreams();
+    var unfilled =
+        chosenSourceStreams.map(sourceEndRule::unfilledStreamsWithoutSamples).orElse(List.of());
+    if (!unfilled.isEmpty()) {
+      return new StreamsWithoutSamples(unfilled);
+    }
+
+    return new Completed(
+        chosenSourceStreams
+            .map(sourceEndRule::reportAtAdvertisedEnd)
+            .orElse(NO_REPORT_OF_THE_SOURCE));
   }
 
   // FFmpeg has exited cleanly, so only the acceptance of the last segment is outstanding.
@@ -766,8 +790,37 @@ public final class Producer {
     settleUnlessDecided(ffmpeg.failureAtExit().orElse(truncation));
   }
 
+  // The mp4 muxer writes a moov with no size when the AC-3 or E-AC-3 sample entry has no packet,
+  // and FFmpeg then exits cleanly. The framecrc then shows the chosen stream without a sample. The
+  // unsized box only ends the reading, so every other outcome keeps the box's failure.
+  private void settleUnsizedBoxAtExit(Failed unsized) {
+    if (!tryAwaitAcceptanceOfDeliveryInFlight() || !ffmpeg.tryAwaitExitWithinGracePeriod()) {
+      abandon(unsized);
+      return;
+    }
+
+    settleUnlessDecided(outcomeOfUnsizedBox(unsized));
+  }
+
+  private AttemptOutcome outcomeOfUnsizedBox(Failed unsized) {
+    if (ffmpeg.failureAtExit().isPresent()) {
+      return unsized;
+    }
+
+    var unfilled =
+        ffmpeg
+            .chosenSourceStreams()
+            .map(sourceEndRule::unfilledStreamsWithoutSamples)
+            .orElse(List.of());
+    if (unfilled.isEmpty()) {
+      return unsized;
+    }
+
+    return new StreamsWithoutSamples(unfilled);
+  }
+
   private void settleUnlessDecided(AttemptOutcome outcome) {
-    if (tryDecide(outcome)) {
+    if (tryDecide()) {
       settle(outcome);
     }
   }
@@ -781,7 +834,7 @@ public final class Producer {
   // The segment already in delivery is complete, so the reader lets it finish before it ends a
   // failed attempt; a stop or another failure decided meanwhile takes over instead.
   private void abandon(Failed failure) {
-    if (!tryAwaitAcceptanceOfDeliveryInFlight() || !tryDecide(failure)) {
+    if (!tryAwaitAcceptanceOfDeliveryInFlight() || !tryDecide()) {
       ffmpeg.discardRemainingOutput();
       return;
     }
@@ -792,7 +845,7 @@ public final class Producer {
 
   // False when the attempt was decided while the delivery awaited acceptance.
   private boolean tryAwaitAcceptanceOfDeliveryInFlight() {
-    awaitReaderWhile(() -> deliveryInFlight.isPresent() && decision.isEmpty());
+    awaitReaderWhile(() -> deliveryInFlight.isPresent() && !decided);
     return !isDecided();
   }
 
@@ -830,7 +883,7 @@ public final class Producer {
   }
 
   private boolean tryFailWithProcessEnded(Failed failure) {
-    if (!tryDecide(failure)) {
+    if (!tryDecide()) {
       return false;
     }
 
@@ -953,7 +1006,7 @@ public final class Producer {
   private Optional<ReadingEnding> closeSegmentsOf(
       Mp4Unit unit, Deque<ClosedSegment> closedSegments) {
     synchronized (lock) {
-      if (decision.isPresent()) {
+      if (decided) {
         return Optional.of(new Decided());
       }
 
@@ -967,7 +1020,7 @@ public final class Producer {
   // anything.
   private ReadingEnding closeLastSegments(Deque<ClosedSegment> closedSegments) {
     synchronized (lock) {
-      if (decision.isPresent()) {
+      if (decided) {
         return new Decided();
       }
 
@@ -976,7 +1029,7 @@ public final class Producer {
 
     holdOnlyTheAssemblingSegment();
     synchronized (lock) {
-      if (decision.isPresent()) {
+      if (decided) {
         return new Decided();
       }
 
@@ -1013,17 +1066,14 @@ public final class Producer {
   // never will.
   private boolean tryAdmit(long bytes) {
     awaitReaderWhile(
-        () ->
-            decision.isEmpty()
-                && deliveryInFlight.isPresent()
-                && heldBytes() + bytes > BUDGET_BYTES);
+        () -> !decided && deliveryInFlight.isPresent() && heldBytes() + bytes > BUDGET_BYTES);
     requireRoomInTheProducersBudget(bytes);
     if (!tryReserveInWorkerBudget(bytes)) {
       return false;
     }
 
     synchronized (lock) {
-      if (decision.isEmpty()) {
+      if (!decided) {
         readerHeldBytes += bytes;
         return true;
       }
@@ -1037,7 +1087,7 @@ public final class Producer {
   // starts.
   private void requireRoomInTheProducersBudget(long bytes) {
     synchronized (lock) {
-      if (decision.isPresent() || heldBytes() + bytes <= BUDGET_BYTES) {
+      if (decided || heldBytes() + bytes <= BUDGET_BYTES) {
         return;
       }
 
@@ -1090,7 +1140,7 @@ public final class Producer {
   private void holdOnlyTheAssemblingSegment() {
     long droppedBytes;
     synchronized (lock) {
-      if (decision.isPresent()) {
+      if (decided) {
         return;
       }
 
@@ -1110,7 +1160,7 @@ public final class Producer {
   // Writes the segment and starts its delivery once the previous one was accepted; empty once it
   // starts, and the attempt's end when the attempt is decided first or the segment does not fit.
   private Optional<ReadingEnding> handOff(ClosedSegment closedSegment) {
-    awaitReaderWhile(() -> deliveryInFlight.isPresent() && decision.isEmpty());
+    awaitReaderWhile(() -> deliveryInFlight.isPresent() && !decided);
     var reservation = tryReserveToWrite(closedSegment);
     if (reservation.isPresent()) {
       return reservation;
@@ -1120,7 +1170,7 @@ public final class Producer {
     var deliveryHeldBytes = closedSegment.heldBytes() + closedSegment.additionalBytes();
     Delivery delivery;
     synchronized (lock) {
-      if (decision.isPresent()) {
+      if (decided) {
         return Optional.of(new Decided());
       }
 
@@ -1156,9 +1206,9 @@ public final class Producer {
   // The failure is decided before the delivery ends, so the reader, waiting to hand off its next
   // segment, cannot complete the attempt in between.
   private void failDelivery(Failed failure) {
-    var decided = tryDecide(failure);
+    var settles = tryDecide();
     endDelivery(OptionalInt.empty());
-    if (decided) {
+    if (settles) {
       ffmpeg.endForcibly();
       settle(failure);
     }
@@ -1184,12 +1234,27 @@ public final class Producer {
     memoryBudget.release(deliveredBytes);
   }
 
-  // An attempt that starts after every source sample has no media segment to deliver.
+  // An attempt that starts after every source sample completes, whether or not it delivers a
+  // media segment, and reports where the source ended. Without the framecrc, the attempt reports
+  // nothing of the source.
   private AttemptOutcome outcomeOfCompleteOutput() {
-    var observedSourceStreams = ffmpeg.observedSourceStreams();
+    var chosenSourceStreams = ffmpeg.chosenSourceStreams();
     synchronized (lock) {
-      var sourceEnd = sourceEndRule.reportOn(observedSourceStreams, lastDeliveredMediaSegment);
-      if (lastDeliveredMediaSegment.isEmpty() && !sourceEnd.endsBefore(startSequenceNumber)) {
+      var sourceEnd =
+          chosenSourceStreams
+              .map(chosen -> sourceEndRule.reportOn(chosen, lastDeliveredMediaSegment))
+              .orElse(NO_REPORT_OF_THE_SOURCE);
+      if (sourceEnd.endsBefore(sourceEndRule.startSequenceNumber())) {
+        return new Completed(sourceEnd);
+      }
+
+      var unfilled =
+          chosenSourceStreams.map(sourceEndRule::unfilledStreamsWithoutSamples).orElse(List.of());
+      if (!unfilled.isEmpty()) {
+        return new StreamsWithoutSamples(unfilled);
+      }
+
+      if (lastDeliveredMediaSegment.isEmpty()) {
         return new Failed(
             ProducerFailure.NO_MEDIA_SEGMENT, "FFmpeg exited cleanly without a media segment");
       }
@@ -1204,7 +1269,7 @@ public final class Producer {
   private Optional<ReadingEnding> tryReserveToWrite(ClosedSegment closedSegment) {
     var bytes = closedSegment.additionalBytes();
     synchronized (lock) {
-      if (decision.isPresent()) {
+      if (decided) {
         return Optional.of(new Decided());
       }
 
@@ -1218,7 +1283,7 @@ public final class Producer {
     }
 
     synchronized (lock) {
-      if (decision.isEmpty()) {
+      if (!decided) {
         readerHeldBytes += bytes;
         return Optional.empty();
       }
@@ -1261,6 +1326,5 @@ public final class Producer {
       Duration stallTimeout,
       boolean audioInputReadsAhead,
       MonotonicClock clock,
-      SourceEndRule sourceEndRule,
-      int startSequenceNumber) {}
+      SourceEndRule sourceEndRule) {}
 }

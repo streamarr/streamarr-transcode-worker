@@ -1,6 +1,7 @@
 package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -63,9 +64,24 @@ final class SingleFfmpegProcess implements FfmpegProcess {
     }
   }
 
+  // Process.destroy closes the worker's end of FFmpeg's error output once it sends SIGTERM, which
+  // loses what FFmpeg writes there as it ends: the framecrc records that its muxer still holds,
+  // and its last diagnostics. The handle only sends the signal. Closing FFmpeg's input and output,
+  // as Process.destroy does, still ends a write of FFmpeg's that waits for the reader.
+  // Process.destroy alone signals a process that has no handle.
   @Override
   public void requestTermination() {
-    process.destroy();
+    ProcessHandles.handleOf(process).ifPresentOrElse(ProcessHandle::destroy, process::destroy);
+    closeQuietly(process.getOutputStream());
+    closeQuietly(process.getInputStream());
+  }
+
+  private static void closeQuietly(Closeable stream) {
+    try {
+      stream.close();
+    } catch (IOException _) {
+      // FFmpeg's exit, or the forced end after the grace period, ends the attempt either way.
+    }
   }
 
   @Override
@@ -114,8 +130,8 @@ final class SingleFfmpegProcess implements FfmpegProcess {
   }
 
   @Override
-  public List<ObservedSourceStream> observedSourceStreams() {
-    return errorOutput.observedSourceStreams();
+  public Optional<ChosenSourceStreams> chosenSourceStreams() {
+    return errorOutput.chosenSourceStreams();
   }
 
   @Override

@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.engine.SourceEnd.EndedEarly;
 import com.streamarr.transcode.engine.SourceEnd.StreamEnd;
+import com.streamarr.transcode.engine.SourceEnd.StreamWithoutSamples;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -51,7 +53,7 @@ class SourceEndRuleTest {
     var report =
         ruleFor(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
             .reportOn(
-                List.of(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+                chosen(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report)
         .isEqualTo(new SourceEnd(BOTH_ENDS, Optional.of(new EndedEarly(10, List.of(AUDIO_INDEX)))));
@@ -73,7 +75,7 @@ class SourceEndRuleTest {
 
     var report =
         ruleFor(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
-            .reportOn(List.of(video), NOTHING_DELIVERED);
+            .reportOn(chosen(video), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(3, List.of()));
   }
@@ -89,7 +91,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(copy()).reportOn(List.of(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+        ruleFor(copy()).reportOn(chosen(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(9, List.of(AUDIO_INDEX)));
   }
@@ -116,7 +118,7 @@ class SourceEndRuleTest {
             .video(copy())
             .build();
 
-    var report = rule.reportOn(List.of(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(8, List.of(AUDIO_INDEX)));
   }
@@ -130,8 +132,7 @@ class SourceEndRuleTest {
     var report =
         ruleFor(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
             .reportOn(
-                List.of(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS),
-                OptionalInt.of(11));
+                chosen(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), OptionalInt.of(11));
 
     assertThat(report.endedEarly()).contains(new EndedEarly(11, List.of(AUDIO_INDEX)));
   }
@@ -148,7 +149,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(held()).reportOn(List.of(VIDEO_ENDING_AT_64_SECONDS, audio), OptionalInt.of(13));
+        ruleFor(held()).reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, audio), OptionalInt.of(13));
 
     assertThat(report.endedEarly()).contains(new EndedEarly(11, List.of()));
   }
@@ -161,7 +162,7 @@ class SourceEndRuleTest {
     var report =
         ruleFor(held())
             .reportOn(
-                List.of(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+                chosen(VIDEO_ENDING_AT_64_SECONDS, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report).isEqualTo(new SourceEnd(BOTH_ENDS, Optional.empty()));
   }
@@ -178,7 +179,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(held()).reportOn(List.of(VIDEO_ENDING_AT_64_SECONDS, audio), NOTHING_DELIVERED);
+        ruleFor(held()).reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(11, List.of()));
   }
@@ -196,7 +197,7 @@ class SourceEndRuleTest {
             .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ofMillis(5_500))))
             .build();
 
-    var report = ruleFor(held()).reportOn(List.of(video), NOTHING_DELIVERED);
+    var report = ruleFor(held()).reportOn(chosen(video), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(1, List.of()));
   }
@@ -218,7 +219,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(held()).reportOn(List.of(endingOnTheBoundary, lastingNoTime), NOTHING_DELIVERED);
+        ruleFor(held()).reportOn(chosen(endingOnTheBoundary, lastingNoTime), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
@@ -248,7 +249,7 @@ class SourceEndRuleTest {
             .copiesAudio(true)
             .build();
 
-    var report = rule.reportOn(List.of(video, audio), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
@@ -280,7 +281,7 @@ class SourceEndRuleTest {
             .copiesAudio(true)
             .build();
 
-    var report = rule.reportOn(List.of(video, audio), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(1, List.of()));
   }
@@ -304,7 +305,7 @@ class SourceEndRuleTest {
             .video(copy())
             .build();
 
-    var report = rule.reportOn(List.of(video), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(1, List.of()));
   }
@@ -332,7 +333,7 @@ class SourceEndRuleTest {
             .video(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
             .build();
 
-    var report = rule.reportOn(List.of(video, endingOnTheStart), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, endingOnTheStart), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
@@ -360,7 +361,7 @@ class SourceEndRuleTest {
             .copiesAudio(copiesAudio)
             .build();
 
-    var report = rule.reportOn(List.of(VIDEO_ENDING_AT_64_SECONDS, audio), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(10, streamsWithMediaAfter));
   }
@@ -392,7 +393,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        rule.reportOn(List.of(VIDEO_ENDING_AT_64_SECONDS, copied, encoded), NOTHING_DELIVERED);
+        rule.reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, copied, encoded), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(10, List.of(ENCODED_RENDITION_INDEX)));
   }
@@ -422,7 +423,7 @@ class SourceEndRuleTest {
             .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
             .build();
 
-    var report = rule.reportOn(List.of(video, copied), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, copied), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
@@ -463,7 +464,7 @@ class SourceEndRuleTest {
             .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
             .build();
 
-    var report = rule.reportOn(List.of(video, copied, encoded), NOTHING_DELIVERED);
+    var report = rule.reportOn(chosen(video, copied, encoded), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly())
         .contains(new EndedEarly(0, List.of(COPIED_RENDITION_INDEX, ENCODED_RENDITION_INDEX)));
@@ -482,7 +483,7 @@ class SourceEndRuleTest {
             .build();
 
     var report =
-        ruleFor(copy()).reportOn(List.of(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+        ruleFor(copy()).reportOn(chosen(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).isEmpty();
   }
@@ -495,7 +496,7 @@ class SourceEndRuleTest {
     var video = videoEndingAt64Seconds().lastKeyframeStart(Optional.empty()).build();
 
     var report =
-        ruleFor(copy()).reportOn(List.of(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+        ruleFor(copy()).reportOn(chosen(video, AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report).isEqualTo(new SourceEnd(BOTH_ENDS, Optional.empty()));
   }
@@ -507,7 +508,7 @@ class SourceEndRuleTest {
   void shouldReportOnlyTheAudiosEndWhenAnEncodeReadNoneOfTheVideo() {
     var report =
         ruleFor(VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build())
-            .reportOn(List.of(AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
+            .reportOn(chosen(AUDIO_ENDING_AT_84_SECONDS), NOTHING_DELIVERED);
 
     assertThat(report)
         .isEqualTo(
@@ -525,9 +526,252 @@ class SourceEndRuleTest {
             .end(MediaTime.of(Duration.ZERO))
             .build();
 
-    var report = ruleFor(held()).reportOn(List.of(audio), NOTHING_DELIVERED);
+    var report = ruleFor(held()).reportOn(chosen(audio), NOTHING_DELIVERED);
 
     assertThat(report.endedEarly()).isEmpty();
+  }
+
+  // The attempt starts at segment 11, at 66 s. The last sample of rendition 1's stream ends at
+  // 64 s, the framecrc shows no sample of rendition 2's, and rendition 4's runs to 84 s. The
+  // attempt pads renditions 1, 2 and 4, and leaves rendition 3 unpadded.
+  @Test
+  @DisplayName(
+      "Should list each padded rendition's stream without a sample from the first segment's start"
+          + " when the stream ends before that start or the framecrc shows no sample of the stream")
+  void shouldListEachPaddedRenditionsStreamWhenItEndsBeforeTheFirstSegmentOrShowsNoSample() {
+    var video =
+        videoEndingAt64Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(83_958)))
+            .end(MediaTime.of(Duration.ofSeconds(84)))
+            .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ofSeconds(78))))
+            .build();
+    var endingBeforeTheStart =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(63_979)))
+            .end(MediaTime.of(Duration.ofSeconds(64)))
+            .build();
+    var unobserved = 2;
+    var unpadded = 3;
+    var runningOn = 4;
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(copy())
+            .renditionStreamIndex(AUDIO_INDEX)
+            .renditionStreamIndex(unobserved)
+            .renditionStreamIndex(unpadded)
+            .renditionStreamIndex(runningOn)
+            .paddedRenditionStreamIndex(AUDIO_INDEX)
+            .paddedRenditionStreamIndex(unobserved)
+            .paddedRenditionStreamIndex(runningOn)
+            .build();
+    var chosen =
+        new ChosenSourceStreams(
+            List.of(VIDEO_INDEX, AUDIO_INDEX, unobserved, unpadded, runningOn),
+            List.of(
+                video,
+                endingBeforeTheStart,
+                audioEndingAt84Seconds().sourceIndex(runningOn).build()),
+            Set.of());
+
+    var report = rule.reportOn(chosen, OptionalInt.of(13));
+
+    assertThat(report.streamsWithoutSamples())
+        .containsExactly(
+            new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)),
+            new StreamWithoutSamples(unobserved, Duration.ofSeconds(66)));
+  }
+
+  // The attempt starts at segment 11, at 66 s, and the last sample of the variant's own audio ends
+  // at 64 s. The job may name no audio stream, so the rule takes the chosen stream beside the video
+  // as that audio.
+  @Test
+  @DisplayName(
+      "Should list the variant's own audio without a sample from the first segment's start when the"
+          + " attempt pads that audio")
+  void shouldListTheVariantsOwnAudioWithoutASampleFromTheFirstSegmentsStartWhenTheAttemptPadsIt() {
+    var endingBeforeTheStart =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(63_979)))
+            .end(MediaTime.of(Duration.ofSeconds(64)))
+            .build();
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(copy())
+            .padsAudio(true)
+            .build();
+
+    var report =
+        rule.reportOn(chosen(VIDEO_ENDING_AT_64_SECONDS, endingBeforeTheStart), OptionalInt.of(13));
+
+    assertThat(report.streamsWithoutSamples())
+        .containsExactly(new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)));
+  }
+
+  // The attempt starts at segment 11, at 66 s. The held video and rendition 1's stream end at 64 s,
+  // the framecrc shows no sample of the streams of renditions 2 and 3, and rendition 4's runs to
+  // 84 s. The attempt pads only rendition 3.
+  @Test
+  @DisplayName(
+      "Should list each stream without a sample from the first segment's start when the attempt"
+          + " neither pads the stream nor holds it as its last frame")
+  void shouldListEachStreamWithoutASampleWhenTheAttemptNeitherPadsNorHoldsIt() {
+    var endingBeforeTheStart =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(63_979)))
+            .end(MediaTime.of(Duration.ofSeconds(64)))
+            .build();
+    var unobserved = 2;
+    var padded = 3;
+    var runningOn = 4;
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(held())
+            .renditionStreamIndex(AUDIO_INDEX)
+            .renditionStreamIndex(unobserved)
+            .renditionStreamIndex(padded)
+            .renditionStreamIndex(runningOn)
+            .paddedRenditionStreamIndex(padded)
+            .build();
+    var chosen =
+        new ChosenSourceStreams(
+            List.of(VIDEO_INDEX, AUDIO_INDEX, unobserved, padded, runningOn),
+            List.of(
+                VIDEO_ENDING_AT_64_SECONDS,
+                endingBeforeTheStart,
+                audioEndingAt84Seconds().sourceIndex(runningOn).build()),
+            Set.of());
+
+    assertThat(rule.unfilledStreamsWithoutSamples(chosen))
+        .containsExactly(
+            new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)),
+            new StreamWithoutSamples(unobserved, Duration.ofSeconds(66)));
+  }
+
+  // The attempt starts at segment 11, at 66 s, and the video ends at 64 s.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("videosThatTheAttemptDoesNotHold")
+  @DisplayName(
+      "Should list the video without a sample from the first segment's start when the attempt"
+          + " copies the video or encodes it without holding its last frame")
+  void shouldListTheVideoWithoutASampleWhenTheAttemptDoesNotHoldItsLastFrame(
+      String description, VideoDecision video) {
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(video)
+            .build();
+    var chosen =
+        new ChosenSourceStreams(
+            List.of(VIDEO_INDEX), List.of(VIDEO_ENDING_AT_64_SECONDS), Set.of());
+
+    assertThat(rule.unfilledStreamsWithoutSamples(chosen))
+        .containsExactly(new StreamWithoutSamples(VIDEO_INDEX, Duration.ofSeconds(66)));
+  }
+
+  static Stream<Arguments> videosThatTheAttemptDoesNotHold() {
+    return Stream.of(
+        Arguments.of("a copy of the video", copy()),
+        Arguments.of(
+            "an encode that does not hold its last frame",
+            VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build()));
+  }
+
+  // The parser counts the one record of stream 10 for no stream, so the record may still show a
+  // sample of stream 10.
+  @Test
+  @DisplayName(
+      "Should list no stream without a sample when a log line runs into the stream's one framecrc"
+          + " record and the record's digits also name another stream")
+  void shouldListNoStreamWithoutASampleWhenALogLineRunsIntoItsOneRecordAndLeavesItsStreamUnclear() {
+    var observation = new SourceStreamObservation();
+    (FramecrcFixtures.ELEVEN_STREAMS_WITHOUT_A_RECORD_OF_STREAM_10
+            + FramecrcFixtures.RECORD_OF_STREAM_10_AFTER_A_LOG_LINE)
+        .lines()
+        .forEach(observation::tryRead);
+
+    var chosen = observation.chosenStreams();
+
+    assertThat(chosen.observed()).hasSize(10);
+    assertThat(ruleFor(copy()).unfilledStreamsWithoutSamples(chosen)).isEmpty();
+  }
+
+  // The attempt starts at segment 11, at 66 s, and the last sample of the variant's own audio ends
+  // at 64 s.
+  @ParameterizedTest(name = "pads the audio: {0}")
+  @MethodSource("variantsOwnAudioThatEndsBeforeTheFirstSegmentsStart")
+  @DisplayName(
+      "Should list the variant's own audio as a stream without samples that the attempt leaves"
+          + " unfilled only when the attempt does not pad that audio")
+  void shouldListTheVariantsOwnAudioAsUnfilledOnlyWhenTheAttemptDoesNotPadIt(
+      boolean padsAudio, List<StreamWithoutSamples> expected) {
+    var endingBeforeTheStart =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(63_979)))
+            .end(MediaTime.of(Duration.ofSeconds(64)))
+            .build();
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(held())
+            .padsAudio(padsAudio)
+            .build();
+
+    assertThat(
+            rule.unfilledStreamsWithoutSamples(
+                chosen(VIDEO_ENDING_AT_64_SECONDS, endingBeforeTheStart)))
+        .isEqualTo(expected);
+  }
+
+  static Stream<Arguments> variantsOwnAudioThatEndsBeforeTheFirstSegmentsStart() {
+    return Stream.of(
+        Arguments.of(true, List.of()),
+        Arguments.of(
+            false, List.of(new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)))));
+  }
+
+  // The audio's last packet starts at 65.99 s and ends at 66.022 s, across the start of the
+  // attempt's first segment at 66 s. The producer places a copied packet whole in segment 10.
+  @ParameterizedTest(name = "copies the audio: {0}")
+  @MethodSource("audioThatCrossesTheFirstSegmentsStart")
+  @DisplayName(
+      "Should list the audio without a sample from the first segment's start only when the attempt"
+          + " copies the audio's last packet, which starts before that start")
+  void shouldListTheAudioOnlyWhenTheAttemptCopiesTheLastPacketThatCrossesTheFirstSegmentsStart(
+      boolean copiesAudio, List<StreamWithoutSamples> expected) {
+    var crossing =
+        audioEndingAt84Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(65_990)))
+            .end(MediaTime.of(Duration.ofMillis(66_022)))
+            .build();
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(copy())
+            .copiesAudio(copiesAudio)
+            .build();
+
+    assertThat(rule.unfilledStreamsWithoutSamples(chosen(crossing))).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> audioThatCrossesTheFirstSegmentsStart() {
+    return Stream.of(
+        Arguments.of(true, List.of(new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)))),
+        Arguments.of(false, List.of()));
   }
 
   @Test
@@ -558,6 +802,13 @@ class SourceEndRuleTest {
         .lastStart(MediaTime.of(Duration.ofMillis(83_989)))
         .end(MediaTime.of(Duration.ofSeconds(84)))
         .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ofMillis(83_989))));
+  }
+
+  // The streams that the stream mapping chose, each with samples that the framecrc showed.
+  private static ChosenSourceStreams chosen(ObservedSourceStream... streams) {
+    var observed = List.of(streams);
+    return new ChosenSourceStreams(
+        observed.stream().map(ObservedSourceStream::sourceIndex).toList(), observed, Set.of());
   }
 
   // 14 segments of 6 s: the last advertised segment, 13, runs from 78 s to 84 s.

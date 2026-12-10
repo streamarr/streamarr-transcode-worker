@@ -29,16 +29,19 @@ import lombok.NonNull;
  * termination, like SIGTERM, ends the output where it stands and exits with 143 unless the process
  * ignores termination, as a hung FFmpeg does. A process that a signal stopped takes the termination
  * only once it continues. A forcible end, like SIGKILL, ends the output and exits with 137, or
- * lingers until the test says it exits.
+ * lingers until the test says it exits. A bounded wait for the exit can throw an unchecked
+ * exception that the test supplies.
  *
  * <p>Like the JDK's process on Unix, {@link #destroy()} and {@link #destroyForcibly()} also close
  * the process's standard input, output and error: a read of either output then fails with "Stream
  * closed", at once or once a read that waits for more output ends, and the close of standard input
  * waits for a write in progress. Its {@link #toHandle() handle} only signals the process. Standard
- * error stays open until the process exits, and standard input holds at most the capacity the test
- * gives it, as a pipe to a process that reads nothing does. The output can wait until the error
- * output has been read whole, as FFmpeg writes the packets that it copies to its error output
- * before the picture that they decode to on its output.
+ * error stays open until the process exits, or, when the test says so, past the exit until
+ * something closes the stream, as when a child of FFmpeg holds FFmpeg's error output. A read that
+ * waits on that error output ignores an interrupt, as a read of a pipe does. Standard input holds
+ * at most the capacity the test gives it, as a pipe to a process that reads nothing does. The
+ * output can wait until the error output has been read whole, as FFmpeg writes the packets that it
+ * copies to its error output before the picture that they decode to on its output.
  */
 public final class ScriptedProcess extends Process {
 
@@ -85,6 +88,7 @@ public final class ScriptedProcess extends Process {
   private final OptionalInt pauseOffset;
   private final OptionalInt readFailureOffset;
   private final Optional<RuntimeException> uncheckedReadFailure;
+  private final Optional<RuntimeException> uncheckedExitWaitFailure;
   private final boolean resumesOnQuit;
   private final boolean ignoresTermination;
   private final boolean keepsRunningWhenPaused;
@@ -94,6 +98,7 @@ public final class ScriptedProcess extends Process {
   private final OptionalInt stdinCapacity;
   private final byte[] stderr;
   private final boolean hasNoHandle;
+  private final boolean errorOutputOutlivesExit;
   private final ByteArrayOutputStream stdin = new ByteArrayOutputStream();
   private final CompletableFuture<Integer> exit = new CompletableFuture<>();
   private final CompletableFuture<Void> pauseReached = new CompletableFuture<>();
@@ -138,6 +143,7 @@ public final class ScriptedProcess extends Process {
       Integer pauseAfter,
       Integer failReadAfter,
       RuntimeException failReadWith,
+      RuntimeException failExitWaitWith,
       boolean resumesOnQuit,
       boolean ignoresTermination,
       boolean keepsRunningWhenPaused,
@@ -146,7 +152,8 @@ public final class ScriptedProcess extends Process {
       boolean outputAwaitsErrorOutput,
       Integer stdinCapacity,
       String stderr,
-      boolean hasNoHandle) {
+      boolean hasNoHandle,
+      boolean errorOutputOutlivesExit) {
     this.output = output.clone();
     this.exitCode = exitCode;
     this.exitTiming = Objects.requireNonNullElse(exitTiming, ExitTiming.AT_END_OF_OUTPUT);
@@ -154,6 +161,7 @@ public final class ScriptedProcess extends Process {
     this.pauseOffset = optionalOffset(pauseAfter);
     this.readFailureOffset = optionalOffset(failReadAfter);
     this.uncheckedReadFailure = Optional.ofNullable(failReadWith);
+    this.uncheckedExitWaitFailure = Optional.ofNullable(failExitWaitWith);
     this.resumesOnQuit = resumesOnQuit;
     this.ignoresTermination = ignoresTermination;
     this.keepsRunningWhenPaused = keepsRunningWhenPaused;
@@ -163,6 +171,7 @@ public final class ScriptedProcess extends Process {
     this.stdinCapacity = optionalOffset(stdinCapacity);
     this.stderr = Objects.requireNonNullElse(stderr, "").getBytes(StandardCharsets.UTF_8);
     this.hasNoHandle = hasNoHandle;
+    this.errorOutputOutlivesExit = errorOutputOutlivesExit;
     this.endOffset = this.output.length;
     if (this.exitTiming == ExitTiming.AT_LAUNCH) {
       exit.complete(exitCode);
@@ -395,6 +404,10 @@ public final class ScriptedProcess extends Process {
   @Override
   public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
     exitAwaitedWithinABound.complete(null);
+    if (uncheckedExitWaitFailure.isPresent()) {
+      throw uncheckedExitWaitFailure.get();
+    }
+
     if (exitTiming == ExitTiming.AFTER_ANY_DEADLINE && !exit.isDone()) {
       return outlastTheBound();
     }
@@ -694,6 +707,10 @@ public final class ScriptedProcess extends Process {
 
   private synchronized int readErrorOutput(byte[] buffer, int offset, int length)
       throws IOException {
+    if (errorOutputOutlivesExit) {
+      awaitErrorOutputOrClose();
+    }
+
     while (!errorOutputClosed && errorPosition >= stderr.length && !exit.isDone()) {
       awaitChange("interrupted while reading the scripted error output");
     }
@@ -711,6 +728,22 @@ public final class ScriptedProcess extends Process {
     errorPosition += readable;
     notifyAll();
     return readable;
+  }
+
+  @SuppressWarnings("java:S2142") // The wait restores the interrupt once it ends.
+  private synchronized void awaitErrorOutputOrClose() {
+    var interrupted = false;
+    while (!errorOutputClosed && errorPosition >= stderr.length) {
+      try {
+        wait();
+      } catch (InterruptedException _) {
+        interrupted = true;
+      }
+    }
+
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private void awaitChange(String interruption) throws InterruptedIOException {

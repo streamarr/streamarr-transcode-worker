@@ -101,6 +101,7 @@ public class FfmpegTranscodeEngine {
             .copiedRenditionOrigins(copiedRenditionOriginsOf(request))
             .copiedRenditionStreamIndexes(copiedRenditionStreamIndexesOf(request))
             .paddedAudioEnd(paddedAudioEndOf(request))
+            .paddedRenditionStreamIndexes(paddedRenditionStreamIndexesOf(request))
             .memoryBudget(memoryBudget)
             .pauses(producerPauses)
             .sink(sink)
@@ -259,6 +260,13 @@ public class FfmpegTranscodeEngine {
   private static Set<Integer> copiedRenditionStreamIndexesOf(TranscodeRequest request) {
     return request.transcodeDecision().renditions().stream()
         .filter(rendition -> !rendition.encodes())
+        .map(AudioRendition::streamIndex)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  private static Set<Integer> paddedRenditionStreamIndexesOf(TranscodeRequest request) {
+    return request.transcodeDecision().renditions().stream()
+        .filter(rendition -> rendition.decision().padsWithSilenceToAdvertisedEnd())
         .map(AudioRendition::streamIndex)
         .collect(Collectors.toUnmodifiableSet());
   }

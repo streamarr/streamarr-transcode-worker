@@ -19,12 +19,14 @@ import build.buf.gen.streamarr.transcode.v1.AudioRendition;
 import build.buf.gen.streamarr.transcode.v1.AudioRenditions;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest.EventCase;
+import build.buf.gen.streamarr.transcode.v1.Fraction;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptFailure;
 import build.buf.gen.streamarr.transcode.v1.SegmentContentType;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata.ContentCase;
 import build.buf.gen.streamarr.transcode.v1.SourceEndedEarly;
 import build.buf.gen.streamarr.transcode.v1.SourceStreamEnd;
+import build.buf.gen.streamarr.transcode.v1.SourceStreamWithoutSamples;
 import build.buf.gen.streamarr.transcode.v1.TranscodeMode;
 import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
@@ -633,6 +635,107 @@ class TranscodeWorkerAudioRenditionTest {
             streamEnd(0, Duration.ofSeconds(2)),
             streamEnd(1, Duration.ofMillis(2_022)),
             streamEnd(2, Duration.ofMillis(2_022)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as a stream without samples, naming the stream and the first"
+          + " segment's start, when the attempt reads no sample of a track that its rendition does"
+          + " not pad")
+  void shouldFailAsAStreamWithoutSamplesWhenTheAttemptReadsNoSampleOfAnUnpaddedRenditionsTrack()
+      throws Exception {
+    var connection =
+        start(
+            writingAFramecrcWithoutASampleOfStream2(),
+            ffprobeAnsweringFirstPackets(Map.of()),
+            aacEncodeOfStream2BesideTheCopiedDefaultTrack());
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED);
+    var failed = connection.events().getLast().getJobAttemptFailed();
+    assertThat(failed.getFailure())
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failed.getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(2, Duration.ZERO));
+  }
+
+  @Test
+  @DisplayName(
+      "Should complete the attempt and list the stream without samples from the first segment's"
+          + " start when the attempt reads no sample of a track that its rendition pads")
+  void shouldCompleteAndListTheStreamWhenTheAttemptReadsNoSampleOfATrackThatItsRenditionPads()
+      throws Exception {
+    var padded = renditionOf(encoded("aac").setPadWithSilenceToAdvertisedEnd(true));
+    var job =
+        withAdvertisedEnd(jobWithStream2As(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, padded));
+
+    var connection =
+        start(
+            writingAFramecrcWithoutASampleOfStream2(), ffprobeAnsweringFirstPackets(Map.of()), job);
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(
+            connection.events().getLast().getJobAttemptCompleted().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(2, Duration.ZERO));
+  }
+
+  // The attempt starts at segment 1, whose exact start lies at 240,240 ticks of 1/24,000 s, at
+  // 10.01 s.
+  @Test
+  @DisplayName(
+      "Should fail the attempt as a stream without samples, naming each stream and the first"
+          + " segment's start, when the attempt reads no sample of two tracks that it does not pad")
+  void shouldFailNamingEachStreamWithoutSamplesWhenTheAttemptReadsNoSampleOfTwoUnpaddedTracks()
+      throws Exception {
+    var job = jobWithStreams2And4As(renditionOf(encoded("aac"))).toBuilder();
+    job.getExecutionBuilder()
+        .setTargetSegmentDurationSeconds(10)
+        .setMediaSegmentCount(3)
+        .addAllSegmentStartTicks(List.of(0L, 240_240L, 480_480L))
+        .setSegmentStartTimeBase(Fraction.newBuilder().setNumerator(1).setDenominator(24_000))
+        .setStartSequenceNumber(1);
+    var firstSegmentStart = Duration.ofMillis(10_010);
+
+    var connection =
+        start(
+            writingNoSampleOfStreams2And4From(firstSegmentStart),
+            ffprobeAnsweringFirstPackets(Map.of()),
+            job.build());
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED);
+    var failed = connection.events().getLast().getJobAttemptFailed();
+    assertThat(failed.getFailure())
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failed.getStreamsWithoutSamplesList())
+        .containsExactly(
+            streamWithoutSamples(2, firstSegmentStart), streamWithoutSamples(4, firstSegmentStart));
+  }
+
+  // The attempt starts at segment 1, at 1 s on the plain grid of 1 s segments.
+  @Test
+  @DisplayName(
+      "Should complete the attempt and list each stream without samples from the first segment's"
+          + " start when the attempt reads no sample of two tracks that it pads")
+  void shouldCompleteAndListEachStreamWhenTheAttemptReadsNoSampleOfTwoTracksThatItPads()
+      throws Exception {
+    var padded = renditionOf(encoded("aac").setPadWithSilenceToAdvertisedEnd(true));
+    var job = jobWithStreams2And4As(padded).toBuilder();
+    job.getExecutionBuilder()
+        .setTargetSegmentDurationSeconds(1)
+        .setMediaSegmentCount(66)
+        .setStartSequenceNumber(1);
+    var firstSegmentStart = Duration.ofSeconds(1);
+
+    var connection =
+        start(
+            writingNoSampleOfStreams2And4From(firstSegmentStart),
+            ffprobeAnsweringFirstPackets(Map.of()),
+            withAdvertisedEnd(job.build()));
+
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(
+            connection.events().getLast().getJobAttemptCompleted().getStreamsWithoutSamplesList())
+        .containsExactly(
+            streamWithoutSamples(2, firstSegmentStart), streamWithoutSamples(4, firstSegmentStart));
   }
 
   // The contract: the worker opens a media segment's upload only after the server has accepted
@@ -1316,6 +1419,62 @@ class TranscodeWorkerAudioRenditionTest {
     return command.get(command.indexOf(option) + 1);
   }
 
+  // FFmpeg writes two seconds of two sound tracks. Its stream mapping chooses streams 0, 1 and 2
+  // for the framecrc, and the framecrc shows samples of streams 0 and 1 only.
+  private static ScriptedProcessLauncher writingAFramecrcWithoutASampleOfStream2() {
+    return new ScriptedProcessLauncher(
+        _ ->
+            ScriptedProcess.builder()
+                .output(RenditionOutputs.videoWithSoundTracks(2, 2))
+                .stderr(
+                    """
+                    Stream mapping:
+                      Stream #0:0 -> #0:0 (copy)
+                      Stream #1:1 -> #0:1 (copy)
+                      Stream #1:2 -> #0:2 (ac3 (native) -> aac (native))
+                      Stream #0:0 -> #1:0 (copy)
+                      Stream #1:1 -> #1:1 (copy)
+                      Stream #1:2 -> #1:2 (ac3 (native) -> pcm_f32le (native))
+                    #tb 0: 1/1000
+                    #tb 1: 1/1000
+                    #tb 2: 1/48000
+                    0, 1000, 1000, 1000, 1000, 0x0a1b2c3d
+                    1, 1990, 1990, 32, 300, 0x0a1b2c3d
+                    """)
+                .build());
+  }
+
+  // FFmpeg writes two seconds of three sound tracks. Its stream mapping chooses streams 0, 1, 2
+  // and 4 for the framecrc, and the framecrc shows samples of streams 0 and 1 alone, from the
+  // given start.
+  private static ScriptedProcessLauncher writingNoSampleOfStreams2And4From(Duration start) {
+    var framecrc =
+        """
+        Stream mapping:
+          Stream #0:0 -> #0:0 (copy)
+          Stream #1:1 -> #0:1 (copy)
+          Stream #1:2 -> #0:2 (ac3 (native) -> aac (native))
+          Stream #1:4 -> #0:3 (ac3 (native) -> aac (native))
+          Stream #0:0 -> #1:0 (copy)
+          Stream #1:1 -> #1:1 (copy)
+          Stream #1:2 -> #1:2 (ac3 (native) -> pcm_f32le (native))
+          Stream #1:4 -> #1:3 (ac3 (native) -> pcm_f32le (native))
+        #tb 0: 1/1000
+        #tb 1: 1/1000
+        #tb 2: 1/48000
+        #tb 3: 1/48000
+        0, %1$d, %1$d, 1000, 1000, 0x0a1b2c3d
+        1, %1$d, %1$d, 32, 300, 0x0a1b2c3d
+        """
+            .formatted(start.toMillis());
+    return new ScriptedProcessLauncher(
+        _ ->
+            ScriptedProcess.builder()
+                .output(RenditionOutputs.videoWithSoundTracks(3, 2))
+                .stderr(framecrc)
+                .build());
+  }
+
   private static ScriptedProcessLauncher writingTwoSecondsOfTwoSoundTracks() {
     return new ScriptedProcessLauncher(
         _ -> ScriptedProcess.builder().output(RenditionOutputs.videoWithSoundTracks(2, 2)).build());
@@ -1350,6 +1509,17 @@ class TranscodeWorkerAudioRenditionTest {
             .putRenditionsByStreamIndex(2, rendition)
             .setDefaultTrackStreamIndex(1);
     return renditionJob(mode, renditions).build();
+  }
+
+  // A copy of stream 1, the default track, beside the same rendition of streams 2 and 4.
+  private static VariantJob jobWithStreams2And4As(AudioRendition rendition) {
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copied("ac3"))
+            .putRenditionsByStreamIndex(2, rendition)
+            .putRenditionsByStreamIndex(4, rendition)
+            .setDefaultTrackStreamIndex(1);
+    return renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
   }
 
   // The job with an advertised end at the end of its last media segment, at 66 s.
@@ -1637,6 +1807,13 @@ class TranscodeWorkerAudioRenditionTest {
     var streamEnd = SourceStreamEnd.newBuilder().setStreamIndex(streamIndex);
     streamEnd.getEndTimeBuilder().setSeconds(endTime.getSeconds()).setNanos(endTime.getNano());
     return streamEnd.build();
+  }
+
+  private static SourceStreamWithoutSamples streamWithoutSamples(
+      int streamIndex, Duration readFrom) {
+    var stream = SourceStreamWithoutSamples.newBuilder().setStreamIndex(streamIndex);
+    stream.getReadFromBuilder().setSeconds(readFrom.getSeconds()).setNanos(readFrom.getNano());
+    return stream.build();
   }
 
   private static void awaitEvents(

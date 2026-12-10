@@ -16,10 +16,12 @@ import static org.awaitility.Awaitility.await;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
+import com.streamarr.transcode.engine.AttemptOutcome.StreamsWithoutSamples;
 import com.streamarr.transcode.engine.FfmpegRecordings.Recording;
 import com.streamarr.transcode.engine.FfmpegRecordings.SegmentSummary;
 import com.streamarr.transcode.engine.SourceEnd.EndedEarly;
 import com.streamarr.transcode.engine.SourceEnd.StreamEnd;
+import com.streamarr.transcode.engine.SourceEnd.StreamWithoutSamples;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
@@ -85,7 +87,12 @@ class ProducerTest {
   // A scripted FFmpeg writes no framecrc of the source's streams.
   private static final SourceEnd NOTHING_READ_FROM_THE_SOURCE =
       new SourceEnd(List.of(), Optional.empty());
+  // The mp4 muxer writes a moov with no size when the AC-3 or E-AC-3 sample entry has no packet.
+  private static final byte[] UNSIZED_MOOV =
+      IsoBoxes.concat(IsoBoxes.ftyp(), IsoBoxes.header(0, "moov"));
   private static final String REPLACEMENT_COPY_RECORDING = "07-copy-seek30.fmp4";
+  private static final long AUDIO_SAMPLE_AT_25_SECONDS = 1_200_000;
+  private static final long AUDIO_SAMPLE_AT_30_SECONDS = 1_440_000;
   private static final String AV1_RECORDING = "09-svtav1-vfr.fmp4";
 
   private static final Duration OUTCOME_LIMIT = Duration.ofSeconds(10);
@@ -815,6 +822,187 @@ class ProducerTest {
     assertThat(sink.wasCancelled()).isTrue();
     assertThat(sink.acceptedNames()).containsExactly("init.mp4", "segment0.m4s");
     assertThat(process.isAlive()).isFalse();
+  }
+
+  // FFmpeg writes the framecrc records that its muxer holds as it exits, after a termination
+  // request too. A forced end loses those records, so the records that remain do not show the
+  // streams that the attempt read.
+  @Test
+  @DisplayName(
+      "Should complete reporting nothing read from the source when FFmpeg outlives the grace period"
+          + " after the advertised end")
+  void shouldReportNothingReadWhenFfmpegOutlivesTheGracePeriodAfterTheAdvertisedEnd() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process =
+        awaitingTheStopWithRecordsOfTheVideoAlone(recording).ignoresTermination(true).build();
+    var producer =
+        producerEndingAtTwelveSeconds(process, recording)
+            .gracePeriod(Duration.ofMillis(200))
+            .start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+      assertThat(process.wasDestroyedForcibly()).isTrue();
+    } finally {
+      producer.stop();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as a stream without samples when FFmpeg exits at the stop at the"
+          + " advertised end without a sample of the audio from the first segment's start")
+  void shouldFailAsAStreamWithoutSamplesWhenFfmpegExitsAtTheStopWithoutAnAudioSample() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process = awaitingTheStopWithRecordsOfTheVideoAlone(recording).build();
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(
+              new StreamsWithoutSamples(List.of(new StreamWithoutSamples(1, Duration.ZERO))));
+    } finally {
+      producer.stop();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should complete and list the padded audio when FFmpeg exits at the stop at the advertised"
+          + " end without a sample of the audio from the first segment's start")
+  void shouldCompleteAndListThePaddedAudioWhenFfmpegExitsAtTheStopWithoutAnAudioSample() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process = awaitingTheStopWithRecordsOfTheVideoAlone(recording).build();
+    var producer =
+        producerEndingAtTwelveSeconds(process, recording)
+            .paddedAudioEnd(Optional.of(Duration.ofSeconds(12)))
+            .start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(
+              new Completed(
+                  new SourceEnd(
+                      List.of(),
+                      Optional.empty(),
+                      List.of(new StreamWithoutSamples(1, Duration.ZERO)))));
+    } finally {
+      producer.stop();
+    }
+  }
+
+  // A child of FFmpeg that holds FFmpeg's error output keeps that output open after FFmpeg exits.
+  // The worker may then not have read the last records of the framecrc.
+  @Test
+  @DisplayName(
+      "Should complete reporting nothing read from the source when FFmpeg's error output stays open"
+          + " after FFmpeg exits at the stop at the advertised end")
+  void shouldReportNothingReadWhenTheErrorOutputStaysOpenAfterFfmpegExitsAtTheStop() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process =
+        awaitingTheStopWithRecordsOfTheVideoAlone(recording).errorOutputOutlivesExit(true).build();
+
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    } finally {
+      process.destroyForcibly();
+    }
+  }
+
+  // The job advertises one media segment more than FFmpeg writes. Without the framecrc, the worker
+  // does not know whether a stream runs on, so the report must not say that the source ended
+  // early.
+  @Test
+  @DisplayName(
+      "Should complete reporting nothing read from the source when FFmpeg's error output stays open"
+          + " after FFmpeg exits on its own before the advertised end")
+  void shouldReportNothingReadWhenTheErrorOutputStaysOpenAfterFfmpegExitsBeforeTheAdvertisedEnd() {
+    var recording = recording(ENCODED_RECORDING);
+    var process =
+        ScriptedProcess.builder()
+            .output(bytesOf(ENCODED_RECORDING))
+            .errorOutputOutlivesExit(true)
+            .build();
+
+    var producer =
+        producerFor(process, recording)
+            .mediaSegmentCount(recording.startSequenceNumber() + recording.segments().size() + 1)
+            .start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    } finally {
+      process.destroyForcibly();
+    }
+  }
+
+  // FFmpeg's log runs into the framecrc's one record of audio stream 10, so the record's digits
+  // also
+  // name stream 0. The worker cannot tell that stream 10 lacks a sample.
+  @Test
+  @DisplayName(
+      "Should complete reporting nothing read from the source when FFmpeg exits at the stop at the"
+          + " advertised end and a log line runs into a stream's one framecrc record")
+  void shouldReportNothingReadWhenFfmpegExitsAtTheStopAndALogLineRunsIntoAStreamsOneRecord() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var bytes = bytesOf(recording.file());
+    var process =
+        ScriptedProcess.builder()
+            .output(bytes)
+            .pauseAfter(bytes.length)
+            .stderr(
+                FramecrcFixtures.ELEVEN_STREAMS_WITHOUT_A_RECORD_OF_STREAM_10
+                    + FramecrcFixtures.RECORD_OF_STREAM_10_AFTER_A_LOG_LINE)
+            .build();
+
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    } finally {
+      producer.stop();
+    }
+  }
+
+  // FFmpeg ignores the termination request, so the reader waits for FFmpeg's exit when the stop
+  // arrives. The framecrc shows no audio sample, so the attempt would otherwise fail.
+  @Test
+  @DisplayName(
+      "Should settle only the stop when stopped while the worker awaits FFmpeg's exit at the"
+          + " advertised end")
+  void shouldSettleOnlyTheStopWhenStoppedWhileTheWorkerAwaitsFfmpegsExitAtTheAdvertisedEnd() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var process =
+        awaitingTheStopWithRecordsOfTheVideoAlone(recording).ignoresTermination(true).build();
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+    assertThat(process.exitAwaitedWithinABound()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+    process.exit();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+  }
+
+  // FFmpeg writes the whole recording and then runs until the worker stops it.
+  private static ScriptedProcess.ScriptedProcessBuilder awaitingTheStopWithRecordsOfTheVideoAlone(
+      Recording recording) {
+    var bytes = bytesOf(recording.file());
+    return ScriptedProcess.builder()
+        .output(bytes)
+        .pauseAfter(bytes.length)
+        .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE);
   }
 
   private Producer.ProducerBuilder producerEndingAtTwelveSeconds(
@@ -3627,6 +3815,151 @@ class ProducerTest {
     assertThat(sink.acceptedNames()).isEmpty();
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("unsizedMoovsThatShowNoStreamWithoutSamples")
+  @DisplayName(
+      "Should fail the attempt as malformed output and deliver nothing when FFmpeg writes a moov"
+          + " with no size and does not show a chosen stream without a sample")
+  void shouldFailAsMalformedOutputWhenFfmpegWritesAnUnsizedMoovAndShowsNoStreamWithoutSamples(
+      String description, ScriptedProcess.ScriptedProcessBuilder builder) {
+    var process = builder.output(UNSIZED_MOOV).exitTiming(ExitTiming.AT_LAUNCH).build();
+
+    var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
+
+    try {
+      assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
+      assertThat(sink.acceptedNames()).isEmpty();
+    } finally {
+      process.destroyForcibly();
+    }
+  }
+
+  static Stream<Arguments> unsizedMoovsThatShowNoStreamWithoutSamples() {
+    return Stream.of(
+        Arguments.of(
+            "FFmpeg exits with an error",
+            ScriptedProcess.builder()
+                .exitCode(1)
+                .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)),
+        Arguments.of(
+            "the framecrc shows a sample of each chosen stream",
+            ScriptedProcess.builder()
+                .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_A_RECORD_OF_EACH)),
+        Arguments.of(
+            "FFmpeg's error output stays open after FFmpeg exits",
+            ScriptedProcess.builder()
+                .errorOutputOutlivesExit(true)
+                .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as malformed output and end FFmpeg when FFmpeg writes a moov with no"
+          + " size and then outlives the grace period")
+  void shouldFailAsMalformedOutputAndEndFfmpegWhenItWritesAnUnsizedMoovAndOutlivesTheGracePeriod() {
+    var process =
+        ScriptedProcess.builder()
+            .output(UNSIZED_MOOV)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
+            .build();
+
+    var producer =
+        producerLaunching(process)
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .gracePeriod(Duration.ofMillis(200))
+            .start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
+    assertThat(process.wasDestroyedForcibly()).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as a stream without samples and deliver nothing when FFmpeg writes a"
+          + " moov with no size, exits cleanly and shows no sample of a chosen stream")
+  void shouldFailAsAStreamWithoutSamplesWhenFfmpegWritesAnUnsizedMoovAndShowsNoAudioSample() {
+    var process =
+        ScriptedProcess.builder()
+            .output(UNSIZED_MOOV)
+            .exitTiming(ExitTiming.AT_LAUNCH)
+            .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
+            .build();
+
+    var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new StreamsWithoutSamples(List.of(new StreamWithoutSamples(1, Duration.ZERO))));
+    assertThat(sink.acceptedNames()).isEmpty();
+  }
+
+  // FFmpeg writes a box with no size after the fragment that opens media segment 1, and exits
+  // cleanly, while the sink holds media segment 0.
+  @Test
+  @DisplayName(
+      "Should await the acceptance of the media segment in flight before it fails the attempt as"
+          + " malformed output when FFmpeg writes a box with no size after a media segment")
+  void shouldAwaitTheSegmentInFlightBeforeFailingAsMalformedOutputWhenFfmpegWritesAnUnsizedBox() {
+    var recording = recording(ENCODED_RECORDING);
+    var output = unsizedBoxAfterTheFragmentOpeningSegment1(recording);
+    var process = exitingCleanlyWithARecordOfEachStream(output);
+    sink.holding(1);
+
+    var producer = producerFor(process, recording).start();
+
+    assertReaderStopsAt(process, output.length);
+    awaiting().until(() -> process.reader().map(Thread::getState).orElseThrow() == State.WAITING);
+    assertThat(producer.outcome()).isNotDone();
+    sink.release();
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
+    assertThat(sink.acceptedNames()).containsExactly("init.mp4", "segment0.m4s");
+  }
+
+  // FFmpeg writes a box with no size after the fragment that opens media segment 1, and exits
+  // cleanly. The stop arrives while the reader waits for the sink to accept media segment 0.
+  @Test
+  @DisplayName(
+      "Should settle only the stop and cancel the media segment in flight when stopped while the"
+          + " worker awaits its acceptance after a box with no size")
+  void shouldSettleOnlyTheStopWhenStoppedWhileTheWorkerAwaitsTheSegmentInFlightAfterAnUnsizedBox() {
+    var recording = recording(ENCODED_RECORDING);
+    var output = unsizedBoxAfterTheFragmentOpeningSegment1(recording);
+    var process = exitingCleanlyWithARecordOfEachStream(output);
+    sink.holding(1);
+    var producer = producerFor(process, recording).start();
+    assertReaderStopsAt(process, output.length);
+    awaiting().until(() -> process.reader().map(Thread::getState).orElseThrow() == State.WAITING);
+
+    producer.stop();
+
+    assertThat(producer.outcome()).isCompletedWithValue(new Stopped());
+    assertThat(sink.wasCancelled()).isTrue();
+    assertThat(sink.acceptedNames()).containsExactly("init.mp4");
+  }
+
+  // FFmpeg writes a moov with no size and runs on, so the reader waits for FFmpeg's exit when the
+  // stop arrives. The framecrc shows no audio sample, so the attempt would otherwise fail.
+  @Test
+  @DisplayName(
+      "Should settle only the stop when stopped while the worker awaits FFmpeg's exit after a moov"
+          + " with no size")
+  void shouldSettleOnlyTheStopWhenStoppedWhileTheWorkerAwaitsFfmpegsExitAfterAnUnsizedMoov() {
+    var process =
+        ScriptedProcess.builder()
+            .output(UNSIZED_MOOV)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
+            .build();
+    var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
+    assertThat(process.exitAwaitedWithinABound()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+    process.exit();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+  }
+
   @Test
   @DisplayName(
       "Should fail the attempt as an output mismatch when the initialization segment declares no"
@@ -3687,7 +4020,7 @@ class ProducerTest {
     var process =
         ScriptedProcess.builder()
             .output(prerollAloneOf(recording))
-            .stderr(framecrcOfSourceStreamsWithTheLastKeyframeAt(20_000))
+            .stderr(framecrcOfSourceStreamsEndingAt(20_000, AUDIO_SAMPLE_AT_25_SECONDS))
             .build();
 
     var producer = producerFor(process, recording).mediaSegmentCount(10).start();
@@ -3713,12 +4046,35 @@ class ProducerTest {
     var process =
         ScriptedProcess.builder()
             .output(prerollAloneOf(recording))
-            .stderr(framecrcOfSourceStreamsWithTheLastKeyframeAt(30_000))
+            .stderr(framecrcOfSourceStreamsEndingAt(30_000, AUDIO_SAMPLE_AT_30_SECONDS))
             .build();
 
     var producer = producerFor(process, recording).mediaSegmentCount(10).start();
 
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.NO_MEDIA_SEGMENT);
+  }
+
+  // The video reaches the attempt's first segment, at 30 s, and the audio's last packet starts at
+  // 25 s. Every attempt from that segment reads no sample of the audio.
+  @Test
+  @DisplayName(
+      "Should fail the attempt as a stream without samples when FFmpeg exits cleanly without a"
+          + " media segment and the audio ends before the attempt's first segment")
+  void shouldFailAsAStreamWithoutSamplesWhenNoneIsDeliveredAndTheAudioEndsBeforeTheFirstSegment() {
+    var recording = recording(REPLACEMENT_COPY_RECORDING);
+    var process =
+        ScriptedProcess.builder()
+            .output(prerollAloneOf(recording))
+            .stderr(framecrcOfSourceStreamsEndingAt(30_000, AUDIO_SAMPLE_AT_25_SECONDS))
+            .build();
+
+    var producer = producerFor(process, recording).mediaSegmentCount(10).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(
+            new StreamsWithoutSamples(
+                List.of(new StreamWithoutSamples(1, Duration.ofSeconds(30)))));
   }
 
   private static byte[] prerollAloneOf(Recording recording) {
@@ -3728,9 +4084,9 @@ class ProducerTest {
     return Arrays.copyOf(bytesOf(recording.file()), Math.toIntExact(prerollEnd));
   }
 
-  // The video's keyframe at this time in milliseconds is its last packet, and the audio's last
-  // packet starts at 25 s.
-  private static String framecrcOfSourceStreamsWithTheLastKeyframeAt(long videoMillis) {
+  // The video's last packet is a keyframe at the millisecond, and the audio's last packet starts
+  // at the sample of 48 kHz.
+  private static String framecrcOfSourceStreamsEndingAt(long videoMillis, long audioSample) {
     return """
         Stream mapping:
           Stream #0:0 -> #1:0 (copy)
@@ -3743,7 +4099,11 @@ class ProducerTest {
         + ", "
         + videoMillis
         + ", 40, 1000, 0x0a1b2c3d\n"
-        + "1, 1200000, 1200000, 1024, 300, 0x0a1b2c3d\n";
+        + "1, "
+        + audioSample
+        + ", "
+        + audioSample
+        + ", 1024, 300, 0x0a1b2c3d\n";
   }
 
   @Test
@@ -3799,6 +4159,28 @@ class ProducerTest {
     assertThat(failure.detail()).contains("scripted defect");
     assertThat(process.wasDestroyedForcibly()).isTrue();
     assertThat(sink.acceptedNames()).containsExactly("init.mp4");
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt and end FFmpeg when the wait for FFmpeg's exit at the advertised end"
+          + " throws unexpectedly")
+  void shouldFailTheAttemptAndEndFfmpegWhenTheWaitForItsExitAtTheAdvertisedEndThrows() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var bytes = bytesOf(recording.file());
+    var process =
+        ScriptedProcess.builder()
+            .output(bytes)
+            .pauseAfter(bytes.length)
+            .failExitWaitWith(new IllegalStateException("scripted defect"))
+            .build();
+
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    var failure = failureOf(producer);
+    assertThat(failure.reason()).isEqualTo(ProducerFailure.UNEXPECTED_ERROR);
+    assertThat(failure.detail()).contains("scripted defect");
+    assertThat(process.wasDestroyedForcibly()).isTrue();
   }
 
   @Test
@@ -4474,6 +4856,43 @@ class ProducerTest {
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
     assertThat(producer.takeAdvancedBytesRead()).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "Should complete the attempt and terminate FFmpeg at the advertised end when FFmpeg's process"
+          + " has no handle")
+  void shouldCompleteAndTerminateFfmpegAtTheAdvertisedEndWhenItsProcessHasNoHandle() {
+    var recording = recording("06-encode-audio-tail.fmp4");
+    var bytes = bytesOf(recording.file());
+    var process =
+        ScriptedProcess.builder().output(bytes).pauseAfter(bytes.length).hasNoHandle(true).build();
+
+    var producer = producerEndingAtTwelveSeconds(process, recording).start();
+
+    assertThat(producer.outcome())
+        .succeedsWithin(OUTCOME_LIMIT)
+        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+    assertThat(process.wasTerminated()).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Should fail the attempt as an encoder stall and terminate FFmpeg when FFmpeg's process has no"
+          + " handle")
+  void shouldFailAsAnEncoderStallAndTerminateFfmpegWhenItsProcessHasNoHandle() {
+    var recording = recording(ENCODED_RECORDING);
+    var process =
+        ScriptedProcess.builder()
+            .output(bytesOf(ENCODED_RECORDING))
+            .pauseAfter(insideThirdMediaSegment(recording))
+            .hasNoHandle(true)
+            .build();
+
+    var producer = producerFor(process, recording).stallTimeout(Duration.ofMillis(200)).start();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
+    assertThat(process.wasTerminated()).isTrue();
   }
 
   @Test
@@ -5226,6 +5645,20 @@ class ProducerTest {
   // Ten bytes into the media segment at this position, so the segment before it has closed.
   private static int insideMediaSegment(Recording recording, int position) {
     return offsetOfMediaSegment(recording, position) + 10;
+  }
+
+  private static byte[] unsizedBoxAfterTheFragmentOpeningSegment1(Recording recording) {
+    var recorded = bytesOf(recording.file());
+    var openingSegment1 = endOfFragmentAt(recorded, offsetOfMediaSegment(recording, 1));
+    return IsoBoxes.concat(Arrays.copyOf(recorded, openingSegment1), IsoBoxes.header(0, "moof"));
+  }
+
+  private static ScriptedProcess exitingCleanlyWithARecordOfEachStream(byte[] output) {
+    return ScriptedProcess.builder()
+        .output(output)
+        .exitTiming(ExitTiming.AT_LAUNCH)
+        .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_A_RECORD_OF_EACH)
+        .build();
   }
 
   // Where the media segment at this position starts in a recording without preroll.

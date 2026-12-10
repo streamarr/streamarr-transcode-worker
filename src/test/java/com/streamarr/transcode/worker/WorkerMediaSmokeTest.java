@@ -56,6 +56,7 @@ import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptResponse;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.SourceEndedEarly;
 import build.buf.gen.streamarr.transcode.v1.SourceStreamEnd;
+import build.buf.gen.streamarr.transcode.v1.SourceStreamWithoutSamples;
 import build.buf.gen.streamarr.transcode.v1.StartVariantCommand;
 import build.buf.gen.streamarr.transcode.v1.StreamMeasurementSource;
 import build.buf.gen.streamarr.transcode.v1.SubtitleMode;
@@ -315,6 +316,13 @@ class WorkerMediaSmokeTest {
   // Segment 5 starts at 30 s, where an attempt that copies the video seeks: 20 s after the audio's
   // end.
   private static final int AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER = 5;
+
+  // Seven segments of 6 s end at 42 s, 48 s before the video's end, so the worker stops FFmpeg
+  // once the video has passed the last segment.
+  private static final int SEGMENTS_BEFORE_THE_STOP = 7;
+
+  // FFmpeg exits with 255 once SIGTERM has ended it, and with 0 at the end of its input.
+  private static final int EXIT_CODE_OF_FFMPEG_ENDED_BY_SIGTERM = 255;
 
   // 84 s of audio in 6 s segments; the 64 s of video end inside segment 10.
   private static final int VIDEO_ENDS_BEFORE_AUDIO_SEGMENT_COUNT = 14;
@@ -1901,6 +1909,186 @@ class WorkerMediaSmokeTest {
         .as("each rendition's media segments end with its own track")
         .contains("1/segment0.m4s", "2/segment3.m4s")
         .doesNotContain("1/segment1.m4s", "segment2.m4s");
+  }
+
+  // The first track's tone ends at 4 s, inside segment 0, and the second's at 10 s, with the video.
+  // The attempt starts at segment 1, at 6 s. A copy reads the source from 6 s, and an encode of the
+  // audio reads it from one 6 s period earlier. Neither delivers a sample of the first track from
+  // 6 s on.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("unpaddedRenditionsOfAShortTrack")
+  @DisplayName(
+      "Should fail the attempt as a stream without samples, naming the rendition's stream and the"
+          + " first segment's start, when an attempt starts after the end of a track that its"
+          + " rendition does not pad")
+  void shouldFailAsAStreamWithoutSamplesWhenAnAttemptStartsAfterAnUnpaddedRenditionsTrackEnds(
+      String name, TranscodeMode mode, AudioRendition first) throws Exception {
+    var source = sourceWithAacTracksLasting(4, 10);
+
+    var failed =
+        executeProbedJobExpectingFailure(
+            engine(softwareCapabilities()), root, fromSegment1(mode, source, first));
+
+    assertThat(failed.failure().getFailure())
+        .as(name)
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failed.failure().getStreamsWithoutSamplesList())
+        .as(name)
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(6)));
+  }
+
+  static Stream<Arguments> unpaddedRenditionsOfAShortTrack() {
+    return Stream.of(
+        Arguments.of(
+            "a copied rendition", TranscodeMode.TRANSCODE_MODE_REMUX, copiedRendition("aac")),
+        Arguments.of(
+            "an AAC rendition that reads the source from one period earlier",
+            TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE,
+            renditionWith(encodedTo("aac"))));
+  }
+
+  @Test
+  @DisplayName(
+      "Should complete and list the rendition's stream without samples from the first segment's"
+          + " start when an attempt starts after the end of a track that its rendition pads")
+  void shouldCompleteAndListTheRenditionsStreamWhenAnAttemptStartsAfterAPaddedRenditionsTrackEnds()
+      throws Exception {
+    var source = sourceWithAacTracksLasting(4, 10);
+    var padded = renditionWith(encodedTo("aac").setPadWithSilenceToAdvertisedEnd(true));
+    var job = fromSegment1(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, padded);
+
+    var completion = executeToCompletion(engine(softwareCapabilities()), root, job);
+
+    assertThat(completion.report().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(6)));
+    assertThat(completion.uploads().names())
+        .as("the padded rendition's silence in the attempt's segment")
+        .contains("1/segment1.m4s");
+  }
+
+  // The audio ends at 10 s and the video at 90 s. The attempt starts at segment 5, at 30 s, where
+  // an attempt that copies the video seeks. The audio's last packet lies before 30 s.
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = TranscodeMode.class,
+      names = {"TRANSCODE_MODE_REMUX", "TRANSCODE_MODE_AUDIO_TRANSCODE"})
+  @DisplayName(
+      "Should fail the attempt as a stream without samples, naming the audio's stream and the"
+          + " first segment's start, when an attempt starts after the end of a variant's own audio"
+          + " that the job does not pad")
+  void shouldFailAsAStreamWithoutSamplesWhenAnAttemptStartsAfterTheVariantsUnpaddedAudioEnds(
+      TranscodeMode mode) throws Exception {
+    var source = audioEndsLongBeforeVideoSource();
+    var job = seekableSourceJob(source, mode);
+    job.getExecutionBuilder()
+        .setMediaSegmentCount(AUDIO_ENDS_LONG_BEFORE_VIDEO_SEGMENT_COUNT)
+        .setStartSequenceNumber(AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER);
+    job.getDecisionBuilder().getAudioBuilder().setStreamIndex(1);
+
+    var failed =
+        executeProbedJobExpectingFailure(
+            engine(softwareCapabilities()), source.getParent(), job.build());
+
+    assertThat(failed.failure().getFailure())
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failed.failure().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(30)));
+  }
+
+  // The audio ends at 10 s and the video at 90 s. The attempt reads both from its first segment's
+  // start, at 0 s, and the worker stops FFmpeg at the advertised end, at 42 s.
+  @Test
+  @DisplayName(
+      "Should complete listing no stream when the worker stops FFmpeg at the advertised end and the"
+          + " attempt read every stream from its first segment's start")
+  void shouldCompleteListingNoStreamWhenTheWorkerStopsFfmpegAtTheAdvertisedEnd() throws Exception {
+    var source = audioEndsLongBeforeVideoSource();
+    var job = stoppedAtTheAdvertisedEnd(source, TranscodeMode.TRANSCODE_MODE_REMUX);
+    var ffmpegs = new CopyOnWriteArrayList<Process>();
+
+    var completion =
+        executeToCompletion(
+            engine(softwareCapabilities(), capturingTheFfmpegThatReadsTheSource(ffmpegs)),
+            source.getParent(),
+            job.build());
+
+    assertThat(completion.report().getStreamsWithoutSamplesList()).isEmpty();
+    assertThat(completion.report().getStreamEndsList()).isEmpty();
+    assertThat(completion.uploads().names())
+        .containsExactlyElementsOf(uploadNames(SEGMENTS_BEFORE_THE_STOP));
+    assertTheWorkerEndedFfmpegWithSigterm(ffmpegs);
+  }
+
+  // The audio ends at 10 s and the video at 90 s. The attempt starts at segment 5, at 30 s, where a
+  // copy seeks, and the worker stops FFmpeg at the advertised end, at 42 s. The audio's last packet
+  // lies before 30 s.
+  @Test
+  @DisplayName(
+      "Should fail the attempt as a stream without samples when the worker stops FFmpeg at the"
+          + " advertised end and the attempt read no sample of its unpadded audio from its first"
+          + " segment's start")
+  void shouldFailAsAStreamWithoutSamplesWhenTheWorkerStopsFfmpegWithoutASampleOfUnpaddedAudio()
+      throws Exception {
+    var source = audioEndsLongBeforeVideoSource();
+    var job = stoppedAtTheAdvertisedEnd(source, TranscodeMode.TRANSCODE_MODE_REMUX);
+    job.getExecutionBuilder().setStartSequenceNumber(AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER);
+    var ffmpegs = new CopyOnWriteArrayList<Process>();
+
+    var failed =
+        executeProbedJobExpectingFailure(
+            engine(softwareCapabilities(), capturingTheFfmpegThatReadsTheSource(ffmpegs)),
+            source.getParent(),
+            job.build());
+
+    assertThat(failed.failure().getFailure())
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failed.failure().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(30)));
+    assertTheWorkerEndedFfmpegWithSigterm(ffmpegs);
+  }
+
+  // The attempt starts at segment 2, at 12 s. Its encode reads the audio from one 6 s period
+  // earlier, decodes the audio's last 4 s, and pads the audio with silence to the advertised end,
+  // at 42 s, where the worker stops FFmpeg.
+  @Test
+  @DisplayName(
+      "Should complete and list the audio's stream when the worker stops FFmpeg at the advertised"
+          + " end and the attempt read no sample of its padded audio from its first segment's"
+          + " start")
+  void shouldCompleteAndListThePaddedAudioWhenTheWorkerStopsFfmpegWithoutASampleOfIt()
+      throws Exception {
+    var source = audioEndsLongBeforeVideoSource();
+    var job = stoppedAtTheAdvertisedEnd(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
+    job.getExecutionBuilder().setStartSequenceNumber(2);
+    job.getDecisionBuilder().getAudioBuilder().setPadWithSilenceToAdvertisedEnd(true);
+    var ffmpegs = new CopyOnWriteArrayList<Process>();
+
+    var completion =
+        executeToCompletion(
+            engine(softwareCapabilities(), capturingTheFfmpegThatReadsTheSource(ffmpegs)),
+            source.getParent(),
+            job.build());
+
+    assertThat(completion.report().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(12)));
+    assertThat(completion.report().getStreamEndsList()).isEmpty();
+    assertThat(completion.uploads().names()).contains("segment6.m4s");
+    assertTheWorkerEndedFfmpegWithSigterm(ffmpegs);
+  }
+
+  // A job of the two-track source that names the first track in a rendition, and copies the second
+  // as the default track. Its attempt starts at segment 1, of two advertised segments of 6 s.
+  private static VariantJob fromSegment1(
+      TranscodeMode mode, Path source, AudioRendition firstTrack) {
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, firstTrack)
+            .putRenditionsByStreamIndex(2, copiedRendition("aac"))
+            .setDefaultTrackStreamIndex(2);
+    var job = renditionJob(mode, source, renditions).toBuilder();
+    job.getExecutionBuilder().setStartSequenceNumber(1);
+    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(12);
+    return job.build();
   }
 
   static Stream<Arguments> renditionsOfATrackThatOutlastsTheVideo() {
@@ -10171,13 +10359,15 @@ class WorkerMediaSmokeTest {
 
   // With no audio frame to read, the mp4 muxer cannot write the AC-3 or E-AC-3 sample entry: FFmpeg
   // logs that it cannot write the moov before the first packet, writes the moov's header with no
-  // size, and still exits 0.
+  // size, and still exits 0. The framecrc shows that the attempt read no audio sample from its
+  // first segment's start, at 30 s.
   @ParameterizedTest(name = "{0}")
   @ValueSource(strings = {"ac3", "eac3"})
   @DisplayName(
-      "Should report a failed transcode and upload no initialization segment when an attempt that"
-          + " encodes AC-3 or E-AC-3 audio starts after the audio's end")
-  void shouldReportAFailedTranscodeAndUploadNothingWhenAnAc3AttemptStartsAfterTheAudiosEnd(
+      "Should fail the attempt as a stream without samples, naming the audio's stream and the first"
+          + " segment's start, and upload nothing when an attempt that encodes AC-3 or E-AC-3 audio"
+          + " starts after the audio's end")
+  void shouldFailAsAStreamWithoutSamplesAndUploadNothingWhenAnAc3AttemptStartsAfterTheAudiosEnd(
       String codec) throws Exception {
     var source = audioEndsLongBeforeVideoSource();
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
@@ -10194,7 +10384,9 @@ class WorkerMediaSmokeTest {
         executeExpectingFailure(engine(softwareCapabilities()), source.getParent(), job.build());
 
     assertThat(failure.failure().getFailure())
-        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_TRANSCODE_FAILED);
+        .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    assertThat(failure.failure().getStreamsWithoutSamplesList())
+        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(30)));
     assertThat(failure.uploads().names()).isEmpty();
   }
 
@@ -13270,6 +13462,39 @@ class WorkerMediaSmokeTest {
     return "segment" + number + ".m4s";
   }
 
+  // A job of the source whose audio ends at 10 s and whose video ends at 90 s. Its seven segments
+  // end at 42 s, where the worker stops FFmpeg.
+  private static VariantJob.Builder stoppedAtTheAdvertisedEnd(Path source, TranscodeMode mode) {
+    var job = seekableSourceJob(source, mode);
+    job.getExecutionBuilder().setMediaSegmentCount(SEGMENTS_BEFORE_THE_STOP);
+    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(SEGMENTS_BEFORE_THE_STOP * 6L);
+    job.getDecisionBuilder().getAudioBuilder().setStreamIndex(1);
+    return job;
+  }
+
+  // The FFmpeg that reads the source writes the framecrc of the source's streams to its error
+  // output, pipe:2. The FFmpeg that finds an encode's first picture also writes a framecrc to its
+  // standard output, pipe:1.
+  private static ProcessLauncher capturingTheFfmpegThatReadsTheSource(List<Process> ffmpegs) {
+    var launcher = new ProcessBuilderLauncher();
+    return (command, jobAttemptId) -> {
+      var process = launcher.launch(command, jobAttemptId);
+      if (command.contains("pipe:2")
+          && Collections.indexOfSubList(command, List.of("-f", "framecrc", "pipe:1")) < 0) {
+        ffmpegs.add(process);
+      }
+
+      return process;
+    };
+  }
+
+  private static void assertTheWorkerEndedFfmpegWithSigterm(List<Process> ffmpegs) {
+    assertThat(ffmpegs)
+        .singleElement()
+        .extracting(ffmpeg -> ffmpeg.onExit().join().exitValue())
+        .isEqualTo(EXIT_CODE_OF_FFMPEG_ENDED_BY_SIGTERM);
+  }
+
   private static VariantJob.Builder audioEndsLongBeforeVideoJob(Path source) {
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_REMUX);
     job.getExecutionBuilder().setMediaSegmentCount(AUDIO_ENDS_LONG_BEFORE_VIDEO_SEGMENT_COUNT);
@@ -13630,6 +13855,13 @@ class WorkerMediaSmokeTest {
     }
   }
 
+  private static SourceStreamWithoutSamples streamWithoutSamples(
+      int streamIndex, Duration readFrom) {
+    var stream = SourceStreamWithoutSamples.newBuilder().setStreamIndex(streamIndex);
+    stream.getReadFromBuilder().setSeconds(readFrom.getSeconds()).setNanos(readFrom.getNano());
+    return stream.build();
+  }
+
   private static SourceStreamEnd streamEnd(int streamIndex, Duration endTime) {
     var streamEnd = SourceStreamEnd.newBuilder().setStreamIndex(streamIndex);
     streamEnd.getEndTimeBuilder().setSeconds(endTime.getSeconds()).setNanos(endTime.getNano());
@@ -13662,7 +13894,11 @@ class WorkerMediaSmokeTest {
                       .setJob(asTheServerSendsIt(job)))
               .build());
 
-      var failure = controlPlane.failed.get(JOB_LIMIT.toSeconds(), TimeUnit.SECONDS);
+      var report =
+          CompletableFuture.anyOf(controlPlane.failed, controlPlane.completed)
+              .get(JOB_LIMIT.toSeconds(), TimeUnit.SECONDS);
+      assertThat(report).as("the attempt's report").isInstanceOf(JobAttemptFailed.class);
+      var failure = controlPlane.failed.join();
       return new FailedExecution(
           failure,
           new MediaUploads(List.copyOf(controlPlane.names), Map.copyOf(controlPlane.segments)),

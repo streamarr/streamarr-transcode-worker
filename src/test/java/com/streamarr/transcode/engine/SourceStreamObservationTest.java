@@ -166,6 +166,24 @@ class SourceStreamObservationTest {
                 .build());
   }
 
+  @Test
+  @DisplayName(
+      "Should name each stream that the mapping chose, in its order, when the framecrc shows no"
+          + " sample of one of them")
+  void shouldNameEachStreamThatTheMappingChoseWhenTheFramecrcShowsNoSampleOfOne() {
+    readAll(
+        MAPPING
+            + HEADER
+            + """
+            0,        0,          0,       40,     1000, 0x0a1b2c3d
+            """);
+
+    var chosen = observation.chosenStreams();
+
+    assertThat(chosen.streamIndexes()).containsExactly(2, 1);
+    assertThat(chosen.observed()).extracting(ObservedSourceStream::sourceIndex).containsExactly(2);
+  }
+
   // A command that encodes the audio also decodes it to PCM as the framecrc's third stream. The
   // last Opus packet of a Matroska source lasts its whole 20 ms frame, and its DiscardPadding
   // reaches FFmpeg as side data that the decoder applies: 12 of the frame's 960 samples are the
@@ -441,6 +459,32 @@ class SourceStreamObservationTest {
         .containsExactly(
             tuple(0, MediaTime.of(Duration.ofMillis(40))),
             tuple(6, new MediaTime(2_048, SAMPLES_AT_48_KHZ)));
+  }
+
+  // The record's digits name output stream 10, which decodes source stream 6, and output stream 0.
+  @Test
+  @DisplayName(
+      "Should show the source stream of each stream that a record names as possibly shown when a"
+          + " log line runs into the record and its digits name more than one stream")
+  void shouldShowEachStreamThatARecordNamesAsPossiblyShownWhenALogLineLeavesItsStreamUnclear() {
+    readAll(TWELVE_STREAM_MAPPING + TWELVE_STREAM_HEADER + TWELVE_STREAM_RECORDS);
+
+    observation.tryRead("  Stream #0:10,     5000,       5000,       40,     1000, 0x0a1b2c3d");
+
+    assertThat(observation.chosenStreams().possiblyShown()).containsExactlyInAnyOrder(0, 6);
+  }
+
+  @Test
+  @DisplayName(
+      "Should show no stream as possibly shown when a stream mapping follows a record whose stream"
+          + " a log line leaves unclear")
+  void shouldShowNoStreamAsPossiblyShownWhenAStreamMappingFollowsAnUnclearRecord() {
+    readAll(TWELVE_STREAM_MAPPING + TWELVE_STREAM_HEADER + TWELVE_STREAM_RECORDS);
+    observation.tryRead("  Stream #0:10,     5000,       5000,       40,     1000, 0x0a1b2c3d");
+
+    readAll(TWELVE_STREAM_MAPPING);
+
+    assertThat(observation.chosenStreams().possiblyShown()).isEmpty();
   }
 
   @Test

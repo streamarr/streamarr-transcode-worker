@@ -80,6 +80,11 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
 
   void requestQuit();
 
+  /**
+   * Sends FFmpeg SIGTERM. When FFmpeg's process has a handle, the error output that carries the
+   * framecrc stays open until FFmpeg exits, so the drain holds what FFmpeg writes there as it ends.
+   * A process without a handle gets {@link Process#destroy}, which also closes that error output.
+   */
   void requestTermination();
 
   /** Waits for FFmpeg to exit; an interrupt of the waiting thread destroys FFmpeg at once. */
@@ -110,9 +115,10 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
 
   /**
    * What the exited FFmpeg read of the chosen source streams, from the framecrc that the FFmpeg
-   * that reads the source writes to its error output.
+   * that reads the source writes to its error output. The result is empty when the worker has not
+   * read that error output to its end.
    */
-  List<ObservedSourceStream> observedSourceStreams();
+  Optional<ChosenSourceStreams> chosenSourceStreams();
 
   void stopDrainingErrorOutput();
 }

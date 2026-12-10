@@ -386,8 +386,8 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
   }
 
   @Override
-  public List<ObservedSourceStream> observedSourceStreams() {
-    return encodeErrorOutput.observedSourceStreams();
+  public Optional<ChosenSourceStreams> chosenSourceStreams() {
+    return encodeErrorOutput.chosenSourceStreams();
   }
 
   @Override

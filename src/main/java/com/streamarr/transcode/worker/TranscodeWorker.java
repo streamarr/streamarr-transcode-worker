@@ -30,6 +30,7 @@ import build.buf.gen.streamarr.transcode.v1.SegmentContentType;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.SourceEndedEarly;
 import build.buf.gen.streamarr.transcode.v1.SourceStreamEnd;
+import build.buf.gen.streamarr.transcode.v1.SourceStreamWithoutSamples;
 import build.buf.gen.streamarr.transcode.v1.StartProbeCommand;
 import build.buf.gen.streamarr.transcode.v1.StartSubtitleExtractionCommand;
 import build.buf.gen.streamarr.transcode.v1.StartVariantCommand;
@@ -54,6 +55,7 @@ import com.streamarr.transcode.engine.AttemptOutcome;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
+import com.streamarr.transcode.engine.AttemptOutcome.StreamsWithoutSamples;
 import com.streamarr.transcode.engine.DeliveryCancellation;
 import com.streamarr.transcode.engine.EncoderBackend;
 import com.streamarr.transcode.engine.FfmpegTranscodeEngine;
@@ -1241,8 +1243,28 @@ public final class TranscodeWorker implements AutoCloseable {
     return switch (outcome) {
       case Completed(var sourceEnd) -> jobAttemptCompleted(job.getJobAttemptId(), sourceEnd);
       case Failed(var reason, var detail, _) -> transcodeFailure(job, reason, detail);
+      case StreamsWithoutSamples(var streams) -> streamsWithoutSamplesFailure(job, streams);
       case Stopped _ -> jobAttemptStopped(job.getJobAttemptId());
     };
+  }
+
+  // Every attempt that starts at the same segment reads the same samples, so the server does not
+  // replace the attempt with another of the same job.
+  private static EstablishWorkerSessionRequest streamsWithoutSamplesFailure(
+      VariantJob job, List<SourceEnd.StreamWithoutSamples> streams) {
+    log.warn(
+        "Variant {} of stream session {} read no sample of source streams {}",
+        job.getVariant().getVariantLabel(),
+        fromProto(job.getStreamSessionId()),
+        streams);
+    var failed =
+        JobAttemptFailed.newBuilder()
+            .setJobAttemptId(job.getJobAttemptId())
+            .setFailure(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    streams.stream()
+        .map(TranscodeWorker::sourceStreamWithoutSamples)
+        .forEach(failed::addStreamsWithoutSamples);
+    return EstablishWorkerSessionRequest.newBuilder().setJobAttemptFailed(failed).build();
   }
 
   private static EstablishWorkerSessionRequest transcodeFailure(
@@ -1506,7 +1528,18 @@ public final class TranscodeWorker implements AutoCloseable {
         .endedEarly()
         .map(TranscodeWorker::sourceEndedEarly)
         .ifPresent(completed::setSourceEndedEarly);
+    sourceEnd.streamsWithoutSamples().stream()
+        .map(TranscodeWorker::sourceStreamWithoutSamples)
+        .forEach(completed::addStreamsWithoutSamples);
     return EstablishWorkerSessionRequest.newBuilder().setJobAttemptCompleted(completed).build();
+  }
+
+  private static SourceStreamWithoutSamples sourceStreamWithoutSamples(
+      SourceEnd.StreamWithoutSamples stream) {
+    return SourceStreamWithoutSamples.newBuilder()
+        .setStreamIndex(stream.streamIndex())
+        .setReadFrom(protoDuration(stream.readFrom()))
+        .build();
   }
 
   private static SourceStreamEnd sourceStreamEnd(SourceEnd.StreamEnd streamEnd) {

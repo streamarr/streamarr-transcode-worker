@@ -3,7 +3,6 @@ package com.streamarr.transcode.engine;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Optional;
 import java.util.OptionalLong;
 
 /**
@@ -24,7 +23,7 @@ final class ProcessReads {
    * the process has exited.
    */
   static OptionalLong bytesRead(Process process) {
-    var handle = handleOf(process);
+    var handle = ProcessHandles.handleOf(process);
     if (handle.isEmpty()) {
       return OptionalLong.empty();
     }
@@ -37,16 +36,6 @@ final class ProcessReads {
     }
 
     return bytesRead;
-  }
-
-  // Process.toHandle throws for a class that does not support handles, such as a wrapper of the
-  // JDK's process that does not pass the handle on.
-  private static Optional<ProcessHandle> handleOf(Process process) {
-    try {
-      return Optional.of(process.toHandle());
-    } catch (UnsupportedOperationException _) {
-      return Optional.empty();
-    }
   }
 
   private static OptionalLong bytesReadOf(Path io) {

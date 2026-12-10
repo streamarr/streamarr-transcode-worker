@@ -5,7 +5,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -39,7 +38,7 @@ final class SourceStreamObservation {
 
   private static final Pattern TIME_BASE = Pattern.compile("#tb (\\d+): (\\d+)/(\\d+)$");
   // The digits before a record's first comma end in its stream index, and a log line that ends in
-  // digits can run into them (streamOf).
+  // digits can run into them (streamsNamedBy).
   private static final Pattern RECORD =
       Pattern.compile(
           "(\\d+), *(-?\\d+), *(-?\\d+), *(-?\\d+), *\\d+, 0x[0-9a-f]{8}"
@@ -63,6 +62,7 @@ final class SourceStreamObservation {
   private final Map<Integer, Integer> sourceIndexes = new HashMap<>();
   private final Map<Integer, Packets> packets = new HashMap<>();
   private final Set<Integer> decodedStreams = new HashSet<>();
+  private final Set<Integer> streamsOfUnclearRecords = new HashSet<>();
   private boolean mappingStarted;
 
   /**
@@ -75,6 +75,7 @@ final class SourceStreamObservation {
       sourceIndexes.clear();
       packets.clear();
       decodedStreams.clear();
+      streamsOfUnclearRecords.clear();
       mappingStarted = true;
       return false;
     }
@@ -102,6 +103,14 @@ final class SourceStreamObservation {
     }
 
     return line.startsWith("#");
+  }
+
+  /** The streams that the stream mapping chose for the framecrc, and what it showed of them. */
+  synchronized ChosenSourceStreams chosenStreams() {
+    var streamIndexes = new TreeMap<>(sourceIndexes).values().stream().distinct().toList();
+    var possiblyShown =
+        streamsOfUnclearRecords.stream().map(sourceIndexes::get).collect(Collectors.toSet());
+    return new ChosenSourceStreams(streamIndexes, streams(), possiblyShown);
   }
 
   /**
@@ -201,8 +210,9 @@ final class SourceStreamObservation {
         return;
       }
 
-      var stream = streamOf(line, recordMatch);
-      if (stream.isEmpty()) {
+      var streams = streamsNamedBy(line, recordMatch);
+      if (streams.size() != 1) {
+        streamsOfUnclearRecords.addAll(streams);
         return;
       }
 
@@ -217,7 +227,7 @@ final class SourceStreamObservation {
 
       var end = Math.addExact(start, Long.parseLong(recordMatch.group(4)));
       var read = Packets.of(start, end, (flags & KEYFRAME) != 0);
-      packets.merge(stream.getAsInt(), read, Packets::andThen);
+      packets.merge(streams.getFirst(), read, Packets::andThen);
     } catch (ArithmeticException | NumberFormatException _) {
       // A packet whose times do not fit 64 bits names no position on the attempt's timeline.
     }
@@ -226,25 +236,20 @@ final class SourceStreamObservation {
   // A record that starts its line, or follows a log line's prefix, names its stream with all of
   // its digits. Otherwise part of a log line's message precedes the record and can end in digits
   // of its own: a record of stream 10 after "Stream #0:" reads as a record of stream 0 does after
-  // "Stream #0:1". The record then counts for the one stream that an end of its digits names, and
-  // for no stream when several ends do, as a count for the wrong stream could move that stream's
-  // end by minutes.
-  private OptionalInt streamOf(String line, Matcher recordMatch) {
+  // "Stream #0:1". The record then names each stream that an end of its digits names. It counts
+  // only for a stream that it alone names, as a count for the wrong stream could move that
+  // stream's end by minutes.
+  private List<Integer> streamsNamedBy(String line, Matcher recordMatch) {
     var digits = recordMatch.group(1);
     if (followsNoLogMessage(line, recordMatch.start()) && namesAStream(digits)) {
-      return OptionalInt.of(Integer.parseInt(digits));
+      return List.of(Integer.parseInt(digits));
     }
 
-    var namingEnds =
-        IntStream.range(0, digits.length())
-            .mapToObj(digits::substring)
-            .filter(this::namesAStream)
-            .toList();
-    if (namingEnds.size() != 1) {
-      return OptionalInt.empty();
-    }
-
-    return OptionalInt.of(Integer.parseInt(namingEnds.getFirst()));
+    return IntStream.range(0, digits.length())
+        .mapToObj(digits::substring)
+        .filter(this::namesAStream)
+        .map(Integer::parseInt)
+        .toList();
   }
 
   private static boolean followsNoLogMessage(String line, int recordStart) {
