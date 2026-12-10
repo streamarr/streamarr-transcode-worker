@@ -116,6 +116,8 @@ public sealed interface VideoDecision {
    *     when the output is PQ
    * @param assumedSourceMatrix the matrix with which the encode reads the source's pixels; empty
    *     when the encode reads each frame with the matrix that the frame names
+   * @param burnedInSubtitle the image subtitle that the encode draws onto every picture; empty for
+   *     an encode that draws none
    */
   @Builder
   record Encode(
@@ -134,7 +136,8 @@ public sealed interface VideoDecision {
       boolean softwareEncoder,
       @NonNull PictureFormat outputPictureFormat,
       @NonNull Optional<StaticHdrMetadata> staticHdrMetadata,
-      @NonNull Optional<AssumedSourceMatrix> assumedSourceMatrix)
+      @NonNull Optional<AssumedSourceMatrix> assumedSourceMatrix,
+      @NonNull Optional<BurnedInSubtitle> burnedInSubtitle)
       implements VideoDecision {
 
     // A PQ or HLG picture in 8 bits bands visibly, and FFmpeg's tonemapx filter aborts the process
@@ -156,6 +159,12 @@ public sealed interface VideoDecision {
         throw new IllegalArgumentException(
             "only an encode of an SDR or untagged source assumes a source matrix");
       }
+
+      // FFmpeg draws a video stream onto itself without an error.
+      if (burnedInSubtitle.filter(subtitle -> subtitle.streamIndex() == streamIndex).isPresent()) {
+        throw new IllegalArgumentException(
+            "an encode burns in a subtitle stream, not its own video stream " + streamIndex);
+      }
     }
 
     private static boolean outputsHdr(VideoDynamicRange range) {
@@ -172,6 +181,7 @@ public sealed interface VideoDecision {
       private PictureFormat outputPictureFormat = PictureFormat.EIGHT_BIT_420;
       private Optional<StaticHdrMetadata> staticHdrMetadata = Optional.empty();
       private Optional<AssumedSourceMatrix> assumedSourceMatrix = Optional.empty();
+      private Optional<BurnedInSubtitle> burnedInSubtitle = Optional.empty();
     }
   }
 }
