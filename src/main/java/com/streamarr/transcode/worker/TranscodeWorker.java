@@ -109,6 +109,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -740,11 +741,15 @@ public final class TranscodeWorker implements AutoCloseable {
   // Reads the first sample of each rendition's track, from which the renditions' grids count (ADR
   // 0043), and then, in ascending source stream index, the stream of each rendition that the job
   // encodes in a layout that it names or to FLAC. A FLAC frame holds its track's sample rate
-  // divided by 20, so the read of a FLAC rendition's stream must name that rate. The read of each
-  // encoded stream also decodes the stream's first packets. Every attempt drops each copied packet
-  // that starts before zero, and a copied Opus track's PreSkip falls by the samples of those
-  // packets. The worker then reads each copied Opus track whose first packet starts before zero,
-  // with the track's first packets, in ascending source stream index.
+  // divided by 20, so the read of a FLAC rendition's stream must name that rate. Every attempt
+  // drops each copied packet that starts before zero, and the grids count from the copied default
+  // track's first packet at or after zero. So when the copied default track starts before zero and
+  // is neither Opus nor E-AC-3, the reads include that track's stream. The read of each of those
+  // streams also decodes the stream's first packets. The engine counts a copied E-AC-3 track's
+  // packets from the track's sample rate alone, so the worker reads such a default track's facts
+  // and decodes none of the track's packets. A copied Opus track's PreSkip falls by the samples
+  // of the packets before zero. The worker then reads each copied Opus track whose first packet
+  // starts before zero, with the track's first packets, in ascending source stream index.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
@@ -752,8 +757,15 @@ public final class TranscodeWorker implements AutoCloseable {
     var firstSamples = readFirstSamples(job, source, starts);
     var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
     var flac = WorkerVariantJobMapper.flacRenditionsOf(job);
+    var copiedDefault = copiedDefaultFromBeforeZero(job, firstSamples);
+    var copiedEac3 = WorkerVariantJobMapper.copiedEac3RenditionStreamsOf(job);
+    var decodedDefault = copiedDefault.filter(Predicate.not(copiedEac3::contains));
     var streams =
-        Stream.concat(layouts.keySet().stream(), flac.stream()).sorted().distinct().toList();
+        Stream.of(layouts.keySet().stream(), flac.stream(), decodedDefault.stream())
+            .flatMap(Function.identity())
+            .sorted()
+            .distinct()
+            .toList();
     var facts = new TreeMap<Integer, SourceAudio>();
     for (var streamIndex : streams) {
       var specifier = String.valueOf(streamIndex);
@@ -771,12 +783,39 @@ public final class TranscodeWorker implements AutoCloseable {
       facts.put(streamIndex, ChosenAudio.factsOf(stream, levels, frames));
     }
 
+    var eac3Default = copiedDefault.filter(copiedEac3::contains);
+    if (eac3Default.isPresent()) {
+      var streamIndex = eac3Default.orElseThrow();
+      var stream = ffprobe.readChosenAudio(source, String.valueOf(streamIndex));
+      facts.put(streamIndex, ChosenAudio.factsOf(stream, Optional.empty()));
+    }
+
     for (var streamIndex : copiedOpusFromBeforeZero(job, firstSamples)) {
       var copied = ffprobe.readCopiedAudioAndItsFirstPackets(source, String.valueOf(streamIndex));
       facts.put(streamIndex, ChosenAudio.factsOf(copied));
     }
 
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
+  }
+
+  // Returns the copied default track's stream when the job encodes a rendition, the track is not
+  // Opus, and the track's first packet starts before zero. Only an encoded rendition counts a grid.
+  // The worker reads a copied Opus track's first packets instead of its frames.
+  private static Optional<Integer> copiedDefaultFromBeforeZero(
+      VariantJob job, Map<Integer, StreamTime> firstSamples) {
+    var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
+    if (copies.containsAll(WorkerVariantJobMapper.renditionStreamsOf(job))) {
+      return Optional.empty();
+    }
+
+    var defaultTrack = job.getDecision().getAudioRenditions().getDefaultTrackStreamIndex();
+    return Optional.ofNullable(firstSamples.get(defaultTrack))
+        .filter(firstSample -> firstSample.ticks() < 0)
+        .map(_ -> defaultTrack)
+        .filter(copies::contains)
+        .filter(
+            streamIndex ->
+                !WorkerVariantJobMapper.copiedOpusRenditionStreamsOf(job).contains(streamIndex));
   }
 
   private static List<Integer> copiedOpusFromBeforeZero(

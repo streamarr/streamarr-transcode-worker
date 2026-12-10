@@ -201,6 +201,9 @@ class WorkerMediaSmokeTest {
   private static final int REPLACEMENT_START_SEQUENCE_NUMBER = 2;
   // A FLAC encode codes the sample rate divided by 20 a frame (ADR 0043).
   private static final int FLAC_FRAME_SAMPLES_AT_48_KHZ = 2_400;
+  // The sources' copied AAC default track holds a 48 kHz tone in packets of 1,024 samples.
+  private static final int AAC_TRACK_RATE = 48_000;
+  private static final int AAC_FRAME_SAMPLES = 1_024;
   // The seekable sources' 6 s period in their 48 kHz audio timescale.
   private static final long SEEKABLE_SOURCE_AUDIO_PERIOD_TICKS = 6L * 48_000;
 
@@ -2316,9 +2319,9 @@ class WorkerMediaSmokeTest {
     var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
 
     var rate = renditionRateOf(uploads, 2);
-    var grid = new FrameGrid(firstSampleOf(source, 1, rate), frameSamples);
+    var grid = new FrameGrid(firstKeptAacSampleOf(source, rate), frameSamples);
     assertThat(Math.floorMod(grid.origin(), frameSamples))
-        .as("the default track's first packet lies off the grid that counts from zero")
+        .as("the default track's first kept packet lies off the grid that counts from zero")
         .isNotZero();
     assertEveryFrameStartsOnTheGrid(uploads, 2, grid);
     assertThat(renditionSamplesOf(uploads, 2, 0))
@@ -2392,7 +2395,7 @@ class WorkerMediaSmokeTest {
 
     var grid =
         new FrameGrid(
-            firstSampleOf(source, 1, COUNTED_AUDIO_SAMPLE_RATE), FLAC_FRAME_SAMPLES_AT_48_KHZ);
+            firstKeptAacSampleOf(source, COUNTED_AUDIO_SAMPLE_RATE), FLAC_FRAME_SAMPLES_AT_48_KHZ);
     var trackStart = Math.toIntExact(probedStartOf(source, 2, COUNTED_AUDIO_SAMPLE_RATE));
     var firstFrame = Math.toIntExact(grid.lastPointAtOrBefore(trackStart));
     assertThat(firstFrame).as("the grid point before the track's start").isLessThan(trackStart);
@@ -2417,6 +2420,144 @@ class WorkerMediaSmokeTest {
     assertThat(laterDelivered.sourceSamples(laterDelivered.firstTime(), LATE_TRACK_SAMPLES))
         .as("the source's samples that the attempt from segment 2 delivers")
         .isEqualTo(new SourceSamples(LATE_TRACK_SAMPLES - laterDelivered.firstTime(), 0, 0));
+  }
+
+  // The second track is the counted source's audio over the fixture's 10 s, as 32-bit FLAC: its
+  // sample n holds n + 1. FFmpeg's Matroska muxer writes the copied AAC default track's first
+  // packet, which holds the AAC encoder's priming, 21 ms before zero. Every attempt drops that
+  // packet, so the AAC rendition's first kept packet starts 16 samples after zero. A FLAC encode in
+  // a named layout codes 2,400 samples a frame at 48 kHz. The attempts from segments 1, 2 and 3
+  // seek to 0 s, 3 s and 6 s.
+  @Test
+  @DisplayName(
+      "Should deliver every source sample from the copied default track's first kept packet on, in"
+          + " every attempt, when an encoded rendition's track starts with the source")
+  void
+      shouldDeliverEverySourceSampleFromTheDefaultTracksFirstKeptPacketOnWhenAnEncodedTrackStartsWithTheSource()
+          throws Exception {
+    var source =
+        sourceWhoseSecondTrackTakesTimes(
+            "PTS",
+            countedAudioInput(FIXTURE_SAMPLES),
+            List.of("-c:a:1", "flac", "-sample_fmt:a:1", "s32"));
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, monoFlac()));
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var firstKept = Math.toIntExact(firstKeptAacSampleOf(source, COUNTED_AUDIO_SAMPLE_RATE));
+    assertThat(firstSampleOf(source, 1, COUNTED_AUDIO_SAMPLE_RATE))
+        .as("the copied track's first packet")
+        .isNegative();
+    assertThat(renditionSamplesOf(uploads, 1, 0).getFirst().decodeTime())
+        .as("the copied rendition's first packet")
+        .isEqualTo(firstKept);
+    var delivered = DeliveredAudio.of(playable(uploads.contentOf(uploadsOfRendition(uploads, 2))));
+    assertThat(delivered.sourceSamples(0, FIXTURE_SAMPLES))
+        .as("the source's samples that the attempt from the start delivers")
+        .isEqualTo(new SourceSamples(FIXTURE_SAMPLES - firstKept, firstKept, 0));
+    assertThat(delivered.deliveredTwice()).as("times that two delivered samples share").isZero();
+    for (var sequenceNumber : List.of(1, 2, 3)) {
+      var later =
+          execute(engine(softwareCapabilities()), root, attemptFromSegment(job, sequenceNumber));
+      var joined = DeliveredAudio.of(playable(joinedAt(uploads, later, sequenceNumber)));
+      assertThat(joined.sourceSamples(0, FIXTURE_SAMPLES))
+          .as("the source's samples after the attempt from segment %d", sequenceNumber)
+          .isEqualTo(new SourceSamples(FIXTURE_SAMPLES - firstKept, firstKept, 0));
+      assertThat(joined.deliveredTwice())
+          .as("times that two samples share after the attempt from segment %d", sequenceNumber)
+          .isZero();
+    }
+  }
+
+  // FFmpeg's E-AC-3 encoder codes one audio block, 256 samples, a frame at 6,144 kb/s, and its
+  // first frame starts one block before zero. Matroska keeps that time as -5 ms. FFmpeg's MP4 muxer
+  // groups six such frames into each sample of the copy. Every attempt drops the copy's first
+  // sample, which starts before zero, so the copy's first kept sample starts 1,536 samples after
+  // the copy's first frame.
+  @Test
+  @DisplayName(
+      "Should start every frame of an encoded rendition on the grid from the copied default track's"
+          + " first kept sample when the copied track is E-AC-3 in frames of one audio block")
+  void
+      shouldStartEveryFrameOfAnEncodeOnTheGridFromTheCopiesFirstKeptSampleWhenTheCopiedDefaultIsEac3InFramesOfOneBlock()
+          throws Exception {
+    var source = sourceWithAnEac3DefaultTrackInFramesOfOneBlock();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("eac3"))
+            .putRenditionsByStreamIndex(2, renditionWith(encodedTo("aac")))
+            .setDefaultTrackStreamIndex(1);
+    var job =
+        inSegmentsOf3Seconds(
+            renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, renditions));
+
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var firstKept = renditionSamplesOf(uploads, 1, 0).getFirst().decodeTime();
+    assertThat(firstKept)
+        .as("the copy's first kept sample, one sample of six blocks after the copy's first frame")
+        .isEqualTo(firstSampleOf(source, 1, 48_000) + 1_536);
+    var grid = new FrameGrid(firstKept, 1_024);
+    assertThat(Math.floorMod(grid.origin(), 1_024))
+        .as("the copy's first kept sample lies off the grid that counts from zero")
+        .isNotZero();
+    assertEveryFrameStartsOnTheGrid(uploads, 2, grid);
+  }
+
+  // Returns a source with the fixture's video, a 48 kHz stereo tone as E-AC-3 at 6,144 kb/s, and a
+  // 660 Hz tone as FLAC.
+  private Path sourceWithAnEac3DefaultTrackInFramesOfOneBlock() throws Exception {
+    copyMedia();
+    var source = root.resolve("eac3-in-frames-of-one-block.mkv");
+    runFfmpeg(
+        List.of(
+            "-i",
+            root.resolve("movie.mkv").toString(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:sample_rate=48000:duration=10",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "2:a:0",
+            "-c:v",
+            "copy",
+            "-c:a:0",
+            "eac3",
+            "-ac:a:0",
+            "2",
+            "-b:a:0",
+            "6144k",
+            "-c:a:1",
+            "flac"),
+        source);
+    return source;
+  }
+
+  // Returns stream 2's rendition as the server serves it after a replacement attempt: the first
+  // attempt's initialization segment and media segments up to the replacement's first segment,
+  // and then the replacement's media segments.
+  private static byte[] joinedAt(MediaUploads first, MediaUploads replacement, int sequenceNumber) {
+    var before =
+        Stream.concat(
+                Stream.of("2/init.mp4"),
+                IntStream.range(0, sequenceNumber)
+                    .mapToObj(number -> "2/segment" + number + ".m4s"))
+            .toList();
+    var after =
+        uploadsOfRendition(replacement, 2).stream()
+            .filter(name -> !name.endsWith("/init.mp4"))
+            .toList();
+    var joined = new ByteArrayOutputStream();
+    joined.writeBytes(first.contentOf(before));
+    joined.writeBytes(replacement.contentOf(after));
+    return joined.toByteArray();
   }
 
   // The second track is a 660 Hz tone, late by the case's offset, in the case's codec. AAC codes
@@ -2682,7 +2823,7 @@ class WorkerMediaSmokeTest {
         .isNotEmpty()
         .allMatch(sample -> sample.duration() == frameSamples);
     assertEveryFrameStartsOnTheGrid(
-        uploads, 2, new FrameGrid(firstSampleOf(source, 1, rate), frameSamples));
+        uploads, 2, new FrameGrid(firstKeptAacSampleOf(source, rate), frameSamples));
     assertThat(frameStartsOf(laterUploads, 2, 2))
         .as("the frames of segment 2 that the attempt from segment 2 writes")
         .isNotEmpty()
@@ -2739,7 +2880,9 @@ class WorkerMediaSmokeTest {
     assertThat(renditionOf(uploads, 2))
         .containsExactly("%s,audio,%d,2".formatted(encode.codec(), encode.rate()));
     assertEveryFrameStartsOnTheGrid(
-        uploads, 2, new FrameGrid(firstSampleOf(source, 1, encode.rate()), encode.frameSamples()));
+        uploads,
+        2,
+        new FrameGrid(firstKeptAacSampleOf(source, encode.rate()), encode.frameSamples()));
     assertThat(frameStartsOf(laterUploads, 2, 2))
         .as("the frames of segment 2 that the attempt from segment 2 writes")
         .isNotEmpty()
@@ -2912,7 +3055,7 @@ class WorkerMediaSmokeTest {
 
     assertThat(renditionOf(uploads, 2)).containsExactly("aac,audio,48000,2");
     assertEveryFrameStartsOnTheGrid(
-        uploads, 2, new FrameGrid(firstSampleOf(source, 1, 48_000), 1_024));
+        uploads, 2, new FrameGrid(firstKeptAacSampleOf(source, 48_000), 1_024));
     var trackStart = probedStartOf(source, 2, 48_000);
     assertThat(frameStartsOf(uploads, 2, 0).getFirst())
         .as("the first frame starts less than two frames before the track's probed start")
@@ -2948,7 +3091,7 @@ class WorkerMediaSmokeTest {
 
     var grid =
         new FrameGrid(
-            firstSampleOf(source, 1, COUNTED_AUDIO_SAMPLE_RATE), FLAC_FRAME_SAMPLES_AT_48_KHZ);
+            firstKeptAacSampleOf(source, COUNTED_AUDIO_SAMPLE_RATE), FLAC_FRAME_SAMPLES_AT_48_KHZ);
     var trackStart = Math.toIntExact(probedStartOf(source, 2, COUNTED_AUDIO_SAMPLE_RATE));
     var trackEnd = trackStart + SHORT_TRACK_SAMPLES;
     var advertisedEnd = FIXTURE_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
@@ -2976,6 +3119,7 @@ class WorkerMediaSmokeTest {
   }
 
   private static final int FIXTURE_SECONDS = 10;
+  private static final int FIXTURE_SAMPLES = FIXTURE_SECONDS * COUNTED_AUDIO_SAMPLE_RATE;
   private static final int SHORT_TRACK_SAMPLES = 2 * COUNTED_AUDIO_SAMPLE_RATE;
 
   // The late track's 9 s end at 9.5 s, inside the fixture's 10 s and inside segment 3 of 3 s.
@@ -3684,6 +3828,17 @@ class WorkerMediaSmokeTest {
   }
 
   private record PlacedSample(long decodeTime, long duration, long size) {}
+
+  // Returns the time of the copied AAC default track's first packet at or after zero, in samples of
+  // the given rate. The time rounds to the nearest sample of the rate, as the worker's grid rounds
+  // the time.
+  private static long firstKeptAacSampleOf(Path source, int sampleRate) throws Exception {
+    var first = firstSampleOf(source, 1, AAC_TRACK_RATE);
+    var kept = first + Math.max(0, Math.ceilDiv(-first, AAC_FRAME_SAMPLES)) * AAC_FRAME_SAMPLES;
+    return BigDecimal.valueOf(kept * sampleRate)
+        .divide(BigDecimal.valueOf(AAC_TRACK_RATE), 0, RoundingMode.HALF_UP)
+        .longValueExact();
+  }
 
   // The time of the stream's first packet in samples of the stream's rate, on the source's own
   // timeline, which starts at zero.

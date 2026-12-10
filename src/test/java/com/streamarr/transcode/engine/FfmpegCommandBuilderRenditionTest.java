@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -44,6 +45,10 @@ class FfmpegCommandBuilderRenditionTest {
   // The first grid point at or after 60 s, counted from -21 ms in AAC frames, as samples.
   private static final String AAC_GRID_POINT_FROM_60_S =
       "60*SR+mod(round(-21*SR/1000)-60*SR,(1024))";
+  // A TOC byte names a mono packet of one CELT frame of 2.5 ms (RFC 6716, 3.1), or a packet whose
+  // frame count byte follows (code 3).
+  private static final int CELT_2_5_MS = 0xE0;
+  private static final int NO_FRAMES = 0x03;
 
   private final FfmpegCommandBuilder builder =
       new FfmpegCommandBuilder("ffmpeg", Duration.ofSeconds(1));
@@ -671,6 +676,88 @@ class FfmpegCommandBuilderRenditionTest {
             "," + startingTheInputAt(AAC_GRID_POINT_FROM_60_S + "-(0)-floor(2*SR/(1024))*(1024)"));
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("defaultTracksFromBeforeZero")
+  @DisplayName(
+      "Should count an encoded rendition's grid from the first sample that every attempt keeps of"
+          + " the default track when that track's first packet starts before zero")
+  void shouldCountAnEncodesGridFromTheDefaultTracksFirstKeptSampleWhenItStartsBeforeZero(
+      String track, AudioRendition defaultTrack, String origin) {
+    var encode = rendition(2, encode("aac", "stereo").build(), source("ac3", "stereo"));
+    var decision =
+        decisionOf(
+            TranscodeMode.AUDIO_TRANSCODE, defaultTrack, startingAt(encode, AT_HALF_A_SECOND));
+
+    var cmd = command(request(decision).build());
+
+    assertThat(valueOf(cmd, "-filter:a:1"))
+        .as(track)
+        .contains("round(500*SR/1000)-" + origin + "+(");
+  }
+
+  // A copy's first packet 21 ms before zero starts 1,008 samples of 48 kHz before zero. The copied
+  // AAC track's next packet then starts at 16, AC-3's at 528 and TrueHD's at 32. FFmpeg's MP4 muxer
+  // writes each E-AC-3 sample with six audio blocks, 1,536 samples, whatever each frame holds.
+  private static Stream<Arguments> defaultTracksFromBeforeZero() {
+    var aac = trackWithFrames("aac", new TrackFrames(new StreamTime(0, 1, 1000), 1024, 1024));
+    var ac3 = trackWithFrames("ac3", new TrackFrames(new StreamTime(0, 1, 1000), 1280, 1536));
+    var trueHd = trackWithFrames("truehd", new TrackFrames(new StreamTime(0, 1, 1000), 40, 40));
+    var eac3InFramesOfOneBlock =
+        trackWithFrames("eac3", new TrackFrames(new StreamTime(0, 1, 1000), 256, 256));
+    var oneBlockBeforeZero = new StreamTime(-256, 1, 48_000);
+    var beforeZero = new StreamTime(-200, 1, 48_000);
+    return Stream.of(
+        Arguments.of(
+            "a copied AAC track whose packets hold 1,024 samples",
+            startingAt(copy(1, aac), MINUS_21_MS),
+            "round(16*SR/48000)"),
+        Arguments.of(
+            "a copied E-AC-3 track whose frames hold one audio block, six to each MP4 sample",
+            startingAt(copy(1, eac3InFramesOfOneBlock), oneBlockBeforeZero),
+            "round(1280*SR/48000)"),
+        Arguments.of(
+            "a copied E-AC-3 track whose frames the worker did not read",
+            startingAt(copy(1, source("eac3", "stereo")), oneBlockBeforeZero),
+            "round(1280*SR/48000)"),
+        Arguments.of(
+            "a copied AC-3 track whose frames hold 1,536 samples",
+            startingAt(copy(1, ac3), MINUS_21_MS),
+            "round(528*SR/48000)"),
+        Arguments.of(
+            "a copied TrueHD track whose access units hold 40 samples",
+            startingAt(copy(1, trueHd), MINUS_21_MS),
+            "round(32*SR/48000)"),
+        Arguments.of(
+            "a copied Opus track whose packets of 2.5 ms start 200 samples before zero",
+            startingAt(copy(1, opusWithPackets(CELT_2_5_MS, CELT_2_5_MS)), beforeZero),
+            "round(40*SR/48000)"),
+        Arguments.of(
+            "a copied Opus track whose packets that the worker read end before zero",
+            startingAt(copy(1, opusWithPackets(CELT_2_5_MS)), beforeZero),
+            "round(-200*SR/48000)"),
+        Arguments.of(
+            "a copied Opus track with a packet that the producer's reader refuses",
+            startingAt(copy(1, opusWithPackets(NO_FRAMES)), beforeZero),
+            "round(-200*SR/48000)"),
+        Arguments.of(
+            "a copied AC-3 track whose frames the worker did not read",
+            startingAt(copy(1, source("ac3", "stereo")), MINUS_21_MS),
+            "round(-21*SR/1000)"),
+        Arguments.of(
+            "a copied AAC track whose sample rate the worker did not read",
+            startingAt(
+                copy(1, aac.toBuilder().sampleRate(OptionalInt.empty()).build()), MINUS_21_MS),
+            "round(-21*SR/1000)"),
+        Arguments.of(
+            "a copied AAC track whose first packet starts at zero",
+            startingAt(copy(1, aac), new StreamTime(0, 1, 1000)),
+            "round(0*SR/1000)"),
+        Arguments.of(
+            "an encoded AAC track, which keeps its first sample",
+            startingAt(rendition(1, encode("aac", "stereo").build(), aac), MINUS_21_MS),
+            "round(-21*SR/1000)"));
+  }
+
   // Matroska rounds each packet's time to the millisecond, a coarser step than a sample at 48 kHz.
   // FFmpeg's decoder can give a frame its packet's rounded time, so a decoded frame can start a few
   // samples off the frames that the worker read of the track. A bound lasts a tick and a sample.
@@ -1106,6 +1193,16 @@ class FfmpegCommandBuilderRenditionTest {
     return rendition(streamIndex, copy);
   }
 
+  private static AudioRendition copy(int streamIndex, SourceAudio source) {
+    var copy =
+        AudioDecision.builder()
+            .mode(AudioMode.COPY)
+            .codec(source.codec())
+            .channels(source.channels())
+            .build();
+    return rendition(streamIndex, copy, source);
+  }
+
   private static AudioRendition rendition(int streamIndex, AudioDecision decision) {
     return AudioRendition.builder().streamIndex(streamIndex).decision(decision).build();
   }
@@ -1195,6 +1292,19 @@ class FfmpegCommandBuilderRenditionTest {
         .channelLayout(Optional.of("stereo"))
         .sampleRate(OptionalInt.of(48_000))
         .frames(Optional.of(frames))
+        .build();
+  }
+
+  private static SourceAudio opusWithPackets(int... tocBytes) {
+    return SourceAudio.builder()
+        .codec("opus")
+        .channels(2)
+        .channelLayout(Optional.of("stereo"))
+        .sampleRate(OptionalInt.of(48_000))
+        .firstPackets(
+            IntStream.of(tocBytes)
+                .mapToObj(toc -> ByteBuffer.wrap(new byte[] {(byte) toc, 0}).asReadOnlyBuffer())
+                .toList())
         .build();
   }
 

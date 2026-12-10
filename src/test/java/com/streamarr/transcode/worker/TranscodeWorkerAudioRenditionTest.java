@@ -141,11 +141,36 @@ class TranscodeWorkerAudioRenditionTest {
         {"pts":554,"nb_samples":960},{"pts":574,"nb_samples":960},{"pts":594,"nb_samples":960},
         {"pts":614,"nb_samples":960},{"pts":634,"nb_samples":960}]""";
 
+  // The pinned ffprobe prints this for the read of a Matroska AAC track's facts and first frames.
+  // The track's first packet, at -21 ms, holds the encoder's priming, and the decoder drops that
+  // packet's samples.
+  private static final String AAC_FROM_BEFORE_ZERO =
+      """
+      {"frames":[{"pts":0,"nb_samples":1024},{"pts":21,"nb_samples":1024},
+          {"pts":43,"nb_samples":1024},{"pts":64,"nb_samples":1024},{"pts":85,"nb_samples":1024},
+          {"pts":107,"nb_samples":1024},{"pts":128,"nb_samples":1024}],
+        "streams":[{"index":1,"codec_name":"aac","profile":"LC","codec_type":"audio",
+          "sample_fmt":"fltp","sample_rate":"48000","channels":1,"channel_layout":"mono",
+          "bits_per_sample":0,"initial_padding":1024,"time_base":"1/1000","start_pts":0,
+          "start_time":"0.000000"}]}
+      """;
+
+  // The pinned ffprobe prints this for the read of a Matroska E-AC-3 track's facts. The track's
+  // first packet starts at -5 ms.
+  private static final String EAC3_FACTS =
+      """
+      {"streams":[{"index":1,"codec_name":"eac3","codec_type":"audio","sample_fmt":"fltp",
+          "sample_rate":"48000","channels":2,"channel_layout":"stereo","bits_per_sample":0,
+          "initial_padding":256,"time_base":"1/1000","start_pts":0,"start_time":"0.000000"}]}
+      """;
+
   private static final String FIRST_PACKET_ONLY = "%+#1";
   // Each TOC byte names a mono packet of one CELT frame of 5 or 20 ms (RFC 6716, 3.1).
   private static final int CELT_5_MS = 0xE8;
   private static final int CELT_20_MS = 0xF8;
   private static final String STARTS_AT_ZERO = starts("matroska,webm", "0.000000", Map.of());
+  private static final String STREAM_2_STARTS_AT_HALF_A_SECOND =
+      starts("matroska,webm", "0.000000", Map.of(1, "0.000000", 2, "0.500000"));
 
   @TempDir Path tempDir;
 
@@ -950,12 +975,115 @@ class TranscodeWorkerAudioRenditionTest {
         .containsSequence("-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "128k");
   }
 
+  // Every attempt drops the copy's first packet, which starts 1,008 samples of 48 kHz before zero.
+  // The copy's next packet starts 1,024 samples later, at 16.
   @Test
   @DisplayName(
-      "Should count an encoded rendition's grid from the copied default track's first packet, and"
-          + " the rendition's own start from its stream's probed start, when the job encodes a"
-          + " rendition beside the copied default track")
-  void shouldCountAnEncodesGridFromTheCopiedDefaultTracksFirstPacketWhenTheJobCopiesTheDefault()
+      "Should count an encoded rendition's grid from the copied default track's first packet at or"
+          + " after zero, and the rendition's own start from its stream's probed start, when the"
+          + " copied default track's first packet starts before zero")
+  void
+      shouldCountAnEncodesGridFromTheCopiedDefaultTracksFirstKeptPacketWhenTheTrackStartsBeforeZero()
+          throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = aacEncodeOfStream2BesideTheCopiedDefaultTrack();
+
+    var connection = start(launcher, matroskaWhoseCopiedAacStartsBeforeZero(), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:1"))
+        .as(
+            "stream 2 starts 500 ms after the source's start, and the copy's first kept packet 16"
+                + " samples of 48 kHz after zero")
+        .contains("round(500*SR/1000)-round(16*SR/48000)+");
+  }
+
+  // Every attempt drops the copy's first packet, a CELT frame of 5 ms. That packet starts 192
+  // samples of 48 kHz before zero, and the copy's next packet starts 240 samples later, at 48.
+  @Test
+  @DisplayName(
+      "Should count an encoded rendition's grid from the copied Opus default track's first packet"
+          + " at or after zero when that track's first packet starts before zero")
+  void
+      shouldCountAnEncodesGridFromTheCopiedOpusDefaultTracksFirstKeptPacketWhenTheTrackStartsBeforeZero()
+          throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, renditionOf(encoded("aac")))
+            .putRenditionsByStreamIndex(2, copied("opus"))
+            .setDefaultTrackStreamIndex(2);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
+    var ffprobe =
+        opusStream2Of(firstPacket(-4, "1/1000"), () -> printing(opusPacketsOf(List.of(CELT_5_MS))));
+
+    var connection = start(launcher, ffprobe, job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:0"))
+        .as("the copy's first kept packet starts 48 samples of 48 kHz after zero")
+        .contains("-round(48*SR/48000)+");
+  }
+
+  @Test
+  @DisplayName(
+      "Should start the attempt without decoding the copied default track when the job copies every"
+          + " rendition")
+  void shouldStartTheAttemptWithoutDecodingTheCopiedDefaultTrackWhenTheJobCopiesEveryRendition()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_REMUX, copied("ac3"));
+    var ffprobe =
+        ffprobeStarting(
+            command ->
+                decodesStream1(command)
+                    ? ScriptedProcess.builder().output(new byte[0]).exitCode(1).build()
+                    : printing(copiedAacAnswerOf(command)));
+
+    var connection = start(launcher, ffprobe, job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+  }
+
+  // FFmpeg's MP4 muxer writes each E-AC-3 sample with six audio blocks, 1,536 samples. Every
+  // attempt drops the copy's first sample, which starts 240 samples of 48 kHz before zero, so the
+  // copy's first kept sample starts at 1,296.
+  @Test
+  @DisplayName(
+      "Should count an encoded rendition's grid from the copied E-AC-3 default track's first kept"
+          + " sample without decoding that track when the track's first packet starts before zero")
+  void shouldCountAnEncodesGridWithoutDecodingTheCopiedEac3DefaultTrackWhenItStartsBeforeZero()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copied("eac3"))
+            .putRenditionsByStreamIndex(2, renditionOf(encoded("aac")))
+            .setDefaultTrackStreamIndex(1);
+    var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
+    var ffprobe =
+        ffprobeStarting(
+            command ->
+                decodesStream1(command)
+                    ? ScriptedProcess.builder().output(new byte[0]).exitCode(1).build()
+                    : printing(
+                        copiedDefaultAnswerOf(command, firstPacket(-5, "1/1000"), EAC3_FACTS)));
+
+    var connection = start(launcher, ffprobe, job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(optionOf(launcher, job, "-filter:a:1"))
+        .as(
+            "stream 2 starts 500 ms after the source's start, and the copy's first kept sample"
+                + " starts at sample 1,296 of 48 kHz")
+        .contains("round(500*SR/1000)-round(1296*SR/48000)+");
+  }
+
+  @Test
+  @DisplayName(
+      "Should count an encoded rendition's grid from the copied default track's first packet when"
+          + " ffprobe decodes no frames of the copied default track")
+  void shouldCountAnEncodesGridFromTheCopiedDefaultTracksFirstPacketWhenFfprobeDecodesNoFrames()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = aacEncodeOfStream2BesideTheCopiedDefaultTrack();
@@ -1003,7 +1131,7 @@ class TranscodeWorkerAudioRenditionTest {
     later.getExecutionBuilder().setStartSequenceNumber(1).getSeekPositionBuilder().setSeconds(1);
     var fromSegment1 = later.build();
     var launcher = writingTwoSecondsOfTwoSoundTracks();
-    var connection = start(launcher, matroskaWhoseStream2StartsAtHalfASecond(), fromSegment0);
+    var connection = start(launcher, matroskaWhoseCopiedAacStartsBeforeZero(), fromSegment0);
     awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
     var readsOfTheFirstAttempt = List.copyOf(probeCommands);
 
@@ -1015,10 +1143,10 @@ class TranscodeWorkerAudioRenditionTest {
         EventCase.JOB_ATTEMPT_COMPLETED,
         EventCase.JOB_ATTEMPT_STARTED,
         EventCase.JOB_ATTEMPT_COMPLETED);
-    assertThat(optionOf(launcher, fromSegment0, "-filter:a:1")).contains("-round(-21*SR/1000)+");
+    assertThat(optionOf(launcher, fromSegment0, "-filter:a:1")).contains("-round(16*SR/48000)+");
     assertThat(optionOf(launcher, fromSegment1, "-filter:a:1"))
         .as("the first grid point at or after the first segment's start, at 1 s")
-        .contains("1*SR+mod(round(-21*SR/1000)-1*SR,(");
+        .contains("1*SR+mod(round(16*SR/48000)-1*SR,(");
     assertThat(probeCommands.subList(readsOfTheFirstAttempt.size(), probeCommands.size()))
         .as("the second attempt's reads name neither its first segment nor its seek")
         .isEqualTo(readsOfTheFirstAttempt);
@@ -1489,8 +1617,47 @@ class TranscodeWorkerAudioRenditionTest {
   // AAC priming packet lies, and whose stream 2 starts half a second after that start.
   private FfprobeExecutor matroskaWhoseStream2StartsAtHalfASecond() {
     return ffprobeOfSource(
-        starts("matroska,webm", "0.000000", Map.of(1, "0.000000", 2, "0.500000")),
-        Map.of("1", firstPacket(-21, "1/1000")));
+        STREAM_2_STARTS_AT_HALF_A_SECOND, Map.of("1", firstPacket(-21, "1/1000")));
+  }
+
+  // Returns the source of matroskaWhoseStream2StartsAtHalfASecond. The read of stream 1's facts and
+  // first frames names that stream as a 48 kHz AAC track.
+  private FfprobeExecutor matroskaWhoseCopiedAacStartsBeforeZero() {
+    return ffprobeStarting(
+        command ->
+            ScriptedProcess.builder()
+                .output(copiedAacAnswerOf(command).getBytes(StandardCharsets.UTF_8))
+                .build());
+  }
+
+  // For stream 1, ffprobe prints the first packet at -21 ms or the AAC track's facts and first
+  // frames.
+  private static String copiedAacAnswerOf(ProbeCommand command) {
+    return copiedDefaultAnswerOf(command, firstPacket(-21, "1/1000"), AAC_FROM_BEFORE_ZERO);
+  }
+
+  // ffprobe prints the start times for the read that selects no stream. For stream 1, the copied
+  // default track, ffprobe prints the given first packet or the given facts. Every other read finds
+  // a first packet at 0.
+  private static String copiedDefaultAnswerOf(
+      ProbeCommand command, String firstPacket, String facts) {
+    if (!selectsAStream(command)) {
+      return STREAM_2_STARTS_AT_HALF_A_SECOND;
+    }
+
+    if (!"1".equals(selectedStreamOf(command))) {
+      return FIRST_PACKET_AT_ZERO;
+    }
+
+    return command.arguments().contains(FIRST_PACKET_ONLY) ? firstPacket : facts;
+  }
+
+  // A read that decodes a stream reads the stream's first packets beyond the first.
+  private static boolean decodesStream1(ProbeCommand command) {
+    return selectsAStream(command)
+        && "1".equals(selectedStreamOf(command))
+        && command.arguments().contains("-read_intervals")
+        && !command.arguments().contains(FIRST_PACKET_ONLY);
   }
 
   private static String optionOf(ScriptedProcessLauncher launcher, VariantJob job, String option) {

@@ -1396,10 +1396,10 @@ public class FfmpegCommandBuilder {
     }
   }
 
-  // The audio frame grids of a job's renditions count from the default track's first sample (ADR
-  // 0043). A default track for which the worker read none, as for a stream without a timed packet,
-  // gives the grids no origin. They then count from media time zero, so that every attempt of
-  // every variant still counts the same grid.
+  // The audio frame grids of a job's renditions count from the default track's first kept sample
+  // (ADR 0043). A default track for which the worker read no first sample, as for a stream without
+  // a timed packet, gives the grids no origin. They then count from media time zero, so that every
+  // attempt of every variant still counts the same grid.
   private static StreamTime gridOrigin(TranscodeDecision decision) {
     return decision
         .audioRenditions()
@@ -1410,8 +1410,36 @@ public class FfmpegCommandBuilder {
                         rendition ->
                             rendition.streamIndex() == renditions.defaultTrackStreamIndex())
                     .findFirst()
-                    .flatMap(AudioRendition::firstSample))
+                    .flatMap(FfmpegCommandBuilder::firstKeptSample))
         .orElse(MEDIA_TIME_ZERO);
+  }
+
+  // Every attempt drops each copied packet that starts before zero (#503). The first sample that
+  // every attempt keeps of a copy from before zero is therefore the start of the copy's first
+  // packet at or after zero. The worker reads a copied Opus track's first packets, a copied E-AC-3
+  // default track's sample rate, and the first frames of any other copied default track. An encode
+  // keeps its first sample, and so does a copy whose packets, sample rate or frames give no such
+  // start.
+  private static Optional<StreamTime> firstKeptSample(AudioRendition rendition) {
+    var first = rendition.firstSample();
+    if (rendition.encodes() || first.filter(sample -> sample.ticks() < 0).isEmpty()) {
+      return first;
+    }
+
+    var firstPacket = first.orElseThrow();
+    return rendition
+        .sourceAudio()
+        .flatMap(source -> firstPacketAtOrAfterZero(source, firstPacket))
+        .or(() -> first);
+  }
+
+  private static Optional<StreamTime> firstPacketAtOrAfterZero(
+      SourceAudio source, StreamTime firstPacket) {
+    if (!source.firstPackets().isEmpty()) {
+      return CopiedOpusPackets.firstAtOrAfterZero(firstPacket, source.firstPackets());
+    }
+
+    return CopiedFrames.of(source).map(frames -> frames.firstAtOrAfterZero(firstPacket));
   }
 
   // A track for which the worker read no first sample starts at the grid's origin: an attempt from

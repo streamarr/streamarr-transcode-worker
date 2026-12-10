@@ -657,8 +657,22 @@ final class WorkerVariantJobMapper {
    * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
    */
   static SortedSet<Integer> copiedOpusRenditionStreamsOf(VariantJob job) {
+    return copiedRenditionStreamsOf(job, "opus");
+  }
+
+  /**
+   * Returns the source stream index of each E-AC-3 audio rendition that the job copies, in
+   * ascending order.
+   *
+   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
+   */
+  static SortedSet<Integer> copiedEac3RenditionStreamsOf(VariantJob job) {
+    return copiedRenditionStreamsOf(job, "eac3");
+  }
+
+  private static SortedSet<Integer> copiedRenditionStreamsOf(VariantJob job, String codec) {
     return renditionStreamsWhere(
-        job, rendition -> rendition.mode() == AudioMode.COPY && "opus".equals(rendition.codec()));
+        job, rendition -> rendition.mode() == AudioMode.COPY && codec.equals(rendition.codec()));
   }
 
   private static SortedSet<Integer> renditionStreamsWhere(
