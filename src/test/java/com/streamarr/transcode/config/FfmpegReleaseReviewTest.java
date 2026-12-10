@@ -1065,6 +1065,47 @@ class FfmpegReleaseReviewTest {
   }
 
   @Test
+  @DisplayName(
+      "Should require human review when the source offer also holds a build-source record of an"
+          + " archive the lock does not pin")
+  void shouldRequireHumanReviewWhenTheSourceOfferAlsoHoldsABuildSourceRecordOfAnUnpinnedArchive()
+      throws Exception {
+    var review = review().upstreamChanges("debian/changelog");
+    recordUnpinnedArchive(review);
+    var reviewedInputs = review.reviewedInputs();
+
+    var result = review.execute();
+
+    assertThat(result.exitCode()).as(result.output()).isEqualTo(HUMAN_REVIEW_REQUIRED);
+    assertThat(result.output()).contains("build-source record of an archive the lock does not pin");
+    assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse an approval when the source offer also holds a build-source record of an"
+          + " archive the lock does not pin")
+  void shouldRefuseAnApprovalWhenTheSourceOfferAlsoHoldsABuildSourceRecordOfAnUnpinnedArchive()
+      throws Exception {
+    var review = review();
+    for (var input : List.of(review.inventory(), review.sourceAccess())) {
+      rebindRevision(input);
+    }
+    Files.writeString(
+        review.sourceAccess(),
+        Files.readString(review.sourceAccess())
+            .replace("releases/tag/" + reviewed("release"), "releases/tag/" + LOCKED_RELEASE));
+    recordUnpinnedArchive(review);
+    var reviewedInputs = review.reviewedInputs();
+
+    var result = review.approved().execute();
+
+    assertThat(result.exitCode()).as(result.output()).isEqualTo(1);
+    assertThat(result.output()).contains("build-source record of an archive the lock does not pin");
+    assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
+  }
+
+  @Test
   @DisplayName("Should refuse an approval when the reviewed inputs describe another release")
   void shouldRefuseAnApprovalWhenTheReviewedInputsDescribeAnotherRelease() throws Exception {
     var review = review();
@@ -1285,6 +1326,23 @@ class FfmpegReleaseReviewTest {
     var locked = key + "=" + reviewed(key);
     assertThat(Files.readString(lock)).contains(locked);
     Files.writeString(lock, Files.readString(lock).replace(locked, key + "=" + digest));
+  }
+
+  // Both locked records stay, so only the extra record of other binaries can refuse the offer.
+  private static void recordUnpinnedArchive(ReviewFixture review) throws IOException {
+    var index = "Component source index\n";
+    var sourceAccess = Files.readString(review.sourceAccess());
+    assertThat(sourceAccess)
+        .contains(index, "SHA-256 " + LOCKED_AMD64_SHA256, "SHA-256 " + LOCKED_ARM64_SHA256);
+    var unpinned =
+        """
+        streamarr-ffmpeg_99.0.0-1-streamarr.0_portable_linux64-gpl.tar.xz
+        SHA-256 %s
+          zvbi https://github.com/zapping-vbi/zvbi.git %s
+
+        """
+            .formatted(UNRECORDED_SHA256, "4".repeat(40));
+    Files.writeString(review.sourceAccess(), sourceAccess.replace(index, unpinned + index));
   }
 
   private static void rebindRevision(Path input) throws IOException {

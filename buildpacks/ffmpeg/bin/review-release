@@ -262,6 +262,15 @@ offer_names_locked_archives() {
   done
 }
 
+# A record under any other digest describes binaries the image does not ship.
+offer_names_only_locked_archives() {
+  LC_ALL=C awk \
+    -v amd64="SHA-256 $(ffmpeg_lock_value "${lock_file}" amd64_sha256)" \
+    -v arm64="SHA-256 $(ffmpeg_lock_value "${lock_file}" arm64_sha256)" \
+    '/^SHA-256 [0-9a-f]+$/ && $0 != amd64 && $0 != arm64 { unpinned = 1 } END { exit unpinned }' \
+    "$1"
+}
+
 replace_in_file() {
   local file="$1"
   local reviewed="$2"
@@ -313,6 +322,11 @@ if [[ "${approved}" == true ]]; then
   fi
   if ! offer_names_locked_archives "${source_access}"; then
     echo "SOURCE.txt has no build-source record of a locked archive;" \
+      "write the records with vendor-notices.mjs --build-sources before approving" >&2
+    exit 1
+  fi
+  if ! offer_names_only_locked_archives "${source_access}"; then
+    echo "SOURCE.txt holds a build-source record of an archive the lock does not pin;" \
       "write the records with vendor-notices.mjs --build-sources before approving" >&2
     exit 1
   fi
@@ -410,6 +424,9 @@ if ! jq -e --arg revision "${locked_revision}" \
 fi
 if ! offer_names_locked_archives "${temporary_directory}/SOURCE.txt"; then
   require_human_review "SOURCE.txt has no build-source record of a locked archive"
+fi
+if ! offer_names_only_locked_archives "${temporary_directory}/SOURCE.txt"; then
+  require_human_review "SOURCE.txt holds a build-source record of an archive the lock does not pin"
 fi
 # A carry-forward inherits a review, so it may move only the release tag and source revision
 # inside the reviewed inputs: undoing that substitution must reproduce the content the manifest
