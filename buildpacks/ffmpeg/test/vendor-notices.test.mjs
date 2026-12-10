@@ -2436,3 +2436,26 @@ test("Should change nothing and fail when SOURCE.txt has no build-source records
     assert.match(result.output, /SOURCE\.txt has no build-source records/);
     assert.deepEqual(inputs.map(read), arranged);
 });
+
+for (const [name, layout] of [
+    ["a blank line too many parts it from the records before it", (records) => records.amd64 + "\n" + records.arm64],
+    ["it follows the paragraph after the records", (records) => records.amd64 + afterRecords(ALPHA_1) + records.arm64],
+]) {
+    test(`Should change nothing and fail when SOURCE.txt holds a build-source record outside its run of records because ${name}`, (t) => {
+        const { captures, read, run, supply, write } = fixture(t);
+        const records = Object.fromEntries(ARCHITECTURES.map((architecture) => [
+            architecture,
+            buildSourceRecord(REVIEWED_ARCHIVES[architecture], REVIEWED_DIGESTS[architecture], BUILD_SOURCES[architecture]),
+        ]));
+        write("SOURCE.txt", read("SOURCE.txt").replace(INDEX, RECORDS_INTRODUCTION + layout(records) + afterRecords(ALPHA_1) + INDEX));
+        for (const architecture of ARCHITECTURES) supply(architecture, buildSourcesFile(BUILD_SOURCES[architecture]));
+        const inputs = ["notices/sources.json", "SOURCE.txt"];
+        const arranged = inputs.map(read);
+
+        const result = run("--build-sources", captures);
+
+        assert.equal(result.status, 1, result.output);
+        assert.match(result.output, /SOURCE\.txt holds a build-source record outside its run of records/);
+        assert.deepEqual(inputs.map(read), arranged);
+    });
+}

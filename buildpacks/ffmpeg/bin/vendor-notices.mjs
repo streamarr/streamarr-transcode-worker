@@ -30,6 +30,7 @@ const ARCHITECTURES = ["amd64", "arm64"];
 const BUILD_SOURCE =
     /^[A-Za-z0-9._+/-]+ https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9._~+-]+)+ [0-9a-f]{40}$/;
 const BUILD_SOURCES_LIMIT = 64 * 1024;
+const RECORD_DIGEST = /^SHA-256 ([0-9a-f]{64})$/m;
 const RECIPE = /^builder\/scripts\.d\/[^;]+\.sh$/;
 const DEPENDENCY_FILE = /^([a-z0-9-]+)\/DEPS$/;
 const SUBMODULE = /^([a-z0-9-]+)\/(.+) \(gitlink\)$/;
@@ -611,7 +612,7 @@ function buildSourceSection(source) {
     let end = start;
     for (const paragraph of source.slice(start).split("\n\n")) {
         const [archive, digest, ...sources] = paragraph.split("\n");
-        const sha256 = digest?.match(/^SHA-256 ([0-9a-f]{64})$/)?.[1];
+        const sha256 = digest?.match(RECORD_DIGEST)?.[1];
         if (!sha256 || !sources.length || !sources.every((line) => line.startsWith("  "))) break;
         records.push({ archive, sha256, sources: sources.map((line) => line.slice(2)) });
         end += paragraph.length + 2;
@@ -659,8 +660,13 @@ function lockedRecord(architecture, { held, lock, manifest }) {
     return { record, finding: `Build sources changed: ${archive}` };
 }
 
+// A record the run of records does not reach would stay in the prose under a digest the lock may
+// not name, so SOURCE.txt is refused rather than guessed at.
 function lockedRecords(source, lock, manifest) {
     const section = buildSourceSection(source);
+    const { start, end } = section ?? { start: 0, end: 0 };
+    if (RECORD_DIGEST.test(source.slice(0, start)) || RECORD_DIGEST.test(source.slice(end)))
+        throw new Error("SOURCE.txt holds a build-source record outside its run of records");
     if (!section && values["build-sources"])
         throw new Error("SOURCE.txt has no build-source records to replace");
     if (!section) return { records: [], findings: [] };
