@@ -3902,16 +3902,8 @@ class ProducerTest {
           + " malformed output when FFmpeg writes a box with no size after a media segment")
   void shouldAwaitTheSegmentInFlightBeforeFailingAsMalformedOutputWhenFfmpegWritesAnUnsizedBox() {
     var recording = recording(ENCODED_RECORDING);
-    var recorded = bytesOf(ENCODED_RECORDING);
-    var openingSegment1 = endOfFragmentAt(recorded, offsetOfMediaSegment(recording, 1));
-    var output =
-        IsoBoxes.concat(Arrays.copyOf(recorded, openingSegment1), IsoBoxes.header(0, "moof"));
-    var process =
-        ScriptedProcess.builder()
-            .output(output)
-            .exitTiming(ExitTiming.AT_LAUNCH)
-            .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_A_RECORD_OF_EACH)
-            .build();
+    var output = unsizedBoxAfterTheFragmentOpeningSegment1(recording);
+    var process = exitingCleanlyWithARecordOfEachStream(output);
     sink.holding(1);
 
     var producer = producerFor(process, recording).start();
@@ -3922,6 +3914,28 @@ class ProducerTest {
     sink.release();
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.MALFORMED_OUTPUT);
     assertThat(sink.acceptedNames()).containsExactly("init.mp4", "segment0.m4s");
+  }
+
+  // FFmpeg writes a box with no size after the fragment that opens media segment 1, and exits
+  // cleanly. The stop arrives while the reader waits for the sink to accept media segment 0.
+  @Test
+  @DisplayName(
+      "Should settle only the stop and cancel the media segment in flight when stopped while the"
+          + " worker awaits its acceptance after a box with no size")
+  void shouldSettleOnlyTheStopWhenStoppedWhileTheWorkerAwaitsTheSegmentInFlightAfterAnUnsizedBox() {
+    var recording = recording(ENCODED_RECORDING);
+    var output = unsizedBoxAfterTheFragmentOpeningSegment1(recording);
+    var process = exitingCleanlyWithARecordOfEachStream(output);
+    sink.holding(1);
+    var producer = producerFor(process, recording).start();
+    assertReaderStopsAt(process, output.length);
+    awaiting().until(() -> process.reader().map(Thread::getState).orElseThrow() == State.WAITING);
+
+    producer.stop();
+
+    assertThat(producer.outcome()).isCompletedWithValue(new Stopped());
+    assertThat(sink.wasCancelled()).isTrue();
+    assertThat(sink.acceptedNames()).containsExactly("init.mp4");
   }
 
   // FFmpeg writes a moov with no size and runs on, so the reader waits for FFmpeg's exit when the
@@ -5631,6 +5645,22 @@ class ProducerTest {
   // Ten bytes into the media segment at this position, so the segment before it has closed.
   private static int insideMediaSegment(Recording recording, int position) {
     return offsetOfMediaSegment(recording, position) + 10;
+  }
+
+  // The recording up to the end of the fragment that opens media segment 1, and then a moof with no
+  // size.
+  private static byte[] unsizedBoxAfterTheFragmentOpeningSegment1(Recording recording) {
+    var recorded = bytesOf(recording.file());
+    var openingSegment1 = endOfFragmentAt(recorded, offsetOfMediaSegment(recording, 1));
+    return IsoBoxes.concat(Arrays.copyOf(recorded, openingSegment1), IsoBoxes.header(0, "moof"));
+  }
+
+  private static ScriptedProcess exitingCleanlyWithARecordOfEachStream(byte[] output) {
+    return ScriptedProcess.builder()
+        .output(output)
+        .exitTiming(ExitTiming.AT_LAUNCH)
+        .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_A_RECORD_OF_EACH)
+        .build();
   }
 
   // Where the media segment at this position starts in a recording without preroll.
