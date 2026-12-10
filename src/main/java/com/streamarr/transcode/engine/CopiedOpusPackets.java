@@ -41,6 +41,16 @@ final class CopiedOpusPackets {
     return Optional.of(Math.toIntExact(next - start));
   }
 
+  /**
+   * Returns the start of the first packet at or after zero, at 48 kHz, when the first packet starts
+   * at the given time and each packet starts where the one before it ends. The result is empty when
+   * the packets end before zero, or when the producer's reader refuses a packet's TOC.
+   */
+  static Optional<StreamTime> firstAtOrAfterZero(StreamTime firstPacket, List<ByteBuffer> packets) {
+    return samplesBeforeZero(firstPacket, packets)
+        .map(samples -> new StreamTime(startOf(firstPacket) + samples, 1, RATE));
+  }
+
   // The producer counts a copy's packets from the copy's first packet at 48 kHz.
   private static long startOf(StreamTime firstPacket) {
     return firstPacket.mediaTime().roundedIn(new TimeBase(1, RATE));
