@@ -7584,6 +7584,8 @@ class WorkerMediaSmokeTest {
             "copy",
             "-c:a:0",
             "aac",
+            "-ac:a:0",
+            "2",
             "-c:a:1",
             "copy"),
         source);
