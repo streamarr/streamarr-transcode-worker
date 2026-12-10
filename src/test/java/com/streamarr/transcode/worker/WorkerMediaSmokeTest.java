@@ -2551,8 +2551,6 @@ class WorkerMediaSmokeTest {
         .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
   }
 
-  // An encode of the ALAC track: the encoder that the job names, and the codec, rate and frame
-  // length that the rendition must hold.
   @Builder
   record AlacTrackEncode(String encoder, String codec, int rate, int frameSamples) {
 
