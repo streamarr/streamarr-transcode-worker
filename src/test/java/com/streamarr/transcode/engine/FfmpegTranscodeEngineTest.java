@@ -491,9 +491,9 @@ class FfmpegTranscodeEngineTest {
   // read no first sample of stream 4.
   @Test
   @DisplayName(
-      "Should write a pre-skip of 0 for an encode and for a copy whose first sample lies before"
-          + " zero, and keep FFmpeg's pre-skip for every other copy")
-  void shouldWriteAPreSkipOf0ForAnEncodeAndACopyFromBeforeZeroAndKeepFfmpegsForEveryOtherCopy() {
+      "Should write a pre-skip of 0 only for an encode or a copy from before zero when a job holds"
+          + " Opus renditions")
+  void shouldWriteAPreSkipOf0OnlyForAnEncodeOrACopyFromBeforeZeroWhenAJobHoldsOpusRenditions() {
     executor =
         engineLaunching(
             ScriptedProcess.builder()

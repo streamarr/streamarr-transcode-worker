@@ -2473,9 +2473,9 @@ class WorkerMediaSmokeTest {
   @ParameterizedTest(name = "{0}")
   @CsvSource({"starts with the source, 0, 0", "starts 0.5 s late, 0.5, 312"})
   @DisplayName(
-      "Should start the decode of a copied Opus rendition after the priming samples that its first"
-          + " packet holds, and write one initialization segment for every attempt")
-  void shouldStartTheDecodeOfACopiedOpusRenditionAfterThePrimingSamplesThatItsFirstPacketHolds(
+      "Should start the decode after the first kept packet's priming in every attempt when a"
+          + " rendition copies Opus")
+  void shouldStartTheDecodeAfterTheFirstKeptPacketsPrimingInEveryAttemptWhenARenditionCopiesOpus(
       String name, String lateBy, int primingSamples) throws Exception {
     var source =
         sourceWhoseSecondTrackTakesTimes(

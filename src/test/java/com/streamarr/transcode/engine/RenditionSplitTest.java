@@ -22,9 +22,9 @@ class RenditionSplitTest {
 
   @Test
   @DisplayName(
-      "Should write a pre-skip of 0 in the Opus track of each rendition that holds none of its"
-          + " priming and leave every other initialization segment as FFmpeg wrote it")
-  void shouldWriteAPreSkipOf0ForEachRenditionThatHoldsNoneOfItsPrimingAndLeaveTheOthers() {
+      "Should write a pre-skip of 0 only in the renditions that hold none of their priming when a"
+          + " job holds several renditions")
+  void shouldWriteAPreSkipOf0OnlyInTheRenditionsThatHoldNoneOfTheirPrimingWhenAJobHoldsSeveral() {
     // The output holds libsvtav1's video, then an Opus, an E-AC-3 and an ALAC track.
     var split =
         RenditionSplit.of(
