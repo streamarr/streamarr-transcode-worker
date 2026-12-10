@@ -394,7 +394,8 @@ class FfmpegAutomationWorkflowTest {
   @Test
   @DisplayName("Should regenerate the notice inputs from the build-source records it received")
   void shouldRegenerateTheNoticeInputsFromTheBuildSourceRecordsItReceived() throws Exception {
-    var result = regenerateStep().generatorReporting("- unchanged").generatorExitingWith(0).execute();
+    var result =
+        regenerateStep().generatorReporting("- unchanged").generatorExitingWith(0).execute();
 
     assertThat(result.exitCode()).as(result.output()).isZero();
     assertThat(Files.readString(temporaryDirectory.resolve("generator-arguments")))
