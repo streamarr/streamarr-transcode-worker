@@ -2282,6 +2282,84 @@ class WorkerMediaSmokeTest {
         Arguments.of(Named.of("beside an encode in a named layout", renditionWith(stereo("aac")))));
   }
 
+  // ADR 0094: an attempt that starts at a later segment, as after a seek, holds the last frame as
+  // the attempt from segment 0 does. The source's video ends inside segment 10, and both of its
+  // tracks run on through segment 13.
+  @ParameterizedTest(name = "from segment {0}")
+  @ValueSource(
+      ints = {
+        VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT,
+        VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT + 1
+      })
+  @DisplayName(
+      "Should upload every advertised segment from the attempt's first, each opening at a keyframe"
+          + " with one period of video and each rendition's with only its own interval's audio,"
+          + " when an encode that holds its last frame encodes renditions from a later segment")
+  void shouldUploadEverySegmentWhenAnEncodeThatHoldsItsLastFrameEncodesRenditionsFromALaterSegment(
+      int startSequenceNumber) throws Exception {
+    var source = videoEndsBeforeTwoAudioTracksSource();
+    var segmentCount = VIDEO_ENDS_BEFORE_AUDIO_SEGMENT_COUNT;
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(
+                1, renditionWith(stereo("aac").setPadWithSilenceToAdvertisedEnd(true)))
+            .putRenditionsByStreamIndex(
+                2, renditionWith(stereo("ac3").setPadWithSilenceToAdvertisedEnd(true)))
+            .setDefaultTrackStreamIndex(1);
+    var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE);
+    job.getDecisionBuilder().setAudioRenditions(renditions);
+    job.getDecisionBuilder().getVideoBuilder().setHoldLastFrameToAdvertisedEnd(true);
+    job.getExecutionBuilder()
+        .setMediaSegmentCount(segmentCount)
+        .setStartSequenceNumber(startSequenceNumber)
+        .getAdvertisedEndBuilder()
+        .setSeconds(segmentCount * 6L);
+
+    var uploads = execute(engine(softwareCapabilities()), source.getParent(), job.build());
+
+    var delivered =
+        uploadNames(segmentCount).stream()
+            .filter(name -> !name.startsWith("segment") || numberOf(name) >= startSequenceNumber)
+            .toList();
+    assertThat(uploads.names())
+        .containsExactlyInAnyOrderElementsOf(
+            Stream.of("", "1/", "2/")
+                .flatMap(track -> delivered.stream().map(name -> track + name))
+                .toList());
+    for (var number = startSequenceNumber; number < segmentCount; number++) {
+      var movie = Mp4Samples.read(uploads.contentOf(List.of("init.mp4", segmentName(number))));
+      var video = movie.samplesOf(movie.videoTrack());
+      assertThat(video).as("segment %d's video", number).hasSize(FRAMES_IN_A_PERIOD);
+      assertThat(video.getFirst().isSync()).as("segment %d opens at a keyframe", number).isTrue();
+      assertTheHeldSegmentsAudioOf(uploads, 1, number);
+      assertTheHeldSegmentsAudioOf(uploads, 2, number);
+    }
+  }
+
+  // The rendition's audio of a held segment starts inside the segment's interval, and after the
+  // video's end the segment holds one period of it.
+  private static void assertTheHeldSegmentsAudioOf(
+      MediaUploads uploads, int streamIndex, int number) {
+    var track = streamIndex + "/";
+    var movie =
+        Mp4Samples.read(
+            uploads.contentOf(List.of(track + "init.mp4", track + segmentName(number))));
+    var audio = movie.samplesOf(movie.audioTrack());
+    var interval = AudioInterval.ofDeliveredSegment(number, SEEKABLE_SOURCE_AUDIO_PERIOD_TICKS);
+    assertThat(audio)
+        .as("stream %d's audio of segment %d starts inside its interval", streamIndex, number)
+        .isNotEmpty()
+        .allMatch(sample -> interval.holds(sample.presentationTime()));
+    if (number <= VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT) {
+      return;
+    }
+
+    assertThat(audio.stream().mapToLong(Mp4Samples.Sample::duration).sum())
+        .as("stream %d's segment %d holds one period of audio", streamIndex, number)
+        .isGreaterThan(SEEKABLE_SOURCE_AUDIO_PERIOD_TICKS - LONGEST_AUDIO_FRAME_TICKS)
+        .isLessThanOrEqualTo(SEEKABLE_SOURCE_AUDIO_PERIOD_TICKS + LONGEST_AUDIO_FRAME_TICKS);
+  }
+
   // The latest end among the audio samples of the fragments that FFmpeg wrote up to the first
   // fragment that holds a picture presented at or after the time, that fragment included. Empty
   // when FFmpeg wrote no such picture, or no audio up to it.
@@ -14039,6 +14117,46 @@ class WorkerMediaSmokeTest {
               "lavfi",
               "-i",
               PINK_NOISE + ":duration=84",
+              "-c:v",
+              "libx264",
+              "-g",
+              "48",
+              "-keyint_min",
+              "48",
+              "-c:a",
+              "aac"),
+          source);
+      generatedSeekableSources.add(source);
+    }
+
+    return source;
+  }
+
+  // The video of the source whose video ends before its audio, beside two 84 s tracks of AAC: its
+  // pink noise, then a 440 Hz tone.
+  private static synchronized Path videoEndsBeforeTwoAudioTracksSource() throws Exception {
+    var source = seekableSources.resolve("video-ends-before-two-audio-tracks.mp4");
+    if (!generatedSeekableSources.contains(source)) {
+      runFfmpeg(
+          List.of(
+              "-f",
+              "lavfi",
+              "-i",
+              "testsrc=size=64x36:rate=24:duration=64",
+              "-f",
+              "lavfi",
+              "-i",
+              PINK_NOISE + ":duration=84",
+              "-f",
+              "lavfi",
+              "-i",
+              "sine=frequency=440:sample_rate=48000:duration=84",
+              "-map",
+              "0:v",
+              "-map",
+              "1:a",
+              "-map",
+              "2:a",
               "-c:v",
               "libx264",
               "-g",

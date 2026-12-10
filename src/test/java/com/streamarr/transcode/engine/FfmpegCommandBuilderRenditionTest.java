@@ -424,6 +424,55 @@ class FfmpegCommandBuilderRenditionTest {
         .doesNotContain("-filter:a:0", "-filter:a:1");
   }
 
+  // The subtitle's input follows the source's two inputs, and the held video's graph draws the
+  // subtitle from it beside passing on each encoded rendition's graph.
+  @Test
+  @DisplayName(
+      "Should read the subtitle from a third input and filter each encoded rendition in a graph of"
+          + " its own when an encode that holds its last frame burns in a subtitle beside encoded"
+          + " renditions")
+  void shouldReadTheSubtitleFromAThirdInputAndFilterEachRenditionApartWhenAHeldEncodeBurnsIn() {
+    var burnsIn =
+        VideoDecisionFixtures.encodeBuilder()
+            .holdsLastFrameToAdvertisedEnd(true)
+            .burnedInSubtitle(Optional.of(new BurnedInSubtitle(3)))
+            .build();
+    var renditions =
+        renditions(
+            rendition(1, encode("aac", "stereo").build(), source("aac", "stereo")),
+            copy(2, "ac3"),
+            rendition(4, encode("ac3", "5.1").build(), source("truehd", "5.1")));
+    var decision =
+        decision(TranscodeMode.FULL_TRANSCODE)
+            .videoDecision(burnsIn)
+            .audioRenditions(Optional.of(renditions))
+            .build();
+
+    var cmd = command(advertised(decision));
+
+    assertThat(cmd.stream().filter("-i"::equals)).hasSize(3);
+    var graphs = filterGraphs(cmd);
+    assertThat(graphs).hasSize(3);
+    assertThat(graphs.get(0)).startsWith("[1:1]").endsWith("[filtered_held_audio_0]");
+    assertThat(graphs.get(1)).startsWith("[1:4]").endsWith("[filtered_held_audio_2]");
+    assertThat(graphs.get(2))
+        .startsWith("[0:0]")
+        .contains("tpad=stop=-1:stop_mode=clone", "[2:3]setpts=")
+        .endsWith(
+            "[held_video];[filtered_held_audio_0]anull[held_audio_0]"
+                + ";[filtered_held_audio_2]anull[held_audio_2]");
+    assertThat(variantOutput(cmd))
+        .containsSequence(
+            "-map", "[held_video]",
+            "-map", "[held_audio_0]",
+            "-map", "1:2?",
+            "-map", "[held_audio_2]")
+        .doesNotContain("[burned_video]", "-vf");
+    assertThat(cmd)
+        .containsSequence("-map", "0:0", "-map", "2:a:0?", "-c", "copy")
+        .endsWith("-f", "null", "-");
+  }
+
   // A rendition whose stream the worker did not read may name a stream that is no audio stream.
   // FFmpeg refuses such a stream as a graph's input, so the encode keeps the one input's optional
   // map, as for the variant's own audio, and the producer refuses the output that lacks the sound
