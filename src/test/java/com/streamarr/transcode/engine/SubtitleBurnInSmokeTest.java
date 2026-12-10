@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.fixtures.DetectedCapabilities;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -265,6 +266,48 @@ class SubtitleBurnInSmokeTest {
 
     assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, INSIDE_THE_BOX)))
         .containsExactlyElementsOf(Format.DVB.picturesOfEveryLine());
+  }
+
+  // The PGS source's audio is its stream 0. A job that delivers that audio as a rendition maps it
+  // into the encode's output beside the burned-in video, and the variant's segments carry the video
+  // alone.
+  @Test
+  @DisplayName(
+      "Should show each line on exactly the pictures of its time when the job copies the source's"
+          + " audio as a rendition and an encode burns in the subtitle")
+  void shouldShowEachLineOnExactlyThePicturesOfItsTimeWhenTheJobCopiesTheAudioAsARendition()
+      throws Exception {
+    var copiedAudio =
+        AudioRendition.builder()
+            .streamIndex(0)
+            .decision(
+                AudioDecision.builder()
+                    .mode(AudioMode.COPY)
+                    .codec("ac3")
+                    .channels(1)
+                    .bitrate(0L)
+                    .build())
+            .build();
+    var encode =
+        burningIn(Format.PGS.subtitleStream()).streamIndex(Format.PGS.videoStream()).build();
+    var withRendition =
+        TranscodeDecision.builder()
+            .transcodeMode(TranscodeMode.VIDEO_TRANSCODE)
+            .videoCodecFamily("h264")
+            .videoDecision(encode)
+            .audioRenditions(
+                Optional.of(
+                    AudioRenditions.builder()
+                        .rendition(copiedAudio)
+                        .defaultTrackStreamIndex(0)
+                        .build()))
+            .subtitleDecision(SubtitleDecisions.EXCLUDED)
+            .build();
+
+    var delivered = deliveredBy(requestOf(Format.PGS).transcodeDecision(withRendition).build());
+
+    assertThat(picturesBrighterThan(BRIGHT, lumaOf(delivered, INSIDE_THE_BOX)))
+        .containsExactlyElementsOf(Format.PGS.picturesOfEveryLine());
   }
 
   // As the worker does, the engine first finds the keyframe that the attempt reads from. It lies
@@ -627,7 +670,9 @@ class SubtitleBurnInSmokeTest {
         .toList();
   }
 
-  // The bytes that the producer delivered, after it accepted the attempt's output against the job.
+  // The bytes of the variant's segments that the producer delivered, after it accepted the
+  // attempt's output against the job. The sink names an audio rendition's segments by the
+  // rendition's stream and a slash.
   private static byte[] deliveredBy(TranscodeRequest request) {
     var sink = new RecordingSegmentSink();
     var producer = engine().startProducer(request, sink, SegmentMemoryBudget.forSlots(1));
@@ -637,7 +682,12 @@ class SubtitleBurnInSmokeTest {
       producer.stop();
     }
 
-    return sink.acceptedBytes();
+    var variant = new ByteArrayOutputStream();
+    sink.acceptedPaths().stream()
+        .filter(path -> !path.contains("/"))
+        .map(sink::contentOf)
+        .forEach(variant::writeBytes);
+    return variant.toByteArray();
   }
 
   private static FfmpegTranscodeEngine engine() {
