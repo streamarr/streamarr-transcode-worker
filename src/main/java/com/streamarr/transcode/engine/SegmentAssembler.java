@@ -46,6 +46,7 @@ final class SegmentAssembler {
   private final VideoDecision videoDecision;
   private final boolean requiresSoundTrack;
   private final List<Integer> renditionStreamIndexes;
+  private final Set<Integer> unprimedRenditionStreamIndexes;
   private final List<RenditionAssembler> renditions;
   // Renditions' media segments that closed while an AV1 encode holds the initialization segments.
   private final List<ClosedSegment> renditionSegmentsAwaitingInitialization = new ArrayList<>();
@@ -72,6 +73,8 @@ final class SegmentAssembler {
    *     one that requires a sound track
    * @param copiedRenditionOrigins each copied rendition's first sample on the output's timeline, by
    *     its source stream index
+   * @param unprimedRenditionStreamIndexes the source stream index of each rendition whose media
+   *     segments hold none of its track's priming samples, whose Opus track names a PreSkip of 0
    * @param paddedAudioEnd the advertised end of an attempt that pads its audio with silence, at or
    *     after which the assembler drops every audio sample; empty for any other attempt
    * @param readsFromAKeyframeSeek whether the attempt reads the source from a positive seek
@@ -88,6 +91,7 @@ final class SegmentAssembler {
       boolean requiresSoundTrack,
       @Singular("renditionStreamIndex") List<Integer> renditionStreamIndexes,
       @Singular Map<Integer, MediaTime> copiedRenditionOrigins,
+      @Singular("unprimedRenditionStreamIndex") Set<Integer> unprimedRenditionStreamIndexes,
       @NonNull Optional<Duration> paddedAudioEnd,
       boolean readsFromAKeyframeSeek) {
     if (requiresSoundTrack && !renditionStreamIndexes.isEmpty()) {
@@ -109,6 +113,7 @@ final class SegmentAssembler {
     this.videoDecision = videoDecision;
     this.requiresSoundTrack = requiresSoundTrack;
     this.renditionStreamIndexes = List.copyOf(renditionStreamIndexes);
+    this.unprimedRenditionStreamIndexes = Set.copyOf(unprimedRenditionStreamIndexes);
     this.renditions =
         IntStream.range(0, renditionStreamIndexes.size())
             .mapToObj(
@@ -144,7 +149,9 @@ final class SegmentAssembler {
     return switch (unit) {
       case InitializationSegment output -> {
         requireSoundTrack(output);
-        var split = RenditionSplit.of(videoDecision, output, renditionStreamIndexes);
+        var split =
+            RenditionSplit.of(videoDecision, output, renditionStreamIndexes)
+                .withoutPrimingOf(unprimedRenditionStreamIndexes);
         for (var index = 0; index < renditions.size(); index++) {
           renditions.get(index).readInitialization(split.renditions().get(index).segment());
         }

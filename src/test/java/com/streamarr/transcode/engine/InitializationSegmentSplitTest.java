@@ -2,6 +2,8 @@ package com.streamarr.transcode.engine;
 
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.bytesOfInitializationSegment;
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.initializationSegment;
+import static com.streamarr.transcode.engine.InitializationSegmentFixtures.opusPreSkipsOf;
+import static com.streamarr.transcode.engine.InitializationSegmentFixtures.sampleEntriesOf;
 import static com.streamarr.transcode.engine.IsoBoxes.VIDEO_TRACK_ID;
 import static com.streamarr.transcode.engine.IsoBoxes.box;
 import static com.streamarr.transcode.engine.IsoBoxes.concat;
@@ -18,7 +20,6 @@ import com.streamarr.transcode.engine.IsoBoxes.Track;
 import com.streamarr.transcode.fixtures.TopLevelBoxes;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -45,12 +46,11 @@ class InitializationSegmentSplitTest {
 
   // The recordings write compact box headers only.
   private static final int BOX_HEADER_BYTES = 8;
-  private static final int BOX_TYPE_BYTES = 4;
   // An stsd's version, flags and entry_count, before its sample entries.
   private static final int SAMPLE_DESCRIPTION_FIELDS = 8;
   private static final int ESDS_BYTES_BEFORE_ES_ID = 9;
-  // A dOps box's Version and OutputChannelCount, before its PreSkip.
-  private static final int DOPS_FIELDS_BEFORE_PRE_SKIP = 2;
+  // libopus primes 6.5 ms, 312 samples at 48 kHz.
+  private static final int LIBOPUS_PRE_SKIP = 312;
   // The split reads only whether a copy strips Dolby Vision, which no encode does.
   private static final VideoDecision ENCODE = VideoDecisionFixtures.encodeBuilder().build();
 
@@ -69,7 +69,9 @@ class InitializationSegmentSplitTest {
         .hasEntrySatisfying(
             track.trackId(),
             segment ->
-                assertThat(segment.bytes()).inHexadecimal().isEqualTo(track.expectedAlone()));
+                assertThat(segment.bytes())
+                    .inHexadecimal()
+                    .isEqualTo(bytesOfInitializationSegment(track.alone())));
   }
 
   static Stream<TrackOfOutput> tracksOfRecordedOutputs() {
@@ -142,7 +144,7 @@ class InitializationSegmentSplitTest {
             .entryCount(2)
             .entries(2)
             .build()
-            .appliedTo(track.expectedAlone());
+            .appliedTo(bytesOfInitializationSegment(track.alone()));
     assertThat(split)
         .hasEntrySatisfying(
             track.trackId(),
@@ -169,14 +171,12 @@ class InitializationSegmentSplitTest {
             2L, segment -> assertThat(elementaryStreamIdsOf(segment)).containsExactly(1, 1));
   }
 
-  // A rendition drops every frame before media time zero, and the frames before zero hold the Opus
-  // encoder's priming samples. A pre-skip above 0 would make a decoder discard source samples.
   @ParameterizedTest(name = "{0} sample entries")
   @ValueSource(ints = {1, 2})
   @DisplayName(
-      "Should write a pre-skip of 0 in every sample entry of an Opus track when the output holds an"
-          + " Opus track")
-  void shouldWriteAPreSkipOf0InEverySampleEntryOfAnOpusTrackWhenTheOutputHoldsAnOpusTrack(
+      "Should write a pre-skip of 0 in every sample entry of a lone Opus track and leave FFmpeg's"
+          + " track as it was when a rendition holds none of the track's priming")
+  void shouldWriteAPreSkipOf0InEverySampleEntryOfALoneOpusTrackWhenARenditionHoldsNoneOfItsPriming(
       int entries) {
     var output =
         SampleDescription.builder()
@@ -185,27 +185,29 @@ class InitializationSegmentSplitTest {
             .entries(entries)
             .build()
             .appliedTo(bytesOfInitializationSegment("renditions-libsvtav1-opus-eac3-alac.mp4"));
+    var opus =
+        InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output)).get(2L);
 
-    var split = InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output));
+    var unprimed = InitializationSegmentSplit.withOpusPreSkipOf0(opus);
 
-    assertThat(split)
-        .hasEntrySatisfying(
-            2L,
-            segment ->
-                assertThat(opusPreSkipsOf(segment)).isEqualTo(Collections.nCopies(entries, 0)));
+    assertThat(opusPreSkipsOf(unprimed)).isEqualTo(Collections.nCopies(entries, 0));
+    assertThat(opusPreSkipsOf(opus))
+        .as("the pre-skips of FFmpeg's track")
+        .isEqualTo(Collections.nCopies(entries, LIBOPUS_PRE_SKIP));
   }
 
   @Test
-  @DisplayName("Should refuse the output when an Opus specific box ends before its pre-skip")
-  void shouldRefuseTheOutputWhenAnOpusSpecificBoxEndsBeforeItsPreSkip() {
+  @DisplayName("Should refuse a lone track when its Opus specific box ends before its pre-skip")
+  void shouldRefuseALoneTrackWhenItsOpusSpecificBoxEndsBeforeItsPreSkip() {
     var sampleEntry = box("Opus", new byte[28], box("dOps", new byte[] {0, 2, 1}));
     var output =
         new InitializationSegment(
             concat(
                 ftyp(),
                 moov(Track.video().build(), Track.audio().sampleEntry(sampleEntry).build())));
+    var opus = InitializationSegmentSplit.byTrack(ENCODE, output).lastEntry().getValue();
 
-    assertThatThrownBy(() -> InitializationSegmentSplit.byTrack(ENCODE, output))
+    assertThatThrownBy(() -> InitializationSegmentSplit.withOpusPreSkipOf0(opus))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
@@ -429,44 +431,6 @@ class InitializationSegmentSplitTest {
         .toList();
   }
 
-  // The PreSkip of each sample entry's dOps box, which follows the box's Version and
-  // OutputChannelCount (Encapsulation of Opus in ISO Base Media File Format, 4.3.2).
-  private static List<Integer> opusPreSkipsOf(InitializationSegment segment) {
-    return sampleEntriesOf(segment).stream()
-        .map(
-            entry ->
-                CodecConfigurationReader.audioChildrenOf(entry)
-                    .requiredChild("dOps")
-                    .fields()
-                    .skip(DOPS_FIELDS_BEFORE_PRE_SKIP)
-                    .u16())
-        .toList();
-  }
-
-  // Returns every sample entry of the segment's one track.
-  private static List<BoxView> sampleEntriesOf(InitializationSegment segment) {
-    return new BoxView("initialization segment", ByteBuffer.wrap(segment.bytes()))
-        .requiredChild("moov")
-        .requiredChild("trak")
-        .requiredChild("mdia")
-        .requiredChild("minf")
-        .requiredChild("stbl")
-        .requiredChild("stsd")
-        .after(SAMPLE_DESCRIPTION_FIELDS)
-        .children();
-  }
-
-  // Returns the position of the first occurrence of the target in the bytes, or -1.
-  private static int indexOf(byte[] bytes, byte[] target) {
-    for (var start = 0; start <= bytes.length - target.length; start++) {
-      if (Arrays.equals(bytes, start, start + target.length, target, 0, target.length)) {
-        return start;
-      }
-    }
-
-    return -1;
-  }
-
   /**
    * The sample description of one track of a recorded output, which FFmpeg wrote with one sample
    * entry, rewritten to count {@code entryCount} entries and to hold that entry {@code entries}
@@ -538,20 +502,6 @@ class InitializationSegmentSplitTest {
 
   @Builder
   record TrackOfOutput(String output, VideoDecision video, long trackId, String alone) {
-
-    // Returns FFmpeg's own output of the track alone, except that an Opus track's dOps box names a
-    // pre-skip of 0, because a rendition drops the frame that holds the encoder's priming samples.
-    byte[] expectedAlone() {
-      var bytes = bytesOfInitializationSegment(alone);
-      var type = indexOf(bytes, "dOps".getBytes(StandardCharsets.US_ASCII));
-      if (type < 0) {
-        return bytes;
-      }
-
-      ByteBuffer.wrap(bytes)
-          .putShort(type + BOX_TYPE_BYTES + DOPS_FIELDS_BEFORE_PRE_SKIP, (short) 0);
-      return bytes;
-    }
 
     @Override
     public String toString() {

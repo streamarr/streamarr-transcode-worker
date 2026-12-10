@@ -99,6 +99,7 @@ public class FfmpegTranscodeEngine {
             .requiresSoundTrack(namesItsAudioStream(request))
             .renditionStreamIndexes(renditionStreamIndexesOf(request))
             .copiedRenditionOrigins(copiedRenditionOriginsOf(request))
+            .unprimedRenditionStreamIndexes(renditionStreamIndexesOf(request))
             .copiedRenditionStreamIndexes(copiedRenditionStreamIndexesOf(request))
             .paddedAudioEnd(paddedAudioEndOf(request))
             .paddedRenditionStreamIndexes(paddedRenditionStreamIndexesOf(request))

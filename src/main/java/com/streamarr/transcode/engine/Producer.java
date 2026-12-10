@@ -171,6 +171,8 @@ public final class Producer {
    * @param copiedRenditionOrigins each copied rendition's first sample on the output's timeline, by
    *     its source stream index, from which the producer places the copy's samples by their sample
    *     counts
+   * @param unprimedRenditionStreamIndexes the source stream index of each rendition whose media
+   *     segments hold none of its track's priming samples, whose Opus track names a PreSkip of 0
    * @param paddedAudioEnd the advertised end of an attempt that pads its audio with silence, at or
    *     after which the producer delivers no audio sample; empty for any other attempt
    * @param mediaSegmentCount the variant's advertised media segments, against whose last one the
@@ -205,6 +207,7 @@ public final class Producer {
       boolean requiresSoundTrack,
       @Singular("renditionStreamIndex") List<Integer> renditionStreamIndexes,
       @Singular Map<Integer, MediaTime> copiedRenditionOrigins,
+      @Singular("unprimedRenditionStreamIndex") Set<Integer> unprimedRenditionStreamIndexes,
       @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes,
       @NonNull Optional<Duration> paddedAudioEnd,
       @Singular("paddedRenditionStreamIndex") Set<Integer> paddedRenditionStreamIndexes,
@@ -227,6 +230,7 @@ public final class Producer {
                     .requiresSoundTrack(requiresSoundTrack)
                     .renditionStreamIndexes(renditionStreamIndexes)
                     .copiedRenditionOrigins(copiedRenditionOrigins)
+                    .unprimedRenditionStreamIndexes(unprimedRenditionStreamIndexes)
                     .paddedAudioEnd(paddedAudioEnd)
                     .readsFromAKeyframeSeek(readsFromAKeyframeSeek)
                     .build())

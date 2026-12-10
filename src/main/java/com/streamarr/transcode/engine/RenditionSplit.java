@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.IntStream;
 import lombok.NonNull;
 
@@ -42,6 +43,27 @@ record RenditionSplit(
     requireVideoThenRenditions(handlers, renditionStreamIndexes.size());
     var split = List.copyOf(InitializationSegmentSplit.byTrack(video, output).values());
     return new RenditionSplit(split.getFirst(), renditionsOf(split, renditionStreamIndexes));
+  }
+
+  /**
+   * Returns this split with a PreSkip of 0 in the Opus track of each rendition that a stream index
+   * names: a rendition whose media segments hold none of its track's priming samples.
+   *
+   * @throws FragmentedMp4Exception with {@link Reason#MALFORMED_BOX} when such a rendition's {@code
+   *     dOps} box ends before its PreSkip
+   */
+  RenditionSplit withoutPrimingOf(@NonNull Set<Integer> unprimedStreamIndexes) {
+    return new RenditionSplit(
+        variant,
+        renditions.stream()
+            .map(
+                rendition ->
+                    unprimedStreamIndexes.contains(rendition.renditionStreamIndex())
+                        ? new ClosedSegment.RenditionInitialization(
+                            rendition.renditionStreamIndex(),
+                            InitializationSegmentSplit.withOpusPreSkipOf0(rendition.segment()))
+                        : rendition)
+            .toList());
   }
 
   private static List<ClosedSegment.RenditionInitialization> renditionsOf(
