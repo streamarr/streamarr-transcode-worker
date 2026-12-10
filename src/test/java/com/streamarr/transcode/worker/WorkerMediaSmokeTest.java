@@ -6985,6 +6985,102 @@ class WorkerMediaSmokeTest {
     assertEverySourceSampleInItsChannel(change, source, delivered);
   }
 
+  // Each FLAC and ALAC layout that pads its source's layout, each rename of a surround pair to
+  // ALAC, and a 24-bit 5.1(side) track that FLAC keeps, as the default track's rendition. A pad
+  // adds silent channels, a rename moves the side pair to the back pair, and a kept layout runs no
+  // matrix and no limiter, so each rendition decodes to its source's samples.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("losslessRenditionLayoutChanges")
+  @DisplayName(
+      "Should keep every source sample in its channel when a FLAC or ALAC rendition pads the"
+          + " layout, renames the surround pair or keeps the layout")
+  void shouldKeepEverySourceSampleInItsChannelWhenALosslessRenditionPadsRenamesOrKeepsTheLayout(
+      LosslessLayoutChange change) throws Exception {
+    var source = losslessLayoutSource(change.sourceLayout());
+    var job = seekableRenditionJob(source, soleRendition(losslessLayoutDecision(change)));
+
+    var uploads = execute(engine(realCapabilities()), seekableSources, job);
+
+    assertEverySourceSampleInItsChannel(change, source, renditionFile(uploads, 1));
+  }
+
+  static Stream<LosslessLayoutChange> losslessRenditionLayoutChanges() {
+    var flacPads =
+        Stream.of(
+            keepingEachChannel("2.1", "flac", "5.1(side)"),
+            keepingEachChannel("3.1", "flac", "5.1(side)"),
+            keepingEachChannel("3.0(back)", "flac", "6.1"),
+            keepingEachChannel("4.0", "flac", "6.1"),
+            keepingEachChannel("4.1", "flac", "6.1"),
+            keepingEachChannel("6.0", "flac", "6.1"),
+            keepingEachChannel("7.0", "flac", "7.1"));
+    var alacPads =
+        Stream.of(
+            keepingEachChannel("3.0(back)", "alac", "4.0"),
+            keepingEachChannel("quad", "alac", "5.0"),
+            keepingEachChannel("2.1", "alac", "5.1"),
+            keepingEachChannel("3.1", "alac", "5.1"),
+            keepingEachChannel("4.1", "alac", "6.1(back)"),
+            movingTheSidePairToTheBackPair("6.0", "alac", "6.1(back)"));
+    var renames =
+        Stream.of(
+            movingTheSidePairToTheBackPair("6.1", "alac", "6.1(back)"),
+            movingTheSidePairToTheBackPair("7.1(wide-side)", "alac", "7.1(wide)"));
+    var kept = Stream.of(keepingEachChannel("5.1(side)", "flac", "5.1(side)"));
+    return Stream.of(flacPads, alacPads, renames, kept).flatMap(changes -> changes);
+  }
+
+  private static LosslessLayoutChange keepingEachChannel(
+      String sourceLayout, String codec, String outputLayout) {
+    return layoutChange(sourceLayout, codec, outputLayout).build();
+  }
+
+  private static LosslessLayoutChange movingTheSidePairToTheBackPair(
+      String sourceLayout, String codec, String outputLayout) {
+    return layoutChange(sourceLayout, codec, outputLayout)
+        .sources(channelsOf(sourceLayout, Map.of("SL", "BL", "SR", "BR")))
+        .build();
+  }
+
+  // A change that keeps each source channel under its own name.
+  private static LosslessLayoutChange.LosslessLayoutChangeBuilder layoutChange(
+      String sourceLayout, String codec, String outputLayout) {
+    return LosslessLayoutChange.builder()
+        .sourceLayout(sourceLayout)
+        .codec(codec)
+        .outputLayout(outputLayout)
+        .contractLayout(CONTRACT_LAYOUTS.get(outputLayout))
+        .sources(channelsOf(sourceLayout, Map.of()));
+  }
+
+  // The source channel that each output channel holds: each source channel moves to the output
+  // channel that the moves name for it, or stays under its own name.
+  private static Map<String, String> channelsOf(String sourceLayout, Map<String, String> moves) {
+    return SpeakerLayout.named(sourceLayout).speakers().stream()
+        .map(Speaker::name)
+        .collect(
+            Collectors.toMap(channel -> moves.getOrDefault(channel, channel), Function.identity()));
+  }
+
+  // A job of the seekable source, in one media segment, that delivers its audio as renditions.
+  private static VariantJob seekableRenditionJob(Path source, AudioRenditions.Builder renditions) {
+    var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
+    job.getDecisionBuilder().setAudioRenditions(renditions);
+    job.getExecutionBuilder().setMediaSegmentCount(1);
+    return job.build();
+  }
+
+  // The source's one audio stream, stream 1, as the default track's rendition.
+  private static AudioRenditions.Builder soleRendition(AudioDecision.Builder decision) {
+    return AudioRenditions.newBuilder()
+        .putRenditionsByStreamIndex(1, renditionWith(decision))
+        .setDefaultTrackStreamIndex(1);
+  }
+
+  private Path renditionFile(MediaUploads uploads, int streamIndex) throws Exception {
+    return playable(uploads.contentOf(uploadsOfRendition(uploads, streamIndex)));
+  }
+
   private static AudioDecision.Builder losslessLayoutDecision(LosslessLayoutChange change) {
     return encodedTo(change.codec())
         .setChannels(SpeakerLayout.named(change.outputLayout()).channelCount())
@@ -8220,7 +8316,10 @@ class WorkerMediaSmokeTest {
           Map.entry("5.0(side)", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_FIVE_POINT_ZERO_SIDE),
           Map.entry("5.1", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_FIVE_POINT_ONE),
           Map.entry("5.1(side)", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_FIVE_POINT_ONE_SIDE),
-          Map.entry("7.1", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SEVEN_POINT_ONE));
+          Map.entry("6.1", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SIX_POINT_ONE),
+          Map.entry("6.1(back)", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SIX_POINT_ONE_BACK),
+          Map.entry("7.1", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SEVEN_POINT_ONE),
+          Map.entry("7.1(wide)", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SEVEN_POINT_ONE_WIDE));
 
   // The channels of each layout that these tests name, by the names that `ffmpeg -layouts` lists.
   // The tests address every channel by its name, through join and pan, so this order does not
