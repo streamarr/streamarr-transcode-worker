@@ -695,16 +695,38 @@ class FfmpegCommandBuilderRenditionTest {
         .contains("round(500*SR/1000)-" + origin + "+(");
   }
 
-  // The copied AAC track's first packet, 21 ms before zero, starts 1,008 samples of 48 kHz before
-  // zero, so the track's next packet starts at 16.
+  // A copy's first packet 21 ms before zero starts 1,008 samples of 48 kHz before zero. The copied
+  // AAC track's next packet then starts at 16, AC-3's at 528 and TrueHD's at 32. FFmpeg's MP4 muxer
+  // writes each E-AC-3 sample with six audio blocks, 1,536 samples, whatever each frame holds.
   private static Stream<Arguments> defaultTracksFromBeforeZero() {
     var aac = trackWithFrames("aac", new TrackFrames(new StreamTime(0, 1, 1000), 1024, 1024));
+    var ac3 = trackWithFrames("ac3", new TrackFrames(new StreamTime(0, 1, 1000), 1280, 1536));
+    var trueHd = trackWithFrames("truehd", new TrackFrames(new StreamTime(0, 1, 1000), 40, 40));
+    var eac3InFramesOfOneBlock =
+        trackWithFrames("eac3", new TrackFrames(new StreamTime(0, 1, 1000), 256, 256));
+    var oneBlockBeforeZero = new StreamTime(-256, 1, 48_000);
     var beforeZero = new StreamTime(-200, 1, 48_000);
     return Stream.of(
         Arguments.of(
             "a copied AAC track whose packets hold 1,024 samples",
             startingAt(copy(1, aac), MINUS_21_MS),
             "round(16*SR/48000)"),
+        Arguments.of(
+            "a copied E-AC-3 track whose frames hold one audio block, six to each MP4 sample",
+            startingAt(copy(1, eac3InFramesOfOneBlock), oneBlockBeforeZero),
+            "round(1280*SR/48000)"),
+        Arguments.of(
+            "a copied E-AC-3 track whose frames the worker did not read",
+            startingAt(copy(1, source("eac3", "stereo")), oneBlockBeforeZero),
+            "round(1280*SR/48000)"),
+        Arguments.of(
+            "a copied AC-3 track whose frames hold 1,536 samples",
+            startingAt(copy(1, ac3), MINUS_21_MS),
+            "round(528*SR/48000)"),
+        Arguments.of(
+            "a copied TrueHD track whose access units hold 40 samples",
+            startingAt(copy(1, trueHd), MINUS_21_MS),
+            "round(32*SR/48000)"),
         Arguments.of(
             "a copied Opus track whose packets of 2.5 ms start 200 samples before zero",
             startingAt(copy(1, opusWithPackets(CELT_2_5_MS, CELT_2_5_MS)), beforeZero),

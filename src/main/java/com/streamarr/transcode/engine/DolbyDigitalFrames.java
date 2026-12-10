@@ -14,6 +14,9 @@ record DolbyDigitalFrames(long gridStepSamples, long timescale) implements Copie
 
   static final long AC3_FRAME_SAMPLES = 1_536;
   static final long BLOCK_SAMPLES = 256;
+  // FFmpeg's MP4 muxer writes each E-AC-3 sample with six audio blocks, whatever number of blocks
+  // each of the copy's frames holds.
+  static final long EAC3_SAMPLE_SAMPLES = 6 * BLOCK_SAMPLES;
 
   private static final String HEADER = "an AC-3 or E-AC-3 syncframe header";
   private static final long SYNCWORD = 0x0B77;

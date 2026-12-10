@@ -3,24 +3,30 @@ package com.streamarr.transcode.engine;
 import java.util.Optional;
 
 /**
- * Finds the first packet that every attempt keeps of a copied track whose every packet holds as
- * many samples as each of the track's decoded frames after its first. Every attempt drops the
- * packets that start before media time zero (streamarr/streamarr-server#503).
+ * Finds the first packet that every attempt keeps of a copied track whose packets each hold the
+ * same number of samples. Each packet of an E-AC-3 copy holds six audio blocks. Each packet of any
+ * other copy holds as many samples as each of the track's decoded frames after its first. Every
+ * attempt drops the packets that start before media time zero (streamarr/streamarr-server#503).
  */
-record CopiedFrames(int sampleRate, int frameSamples) {
+record CopiedFrames(int sampleRate, long frameSamples) {
+
+  private static final String EAC3 = "eac3";
 
   /**
-   * Returns the copied track's sample rate and frame length, or empty when the worker read no
-   * sample rate or no frames of the track.
+   * Returns the copied track's sample rate and the samples of each of the copy's packets, or empty
+   * when the worker read no sample rate of the track, or no frames of a track other than E-AC-3.
    */
   static Optional<CopiedFrames> of(SourceAudio source) {
-    if (source.sampleRate().isEmpty() || source.frames().isEmpty()) {
+    if (source.sampleRate().isEmpty()) {
       return Optional.empty();
     }
 
-    return Optional.of(
-        new CopiedFrames(
-            source.sampleRate().getAsInt(), source.frames().orElseThrow().frameSamples()));
+    var rate = source.sampleRate().getAsInt();
+    if (EAC3.equals(source.codec())) {
+      return Optional.of(new CopiedFrames(rate, DolbyDigitalFrames.EAC3_SAMPLE_SAMPLES));
+    }
+
+    return source.frames().map(frames -> new CopiedFrames(rate, frames.frameSamples()));
   }
 
   /**

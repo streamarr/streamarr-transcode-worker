@@ -2468,6 +2468,78 @@ class WorkerMediaSmokeTest {
     }
   }
 
+  // FFmpeg's E-AC-3 encoder codes one audio block, 256 samples, a frame at 6,144 kb/s, and its
+  // first frame starts one block before zero. Matroska keeps that time as -5 ms. FFmpeg's MP4 muxer
+  // groups six such frames into each sample of the copy. Every attempt drops the copy's first
+  // sample, which starts before zero, so the copy's first kept sample starts 1,536 samples after
+  // the copy's first frame.
+  @Test
+  @DisplayName(
+      "Should start every frame of an encoded rendition on the grid from the copied default track's"
+          + " first kept sample when the copied track is E-AC-3 in frames of one audio block")
+  void
+      shouldStartEveryFrameOfAnEncodeOnTheGridFromTheCopiesFirstKeptSampleWhenTheCopiedDefaultIsEac3InFramesOfOneBlock()
+          throws Exception {
+    var source = sourceWithAnEac3DefaultTrackInFramesOfOneBlock();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("eac3"))
+            .putRenditionsByStreamIndex(2, renditionWith(encodedTo("aac")))
+            .setDefaultTrackStreamIndex(1);
+    var job =
+        inSegmentsOf3Seconds(
+            renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, renditions));
+
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var firstKept = renditionSamplesOf(uploads, 1, 0).getFirst().decodeTime();
+    assertThat(firstKept)
+        .as("the copy's first kept sample, one sample of six blocks after the copy's first frame")
+        .isEqualTo(firstSampleOf(source, 1, 48_000) + 1_536);
+    var grid = new FrameGrid(firstKept, 1_024);
+    assertThat(Math.floorMod(grid.origin(), 1_024))
+        .as("the copy's first kept sample lies off the grid that counts from zero")
+        .isNotZero();
+    assertEveryFrameStartsOnTheGrid(uploads, 2, grid);
+  }
+
+  // Returns a source with the fixture's video, a 48 kHz stereo tone as E-AC-3 at 6,144 kb/s, and a
+  // 660 Hz tone as FLAC.
+  private Path sourceWithAnEac3DefaultTrackInFramesOfOneBlock() throws Exception {
+    copyMedia();
+    var source = root.resolve("eac3-in-frames-of-one-block.mkv");
+    runFfmpeg(
+        List.of(
+            "-i",
+            root.resolve("movie.mkv").toString(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:sample_rate=48000:duration=10",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "2:a:0",
+            "-c:v",
+            "copy",
+            "-c:a:0",
+            "eac3",
+            "-ac:a:0",
+            "2",
+            "-b:a:0",
+            "6144k",
+            "-c:a:1",
+            "flac"),
+        source);
+    return source;
+  }
+
   // Returns stream 2's rendition as the server serves it after a replacement attempt: the first
   // attempt's initialization segment and media segments up to the replacement's first segment,
   // and then the replacement's media segments.
