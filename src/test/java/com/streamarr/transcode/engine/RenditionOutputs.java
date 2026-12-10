@@ -18,7 +18,10 @@ public final class RenditionOutputs {
     return videoWithSoundTracksOf(IsoBoxes.Track.audio(), soundTracks, seconds);
   }
 
-  /** The same output, whose sound tracks each hold the sample entry. */
+  /**
+   * Returns the output that {@link #videoWithSoundTracks(int, int)} returns, with the given sample
+   * entry in each sound track.
+   */
   static byte[] videoWithSoundTracks(int soundTracks, int seconds, byte[] sampleEntry) {
     return videoWithSoundTracksOf(
         IsoBoxes.Track.audio().sampleEntry(sampleEntry), soundTracks, seconds);
