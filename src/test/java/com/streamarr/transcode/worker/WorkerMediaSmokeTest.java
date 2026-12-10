@@ -7058,10 +7058,10 @@ class WorkerMediaSmokeTest {
     assertEverySourceSampleInItsChannel(change, source, delivered);
   }
 
-  // Each FLAC and ALAC layout that pads its source's layout, each rename of a surround pair to
-  // ALAC, and a 24-bit 5.1(side) track that FLAC keeps, as the default track's rendition. A pad
-  // adds silent channels, a rename moves the side pair to the back pair, and a kept layout runs no
-  // matrix and no limiter, so each rendition decodes to its source's samples.
+  // The job encodes the source's track as the default track's rendition. The cases cover each FLAC
+  // and ALAC layout that pads its source's layout, each rename of a surround pair to ALAC, and a
+  // 24-bit 5.1(side) track that FLAC keeps. A pad adds silent channels. A rename moves the side
+  // pair to the back pair. Each rendition must decode to its source's samples.
   @ParameterizedTest(name = "{0}")
   @MethodSource("losslessRenditionLayoutChanges")
   @DisplayName(
@@ -7115,7 +7115,7 @@ class WorkerMediaSmokeTest {
         .build();
   }
 
-  // A change that keeps each source channel under its own name.
+  // The change starts with each source channel in the output channel of the same name.
   private static LosslessLayoutChange.LosslessLayoutChangeBuilder layoutChange(
       String sourceLayout, String codec, String outputLayout) {
     return LosslessLayoutChange.builder()
@@ -7126,8 +7126,8 @@ class WorkerMediaSmokeTest {
         .sources(channelsOf(sourceLayout, Map.of()));
   }
 
-  // The source channel that each output channel holds: each source channel moves to the output
-  // channel that the moves name for it, or stays under its own name.
+  // Each output channel holds one source channel. A source channel moves to the output channel
+  // that the moves name for it, and every other source channel keeps its name.
   private static Map<String, String> channelsOf(String sourceLayout, Map<String, String> moves) {
     return SpeakerLayout.named(sourceLayout).speakers().stream()
         .map(Speaker::name)
@@ -7135,7 +7135,7 @@ class WorkerMediaSmokeTest {
             Collectors.toMap(channel -> moves.getOrDefault(channel, channel), Function.identity()));
   }
 
-  // A job of the seekable source, in one media segment, that delivers its audio as renditions.
+  // The job reads the seekable source and delivers its audio as renditions, in one media segment.
   private static VariantJob seekableRenditionJob(Path source, AudioRenditions.Builder renditions) {
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
     job.getDecisionBuilder().setAudioRenditions(renditions);
@@ -7143,7 +7143,7 @@ class WorkerMediaSmokeTest {
     return job.build();
   }
 
-  // The source's one audio stream, stream 1, as the default track's rendition.
+  // The source's one audio stream, stream 1, becomes the default track's rendition.
   private static AudioRenditions.Builder soleRendition(AudioDecision.Builder decision) {
     return AudioRenditions.newBuilder()
         .putRenditionsByStreamIndex(1, renditionWith(decision))
