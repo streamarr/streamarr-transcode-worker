@@ -2558,10 +2558,10 @@ class WorkerMediaSmokeTest {
         .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
   }
 
-  // FLAC and ALAC keep every sample of the ALAC track. Each encode names the stereo layout, so the
-  // worker reads the track's first frames and places each decoded frame on them. The attempt from
-  // segment 2 seeks its audio to 3 s, and FFmpeg's decoder gives the first frame that the seek
-  // reads its packet's rounded time.
+  // FLAC and ALAC keep every sample of the ALAC track, and each sample holds 24 bits. Each encode
+  // names the stereo layout, so the worker reads the track's first frames and places each decoded
+  // frame on those frames. The attempt from segment 2 seeks its audio to 3 s, and FFmpeg's decoder
+  // gives the first frame that the seek reads its packet's rounded time.
   @ParameterizedTest(name = "{0}")
   @ValueSource(strings = {"flac", "alac"})
   @DisplayName(
@@ -2576,10 +2576,11 @@ class WorkerMediaSmokeTest {
     var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
 
     var segment2 = List.of("2/init.mp4", "2/segment2.m4s");
-    assertThat(decodedAudio(laterUploads.contentOf(segment2)))
-        .as("the decoded samples of segment 2 that the attempt from segment 2 writes")
-        .isNotEmpty()
-        .isEqualTo(decodedAudio(uploads.contentOf(segment2)));
+    var fromSegment0 = decodedChannels(playable(uploads.contentOf(segment2)), 2);
+    assertThat(fromSegment0[0]).as("the decoded samples of segment 2's first channel").isNotEmpty();
+    assertThat(decodedChannels(playable(laterUploads.contentOf(segment2)), 2))
+        .as("segment 2's 32-bit samples from the attempt that starts at segment 2")
+        .isDeepEqualTo(fromSegment0);
   }
 
   // The job copies the 48 kHz default track and encodes the 44.1 kHz track to AAC and the 96 kHz
