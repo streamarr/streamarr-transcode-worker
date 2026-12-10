@@ -23,7 +23,7 @@ final class CopiedOpusPackets {
    * packets end before zero, or when the producer's reader refuses a packet's TOC.
    */
   static Optional<Integer> samplesBeforeZero(StreamTime firstPacket, List<ByteBuffer> packets) {
-    var start = firstPacket.mediaTime().roundedIn(new TimeBase(1, RATE));
+    var start = startOf(firstPacket);
     var next = start;
     var unread = packets.iterator();
     try {
@@ -39,5 +39,10 @@ final class CopiedOpusPackets {
     }
 
     return Optional.of(Math.toIntExact(next - start));
+  }
+
+  // The producer counts a copy's packets from the copy's first packet at 48 kHz.
+  private static long startOf(StreamTime firstPacket) {
+    return firstPacket.mediaTime().roundedIn(new TimeBase(1, RATE));
   }
 }
