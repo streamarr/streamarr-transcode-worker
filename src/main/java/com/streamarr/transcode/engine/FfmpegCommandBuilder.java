@@ -1416,9 +1416,10 @@ public class FfmpegCommandBuilder {
 
   // Every attempt drops each copied packet that starts before zero (#503). The first sample that
   // every attempt keeps of a copy from before zero is therefore the start of the copy's first
-  // packet at or after zero. The worker reads a copied Opus track's first packets, and the first
-  // frames of any other copied default track. An encode keeps its first sample, and so does a copy
-  // whose packets or frames give no such start.
+  // packet at or after zero. The worker reads a copied Opus track's first packets, a copied E-AC-3
+  // default track's sample rate, and the first frames of any other copied default track. An encode
+  // keeps its first sample, and so does a copy whose packets, sample rate or frames give no such
+  // start.
   private static Optional<StreamTime> firstKeptSample(AudioRendition rendition) {
     var first = rendition.firstSample();
     if (rendition.encodes() || first.filter(sample -> sample.ticks() < 0).isEmpty()) {
