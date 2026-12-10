@@ -1016,7 +1016,6 @@ class TranscodeWorkerAudioRenditionTest {
         .contains("-round(48*SR/48000)+");
   }
 
-  // Only an encoded rendition counts a grid, so a job that copies every rendition needs no origin.
   @Test
   @DisplayName(
       "Should start the attempt without decoding the copied default track when the job copies every"
@@ -1588,10 +1587,17 @@ class TranscodeWorkerAudioRenditionTest {
                 .build());
   }
 
-  // ffprobe prints the start times for the read that selects no stream. For stream 1, ffprobe
-  // prints the first packet at -21 ms or the AAC track's facts and first frames. Every other read
-  // finds a first packet at 0.
+  // For stream 1, ffprobe prints the first packet at -21 ms or the AAC track's facts and first
+  // frames.
   private static String copiedAacAnswerOf(ProbeCommand command) {
+    return copiedDefaultAnswerOf(command, firstPacket(-21, "1/1000"), AAC_FROM_BEFORE_ZERO);
+  }
+
+  // ffprobe prints the start times for the read that selects no stream. For stream 1, the copied
+  // default track, ffprobe prints the given first packet or the given facts. Every other read finds
+  // a first packet at 0.
+  private static String copiedDefaultAnswerOf(
+      ProbeCommand command, String firstPacket, String facts) {
     if (!selectsAStream(command)) {
       return STREAM_2_STARTS_AT_HALF_A_SECOND;
     }
@@ -1600,9 +1606,7 @@ class TranscodeWorkerAudioRenditionTest {
       return FIRST_PACKET_AT_ZERO;
     }
 
-    return command.arguments().contains(FIRST_PACKET_ONLY)
-        ? firstPacket(-21, "1/1000")
-        : AAC_FROM_BEFORE_ZERO;
+    return command.arguments().contains(FIRST_PACKET_ONLY) ? firstPacket : facts;
   }
 
   private static boolean decodesStream1(ProbeCommand command) {
