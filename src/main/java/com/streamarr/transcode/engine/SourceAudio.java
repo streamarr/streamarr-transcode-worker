@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import lombok.Builder;
@@ -10,9 +12,11 @@ import lombok.NonNull;
  * layout: ffprobe's codec name and profile, channel count, layout text, sample format, bit depth
  * and sample rate, and, for a stereo or mono downmix of AC-3 or E-AC-3, the Lo/Ro levels that the
  * stream's first frame signals. The worker also reads the first frames of an audio rendition's
- * track. {@code frames} holds them when every frame after the first holds one length.
+ * track. {@code frames} holds them when every frame after the first holds one length. For a copied
+ * Opus track whose first packet starts before zero, the worker reads the track's first packets
+ * instead. {@code firstPackets} holds them in order.
  */
-@Builder
+@Builder(toBuilder = true)
 public record SourceAudio(
     @NonNull String codec,
     @NonNull Optional<String> profile,
@@ -22,7 +26,8 @@ public record SourceAudio(
     @NonNull OptionalInt bitDepth,
     @NonNull OptionalInt sampleRate,
     @NonNull Optional<LoRoLevels> loRoLevels,
-    @NonNull Optional<TrackFrames> frames) {
+    @NonNull Optional<TrackFrames> frames,
+    @NonNull List<ByteBuffer> firstPackets) {
 
   public static SourceAudioBuilder builder() {
     return new SourceAudioBuilder()
@@ -32,7 +37,8 @@ public record SourceAudio(
         .bitDepth(OptionalInt.empty())
         .sampleRate(OptionalInt.empty())
         .loRoLevels(Optional.empty())
-        .frames(Optional.empty());
+        .frames(Optional.empty())
+        .firstPackets(List.of());
   }
 
   /**

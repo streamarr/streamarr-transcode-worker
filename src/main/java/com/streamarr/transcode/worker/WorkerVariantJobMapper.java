@@ -30,6 +30,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 // Domain and protobuf contracts intentionally share simple names.
@@ -624,15 +625,7 @@ final class WorkerVariantJobMapper {
    * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
    */
   static SortedSet<Integer> flacRenditionsOf(VariantJob job) {
-    var streams = new TreeSet<Integer>();
-    renditionDecisions(job.getDecision())
-        .forEach(
-            (streamIndex, rendition) -> {
-              if (encodesFlac(rendition)) {
-                streams.add(streamIndex);
-              }
-            });
-    return streams;
+    return renditionStreamsWhere(job, WorkerVariantJobMapper::encodesFlac);
   }
 
   private static boolean encodesFlac(AudioDecision rendition) {
@@ -654,15 +647,31 @@ final class WorkerVariantJobMapper {
    * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
    */
   static SortedSet<Integer> copiedRenditionStreamsOf(VariantJob job) {
-    var copies = new TreeSet<Integer>();
+    return renditionStreamsWhere(job, rendition -> rendition.mode() == AudioMode.COPY);
+  }
+
+  /**
+   * Returns the source stream index of each Opus audio rendition that the job copies, in ascending
+   * order.
+   *
+   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
+   */
+  static SortedSet<Integer> copiedOpusRenditionStreamsOf(VariantJob job) {
+    return renditionStreamsWhere(
+        job, rendition -> rendition.mode() == AudioMode.COPY && "opus".equals(rendition.codec()));
+  }
+
+  private static SortedSet<Integer> renditionStreamsWhere(
+      VariantJob job, Predicate<AudioDecision> condition) {
+    var streams = new TreeSet<Integer>();
     renditionDecisions(job.getDecision())
         .forEach(
             (streamIndex, rendition) -> {
-              if (rendition.mode() == AudioMode.COPY) {
-                copies.add(streamIndex);
+              if (condition.test(rendition)) {
+                streams.add(streamIndex);
               }
             });
-    return copies;
+    return streams;
   }
 
   /**

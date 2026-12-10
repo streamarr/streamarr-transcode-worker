@@ -18,6 +18,8 @@ public class FfmpegTranscodeEngine {
   // once a stop asks it to quit, and after the producer asks it to terminate, before the producer
   // ends it.
   private static final Duration GRACE_PERIOD = Duration.ofSeconds(5);
+  // dOps holds its PreSkip in 16 bits, so a PreSkip lowered by this many samples is 0.
+  private static final int EVERY_PRIMING_SAMPLE = 0xFFFF;
 
   /** How long FFmpeg may write nothing while its producer reads its output, unless configured. */
   public static final Duration DEFAULT_ENCODER_STALL_TIMEOUT = Duration.ofSeconds(30);
@@ -99,6 +101,7 @@ public class FfmpegTranscodeEngine {
             .requiresSoundTrack(namesItsAudioStream(request))
             .renditionStreamIndexes(renditionStreamIndexesOf(request))
             .copiedRenditionOrigins(copiedRenditionOriginsOf(request))
+            .droppedPrimingSamples(droppedPrimingSamplesOf(request))
             .copiedRenditionStreamIndexes(copiedRenditionStreamIndexesOf(request))
             .paddedAudioEnd(paddedAudioEndOf(request))
             .paddedRenditionStreamIndexes(paddedRenditionStreamIndexesOf(request))
@@ -260,6 +263,42 @@ public class FfmpegTranscodeEngine {
             Collectors.toMap(
                 AudioRendition::streamIndex,
                 rendition -> rendition.firstSample().orElseThrow().mediaTime()));
+  }
+
+  // Every attempt drops each copied packet that starts before zero, so the PreSkip of a copy falls
+  // by the samples of those packets (RFC 7845, 4.2). An Opus track decodes at 48 kHz, the rate of
+  // the PreSkip. A copy whose first packet starts at or after zero, or whose first sample the
+  // worker did not read, keeps FFmpeg's PreSkip, as the variant does. A copy gets a PreSkip of 0
+  // when the packets that the worker read end before zero, or when the producer's reader refuses
+  // one of those packets: in every Opus track that FFmpeg's encoders write, the packets before zero
+  // hold the whole PreSkip. An encode gets a PreSkip of 0. The encode's first packet starts before
+  // zero, unless the encode's track starts late, and the priming samples of a later first packet
+  // decode to the codec's pre-echo of the track's start.
+  private static Map<Integer, Integer> droppedPrimingSamplesOf(TranscodeRequest request) {
+    return request.transcodeDecision().renditions().stream()
+        .flatMap(
+            rendition ->
+                droppedPrimingSamplesOf(rendition).stream()
+                    .map(samples -> Map.entry(rendition.streamIndex(), samples)))
+        .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
+  }
+
+  private static Optional<Integer> droppedPrimingSamplesOf(AudioRendition rendition) {
+    if (rendition.encodes()) {
+      return Optional.of(EVERY_PRIMING_SAMPLE);
+    }
+
+    return rendition
+        .firstSample()
+        .filter(firstSample -> firstSample.ticks() < 0)
+        .map(
+            firstSample ->
+                rendition
+                    .sourceAudio()
+                    .flatMap(
+                        source ->
+                            CopiedOpusPackets.samplesBeforeZero(firstSample, source.firstPackets()))
+                    .orElse(EVERY_PRIMING_SAMPLE));
   }
 
   private static Set<Integer> copiedRenditionStreamIndexesOf(TranscodeRequest request) {

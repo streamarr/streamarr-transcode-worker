@@ -79,6 +79,15 @@ public final class FfprobeExecutor {
   private static final List<String> FIRST_FRAMES_WITHIN_READ_LIMITS =
       Stream.concat(READ_LIMITS.stream(), FIRST_FRAMES.stream()).toList();
 
+  // The run prints the stream's first packets beside the stream's facts.
+  private static final List<String> FIRST_PACKETS =
+      List.of(
+          READ_INTERVALS,
+          "%+#" + CopiedAudioStream.PACKETS_READ,
+          SHOW_ENTRIES,
+          "packet=data",
+          "-show_data");
+
   private static final List<String> LOWEST_CPU_PRIORITY = List.of("nice", "-n", "19");
 
   // 30 s of fields at the 1000 fps limit of a usable rate, twice over.
@@ -223,6 +232,32 @@ public final class FfprobeExecutor {
     }
 
     return late;
+  }
+
+  /**
+   * Returns the facts of a source stream that a job attempt copies, as {@link #readChosenAudio}
+   * reads them, and the stream's first packets. One ffprobe run reads both.
+   *
+   * @throws ChosenAudioException when ffprobe fails or prints more than the read holds
+   * @throws NotAnAudioStreamException when the specifier specifies no audio stream of the source
+   */
+  public CopiedAudioStream readCopiedAudioAndItsFirstPackets(
+      @NonNull Path source, @NonNull String streamSpecifier)
+      throws ExecutionException, InterruptedException {
+    var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
+    arguments.addAll(FIRST_PACKETS);
+    arguments.addAll(List.of(SHOW_STREAMS, SELECT_STREAMS, streamSpecifier, source.toString()));
+    var output =
+        runWithinOutputBudget(arguments, CopiedAudioStream.MAXIMUM_OUTPUT_BYTES)
+            .orElseThrow(
+                () -> new ChosenAudioException("ffprobe printed more than the read holds"));
+    if (output.exitCode() != 0) {
+      throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
+    }
+
+    var ffprobeOutput = objectMapper.readTree(output.stdout());
+    return new CopiedAudioStream(
+        audioStreamOf(ffprobeOutput), CopiedAudioStream.firstPacketsOf(ffprobeOutput));
   }
 
   private static ChosenAudioStream chosenAudioStreamOf(

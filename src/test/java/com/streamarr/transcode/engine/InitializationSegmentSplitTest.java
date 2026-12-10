@@ -2,6 +2,9 @@ package com.streamarr.transcode.engine;
 
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.bytesOfInitializationSegment;
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.initializationSegment;
+import static com.streamarr.transcode.engine.InitializationSegmentFixtures.opusPreSkipsOf;
+import static com.streamarr.transcode.engine.InitializationSegmentFixtures.sampleEntriesOf;
+import static com.streamarr.transcode.engine.InitializationSegmentFixtures.withEveryPreSkipOf;
 import static com.streamarr.transcode.engine.IsoBoxes.VIDEO_TRACK_ID;
 import static com.streamarr.transcode.engine.IsoBoxes.box;
 import static com.streamarr.transcode.engine.IsoBoxes.concat;
@@ -30,6 +33,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -46,6 +50,8 @@ class InitializationSegmentSplitTest {
   // An stsd's version, flags and entry_count, before its sample entries.
   private static final int SAMPLE_DESCRIPTION_FIELDS = 8;
   private static final int ESDS_BYTES_BEFORE_ES_ID = 9;
+  // libopus primes 6.5 ms, 312 samples at 48 kHz.
+  private static final int LIBOPUS_PRE_SKIP = 312;
   // The split reads only whether a copy strips Dolby Vision, which no encode does.
   private static final VideoDecision ENCODE = VideoDecisionFixtures.encodeBuilder().build();
 
@@ -164,6 +170,53 @@ class InitializationSegmentSplitTest {
     assertThat(split)
         .hasEntrySatisfying(
             2L, segment -> assertThat(elementaryStreamIdsOf(segment)).containsExactly(1, 1));
+  }
+
+  // libopus's PreSkip of 312 samples falls by the samples that a rendition drops, and stops at 0.
+  @ParameterizedTest(name = "{0} sample entries, {1} samples dropped")
+  @CsvSource({"1, 312, 0", "2, 312, 0", "1, 120, 192", "2, 120, 192", "1, 960, 0"})
+  @DisplayName(
+      "Should lower the pre-skip in every sample entry of a lone Opus track, and leave FFmpeg's"
+          + " track as it was, when a rendition drops priming samples")
+  void shouldLowerThePreSkipInEverySampleEntryOfALoneOpusTrackWhenARenditionDropsPrimingSamples(
+      int entries, int dropped, int preSkip) {
+    var output =
+        SampleDescription.builder()
+            .trackId(2)
+            .entryCount(entries)
+            .entries(entries)
+            .build()
+            .appliedTo(bytesOfInitializationSegment("renditions-libsvtav1-opus-eac3-alac.mp4"));
+    var opus =
+        InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output)).get(2L);
+
+    var lowered = InitializationSegmentSplit.withOpusPreSkipLoweredBy(opus, dropped);
+
+    assertThat(opusPreSkipsOf(lowered)).isEqualTo(Collections.nCopies(entries, preSkip));
+    assertThat(lowered.bytes())
+        .as("FFmpeg's track with each PreSkip patched to %d", preSkip)
+        .isEqualTo(withEveryPreSkipOf(opus.bytes(), preSkip));
+    assertThat(opusPreSkipsOf(opus))
+        .as("the pre-skips of FFmpeg's track")
+        .isEqualTo(Collections.nCopies(entries, LIBOPUS_PRE_SKIP));
+  }
+
+  @Test
+  @DisplayName("Should refuse a lone track when its Opus specific box ends before its pre-skip")
+  void shouldRefuseALoneTrackWhenItsOpusSpecificBoxEndsBeforeItsPreSkip() {
+    var sampleEntry = box("Opus", new byte[28], box("dOps", new byte[] {0, 2, 1}));
+    var output =
+        new InitializationSegment(
+            concat(
+                ftyp(),
+                moov(Track.video().build(), Track.audio().sampleEntry(sampleEntry).build())));
+    var opus = InitializationSegmentSplit.byTrack(ENCODE, output).lastEntry().getValue();
+
+    assertThatThrownBy(
+            () -> InitializationSegmentSplit.withOpusPreSkipLoweredBy(opus, LIBOPUS_PRE_SKIP))
+        .isInstanceOfSatisfying(
+            FragmentedMp4Exception.class,
+            exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -373,24 +426,15 @@ class InitializationSegmentSplitTest {
   // it: after its version and flags, the ES_Descriptor's tag and four length bytes
   // (libavformat/movenc.c, put_descr).
   private static List<Integer> elementaryStreamIdsOf(InitializationSegment segment) {
-    return new BoxView("initialization segment", ByteBuffer.wrap(segment.bytes()))
-            .requiredChild("moov")
-            .requiredChild("trak")
-            .requiredChild("mdia")
-            .requiredChild("minf")
-            .requiredChild("stbl")
-            .requiredChild("stsd")
-            .after(SAMPLE_DESCRIPTION_FIELDS)
-            .children()
-            .stream()
-            .map(
-                entry ->
-                    CodecConfigurationReader.audioChildrenOf(entry)
-                        .requiredChild("esds")
-                        .fields()
-                        .skip(ESDS_BYTES_BEFORE_ES_ID)
-                        .u16())
-            .toList();
+    return sampleEntriesOf(segment).stream()
+        .map(
+            entry ->
+                CodecConfigurationReader.audioChildrenOf(entry)
+                    .requiredChild("esds")
+                    .fields()
+                    .skip(ESDS_BYTES_BEFORE_ES_ID)
+                    .u16())
+        .toList();
   }
 
   /**

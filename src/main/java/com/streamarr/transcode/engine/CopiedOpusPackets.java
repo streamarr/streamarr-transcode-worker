@@ -1,0 +1,43 @@
+package com.streamarr.transcode.engine;
+
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Counts the samples of the packets that every attempt drops from a copied Opus track: the packets
+ * that start before media time zero (streamarr/streamarr-server#503). The producer reads each
+ * packet's length from the packet's TOC byte (RFC 6716, 3.1), and so does the count.
+ */
+final class CopiedOpusPackets {
+
+  // An Opus packet's samples count at 48 kHz, whatever rate the source's audio had.
+  private static final long RATE = 48_000;
+  private static final CopiedCodec READER = new CopiedCodec.OpusPackets(RATE);
+
+  private CopiedOpusPackets() {}
+
+  /**
+   * Returns the samples of the packets that start before zero, when the first packet starts at the
+   * given time and each packet starts where the one before it ends. The result is empty when the
+   * packets end before zero, or when the producer's reader refuses a packet's TOC.
+   */
+  static Optional<Integer> samplesBeforeZero(StreamTime firstPacket, List<ByteBuffer> packets) {
+    var start = firstPacket.mediaTime().roundedIn(new TimeBase(1, RATE));
+    var next = start;
+    var unread = packets.iterator();
+    try {
+      while (next < 0 && unread.hasNext()) {
+        next += READER.lengthOf(unread.next().duplicate()).duration();
+      }
+    } catch (FragmentedMp4Exception _) {
+      return Optional.empty();
+    }
+
+    if (next < 0) {
+      return Optional.empty();
+    }
+
+    return Optional.of(Math.toIntExact(next - start));
+  }
+}

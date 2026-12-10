@@ -4,6 +4,7 @@ import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
 import com.streamarr.transcode.engine.SourceAudio;
 import com.streamarr.transcode.engine.StreamTime;
 import com.streamarr.transcode.engine.TrackFrames;
+import com.streamarr.transcode.probe.CopiedAudioStream;
 import com.streamarr.transcode.probe.DownmixLevels;
 import java.util.Map;
 import java.util.Optional;
@@ -59,6 +60,12 @@ sealed interface ChosenAudio {
 
   static SourceAudio factsOf(ProbeStreamInfo stream, Optional<DownmixLevels> levels) {
     return factsOf(stream, levels, Optional.empty());
+  }
+
+  static SourceAudio factsOf(CopiedAudioStream stream) {
+    return factsOf(stream.facts(), Optional.empty()).toBuilder()
+        .firstPackets(stream.firstPackets())
+        .build();
   }
 
   static SourceAudio factsOf(
