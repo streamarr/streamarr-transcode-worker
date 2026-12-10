@@ -8240,8 +8240,10 @@ class WorkerMediaSmokeTest {
 
   // The seekable source's video, and 24-bit FLAC in the layout whose channels each hold noise of
   // their own seed, so that a moved channel cannot match its place.
+  // White noise at full scale peaks above every limiter's ceiling, so a limiter on a lossless
+  // encode of this source would change the decoded samples.
   private static Path losslessLayoutSource(String layout) throws Exception {
-    return noiseSource(layout, "pink", "0.5");
+    return noiseSource(layout, "white", "1.0");
   }
 
   private static Path losslessSource(String layout, int sampleRate) throws Exception {
