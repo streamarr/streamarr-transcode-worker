@@ -9,6 +9,11 @@ const output = (value) => process.stdout.write(`${value}\n`);
 
 switch (basename(process.argv[1])) {
   case 'mvnw':
+    if (args.includes(`-Dexpression=${state.failingExpression}`)) {
+      output(`[ERROR] Cannot evaluate ${state.failingExpression}`);
+      process.exit(1);
+    }
+
     if (args.includes('-Dexpression=project.version')) {
       output(state.version);
       break;

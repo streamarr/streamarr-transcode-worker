@@ -40,6 +40,7 @@
         <sonar.java.jdkHome>${java.home}</sonar.java.jdkHome>
         <sonar-maven-plugin.version>5.8.0.7211</sonar-maven-plugin.version>
         <sonar.coverage.jacoco.xmlReportPaths>target/site/jacoco-merged-test-coverage-report/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
+        <sonar.coverage.exclusions>.github/**</sonar.coverage.exclusions>
         <surefire.jacoco.args />
         <failsafe.jacoco.args />
     </properties>

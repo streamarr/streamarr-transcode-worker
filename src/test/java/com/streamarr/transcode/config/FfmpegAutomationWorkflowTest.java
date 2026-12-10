@@ -1209,6 +1209,65 @@ class FfmpegAutomationWorkflowTest {
         .containsEntry("id", "version");
   }
 
+  @Test
+  @DisplayName("Should record the Maven version when the version step evaluates it")
+  void shouldRecordTheMavenVersionWhenTheVersionStepEvaluatesIt() throws Exception {
+    var result =
+        runVersionStep(
+            """
+            [[ " $* " == *" -Dexpression=project.version "* ]] || exit 81
+            printf 0.1.0-SNAPSHOT
+            """);
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    assertThat(Files.readAllLines(temporaryDirectory.resolve("outputs")))
+        .containsExactly("version=0.1.0-SNAPSHOT");
+  }
+
+  @Test
+  @DisplayName("Should fail with Maven's error when the version step cannot evaluate the version")
+  void shouldFailWithMavensErrorWhenTheVersionStepCannotEvaluateTheVersion() throws Exception {
+    var result =
+        runVersionStep(
+            """
+            echo '[ERROR] Cannot evaluate project.version'
+            exit 1
+            """);
+
+    assertThat(result.exitCode()).isNotZero();
+    assertThat(result.output()).contains("[ERROR] Cannot evaluate project.version");
+    assertThat(temporaryDirectory.resolve("outputs")).isEmptyFile();
+  }
+
+  private ScriptCommand.Result runVersionStep(String maven) throws Exception {
+    var workspace = Files.createDirectory(temporaryDirectory.resolve("workspace"));
+    var actions = Path.of(".github/actions/pack-build");
+    copyTree(actions, workspace.resolve(actions));
+    ScriptCommand.writeFake(workspace, "mvnw", maven);
+    var verify = map(map(yaml(".github/workflows/ci.yml").get("jobs")).get("verify"));
+    var run = stepNamed(listOfMaps(verify.get("steps")), "Read Maven version").get("run");
+    var step =
+        Files.writeString(
+            temporaryDirectory.resolve("read-maven-version"), "cd \"$GITHUB_WORKSPACE\"\n" + run);
+    var outputs = Files.createFile(temporaryDirectory.resolve("outputs"));
+    return ScriptCommand.of(Path.of("bash"))
+        .argument("-e")
+        .argument(step.toString())
+        .environment("GITHUB_WORKSPACE", workspace.toString())
+        .environment("GITHUB_OUTPUT", outputs.toString())
+        .execute();
+  }
+
+  private static void copyTree(Path source, Path target) throws IOException {
+    try (var files = Files.walk(source)) {
+      for (var file : files.filter(Files::isRegularFile).toList()) {
+        var copy = target.resolve(source.relativize(file).toString());
+        Files.createDirectories(copy.getParent());
+        Files.copy(file, copy, StandardCopyOption.COPY_ATTRIBUTES);
+      }
+    }
+  }
+
   private Path workspaceWhoseHeadDiffersFromTheTrustedCheckout() throws Exception {
     return workspaceWhoseHeadDiffersFromTheTrustedCheckout(List.of(), List.of());
   }

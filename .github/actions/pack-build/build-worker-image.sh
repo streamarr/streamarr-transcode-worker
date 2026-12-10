@@ -5,8 +5,8 @@ image=${1:?Supply the local image name}
 repository=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$repository"
 revision=$(git rev-parse HEAD)
-version=${2:-$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)}
-contract=$(./mvnw -q help:evaluate -Dexpression=buf.sdk.version -DforceStdout)
+version=${2:-$(.github/actions/pack-build/evaluate-maven-expression.sh project.version)}
+contract=$(.github/actions/pack-build/evaluate-maven-expression.sh buf.sdk.version)
 buildpacks/ffmpeg/bin/prepare
 
 pack build "$image" \
