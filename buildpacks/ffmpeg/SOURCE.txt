@@ -1,7 +1,7 @@
 FFmpeg binary distribution materials
 
-Binary release: https://github.com/streamarr/streamarr-ffmpeg/releases/tag/v8.1.3-2-streamarr.3
-FFmpeg source revision: 69b3071a53e6d57100d744f8264f7c763498c772
+Binary release: https://github.com/streamarr/streamarr-ffmpeg/releases/tag/v8.1.3-2-streamarr.4
+FFmpeg source revision: 8947c4aa0c6738dfe28381c48662feaf7192b8a9
 Targets: portable Linux GPL, amd64 and arm64
 
 Corresponding Source
@@ -12,9 +12,9 @@ libraries, and the scripts controlling compilation is available without charge a
 the repositories and exact revisions listed below. Obtain FFmpeg, its patch series
 in debian/patches (Streamarr's patches are the files whose names start with
 streamarr-) and the build recipes at:
-https://github.com/streamarr/streamarr-ffmpeg/tree/69b3071a53e6d57100d744f8264f7c763498c772
+https://github.com/streamarr/streamarr-ffmpeg/tree/8947c4aa0c6738dfe28381c48662feaf7192b8a9
 Source archive:
-https://codeload.github.com/streamarr/streamarr-ffmpeg/tar.gz/69b3071a53e6d57100d744f8264f7c763498c772
+https://codeload.github.com/streamarr/streamarr-ffmpeg/tar.gz/8947c4aa0c6738dfe28381c48662feaf7192b8a9
 
 The fork's release workflow, .github/workflows/streamarr-portable.yaml, builds each
 archive with ./build-linux-amd64 or ./build-linux-arm64, which run
@@ -43,8 +43,8 @@ BUILD-SOURCES.txt. The records of the archives this image pins follow. Where a
 record names another revision than the index below, the record names the source
 of the binary.
 
-streamarr-ffmpeg_8.1.3-2-streamarr.3_portable_linux64-gpl.tar.xz
-SHA-256 cb9e3384f91859eb00413b24e8fb43c027b9328dbcdf874b98fc281236b6bb37
+streamarr-ffmpeg_8.1.3-2-streamarr.4_portable_linux64-gpl.tar.xz
+SHA-256 62d068fdae24b3412f1fdb6961e25326e0337d2bb900c4faeb31a78beab8c686
   /opt/implib https://github.com/yugr/Implib.so a3e167cf978a5b8a38ec0f710d8c4331e8dcdd9a
   Vulkan-Headers https://github.com/KhronosGroup/Vulkan-Headers.git 6433e5c70bb9ec995f72d767934acaff8ef11ae3
   amf https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git eadd00804d5f7e5cd8c85d540073198312870776
@@ -107,8 +107,8 @@ SHA-256 cb9e3384f91859eb00413b24e8fb43c027b9328dbcdf874b98fc281236b6bb37
   zlib https://github.com/madler/zlib.git f9dd6009be3ed32415edf1e89d1bc38380ecb95d
   zvbi https://github.com/zapping-vbi/zvbi.git 41477c97c8edf7a01f1594b2a95b94f0117eed21
 
-streamarr-ffmpeg_8.1.3-2-streamarr.3_portable_linuxarm64-gpl.tar.xz
-SHA-256 34eb616ab63506a3f270ffbfc9e801c5771c9a57720aa684b4b4d63f79533a7c
+streamarr-ffmpeg_8.1.3-2-streamarr.4_portable_linuxarm64-gpl.tar.xz
+SHA-256 4cea67cb76d943a3ce4458358b5f80f0634e7bb46cee71e8acc72cd306065aca
   /opt/implib https://github.com/yugr/Implib.so a3e167cf978a5b8a38ec0f710d8c4331e8dcdd9a
   Ne10 https://github.com/gnattu/Ne10.git 502bbc4ab65fe83114d618363510fd4ffb7a8c46
   Vulkan-Headers https://github.com/KhronosGroup/Vulkan-Headers.git 6433e5c70bb9ec995f72d767934acaff8ef11ae3
@@ -257,7 +257,7 @@ fdk-aac-stripped (amd64, arm64)
 ffmpeg (amd64, arm64)
   FFmpeg and ffprobe executables, including the upstream patch series and Streamarr's streamarr- patches.
   Repository: https://github.com/streamarr/streamarr-ffmpeg
-  Revision: 69b3071a53e6d57100d744f8264f7c763498c772
+  Revision: 8947c4aa0c6738dfe28381c48662feaf7192b8a9
   Recipe: builder
   Notices: see notices/sources.json (ffmpeg)
 

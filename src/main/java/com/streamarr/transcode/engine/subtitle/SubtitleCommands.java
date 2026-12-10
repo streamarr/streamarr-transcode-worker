@@ -138,18 +138,6 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
     return ffmpeg(arguments);
   }
 
-  /** Lists the time of the first frame of a video stream that carries caption data. */
-  List<String> firstCaptionFrame(@NonNull Path media, int videoStreamIndex) {
-    return Stream.of(
-            LOWEST_PRIORITY,
-            List.of(ffprobePath, "-v", ERRORS_ONLY),
-            List.of("-f", FILTER_GRAPH_FORMAT, "-i", captionGraph(media, videoStreamIndex)),
-            List.of("-select_streams", "s", "-show_entries", "packet=pts_time"),
-            List.of("-read_intervals", "%+#1", "-of", "json"))
-        .flatMap(List::stream)
-        .toList();
-  }
-
   // The movie filter gives the stream's caption data as a subtitle stream. FFmpeg removes one level
   // of escaping as it parses the graph and one as it parses the filter's options.
   private static String captionGraph(Path media, int videoStreamIndex) {

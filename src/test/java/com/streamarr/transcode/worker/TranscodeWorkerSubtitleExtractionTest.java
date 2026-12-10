@@ -591,11 +591,7 @@ class TranscodeWorkerSubtitleExtractionTest {
       "Should extract the captions that a video stream carries when a version 2 request names them")
   void shouldExtractTheCaptionsThatAVideoStreamCarriesWhenAVersion2RequestNamesThem()
       throws Exception {
-    var tools =
-        new ScriptedSubtitleTools()
-            .probing(CAPTIONED_STREAMS)
-            .captions(0, ONE_CUE)
-            .firstCaptionFrame(0, "1.000000");
+    var tools = new ScriptedSubtitleTools().probing(CAPTIONED_STREAMS).captions(0, ONE_CUE);
 
     var report =
         extract(
