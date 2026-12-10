@@ -21,6 +21,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -44,6 +46,8 @@ public class TranscodeCapabilityService {
   // lets the compile finish on about a sixteenth of a core (3.85 s / 60 s = 0.064).
   private static final Duration GPU_RESHAPE_RETEST_DEADLINE = Duration.ofSeconds(60);
 
+  private static final Pattern SUBTITLE_DECODER_PATTERN =
+      Pattern.compile("^\\s*S\\S+\\s+(\\w+)\\s+");
   private static final Pattern HW_ENCODER_PATTERN =
       Pattern.compile("^\\s*V\\S+\\s+(\\w+_(?:nvenc|qsv|amf|vaapi|videotoolbox))\\s+");
 
@@ -71,6 +75,8 @@ public class TranscodeCapabilityService {
   // What each encoder's own test encodes showed, by encoder name.
   private final AtomicReference<Map<String, TestedEncodes>> testedEncodes =
       new AtomicReference<>(Map.of());
+  private final AtomicReference<Set<ImageSubtitleFormat>> burnInSubtitleFormats =
+      new AtomicReference<>(Set.of());
 
   public TranscodeCapabilityService(String ffmpegPath, ProcessFactory processFactory) {
     this.ffmpegPath = ffmpegPath;
@@ -106,21 +112,31 @@ public class TranscodeCapabilityService {
     softwareEncoderFamilies = detectSoftwareEncoders();
     testedEncodes.set(runFeatureTestEncodes(hwEncoders, softwareEncoderFamilies));
     encoders.set(resolveEncoders(hwEncoders, softwareEncoderFamilies));
+    burnInSubtitleFormats.set(detectBurnInSubtitleFormats());
 
     log.info(
         "FFmpeg capabilities: GPU={}, encoders={}, accelerator={}, encoder backends={}, encode"
-            + " features={}",
+            + " features={}, burn-in subtitle formats={}",
         hasGpu,
         hwEncoders,
         accelerator,
         encoders.get().values(),
-        testedEncodes.get());
+        testedEncodes.get(),
+        burnInSubtitleFormats.get());
   }
 
   private void markUnavailable(String reason) {
     ffmpegAvailable = false;
     unavailableReason = reason;
     log.warn("FFmpeg capability detection failed for {}: {}", ffmpegPath, reason);
+  }
+
+  /**
+   * The image subtitle formats that this FFmpeg burns into an encode's pictures (ADR 0097): those
+   * whose decoder it lists, when it passed the worker's burn-in test on every kind of picture.
+   */
+  public Set<ImageSubtitleFormat> burnInSubtitleFormats() {
+    return burnInSubtitleFormats.get();
   }
 
   /**
@@ -626,37 +642,126 @@ public class TranscodeCapabilityService {
 
   private TestEncodeOutcome featureTest(
       String encoder, EncodeFeatureCheck check, TestEncodeRun run) {
-    if (Thread.currentThread().isInterrupted()) {
+    var test =
+        new FfmpegRun<Boolean>(
+            "Encode feature test for " + encoder,
+            check.arguments(encoder, run.dolbyVisionFrame()),
+            check::passes);
+    return outcomeOf(test, run.deadline());
+  }
+
+  // One run of FFmpeg: its name for the log, FFmpeg's arguments after its path, and what its
+  // caller reads from its output. A test reads whether this FFmpeg does what a job's command asks.
+  private record FfmpegRun<T>(String name, List<String> arguments, Function<byte[], T> reading) {}
+
+  // What a run left: the reading of its output when it exited with success, and whether it was
+  // still at work at its deadline or its wait was interrupted.
+  private record RunResult<T>(Optional<T> reading, boolean unfinished) {
+
+    private static <T> RunResult<T> ofAFailedRun() {
+      return new RunResult<>(Optional.empty(), false);
+    }
+
+    private static <T> RunResult<T> ofAnUnfinishedRun() {
+      return new RunResult<>(Optional.empty(), true);
+    }
+  }
+
+  private TestEncodeOutcome outcomeOf(FfmpegRun<Boolean> test, Duration deadline) {
+    var result = resultOf(test, deadline);
+    if (result.unfinished()) {
       return TestEncodeOutcome.UNFINISHED;
+    }
+
+    if (result.reading().orElse(false)) {
+      return TestEncodeOutcome.PASSED;
+    }
+
+    return TestEncodeOutcome.FAILED;
+  }
+
+  // Waits for the run within the deadline, and stops it on every path.
+  private <T> RunResult<T> resultOf(FfmpegRun<T> run, Duration deadline) {
+    if (Thread.currentThread().isInterrupted()) {
+      return RunResult.ofAnUnfinishedRun();
     }
 
     try {
       var process =
-          processFactory.start(
-              ffmpegReadingStandardOutput(
-                  check.arguments(encoder, run.dolbyVisionFrame()).toArray(String[]::new)));
+          processFactory.start(ffmpegReadingStandardOutput(run.arguments().toArray(String[]::new)));
       var output = new CompletableFuture<byte[]>();
-      Thread.ofVirtual().name("encode-feature-test-output").start(() -> readFully(process, output));
+      Thread.ofVirtual().name("ffmpeg-test-output").start(() -> readFully(process, output));
       try {
-        if (!process.waitFor(run.deadline().toMillis(), TimeUnit.MILLISECONDS)) {
-          return TestEncodeOutcome.UNFINISHED;
+        if (!process.waitFor(deadline.toMillis(), TimeUnit.MILLISECONDS)) {
+          return RunResult.ofAnUnfinishedRun();
         }
 
-        return process.exitValue() == 0
-                && check.passes(output.get(run.deadline().toMillis(), TimeUnit.MILLISECONDS))
-            ? TestEncodeOutcome.PASSED
-            : TestEncodeOutcome.FAILED;
+        if (process.exitValue() != 0) {
+          return RunResult.ofAFailedRun();
+        }
+
+        var written = output.get(deadline.toMillis(), TimeUnit.MILLISECONDS);
+        return new RunResult<>(Optional.of(run.reading().apply(written)), false);
       } finally {
         terminateValidation(process);
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      log.debug("Encode feature test interrupted for {}", encoder, e);
-      return TestEncodeOutcome.UNFINISHED;
+      log.debug("{} interrupted", run.name(), e);
+      return RunResult.ofAnUnfinishedRun();
     } catch (Exception e) {
-      log.debug("Encode feature test failed for {}", encoder, e);
-      return TestEncodeOutcome.FAILED;
+      log.debug("{} failed", run.name(), e);
+      return RunResult.ofAFailedRun();
     }
+  }
+
+  // One command draws every format, so the formats differ only in their decoder. The burn-in
+  // tests run only for an FFmpeg that decodes a format.
+  private Set<ImageSubtitleFormat> detectBurnInSubtitleFormats() {
+    if (Thread.currentThread().isInterrupted()) {
+      return Set.of();
+    }
+
+    var decoders = listedSubtitleDecoders();
+    var decoded =
+        Arrays.stream(ImageSubtitleFormat.values())
+            .filter(format -> decoders.contains(format.decoder()))
+            .collect(Collectors.toUnmodifiableSet());
+    if (decoded.isEmpty() || !passesEveryBurnInTest()) {
+      return Set.of();
+    }
+
+    return decoded;
+  }
+
+  private boolean passesEveryBurnInTest() {
+    return SubtitleBurnInCheck.ofEveryPicture().stream()
+        .allMatch(
+            check ->
+                outcomeOf(
+                        new FfmpegRun<Boolean>(
+                            "Subtitle burn-in test", check.arguments(), check::passes),
+                        VALIDATION_DEADLINE)
+                    == TestEncodeOutcome.PASSED);
+  }
+
+  private Set<String> listedSubtitleDecoders() {
+    var listing =
+        new FfmpegRun<Set<String>>(
+            "Subtitle decoder listing",
+            List.of("-hide_banner", "-decoders"),
+            TranscodeCapabilityService::subtitleDecodersIn);
+    return resultOf(listing, VALIDATION_DEADLINE).reading().orElse(Set.of());
+  }
+
+  // The names in FFmpeg's decoder list whose flags start with S, for a subtitle decoder.
+  private static Set<String> subtitleDecodersIn(byte[] listing) {
+    return new String(listing, StandardCharsets.UTF_8)
+        .lines()
+        .map(SUBTITLE_DECODER_PATTERN::matcher)
+        .filter(Matcher::find)
+        .map(matcher -> matcher.group(1))
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   private static void readFully(Process process, CompletableFuture<byte[]> output) {

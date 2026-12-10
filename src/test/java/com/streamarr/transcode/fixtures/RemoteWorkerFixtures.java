@@ -11,13 +11,22 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 public final class RemoteWorkerFixtures {
 
   public static final UUID WORKER_ID = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
   public static final UUID SOURCE_NAMESPACE_ID =
       UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc");
+
+  private static final String IMAGE_SUBTITLE_DECODERS =
+      """
+       S..... dvbsub               DVB subtitles (codec dvb_subtitle)
+       S..... dvdsub               DVD subtitles (codec dvd_subtitle)
+       S..... pgssub               HDMV Presentation Graphic Stream subtitles (codec hdmv_pgs_subtitle)
+      """;
 
   private RemoteWorkerFixtures() {}
 
@@ -42,13 +51,37 @@ public final class RemoteWorkerFixtures {
 
   /**
    * A builder for an engine whose compatible FFmpeg lists the encoders in {@code encodersOutput},
-   * in the format of {@code ffmpeg -encoders}, and passes every test encode.
+   * in the format of {@code ffmpeg -encoders}, passes every test encode, and burns in every image
+   * subtitle format.
    */
   public static FfmpegTranscodeEngine.FfmpegTranscodeEngineBuilder engineBuilder(
       ProcessLauncher launcher, String encodersOutput) {
+    return engineBuilder(launcher, new FfmpegListings(encodersOutput, IMAGE_SUBTITLE_DECODERS));
+  }
+
+  /**
+   * A builder for an engine whose compatible FFmpeg lists no hardware encoder and passes the
+   * burn-in tests, but lacks the image subtitle decoders of these names.
+   */
+  public static FfmpegTranscodeEngine.FfmpegTranscodeEngineBuilder
+      engineBuilderWhoseFfmpegLacksTheDecoders(
+          ProcessLauncher launcher, Set<String> missingDecoders) {
+    var decoders =
+        IMAGE_SUBTITLE_DECODERS
+            .lines()
+            .filter(line -> missingDecoders.stream().noneMatch(line::contains))
+            .collect(Collectors.joining("\n"));
+    return engineBuilder(launcher, new FfmpegListings("", decoders));
+  }
+
+  // What the FFmpeg prints for -encoders and for -decoders.
+  private record FfmpegListings(String encoders, String decoders) {}
+
+  private static FfmpegTranscodeEngine.FfmpegTranscodeEngineBuilder engineBuilder(
+      ProcessLauncher launcher, FfmpegListings listings) {
     var capabilityService =
         new TranscodeCapabilityService(
-            "ffmpeg", command -> new CompatibleFfmpegProcess(stdoutOf(command, encodersOutput)));
+            "ffmpeg", command -> new CompatibleFfmpegProcess(stdoutOf(command, listings)));
     capabilityService.detectCapabilities();
 
     return FfmpegTranscodeEngine.builder()
@@ -58,25 +91,31 @@ public final class RemoteWorkerFixtures {
         .encoderStallTimeout(FfmpegTranscodeEngine.DEFAULT_ENCODER_STALL_TIMEOUT);
   }
 
-  private static String stdoutOf(ProcessBuilder command, String encodersOutput) {
+  private static byte[] stdoutOf(ProcessBuilder command, FfmpegListings listings) {
     var arguments = command.command();
     if (arguments.contains("muxer=mp4")) {
-      return FfmpegMuxerHelpFixtures.FRAGMENTED_MP4_MUXER_HELP;
+      return FfmpegMuxerHelpFixtures.FRAGMENTED_MP4_MUXER_HELP.getBytes(StandardCharsets.UTF_8);
     }
 
     if (arguments.contains("-encoders")) {
-      return encodersOutput;
+      return listings.encoders().getBytes(StandardCharsets.UTF_8);
     }
 
-    return "";
+    if (arguments.contains("-decoders")) {
+      return listings.decoders().getBytes(StandardCharsets.UTF_8);
+    }
+
+    return SubtitleBurnInTestFrames.pictureOf(arguments)
+        .map(picture -> SubtitleBurnInTestFrames.burnedIn(picture).build().bytes())
+        .orElseGet(() -> new byte[0]);
   }
 
   private static class CompatibleFfmpegProcess extends Process {
 
     private final InputStream inputStream;
 
-    CompatibleFfmpegProcess(String stdout) {
-      inputStream = new ByteArrayInputStream(stdout.getBytes(StandardCharsets.UTF_8));
+    CompatibleFfmpegProcess(byte[] stdout) {
+      inputStream = new ByteArrayInputStream(stdout);
     }
 
     @Override

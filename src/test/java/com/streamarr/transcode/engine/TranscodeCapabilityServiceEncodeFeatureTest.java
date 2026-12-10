@@ -660,7 +660,7 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
       "Should reshape Dolby Vision on the GPU with hevc_nvenc when its GPU reshape test encode,"
           + " which outlasted its deadline at startup, passes its retest")
   void shouldReshapeOnTheGpuWhenTheGpuReshapeTestThatOutlastedItsDeadlinePassesItsRetest() {
-    var outlastingTests = new ArrayList<HungTestEncode>();
+    var outlastingTests = new ArrayList<HungFfmpegRun>();
     var service = serviceWhoseGpuReshapeTestsOutlastTheirDeadline(1, outlastingTests);
     service.detectCapabilities();
     var atStartup = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
@@ -701,7 +701,8 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
         serviceWithHevcNvencWhoseFeatureTestsRun(
             test ->
                 test.isGpuReshapeOf("hevc_nvenc")
-                    ? new LongTestEncode(TestEncodeOutput.faithful(test), Duration.ofSeconds(30))
+                    ? new LongFfmpegRun(
+                        TestEncodeOutput.faithful(test).bytes(), Duration.ofSeconds(30))
                     : TestEncodeOutput.faithful(test).process());
     service.detectCapabilities();
     var atStartup = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
@@ -730,7 +731,7 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
           }
 
           return switch (gpuTests.incrementAndGet()) {
-            case 1 -> new HungTestEncode(false);
+            case 1 -> HungFfmpegRun.thatNeverExits();
             case 2 -> earlierRetest;
             default -> TestEncodeOutput.faithful(test).process();
           };
@@ -854,7 +855,7 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   @DisplayName(
       "Should list no encode feature and stop the test encode when it outlasts its deadline")
   void shouldListNoEncodeFeatureAndStopTheTestEncodeWhenItOutlastsItsDeadline() {
-    var hungTests = new ArrayList<HungTestEncode>();
+    var hungTests = new ArrayList<HungFfmpegRun>();
     var service =
         serviceWhoseFeatureTestsRun(
             test -> {
@@ -862,7 +863,7 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
                 return TestEncodeOutput.faithful(test).process();
               }
 
-              var hung = new HungTestEncode(false);
+              var hung = HungFfmpegRun.thatNeverExits();
               hungTests.add(hung);
               return hung;
             });
@@ -885,7 +886,7 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
         serviceWhoseFeatureTestsRun(
             test -> {
               startedTests.add(test);
-              return new HungTestEncode(true);
+              return HungFfmpegRun.whoseWaitIsInterrupted();
             });
 
     try {
@@ -925,14 +926,14 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   // A worker whose hevc_nvenc passes every test encode, except that its first GPU reshape test
   // encodes, as many as the count, are still at work when their deadline passes.
   private static TranscodeCapabilityService serviceWhoseGpuReshapeTestsOutlastTheirDeadline(
-      int count, List<HungTestEncode> outlastingTests) {
+      int count, List<HungFfmpegRun> outlastingTests) {
     Function<FeatureTest, Process> featureTests =
         test -> {
           if (!test.isGpuReshapeOf("hevc_nvenc") || outlastingTests.size() >= count) {
             return TestEncodeOutput.faithful(test).process();
           }
 
-          var outlasting = new HungTestEncode(false);
+          var outlasting = HungFfmpegRun.thatNeverExits();
           outlastingTests.add(outlasting);
           return outlasting;
         };
@@ -1168,71 +1169,6 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
 
     private void exit() {
       exited.countDown();
-    }
-  }
-
-  // A test encode that writes its output and exits after its run time, on the clock of a bounded
-  // wait for it: a wait whose bound is at least the run time sees it exit, and a shorter one finds
-  // it still at work.
-  private static final class LongTestEncode extends FakeProcess {
-
-    private final Duration runTime;
-    private boolean alive = true;
-
-    private LongTestEncode(TestEncodeOutput output, Duration runTime) {
-      super(output.bytes(), output.exitCode());
-      this.runTime = runTime;
-    }
-
-    @Override
-    public boolean waitFor(long timeout, TimeUnit unit) {
-      if (unit.toNanos(timeout) >= runTime.toNanos()) {
-        alive = false;
-      }
-
-      return !alive;
-    }
-
-    @Override
-    public boolean isAlive() {
-      return alive;
-    }
-
-    @Override
-    public void destroy() {
-      alive = false;
-    }
-  }
-
-  // A test encode that writes nothing and never exits until it is killed; or, when interrupted, one
-  // whose wait the detection's interrupt ends.
-  private static final class HungTestEncode extends FakeProcess {
-
-    private final boolean interrupted;
-    private boolean alive = true;
-
-    private HungTestEncode(boolean interrupted) {
-      super("", 0);
-      this.interrupted = interrupted;
-    }
-
-    @Override
-    public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
-      if (interrupted) {
-        throw new InterruptedException("Detection interrupted");
-      }
-
-      return !alive;
-    }
-
-    @Override
-    public boolean isAlive() {
-      return alive;
-    }
-
-    @Override
-    public void destroy() {
-      alive = false;
     }
   }
 

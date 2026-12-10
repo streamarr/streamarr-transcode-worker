@@ -338,6 +338,18 @@ class SubtitleBurnInSmokeTest {
         .containsExactlyElementsOf(picturesFromTo(0, format.picturesOfTheLateLineFromSegment7 - 1));
   }
 
+  // A worker advertises burn-in only for an FFmpeg that passes its own burn-in tests, so a test
+  // that the locked FFmpeg failed would leave every worker without burn-in.
+  @Test
+  @DisplayName(
+      "Should find that FFmpeg burns in PGS, VobSub and DVB when the worker runs its own burn-in"
+          + " tests with the locked FFmpeg")
+  void shouldFindThatFfmpegBurnsInPgsVobSubAndDvbWhenTheWorkerRunsItsOwnBurnInTests() {
+    assertThat(DetectedCapabilities.realCapabilities().burnInSubtitleFormats())
+        .containsExactlyInAnyOrder(
+            ImageSubtitleFormat.PGS, ImageSubtitleFormat.VOBSUB, ImageSubtitleFormat.DVB);
+  }
+
   @Test
   @DisplayName(
       "Should scale the line with the picture when a variant of half the source's height burns in"
