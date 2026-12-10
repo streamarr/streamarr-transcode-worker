@@ -6975,18 +6975,25 @@ class WorkerMediaSmokeTest {
       LosslessLayoutChange change) throws Exception {
     var source = losslessLayoutSource(change.sourceLayout());
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
-    var output = SpeakerLayout.named(change.outputLayout());
-    job.getDecisionBuilder()
-        .getAudioBuilder()
-        .setCodec(change.codec())
-        .setChannels(output.channelCount())
-        .setChannelLayout(change.contractLayout());
+    job.getDecisionBuilder().setAudio(losslessLayoutDecision(change));
     job.getExecutionBuilder().setMediaSegmentCount(1);
 
     var uploads = execute(engine(realCapabilities()), seekableSources, job.build());
 
     var delivered = root.resolve("delivered.mp4");
     Files.write(delivered, uploads.contentOf(uploadNames(1)));
+    assertEverySourceSampleInItsChannel(change, source, delivered);
+  }
+
+  private static AudioDecision.Builder losslessLayoutDecision(LosslessLayoutChange change) {
+    return encodedTo(change.codec())
+        .setChannels(SpeakerLayout.named(change.outputLayout()).channelCount())
+        .setChannelLayout(change.contractLayout());
+  }
+
+  private void assertEverySourceSampleInItsChannel(
+      LosslessLayoutChange change, Path source, Path delivered) throws Exception {
+    var output = SpeakerLayout.named(change.outputLayout());
     var sourceLayout = SpeakerLayout.named(change.sourceLayout());
     var sourceChannels = decodedChannels(source, sourceLayout.channelCount());
     var deliveredChannels = decodedChannels(delivered, output.channelCount());
@@ -8442,12 +8449,7 @@ class WorkerMediaSmokeTest {
   private Path deliveredToneEncode(ToneEncode encode) throws Exception {
     var source = tonedSource(encode.sourceLayout(), encode.tones());
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
-    job.getDecisionBuilder()
-        .getAudioBuilder()
-        .setCodec(encode.codec())
-        .setChannels(LAYOUT_CHANNELS.get(encode.outputLayout()).size())
-        .setBitrateBitsPerSecond(384_000)
-        .setChannelLayout(CONTRACT_LAYOUTS.get(encode.outputLayout()));
+    job.getDecisionBuilder().setAudio(toneEncodeDecision(encode));
     job.getExecutionBuilder().setMediaSegmentCount(1);
 
     var uploads = execute(engine(realCapabilities()), seekableSources, job.build());
@@ -8455,6 +8457,13 @@ class WorkerMediaSmokeTest {
     var delivered = root.resolve(("tones-" + encode).replaceAll("[ ()]", "_") + ".mp4");
     Files.write(delivered, uploads.contentOf(uploadNames(1)));
     return delivered;
+  }
+
+  private static AudioDecision.Builder toneEncodeDecision(ToneEncode encode) {
+    return encodedTo(encode.codec())
+        .setChannels(LAYOUT_CHANNELS.get(encode.outputLayout()).size())
+        .setBitrateBitsPerSecond(384_000)
+        .setChannelLayout(CONTRACT_LAYOUTS.get(encode.outputLayout()));
   }
 
   // The file decodes in the expected layout, and each source tone reads in each output channel at
