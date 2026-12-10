@@ -344,7 +344,7 @@ class FfmpegCommandBuilderRenditionTest {
         .containsSequence("-c:a:1", "copy");
   }
 
-  // ADR 0094: the server holds the last frame whenever the video ends before the advertised end.
+  // ADR 0094: the server holds the last frame of every video encode that has an advertised end.
   // The held encode filters an encoded rendition as an encode that holds no frame does, in a graph
   // of its own that the held video's graph takes in, and copies a copied one from the audio's
   // input. The framecrc reads every rendition's stream from the first input.

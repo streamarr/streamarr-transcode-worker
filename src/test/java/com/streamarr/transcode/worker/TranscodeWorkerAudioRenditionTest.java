@@ -957,7 +957,7 @@ class TranscodeWorkerAudioRenditionTest {
   @DisplayName(
       "Should read the source's start times and nothing else when the job encodes every rendition"
           + " without naming a layout and holds no frame")
-  void shouldReadTheStartTimesAndNothingElseWhenEveryRenditionsEncodeNamesNoLayout()
+  void shouldReadTheStartTimesAndNothingElseWhenEveryRenditionsEncodeNamesNoLayoutAndHoldsNoFrame()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = twoEncodedRenditions();
@@ -975,7 +975,7 @@ class TranscodeWorkerAudioRenditionTest {
         .containsSequence("-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "128k");
   }
 
-  // ADR 0094: the server holds the last frame whenever the video ends before the advertised end.
+  // ADR 0094: the server holds the last frame of every video encode that has an advertised end.
   // The held encode filters each encoded rendition in a graph of its own, which names the
   // rendition's stream as its input.
   @Test

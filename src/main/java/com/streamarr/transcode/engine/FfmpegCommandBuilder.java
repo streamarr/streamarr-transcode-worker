@@ -942,28 +942,27 @@ public class FfmpegCommandBuilder {
         new StringBuilder(
             "[0:" + decision.videoDecision().streamIndex() + "]" + video + HELD_VIDEO_LABEL);
     var maps = new ArrayList<>(List.of("-map", HELD_VIDEO_LABEL));
-    var tracks = heldAudio(cmd, decision);
-    for (var track : tracks) {
-      if (track instanceof HeldAudio.Filtered audio) {
-        cmd.addAll(
-            List.of(
-                FILTER_COMPLEX,
-                "["
-                    + AUDIO_INPUT
-                    + ":"
-                    + audio.streamSpecifier()
-                    + "]"
-                    + audio.filters()
-                    + audio.filteredLabel()));
-        heldVideo.append(';').append(audio.filteredLabel()).append("anull").append(audio.map());
-      }
-
-      maps.addAll(List.of("-map", track.map()));
+    for (var track : heldAudio(cmd, decision)) {
+      var map =
+          switch (track) {
+            case HeldAudio.Filtered(var streamSpecifier, var filters, var name) -> {
+              var filtered = "[filtered_" + name + "]";
+              var passedOn = "[" + name + "]";
+              cmd.addAll(
+                  List.of(
+                      FILTER_COMPLEX,
+                      "[" + AUDIO_INPUT + ":" + streamSpecifier + "]" + filters + filtered));
+              heldVideo.append(';').append(filtered).append("anull").append(passedOn);
+              yield passedOn;
+            }
+            case HeldAudio.Copied(var copied) -> copied;
+          };
+      maps.addAll(List.of("-map", map));
     }
 
     cmd.addAll(List.of(FILTER_COMPLEX, heldVideo.toString()));
     cmd.addAll(maps);
-    if (tracks.stream().anyMatch(HeldAudio.Copied.class::isInstance)) {
+    if (decision.renditions().stream().anyMatch(rendition -> !rendition.encodes())) {
       addNamedAudioStreamExclusions(cmd, decision.renditions().getFirst().decision(), AUDIO_INPUT);
     }
   }
@@ -976,9 +975,12 @@ public class FfmpegCommandBuilder {
       return List.of(new HeldAudio.Filtered(audio.sourceStreamSpecifier(), filters, "held_audio"));
     }
 
-    return IntStream.range(0, renditions.size())
-        .mapToObj(position -> heldRendition(cmd, renditions.get(position), position))
-        .toList();
+    var tracks = new ArrayList<HeldAudio>();
+    for (var position = 0; position < renditions.size(); position++) {
+      tracks.add(heldRendition(cmd, renditions.get(position), position));
+    }
+
+    return tracks;
   }
 
   // A rendition's options name its stream: the output's audio stream at its position.
@@ -1005,21 +1007,9 @@ public class FfmpegCommandBuilder {
   // when the encode encodes it, or from the audio's input when it copies it.
   private sealed interface HeldAudio {
 
-    String map();
-
     // The stream that the graph reads from the audio's input, the graph's filters, and the name of
     // its output, which the video's graph passes on under the name of the encode's output.
-    record Filtered(String streamSpecifier, String filters, String name) implements HeldAudio {
-
-      String filteredLabel() {
-        return "[filtered_" + name + "]";
-      }
-
-      @Override
-      public String map() {
-        return "[" + name + "]";
-      }
-    }
+    record Filtered(String streamSpecifier, String filters, String name) implements HeldAudio {}
 
     record Copied(String map) implements HeldAudio {}
   }

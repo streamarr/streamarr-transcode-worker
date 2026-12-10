@@ -2200,7 +2200,7 @@ class WorkerMediaSmokeTest {
         Arguments.of(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionWith(encoded)));
   }
 
-  // ADR 0094: the server holds the last frame whenever the video ends before the advertised end.
+  // ADR 0094: the server holds the last frame of every video encode that has an advertised end.
   // The fixture's 10 s of video end inside segment 1 of four advertised segments of 6 s, and both
   // tracks' tones last 20 s, into segment 3. Holding the frame must not change either rendition.
   @Test
