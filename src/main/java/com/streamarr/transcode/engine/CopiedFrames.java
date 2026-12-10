@@ -3,15 +3,15 @@ package com.streamarr.transcode.engine;
 import java.util.Optional;
 
 /**
- * The packets of a copied track whose every packet holds as many samples as each of the track's
- * decoded frames after its first. Every attempt drops the packets that start before media time zero
- * (streamarr/streamarr-server#503).
+ * Finds the first packet that every attempt keeps of a copied track whose every packet holds as
+ * many samples as each of the track's decoded frames after its first. Every attempt drops the
+ * packets that start before media time zero (streamarr/streamarr-server#503).
  */
 record CopiedFrames(int sampleRate, int frameSamples) {
 
   /**
-   * Returns the copied track's packets, or empty when the worker read no sample rate or no frames
-   * of the track.
+   * Returns the copied track's sample rate and frame length, or empty when the worker read no
+   * sample rate or no frames of the track.
    */
   static Optional<CopiedFrames> of(SourceAudio source) {
     if (source.sampleRate().isEmpty() || source.frames().isEmpty()) {

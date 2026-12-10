@@ -676,8 +676,6 @@ class FfmpegCommandBuilderRenditionTest {
             "," + startingTheInputAt(AAC_GRID_POINT_FROM_60_S + "-(0)-floor(2*SR/(1024))*(1024)"));
   }
 
-  // Every attempt drops each copied packet that starts before zero (#503). The worker reads the
-  // first packets of a copied Opus track, and the first frames of any other copied default track.
   @ParameterizedTest(name = "{0}")
   @MethodSource("defaultTracksFromBeforeZero")
   @DisplayName(
@@ -1275,8 +1273,6 @@ class FfmpegCommandBuilderRenditionTest {
         .build();
   }
 
-  // Returns a copied Opus track's facts with first packets that each hold the given TOC byte and
-  // one more byte.
   private static SourceAudio opusWithPackets(int... tocBytes) {
     return SourceAudio.builder()
         .codec("opus")

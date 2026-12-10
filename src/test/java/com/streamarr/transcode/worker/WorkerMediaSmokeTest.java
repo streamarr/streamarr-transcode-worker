@@ -2458,7 +2458,7 @@ class WorkerMediaSmokeTest {
     for (var sequenceNumber : List.of(1, 2, 3)) {
       var later =
           execute(engine(softwareCapabilities()), root, attemptFromSegment(job, sequenceNumber));
-      var joined = DeliveredAudio.of(playable(joinedAt(uploads, later, 2, sequenceNumber)));
+      var joined = DeliveredAudio.of(playable(joinedAt(uploads, later, sequenceNumber)));
       assertThat(joined.sourceSamples(0, FIXTURE_SAMPLES))
           .as("the source's samples after the attempt from segment %d", sequenceNumber)
           .isEqualTo(new SourceSamples(FIXTURE_SAMPLES - firstKept, firstKept, 0));
@@ -2468,19 +2468,18 @@ class WorkerMediaSmokeTest {
     }
   }
 
-  // Returns the rendition's media as the server serves it after a replacement attempt: the first
+  // Returns stream 2's rendition as the server serves it after a replacement attempt: the first
   // attempt's initialization segment and media segments up to the replacement's first segment,
   // and then the replacement's media segments.
-  private static byte[] joinedAt(
-      MediaUploads first, MediaUploads replacement, int streamIndex, int sequenceNumber) {
+  private static byte[] joinedAt(MediaUploads first, MediaUploads replacement, int sequenceNumber) {
     var before =
         Stream.concat(
-                Stream.of(streamIndex + "/init.mp4"),
+                Stream.of("2/init.mp4"),
                 IntStream.range(0, sequenceNumber)
-                    .mapToObj(number -> streamIndex + "/segment" + number + ".m4s"))
+                    .mapToObj(number -> "2/segment" + number + ".m4s"))
             .toList();
     var after =
-        uploadsOfRendition(replacement, streamIndex).stream()
+        uploadsOfRendition(replacement, 2).stream()
             .filter(name -> !name.endsWith("/init.mp4"))
             .toList();
     var joined = new ByteArrayOutputStream();
