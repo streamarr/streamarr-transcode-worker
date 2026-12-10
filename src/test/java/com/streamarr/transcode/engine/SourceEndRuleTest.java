@@ -656,6 +656,37 @@ class SourceEndRuleTest {
             new StreamWithoutSamples(unobserved, Duration.ofSeconds(66)));
   }
 
+  // The attempt starts at segment 11, at 66 s, and the video ends at 64 s.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("videosThatTheAttemptDoesNotHold")
+  @DisplayName(
+      "Should list the video without a sample from the first segment's start when the attempt"
+          + " copies the video or encodes it without holding its last frame")
+  void shouldListTheVideoWithoutASampleWhenTheAttemptDoesNotHoldItsLastFrame(
+      String description, VideoDecision video) {
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(11)
+            .mediaSegmentCount(14)
+            .video(video)
+            .build();
+    var chosen =
+        new ChosenSourceStreams(
+            List.of(VIDEO_INDEX), List.of(VIDEO_ENDING_AT_64_SECONDS), Set.of());
+
+    assertThat(rule.unfilledStreamsWithoutSamples(chosen))
+        .containsExactly(new StreamWithoutSamples(VIDEO_INDEX, Duration.ofSeconds(66)));
+  }
+
+  static Stream<Arguments> videosThatTheAttemptDoesNotHold() {
+    return Stream.of(
+        Arguments.of("a copy of the video", copy()),
+        Arguments.of(
+            "an encode that does not hold its last frame",
+            VideoDecisionFixtures.encodeBuilder().streamIndex(VIDEO_INDEX).build()));
+  }
+
   // The parser counts the one record of stream 10 for no stream, so the record may still show a
   // sample of stream 10.
   @Test
