@@ -624,10 +624,11 @@ const recordText = ({ archive, sha256, sources }) =>
     `${archive}\nSHA-256 ${sha256}\n${sources.map((line) => `  ${line}\n`).join("")}\n`;
 
 // The text comes from a downloaded archive, so it is taken only in the shape the fork's release
-// writes, and a rejection never quotes it.
-function readBuildSources(architecture) {
+// writes, and a rejection never quotes it. A capture is named after the digest of the archive it
+// was verified against, so one from any other archive is never recorded under the locked digest.
+function readBuildSources(sha256) {
     const directory = values["build-sources"];
-    const file = directory && path.join(directory, `build-sources-${architecture}.txt`);
+    const file = directory && path.join(directory, `build-sources-${sha256}.txt`);
     const stats = file && fs.lstatSync(file, { throwIfNoEntry: false });
     if (!stats) return { reason: "BUILD-SOURCES.txt not supplied" };
     if (!stats.isFile()) return { reason: "BUILD-SOURCES.txt is not a regular file" };
@@ -651,7 +652,7 @@ function lockedRecord(architecture, { held, lock, manifest }) {
     const sha256 = lock[`${architecture}_sha256`];
     const recorded = (digest) => held.find((record) => record.sha256 === digest);
     const kept = recorded(sha256);
-    const { sources, reason } = readBuildSources(architecture);
+    const { sources, reason } = readBuildSources(sha256);
     if (!sources && kept) return { record: kept };
     if (!sources) return { finding: `No build-source record: ${archive} (${reason})` };
     const record = { archive, sha256, sources };

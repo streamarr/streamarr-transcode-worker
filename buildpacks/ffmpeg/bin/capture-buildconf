@@ -18,7 +18,7 @@ output=
 build_sources=
 
 usage() {
-  echo "Usage: $0 --architecture ARCHITECTURE --output FILE --build-sources FILE [--root REPOSITORY]" >&2
+  echo "Usage: $0 --architecture ARCHITECTURE --output FILE --build-sources DIRECTORY [--root REPOSITORY]" >&2
   exit 2
 }
 
@@ -33,7 +33,7 @@ while (( $# > 0 )); do
   esac
   shift 2
 done
-if [[ -z "${requested_architecture}" || -z "${output}" || -z "${build_sources}" ]]; then
+if [[ -z "${requested_architecture}" || -z "${output}" || ! -d "${build_sources}" ]]; then
   usage
 fi
 
@@ -43,7 +43,9 @@ architecture="$(ffmpeg_runtime_architecture "${requested_architecture}")"
 runtime="$(mktemp -d)"
 trap 'rm -rf "${runtime}"' EXIT
 
-# The archive's BUILD-SOURCES.txt names the revision every clone of its build resolved to.
+# The archive's BUILD-SOURCES.txt names the revision every clone of its build resolved to. It is
+# handed over under the digest the archive was verified against, which binds it to that archive.
+verified_sha256="$(ffmpeg_lock_value "${lock_file}" "${architecture}_sha256")"
 ffmpeg_runtime_extract "${lock_file}" "${architecture}" "${runtime}" ffmpeg BUILD-SOURCES.txt
 ffmpeg_runtime_buildconf "${runtime}/ffmpeg" >"${runtime}/buildconf" || true
 if [[ ! -s "${runtime}/buildconf" ]]; then
@@ -51,4 +53,4 @@ if [[ ! -s "${runtime}/buildconf" ]]; then
   exit 1
 fi
 mv "${runtime}/buildconf" "${output}"
-mv "${runtime}/BUILD-SOURCES.txt" "${build_sources}"
+mv "${runtime}/BUILD-SOURCES.txt" "${build_sources}/build-sources-${verified_sha256}.txt"

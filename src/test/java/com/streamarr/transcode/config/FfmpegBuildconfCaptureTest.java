@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.stream.Collectors;
 import lombok.Builder;
 import org.junit.jupiter.api.DisplayName;
@@ -50,14 +51,22 @@ class FfmpegBuildconfCaptureTest {
   }
 
   @Test
-  @DisplayName("Should hand over the archive's build-source record beside its build configuration")
-  void shouldHandOverTheArchivesBuildSourceRecordBesideItsBuildConfiguration() throws Exception {
+  @DisplayName(
+      "Should hand over the archive's build-source record under the digest it verified when the"
+          + " archive verifies")
+  void shouldHandOverTheArchivesBuildSourceRecordUnderTheDigestItVerifiedWhenTheArchiveVerifies()
+      throws Exception {
     var capture = capture("arm64");
 
     var result = capture.command().execute();
 
     assertThat(result.exitCode()).as(result.output()).isZero();
-    assertThat(capture.buildSourcesOutput()).hasContent(BUILD_SOURCES);
+    assertThat(capture.buildSources())
+        .containsExactly(
+            capture
+                .buildSourcesDirectory()
+                .resolve("build-sources-" + lockValue("arm64_sha256") + ".txt"));
+    assertThat(capture.buildSources().getFirst()).hasContent(BUILD_SOURCES);
     assertThat(capture.output()).hasContent(BUILDCONF);
   }
 
@@ -70,7 +79,7 @@ class FfmpegBuildconfCaptureTest {
 
     assertThat(result.exitCode()).isNotZero();
     assertThat(capture.output()).doesNotExist();
-    assertThat(capture.buildSourcesOutput()).doesNotExist();
+    assertThat(capture.buildSources()).isEmpty();
   }
 
   @ParameterizedTest
@@ -97,7 +106,7 @@ class FfmpegBuildconfCaptureTest {
 
     assertThat(result.exitCode()).isNotZero();
     assertThat(capture.output()).doesNotExist();
-    assertThat(capture.buildSourcesOutput()).doesNotExist();
+    assertThat(capture.buildSources()).isEmpty();
   }
 
   @Test
@@ -111,7 +120,40 @@ class FfmpegBuildconfCaptureTest {
     assertThat(result.exitCode()).isEqualTo(1);
     assertThat(result.output()).contains("did not print a build configuration");
     assertThat(capture.output()).doesNotExist();
-    assertThat(capture.buildSourcesOutput()).doesNotExist();
+    assertThat(capture.buildSources()).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse to capture before downloading anything when no build-source directory is"
+          + " named")
+  void shouldRefuseToCaptureBeforeDownloadingAnythingWhenNoBuildSourceDirectoryIsNamed()
+      throws Exception {
+    var capture = capture("amd64");
+
+    var result = capture.command().argument("--build-sources").argument("").execute();
+
+    assertThat(result.exitCode()).as(result.output()).isEqualTo(2);
+    assertThat(result.output()).contains("Usage:", "--build-sources DIRECTORY");
+    assertThat(capture.requests()).doesNotExist();
+    assertThat(capture.output()).doesNotExist();
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse to capture before downloading anything when the build-source directory does"
+          + " not exist")
+  void shouldRefuseToCaptureBeforeDownloadingAnythingWhenTheBuildSourceDirectoryDoesNotExist()
+      throws Exception {
+    var capture = capture("amd64");
+    Files.delete(capture.buildSourcesDirectory());
+
+    var result = capture.command().execute();
+
+    assertThat(result.exitCode()).as(result.output()).isEqualTo(2);
+    assertThat(result.output()).contains("Usage:", "--build-sources DIRECTORY");
+    assertThat(capture.requests()).doesNotExist();
+    assertThat(capture.output()).doesNotExist();
   }
 
   @Test
@@ -136,7 +178,8 @@ class FfmpegBuildconfCaptureTest {
     var verified = temporaryDirectory.resolve("verified");
     var output = temporaryDirectory.resolve("captured.txt");
     var archivedBuildSources = temporaryDirectory.resolve("archived-build-sources");
-    var buildSourcesOutput = temporaryDirectory.resolve("captured-build-sources.txt");
+    var buildSourcesDirectory =
+        Files.createDirectory(temporaryDirectory.resolve("captured-build-sources"));
     Files.writeString(buildconf, BUILDCONF);
     Files.writeString(archivedBuildSources, BUILD_SOURCES);
     ScriptCommand.writeFake(
@@ -211,7 +254,7 @@ class FfmpegBuildconfCaptureTest {
             .argument("--output")
             .argument(output.toString())
             .argument("--build-sources")
-            .argument(buildSourcesOutput.toString())
+            .argument(buildSourcesDirectory.toString())
             .prependPath(commands)
             .environment("FAKE_REQUESTS", requests.toString())
             .environment("FAKE_VERIFIED", verified.toString())
@@ -220,7 +263,7 @@ class FfmpegBuildconfCaptureTest {
     return CaptureFixture.builder()
         .command(command)
         .output(output)
-        .buildSourcesOutput(buildSourcesOutput)
+        .buildSourcesDirectory(buildSourcesDirectory)
         .requests(requests)
         .verified(verified)
         .buildconf(buildconf)
@@ -239,8 +282,15 @@ class FfmpegBuildconfCaptureTest {
   private record CaptureFixture(
       ScriptCommand command,
       Path output,
-      Path buildSourcesOutput,
+      Path buildSourcesDirectory,
       Path requests,
       Path verified,
-      Path buildconf) {}
+      Path buildconf) {
+
+    private List<Path> buildSources() throws IOException {
+      try (var files = Files.list(buildSourcesDirectory)) {
+        return files.toList();
+      }
+    }
+  }
 }

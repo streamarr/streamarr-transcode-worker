@@ -97,13 +97,14 @@ Every fork release builds new archives, and a recipe that clones without a revis
 resolve to another source each time, so the build-source records in `SOURCE.txt` never carry
 forward. `bin/vendor-notices.mjs --build-sources <directory>` replaces that section's records
 with each locked archive's `BUILD-SOURCES.txt` under its `SHA-256` line, read from
-`build-sources-amd64.txt` and `build-sources-arm64.txt` in that directory: `bin/capture-buildconf
---build-sources <file>` writes one from the verified archive, as does `tar -xJOf <archive>
-BUILD-SOURCES.txt`. It takes a record only in the shape the fork's release writes, one clone per
-line as a name, an HTTPS URL and a full 40-character revision, and reports a record it could not
-take, or sources that differ from the reviewed release's, as a change to the inventory. Without
-the option it keeps a record already under a locked digest. `review-release` asks for a person,
-and `--approved` refuses, while `SOURCE.txt` lacks either locked archive's digest.
+`build-sources-<SHA-256 of the archive>.txt` in that directory, so a capture of any other archive
+is never recorded under a locked digest: `bin/capture-buildconf --build-sources <directory>`
+writes one from the verified archive, and `tar -xJOf <archive> BUILD-SOURCES.txt` prints one to
+save under that name. It takes a record only in the shape the fork's release writes, one clone
+per line as a name, an HTTPS URL and a full 40-character revision, and reports a record it could
+not take, or sources that differ from the reviewed release's, as a change to the inventory.
+Without the option it keeps a record already under a locked digest. `review-release` asks for a
+person, and `--approved` refuses, while `SOURCE.txt` lacks either locked archive's digest.
 
 The quilt patches under `debian/patches/`, upstream's and Streamarr's alike, are judged by what they do, not by their
 path: upstream's Linux build applies them to the FFmpeg tree before compiling, so a patch can

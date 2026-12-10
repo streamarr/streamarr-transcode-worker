@@ -71,7 +71,7 @@ jobs:
             --root "${GITHUB_WORKSPACE}/trusted" \
             --architecture "${ARCHITECTURE}" \
             --output "${RUNNER_TEMP}/buildconf-${ARCHITECTURE}.txt" \
-            --build-sources "${RUNNER_TEMP}/build-sources-${ARCHITECTURE}.txt"
+            --build-sources "${RUNNER_TEMP}"
 
       - name: Hand the capture to the synchronization job
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -79,7 +79,7 @@ jobs:
           name: ffmpeg-capture-${{ matrix.architecture }}
           path: |
             ${{ runner.temp }}/buildconf-${{ matrix.architecture }}.txt
-            ${{ runner.temp }}/build-sources-${{ matrix.architecture }}.txt
+            ${{ runner.temp }}/build-sources-*.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -438,7 +438,7 @@ jobs:
               node buildpacks/ffmpeg/bin/vendor-notices.mjs --build-sources <directory>
 
           The directory holds each locked archive's `BUILD-SOURCES.txt` as
-          `build-sources-amd64.txt` and `build-sources-arm64.txt`, as this run's
+          `build-sources-<SHA-256 of the archive>.txt`, as this run's
           `ffmpeg-capture-*` artifacts do.
 
           MARKDOWN

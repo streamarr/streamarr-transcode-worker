@@ -379,11 +379,11 @@ class FfmpegAutomationWorkflowTest {
     assertThat(capture)
         .contains(
             "--output \"${RUNNER_TEMP}/buildconf-${ARCHITECTURE}.txt\"",
-            "--build-sources \"${RUNNER_TEMP}/build-sources-${ARCHITECTURE}.txt\"");
+            "--build-sources \"${RUNNER_TEMP}\"");
     assertThat(((String) handOver.get("path")).lines())
         .containsExactly(
             "${{ runner.temp }}/buildconf-${{ matrix.architecture }}.txt",
-            "${{ runner.temp }}/build-sources-${{ matrix.architecture }}.txt");
+            "${{ runner.temp }}/build-sources-*.txt");
     assertThat(handOver).containsEntry("name", "ffmpeg-capture-${{ matrix.architecture }}");
     assertThat(receive)
         .containsEntry("pattern", "ffmpeg-capture-*")
@@ -844,7 +844,7 @@ class FfmpegAutomationWorkflowTest {
         .contains(
             "buildpacks/ffmpeg/ffmpeg.lock",
             "    node buildpacks/ffmpeg/bin/vendor-notices.mjs --build-sources <directory>",
-            "`build-sources-amd64.txt` and `build-sources-arm64.txt`");
+            "`build-sources-<SHA-256 of the archive>.txt`");
   }
 
   @ParameterizedTest

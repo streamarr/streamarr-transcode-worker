@@ -288,9 +288,11 @@ deliver(fs.readFileSync(file));
     // The section SOURCE.txt carries the build-source records in, with a paragraph after them.
     const recordBuildSources = (records) =>
         write("SOURCE.txt", read("SOURCE.txt").replace(INDEX, RECORDS_INTRODUCTION + records + afterRecords(ALPHA_1) + INDEX));
-    const supply = (architecture, text) => {
+    // A capture is named after the digest of the archive it was verified against.
+    const captured = (sha256) => path.join(captures, `build-sources-${sha256}.txt`);
+    const supply = (architecture, text, sha256 = LOCKED_DIGESTS[architecture]) => {
         fs.mkdirSync(captures, { recursive: true });
-        fs.writeFileSync(path.join(captures, `build-sources-${architecture}.txt`), text);
+        fs.writeFileSync(captured(sha256), text);
     };
     const validate = () => {
         write(
@@ -2396,17 +2398,18 @@ for (const [name, supplyArm64, reason] of [
     ["is larger than 64 KiB", (supply) => supply(`${IMPLIB_CLONE}\n`.repeat(800)), "BUILD-SOURCES.txt is larger than 64 KiB"],
     ["is a symbolic link", (supply, captures) => {
         supply(buildSourcesFile(BUILD_SOURCES.arm64));
-        const file = path.join(captures, "build-sources-arm64.txt");
+        const file = path.join(captures, `build-sources-${LOCKED_DIGESTS.arm64}.txt`);
         fs.renameSync(file, path.join(captures, "elsewhere.txt"));
         fs.symlinkSync(path.join(captures, "elsewhere.txt"), file);
     }, "BUILD-SOURCES.txt is not a regular file"],
-    ["is a directory", (supply, captures) => fs.mkdirSync(path.join(captures, "build-sources-arm64.txt"), { recursive: true }), "BUILD-SOURCES.txt is not a regular file"],
+    ["is a directory", (supply, captures) => fs.mkdirSync(path.join(captures, `build-sources-${LOCKED_DIGESTS.arm64}.txt`), { recursive: true }), "BUILD-SOURCES.txt is not a regular file"],
+    ["was captured from an archive the release has since replaced", (supply) => supply(buildSourcesFile(BUILD_SOURCES.arm64), "f".repeat(64)), "BUILD-SOURCES.txt not supplied"],
 ]) {
     test(`Should write no build-source record of a locked archive whose BUILD-SOURCES.txt ${name}`, (t) => {
         const { captures, read, recordBuildSources, run, supply } = fixture(t);
         recordBuildSources(buildSourceRecords(REVIEWED_ARCHIVES, REVIEWED_DIGESTS));
         supply("amd64", buildSourcesFile(BUILD_SOURCES.amd64));
-        supplyArm64((text) => supply("arm64", text), captures);
+        supplyArm64((text, sha256) => supply("arm64", text, sha256), captures);
 
         const result = run("--build-sources", captures);
 
