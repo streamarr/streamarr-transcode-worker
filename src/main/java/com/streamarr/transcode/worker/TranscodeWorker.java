@@ -3,6 +3,7 @@ package com.streamarr.transcode.worker;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 
+import build.buf.gen.streamarr.transcode.v1.AudioFeature;
 import build.buf.gen.streamarr.transcode.v1.AudioRenditionSegment;
 import build.buf.gen.streamarr.transcode.v1.CancelProbeCommand;
 import build.buf.gen.streamarr.transcode.v1.CancelSubtitleExtractionCommand;
@@ -378,6 +379,7 @@ public final class TranscodeWorker implements AutoCloseable {
     capabilities.addMeasurementVersions(FfprobeExecutor.MEASUREMENT_VERSION);
     capabilities.addAllBitstreamRewrites(BitstreamRewrites.declared());
     capabilities.addAllVideoCopyFeatures(PlannedCopies.declaredFeatures());
+    capabilities.addAudioFeatures(AudioFeature.AUDIO_FEATURE_RENDITIONS);
     capabilities.addAllSubtitleExtractionVersions(
         WorkerSubtitleExtractionMapper.SUBTITLE_EXTRACTION_VERSIONS);
     engine.workerVerifiedEncoders().stream()

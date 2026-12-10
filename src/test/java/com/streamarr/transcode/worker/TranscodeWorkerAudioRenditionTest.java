@@ -14,6 +14,7 @@ import static org.awaitility.Awaitility.await;
 
 import build.buf.gen.streamarr.transcode.v1.AudioChannelLayout;
 import build.buf.gen.streamarr.transcode.v1.AudioDecision;
+import build.buf.gen.streamarr.transcode.v1.AudioFeature;
 import build.buf.gen.streamarr.transcode.v1.AudioMode;
 import build.buf.gen.streamarr.transcode.v1.AudioRendition;
 import build.buf.gen.streamarr.transcode.v1.AudioRenditions;
@@ -188,6 +189,15 @@ class TranscodeWorkerAudioRenditionTest {
   void tearDown() {
     workers.forEach(TranscodeWorker::close);
     silentFfprobes.forEach(SilentFfprobe::close);
+  }
+
+  @Test
+  @DisplayName("Should advertise audio renditions when the worker registers")
+  void shouldAdvertiseAudioRenditionsWhenTheWorkerRegisters() throws Exception {
+    var connection = connect(worker(ScriptedProcessLauncher.running(), ffprobeAnswering(Map.of())));
+
+    assertThat(connection.registration().getCapabilities().getAudioFeaturesList())
+        .containsExactly(AudioFeature.AUDIO_FEATURE_RENDITIONS);
   }
 
   @Test
