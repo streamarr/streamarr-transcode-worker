@@ -750,6 +750,12 @@ public final class TranscodeWorker implements AutoCloseable {
   // and decodes none of the track's packets. A copied Opus track's PreSkip falls by the samples
   // of the packets before zero. The worker then reads each copied Opus track whose first packet
   // starts before zero, with the track's first packets, in ascending source stream index.
+  //
+  // An encode that holds its last frame filters each encoded rendition in a graph of its own, which
+  // names the rendition's stream as its input. The engine keeps the one input for a stream that the
+  // worker did not read as audio, and the held pictures of that input wait for all of the audio.
+  // So the reads of such an encode include the stream of every rendition that it encodes, and take
+  // only the facts of a stream that no rule above reads.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
@@ -760,15 +766,21 @@ public final class TranscodeWorker implements AutoCloseable {
     var copiedDefault = copiedDefaultFromBeforeZero(job, firstSamples);
     var copiedEac3 = WorkerVariantJobMapper.copiedEac3RenditionStreamsOf(job);
     var decodedDefault = copiedDefault.filter(Predicate.not(copiedEac3::contains));
-    var streams =
+    var decoded =
         Stream.of(layouts.keySet().stream(), flac.stream(), decodedDefault.stream())
             .flatMap(Function.identity())
-            .sorted()
-            .distinct()
-            .toList();
+            .collect(Collectors.toSet());
+    var held = WorkerVariantJobMapper.encodedRenditionStreamsOfAHold(job);
+    var streams = Stream.concat(decoded.stream(), held.stream()).sorted().distinct().toList();
     var facts = new TreeMap<Integer, SourceAudio>();
     for (var streamIndex : streams) {
       var specifier = String.valueOf(streamIndex);
+      if (!decoded.contains(streamIndex)) {
+        var stream = ffprobe.readChosenAudio(source, specifier);
+        facts.put(streamIndex, ChosenAudio.factsOf(stream, Optional.empty()));
+        continue;
+      }
+
       var read =
           flac.contains(streamIndex)
               ? ffprobe.readChosenAudioWithItsSampleRate(source, specifier, starts.inputStart())

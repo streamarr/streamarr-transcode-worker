@@ -424,10 +424,10 @@ class FfmpegCommandBuilderRenditionTest {
         .doesNotContain("-filter:a:0", "-filter:a:1");
   }
 
-  // A rendition that the job encodes without naming a layout carries no facts of its stream, which
-  // may then be no audio stream. FFmpeg refuses such a stream as a graph's input, so the encode
-  // keeps the one input's optional map, as for the variant's own audio, and the producer refuses
-  // the output that lacks the sound track.
+  // A rendition whose stream the worker did not read may name a stream that is no audio stream.
+  // FFmpeg refuses such a stream as a graph's input, so the encode keeps the one input's optional
+  // map, as for the variant's own audio, and the producer refuses the output that lacks the sound
+  // track.
   @Test
   @DisplayName(
       "Should keep the one input when an encode that holds its last frame encodes a rendition whose"

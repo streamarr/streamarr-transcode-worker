@@ -2242,6 +2242,86 @@ class WorkerMediaSmokeTest {
     }
   }
 
+  // The first segment after the video's end needs one period of held pictures and of each
+  // rendition's audio, so FFmpeg must not encode the audio after that segment first. The order of
+  // the fragments that FFmpeg wrote shows how far FFmpeg had encoded the audio when it wrote that
+  // segment's first picture, at any pace of the worker's uploads. The fixture's 10 s of video end
+  // inside segment 1, and both tracks' tones last 120 s.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("renditionsBesideAnEncodeThatNamesNoLayout")
+  @DisplayName(
+      "Should write the first picture of the segment after the video's end before encoding the"
+          + " audio after it when an encode that holds its last frame encodes a rendition that"
+          + " names no layout")
+  void shouldWriteTheFirstHeldSegmentsPictureBeforeTheAudioAfterItWhenAHeldEncodeNamesNoLayout(
+      AudioRendition firstTrack) throws Exception {
+    var source = sourceWithAacTracksLasting(120, 120);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, firstTrack)
+            .putRenditionsByStreamIndex(2, renditionWith(encodedTo("aac")))
+            .setDefaultTrackStreamIndex(1);
+    var job =
+        renditionJob(TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE, source, renditions).toBuilder();
+    job.getDecisionBuilder().getVideoBuilder().setHoldLastFrameToAdvertisedEnd(true);
+    job.getExecutionBuilder().setMediaSegmentCount(20);
+    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(120);
+    var launcher = new TeeingProcessLauncher(new ProcessBuilderLauncher());
+
+    execute(engine(softwareCapabilities(), launcher), root, job.build());
+
+    var written = Mp4Samples.read(launcher.outputOf(fromProto(job.getJobAttemptId())));
+    assertThat(audioEndWrittenWithTheFirstPictureFrom(written, Duration.ofSeconds(12)))
+        .as("the end of the audio that FFmpeg wrote up to segment 2's first picture, of 120 s")
+        .hasValueSatisfying(end -> assertThat(end).isLessThan(Duration.ofSeconds(60)));
+  }
+
+  static Stream<Arguments> renditionsBesideAnEncodeThatNamesNoLayout() {
+    return Stream.of(
+        Arguments.of(Named.of("beside a copy", copiedRendition("aac"))),
+        Arguments.of(Named.of("beside an encode in a named layout", renditionWith(stereo("aac")))));
+  }
+
+  // The latest end among the audio samples of the fragments that FFmpeg wrote up to the first
+  // fragment that holds a picture presented at or after the time, that fragment included. Empty
+  // when FFmpeg wrote no such picture, or no audio up to it.
+  private static Optional<Duration> audioEndWrittenWithTheFirstPictureFrom(
+      Mp4Samples.Movie output, Duration time) {
+    var written = new ArrayList<Mp4Samples.Sample>();
+    for (var fragment : output.fragments()) {
+      written.addAll(fragment.samples());
+      var holdsThePicture =
+          fragment.samples().stream()
+              .filter(sample -> trackOf(output, sample).isVideo())
+              .anyMatch(sample -> startOf(output, sample).compareTo(time) >= 0);
+      if (holdsThePicture) {
+        return written.stream()
+            .filter(sample -> trackOf(output, sample).isAudio())
+            .map(sample -> endOf(output, sample))
+            .max(Comparator.naturalOrder());
+      }
+    }
+
+    return Optional.empty();
+  }
+
+  private static Duration startOf(Mp4Samples.Movie output, Mp4Samples.Sample sample) {
+    return timeOf(sample.presentationTime(), trackOf(output, sample));
+  }
+
+  private static Duration endOf(Mp4Samples.Movie output, Mp4Samples.Sample sample) {
+    return timeOf(sample.presentationTime() + sample.duration(), trackOf(output, sample));
+  }
+
+  private static Mp4Samples.Track trackOf(Mp4Samples.Movie output, Mp4Samples.Sample sample) {
+    return output.tracks().get(sample.trackId());
+  }
+
+  private static Duration timeOf(long ticks, Mp4Samples.Track track) {
+    return Duration.ofNanos(
+        Math.multiplyExact(ticks, Duration.ofSeconds(1).toNanos()) / track.timescale());
+  }
+
   // The video and eleven tracks are twelve streams, so the framecrc names its last two streams by
   // an index of two digits. The tone of the track at stream index n lasts n seconds.
   @Test
