@@ -35,9 +35,18 @@ public final class AnnexTwoMeter {
 
   /** The largest magnitude that any phase of the filter reads from the samples, in dBTP. */
   public static double truePeakDb(double[] samples) {
+    return truePeakDb(samples, 0);
+  }
+
+  /**
+   * Returns the largest magnitude that any phase of the filter reads at sample {@code from} or
+   * later, in dBTP. The filter still reads the samples before {@code from}, so the reading starts
+   * without the step that a cut at {@code from} would add.
+   */
+  public static double truePeakDb(double[] samples, int from) {
     var peak = 0.0;
     for (var phase : PHASES) {
-      for (var out = 0; out < samples.length + phase.length - 1; out++) {
+      for (var out = from; out < samples.length + phase.length - 1; out++) {
         var sum = 0.0;
         var last = Math.min(phase.length - 1, out);
         for (var tap = Math.max(0, out - samples.length + 1); tap <= last; tap++) {

@@ -1816,6 +1816,79 @@ class WorkerMediaSmokeTest {
     assertThat(renditionOf(uploads, 2)).containsExactly("aac,audio,44100,2");
   }
 
+  // The job copies the source's AAC track as the default track and encodes its AC-3 track to AAC.
+  // FFmpeg lists the av01 brand in the ftyp box of an output that holds AV1 video, and each
+  // rendition's initialization segment must leave that brand out. The scripted control plane keeps
+  // only the last upload under a name, so the test also checks that each attempt uploads each
+  // rendition's initialization segment once.
+  @Test
+  @DisplayName(
+      "Should upload each rendition's initialization segment once with the same bytes when attempts"
+          + " copy the video, encode H.264 at two sizes or AV1, or start at segment 1")
+  void
+      shouldUploadEachRenditionsInitializationSegmentOnceWithTheSameBytesWhenAttemptsCopyOrEncodeTheVideoOrStartLater()
+          throws Exception {
+    var source = sourceWithTwoAudioTracks();
+    var stereoAac =
+        encodedTo("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, renditionWith(stereoAac))
+            .setDefaultTrackStreamIndex(1);
+    var copy = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, renditions);
+    var h264 = renditionJob(TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE, source, renditions);
+    var smallerH264 = h264.toBuilder().setJobAttemptId(toProto(UUID.randomUUID()));
+    smallerH264.getVariantBuilder().setWidth(256).setHeight(144).setBitrateBitsPerSecond(300_000);
+    var av1 = h264.toBuilder().setJobAttemptId(toProto(UUID.randomUUID()));
+    withVideo(av1, forcedSoftwareEncode("av1", TINY_VARIANT_LEVELS.get("av1")));
+    av1.getDecisionBuilder().setVideoCodecFamily("av1");
+    var launcher = new TeeingProcessLauncher(new ProcessBuilderLauncher());
+
+    var fromTheCopy = execute(engine(softwareCapabilities()), root, copy);
+    var fromTheOthers =
+        Map.of(
+            "H.264 at 320x180",
+            execute(engine(softwareCapabilities()), root, h264),
+            "H.264 at 256x144",
+            execute(engine(softwareCapabilities()), root, smallerH264.build()),
+            "AV1 at 320x180",
+            execute(engine(softwareCapabilities(), launcher), root, av1.build()),
+            "H.264 at 320x180 from segment 1",
+            execute(engine(softwareCapabilities()), root, attemptFromSegment(h264, 1)));
+
+    assertThat(brandsOf(launcher.outputOf(fromProto(av1.getJobAttemptId()))))
+        .as("the brands of FFmpeg's output that holds AV1 video")
+        .contains("av01");
+    for (var streamIndex : List.of(1, 2)) {
+      var name = streamIndex + "/init.mp4";
+      var initialization = fromTheCopy.segments().get(name);
+      assertThat(fromTheCopy.names()).as("the uploads of the copy").containsOnlyOnce(name);
+      assertThat(brandsOf(initialization)).as("the brands of %s", name).doesNotContain("av01");
+      fromTheOthers.forEach(
+          (variant, uploads) -> {
+            assertThat(uploads.names())
+                .as("the uploads of the attempt that writes %s", variant)
+                .containsOnlyOnce(name);
+            assertThat(uploads.segments())
+                .as("%s of the attempt that writes %s", name, variant)
+                .containsEntry(name, initialization);
+          });
+    }
+  }
+
+  // Returns the major brand and the compatible brands of the ftyp box that opens the media.
+  private static List<String> brandsOf(byte[] media) {
+    assertThat(new String(media, 4, 4, StandardCharsets.US_ASCII)).isEqualTo("ftyp");
+    var size = ByteBuffer.wrap(media, 0, 4).getInt();
+    var brands = new ArrayList<>(List.of(new String(media, 8, 4, StandardCharsets.US_ASCII)));
+    for (var position = 16; position < size; position += 4) {
+      brands.add(new String(media, position, 4, StandardCharsets.US_ASCII));
+    }
+
+    return brands;
+  }
+
   @Test
   @DisplayName(
       "Should declare the undetermined language on every rendition's track when the source tags"
@@ -6975,18 +7048,116 @@ class WorkerMediaSmokeTest {
       LosslessLayoutChange change) throws Exception {
     var source = losslessLayoutSource(change.sourceLayout());
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
-    var output = SpeakerLayout.named(change.outputLayout());
-    job.getDecisionBuilder()
-        .getAudioBuilder()
-        .setCodec(change.codec())
-        .setChannels(output.channelCount())
-        .setChannelLayout(change.contractLayout());
+    job.getDecisionBuilder().setAudio(losslessLayoutDecision(change));
     job.getExecutionBuilder().setMediaSegmentCount(1);
 
     var uploads = execute(engine(realCapabilities()), seekableSources, job.build());
 
     var delivered = root.resolve("delivered.mp4");
     Files.write(delivered, uploads.contentOf(uploadNames(1)));
+    assertEverySourceSampleInItsChannel(change, source, delivered);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("losslessRenditionLayoutChanges")
+  @DisplayName(
+      "Should keep every source sample in its channel when a FLAC or ALAC rendition pads the"
+          + " layout, renames the surround pair or keeps the layout")
+  void shouldKeepEverySourceSampleInItsChannelWhenALosslessRenditionPadsRenamesOrKeepsTheLayout(
+      LosslessLayoutChange change) throws Exception {
+    var source = losslessLayoutSource(change.sourceLayout());
+    var job = seekableRenditionJob(source, soleRendition(losslessLayoutDecision(change)));
+
+    var uploads = execute(engine(realCapabilities()), seekableSources, job);
+
+    assertEverySourceSampleInItsChannel(change, source, renditionFile(uploads, 1));
+  }
+
+  static Stream<LosslessLayoutChange> losslessRenditionLayoutChanges() {
+    var flacPads =
+        Stream.of(
+            keepingEachChannel("2.1", "flac", "5.1(side)"),
+            keepingEachChannel("3.1", "flac", "5.1(side)"),
+            keepingEachChannel("3.0(back)", "flac", "6.1"),
+            keepingEachChannel("4.0", "flac", "6.1"),
+            keepingEachChannel("4.1", "flac", "6.1"),
+            keepingEachChannel("6.0", "flac", "6.1"),
+            keepingEachChannel("7.0", "flac", "7.1"));
+    var alacPads =
+        Stream.of(
+            keepingEachChannel("3.0(back)", "alac", "4.0"),
+            keepingEachChannel("quad", "alac", "5.0"),
+            keepingEachChannel("2.1", "alac", "5.1"),
+            keepingEachChannel("3.1", "alac", "5.1"),
+            keepingEachChannel("4.1", "alac", "6.1(back)"),
+            movingTheSidePairToTheBackPair("6.0", "alac", "6.1(back)"));
+    var renames =
+        Stream.of(
+            movingTheSidePairToTheBackPair("6.1", "alac", "6.1(back)"),
+            movingTheSidePairToTheBackPair("7.1(wide-side)", "alac", "7.1(wide)"));
+    var kept = Stream.of(keepingEachChannel("5.1(side)", "flac", "5.1(side)"));
+    return Stream.of(flacPads, alacPads, renames, kept).flatMap(changes -> changes);
+  }
+
+  private static LosslessLayoutChange keepingEachChannel(
+      String sourceLayout, String codec, String outputLayout) {
+    return layoutChange(sourceLayout, codec, outputLayout).build();
+  }
+
+  private static LosslessLayoutChange movingTheSidePairToTheBackPair(
+      String sourceLayout, String codec, String outputLayout) {
+    return layoutChange(sourceLayout, codec, outputLayout)
+        .sources(channelsOf(sourceLayout, Map.of("SL", "BL", "SR", "BR")))
+        .build();
+  }
+
+  // The change starts with each source channel in the output channel of the same name.
+  private static LosslessLayoutChange.LosslessLayoutChangeBuilder layoutChange(
+      String sourceLayout, String codec, String outputLayout) {
+    return LosslessLayoutChange.builder()
+        .sourceLayout(sourceLayout)
+        .codec(codec)
+        .outputLayout(outputLayout)
+        .contractLayout(CONTRACT_LAYOUTS.get(outputLayout))
+        .sources(channelsOf(sourceLayout, Map.of()));
+  }
+
+  // Each output channel holds one source channel. A source channel moves to the output channel
+  // that the moves name for it, and every other source channel keeps its name.
+  private static Map<String, String> channelsOf(String sourceLayout, Map<String, String> moves) {
+    return SpeakerLayout.named(sourceLayout).speakers().stream()
+        .map(Speaker::name)
+        .collect(
+            Collectors.toMap(channel -> moves.getOrDefault(channel, channel), Function.identity()));
+  }
+
+  private static VariantJob seekableRenditionJob(Path source, AudioRenditions.Builder renditions) {
+    var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
+    job.getDecisionBuilder().setAudioRenditions(renditions);
+    job.getExecutionBuilder().setMediaSegmentCount(1);
+    return job.build();
+  }
+
+  // A seekable source holds its video as stream 0 and its one audio stream as stream 1.
+  private static AudioRenditions.Builder soleRendition(AudioDecision.Builder decision) {
+    return AudioRenditions.newBuilder()
+        .putRenditionsByStreamIndex(1, renditionWith(decision))
+        .setDefaultTrackStreamIndex(1);
+  }
+
+  private Path renditionFile(MediaUploads uploads, int streamIndex) throws Exception {
+    return playable(uploads.contentOf(uploadsOfRendition(uploads, streamIndex)));
+  }
+
+  private static AudioDecision.Builder losslessLayoutDecision(LosslessLayoutChange change) {
+    return encodedTo(change.codec())
+        .setChannels(SpeakerLayout.named(change.outputLayout()).channelCount())
+        .setChannelLayout(change.contractLayout());
+  }
+
+  private void assertEverySourceSampleInItsChannel(
+      LosslessLayoutChange change, Path source, Path delivered) throws Exception {
+    var output = SpeakerLayout.named(change.outputLayout());
     var sourceLayout = SpeakerLayout.named(change.sourceLayout());
     var sourceChannels = decodedChannels(source, sourceLayout.channelCount());
     var deliveredChannels = decodedChannels(delivered, output.channelCount());
@@ -7339,6 +7510,144 @@ class WorkerMediaSmokeTest {
           .as("side %d of the dialogue, dBFS", side)
           .isCloseTo(DIALOGUE_SIDE_DB, within(LOSSY_TONE_TOLERANCE_DB));
     }
+  }
+
+  // #395's dialogue scene holds a 1 kHz tone at -20 dBFS peak in the centre of a 5.1 track alone.
+  // The job copies the source's stereo AAC track as the default track, and downmixes the dialogue
+  // track to an AAC stereo rendition with ADR 0050's matrix and limiter.
+  @Test
+  @DisplayName(
+      "Should write the dialogue at -3 dB on each side and decode no sample above full scale when a"
+          + " rendition downmixes a 5.1 track to AAC stereo beside a copied track")
+  void shouldWriteTheDialogueAtMinus3DbOnEachSideWhenARenditionDownmixes51ToAacStereoBesideACopy()
+      throws Exception {
+    var source =
+        sourceWithAStereoTrackBefore(
+            matrixSource("dialogue-5.1", "5.1").channels(Map.of("FC", DIALOGUE_TONE)).build());
+    var stereoAac =
+        encodedTo("aac")
+            .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO)
+            .setBitrateBitsPerSecond(192_000);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, renditionWith(stereoAac))
+            .setDefaultTrackStreamIndex(1);
+
+    var uploads =
+        execute(
+            engine(realCapabilities()), seekableSources, seekableRenditionJob(source, renditions));
+
+    assertThat(uploads.names())
+        .containsExactlyInAnyOrder(
+            "init.mp4",
+            "segment0.m4s",
+            "1/init.mp4",
+            "1/segment0.m4s",
+            "2/init.mp4",
+            "2/segment0.m4s");
+    // A rendition drops the AAC priming frame, the source's first packet, which starts before zero.
+    var sourcePackets = audioPacketHashes(source);
+    assertThat(audioPacketHashes(renditionFile(uploads, 1)))
+        .as("the packets of the copied rendition")
+        .isEqualTo(sourcePackets.subList(1, sourcePackets.size()));
+    var delivered = decodedFloatChannels(renditionFile(uploads, 2), 2, List.of());
+    for (var side = 0; side < 2; side++) {
+      assertThat(decibels(toneAmplitude(delivered[side], 1000)))
+          .as("side %d of the dialogue, dBFS", side)
+          .isCloseTo(DIALOGUE_SIDE_DB, within(LOSSY_TONE_TOLERANCE_DB));
+      assertThat(samplePeak(delivered[side])).as("side %d's sample peak", side).isLessThan(1.0);
+    }
+  }
+
+  // A -6 dBFS tone in every channel of a 5.1 track sums above full scale in a stereo downmix. The
+  // job copies the source's stereo AAC track as the default track and downmixes the loud track to
+  // a stereo rendition. The limiter holds −3 dBTP before a lossy encode and −1 dBTP before a
+  // lossless one. The decoded true peak must stay below the threshold that the variant's loud test
+  // uses for the codec, and no decoded sample may reach full scale. The rendition drops the frame
+  // before zero, as #503 requires, so a lossy decoder starts without that frame's overlap. The test
+  // therefore reads the true peak starting with the rendition's second frame.
+  @ParameterizedTest(name = "5.1 to {0}")
+  @MethodSource("stereoDownmixes")
+  @DisplayName(
+      "Should decode no sample above full scale and hold the codec's ceiling from the second frame"
+          + " on when a rendition downmixes a loud 5.1 track to stereo beside a copied track")
+  void shouldDecodeNoSampleAboveFullScaleAndHoldTheCodecsCeilingWhenARenditionDownmixesALoudTrack(
+      Downmix downmix) throws Exception {
+    var source =
+        sourceWithAStereoTrackBefore(
+            everyChannel("intersample-loud-5.1", "5.1", INTERSAMPLE_LOUD_TONE).build());
+    var stereo =
+        encodedTo(downmix.codec())
+            .setChannelLayout(downmix.contractLayout())
+            .setBitrateBitsPerSecond(192_000);
+    downmix.bitDepth().ifPresent(stereo::setOutputBitDepth);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, renditionWith(stereo))
+            .setDefaultTrackStreamIndex(1);
+
+    var uploads =
+        execute(
+            engine(realCapabilities()), seekableSources, seekableRenditionJob(source, renditions));
+
+    var delivered = decodedFloatChannels(renditionFile(uploads, 2), 2, List.of());
+    var ceiling = downmix.isLossless() ? LOSSLESS_CEILING_DBTP : LOSSY_192K_CEILING_DBTP;
+    for (var side = 0; side < 2; side++) {
+      assertThat(samplePeak(delivered[side])).as("side %d's sample peak", side).isLessThan(1.0);
+      assertThat(AnnexTwoMeter.truePeakDb(delivered[side], renditionFrameSamples(downmix.codec())))
+          .as("side %d's true peak starting with the second frame, dBTP", side)
+          .isLessThan(ceiling);
+    }
+  }
+
+  // Returns the number of samples in one frame of the codec's stereo rendition at 48 kHz.
+  private static int renditionFrameSamples(String codec) {
+    return switch (codec) {
+      case "aac" -> 1_024;
+      case "ac3", "eac3" -> 1_536;
+      case "flac" -> FLAC_FRAME_SAMPLES_AT_48_KHZ;
+      case "alac" -> ALAC_FRAME_SAMPLES;
+      default -> throw new IllegalArgumentException("no rendition frame length for " + codec);
+    };
+  }
+
+  // Returns a source that holds the scene's video, a 48 kHz stereo AAC tone as stream 1 and the
+  // scene's track as stream 2.
+  private static synchronized Path sourceWithAStereoTrackBefore(MatrixSource scene)
+      throws Exception {
+    var sceneFile = matrixSourceFile(scene);
+    var source = seekableSources.resolve("stereo-then-" + scene.name() + ".mkv");
+    if (generatedSeekableSources.contains(source)) {
+      return source;
+    }
+
+    runFfmpeg(
+        List.of(
+            "-i",
+            sceneFile.toString(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=" + MATRIX_SOURCE_SECONDS,
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "0:a",
+            "-c:v",
+            "copy",
+            "-c:a:0",
+            "aac",
+            "-ac:a:0",
+            "2",
+            "-c:a:1",
+            "copy"),
+        source);
+    generatedSeekableSources.add(source);
+    return source;
   }
 
   @ParameterizedTest(name = "{0} to {1}")
@@ -7977,10 +8286,12 @@ class WorkerMediaSmokeTest {
     }
   }
 
-  // The seekable source's video, and 24-bit FLAC in the layout whose channels each hold noise of
-  // their own seed, so that a moved channel cannot match its place.
+  // Returns a source that holds the seekable source's video and a 24-bit FLAC track in the layout.
+  // Each channel holds white noise of its own seed, so a moved channel cannot match its place.
+  // White noise at full scale peaks above every limiter's ceiling, so a limiter on a lossless
+  // encode of this source would change the decoded samples.
   private static Path losslessLayoutSource(String layout) throws Exception {
-    return noiseSource(layout, "pink", "0.5");
+    return noiseSource(layout, "white", "1.0");
   }
 
   private static Path losslessSource(String layout, int sampleRate) throws Exception {
@@ -8161,6 +8472,65 @@ class WorkerMediaSmokeTest {
         .containsOnly(0);
   }
 
+  // 5.1(side) carries its surround pair in the side channels, and AAC's 5.1 carries its surround
+  // pair in the back channels.
+  @Test
+  @DisplayName(
+      "Should move the side pair to the back pair and keep every other tone in its channel when an"
+          + " AAC rendition renames 5.1(side) to 5.1")
+  void shouldMoveTheSidePairToTheBackPairWhenAnAacRenditionRenames51SideTo51() throws Exception {
+    var encode =
+        ToneEncode.builder()
+            .sourceLayout("5.1(side)")
+            .tones(ToneSet.OWN_TONE_IN_EACH_CHANNEL)
+            .codec("aac")
+            .outputLayout("5.1")
+            .decodedLayout("5.1")
+            .routes(
+                List.of(
+                    route("FL", "FL", 1.0),
+                    route("FR", "FR", 1.0),
+                    route("FC", "FC", 1.0),
+                    route("LFE", "LFE", 1.0),
+                    route("SL", "BL", 1.0),
+                    route("SR", "BR", 1.0)))
+            .build();
+
+    var delivered = deliveredToneRendition(encode);
+
+    assertTonesLandAtTheirGains(encode, delivered);
+  }
+
+  // RFC 7845's channel mapping family 1 orders 5 to 8 channels as Vorbis does, and FFmpeg's
+  // decoder reads that order back into FFmpeg's layout of the same name.
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"5.0", "5.1", "6.1", "7.1"})
+  @DisplayName(
+      "Should write channel mapping family 1 and keep each tone in its own channel when an Opus"
+          + " rendition keeps a layout of 5 to 8 channels")
+  void shouldWriteChannelMappingFamily1AndKeepEachToneInItsChannelWhenAnOpusRenditionKeepsALayout(
+      String layout) throws Exception {
+    var encode = keptLayout(layout, "opus").tones(ToneSet.OWN_TONE_IN_EACH_CHANNEL).build();
+
+    var delivered = deliveredToneRendition(encode);
+
+    assertThat(opusChannelMappingFamilyOf(Files.readAllBytes(delivered))).isEqualTo(1);
+    // The rendition drops the Opus frame that contains the encoder's priming samples, but the
+    // rendition's dOps box keeps the encoder's pre-skip of 312 samples. A decoder therefore
+    // discards the first 312 samples of the source's audio. Until the rendition writes a pre-skip
+    // of 0, the decode fills those samples with silence.
+    assertTonesLandAtTheirGains(encode, delivered, this::decodedChannelFilledFromZero);
+  }
+
+  // Returns the ChannelMappingFamily field of the Opus sample entry's dOps box. The field follows
+  // the box's type and the Version, OutputChannelCount, PreSkip, InputSampleRate and OutputGain
+  // fields.
+  private static int opusChannelMappingFamilyOf(byte[] media) {
+    var type = indexOf(media, "dOps".getBytes(StandardCharsets.US_ASCII));
+    assertThat(type).as("the position of the dOps box's type").isNotNegative();
+    return Byte.toUnsignedInt(media[type + BOX_TYPE_BYTES + DOPS_FIELDS_BEFORE_MAPPING_FAMILY]);
+  }
+
   static Stream<ToneEncode> sixPointOneEncodes() {
     return Stream.of(
         sixPointOneTo51("ac3", "5.1(side)"),
@@ -8185,6 +8555,8 @@ class WorkerMediaSmokeTest {
     return layoutToneEncodes().filter(encode -> "aac".equals(encode.codec()));
   }
 
+  private static final int BOX_TYPE_BYTES = 4;
+  private static final int DOPS_FIELDS_BEFORE_MAPPING_FAMILY = 10;
   // ADR 0050's −3 dB, at which a downmix mixes one channel into another.
   private static final double MINUS_3_DB = Math.sqrt(0.5);
   // Every tone peaks at −20 dBFS, so that no sum of the matrix reaches the lossy limiter's −3 dBFS.
@@ -8213,7 +8585,10 @@ class WorkerMediaSmokeTest {
           Map.entry("5.0(side)", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_FIVE_POINT_ZERO_SIDE),
           Map.entry("5.1", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_FIVE_POINT_ONE),
           Map.entry("5.1(side)", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_FIVE_POINT_ONE_SIDE),
-          Map.entry("7.1", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SEVEN_POINT_ONE));
+          Map.entry("6.1", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SIX_POINT_ONE),
+          Map.entry("6.1(back)", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SIX_POINT_ONE_BACK),
+          Map.entry("7.1", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SEVEN_POINT_ONE),
+          Map.entry("7.1(wide)", AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SEVEN_POINT_ONE_WIDE));
 
   // The channels of each layout that these tests name, by the names that `ffmpeg -layouts` lists.
   // The tests address every channel by its name, through join and pan, so this order does not
@@ -8437,17 +8812,23 @@ class WorkerMediaSmokeTest {
     return "B" + side;
   }
 
+  // The job encodes the toned source's audio in the named layout as the default track's
+  // rendition; the delivered file is the rendition's initialization segment and one media segment.
+  private Path deliveredToneRendition(ToneEncode encode) throws Exception {
+    var source = tonedSource(encode.sourceLayout(), encode.tones());
+    var job = seekableRenditionJob(source, soleRendition(toneEncodeDecision(encode)));
+
+    var uploads = execute(engine(realCapabilities()), seekableSources, job);
+
+    return renditionFile(uploads, 1);
+  }
+
   // The job encodes the toned source's audio in the named layout and copies its video; the
   // delivered file is the job's initialization segment and its one media segment.
   private Path deliveredToneEncode(ToneEncode encode) throws Exception {
     var source = tonedSource(encode.sourceLayout(), encode.tones());
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
-    job.getDecisionBuilder()
-        .getAudioBuilder()
-        .setCodec(encode.codec())
-        .setChannels(LAYOUT_CHANNELS.get(encode.outputLayout()).size())
-        .setBitrateBitsPerSecond(384_000)
-        .setChannelLayout(CONTRACT_LAYOUTS.get(encode.outputLayout()));
+    job.getDecisionBuilder().setAudio(toneEncodeDecision(encode));
     job.getExecutionBuilder().setMediaSegmentCount(1);
 
     var uploads = execute(engine(realCapabilities()), seekableSources, job.build());
@@ -8457,9 +8838,21 @@ class WorkerMediaSmokeTest {
     return delivered;
   }
 
+  private static AudioDecision.Builder toneEncodeDecision(ToneEncode encode) {
+    return encodedTo(encode.codec())
+        .setChannels(LAYOUT_CHANNELS.get(encode.outputLayout()).size())
+        .setBitrateBitsPerSecond(384_000)
+        .setChannelLayout(CONTRACT_LAYOUTS.get(encode.outputLayout()));
+  }
+
   // The file decodes in the expected layout, and each source tone reads in each output channel at
   // the sum of its routes' gains within 1 dB, in the source's phase, or not at all.
   private void assertTonesLandAtTheirGains(ToneEncode encode, Path delivered) throws Exception {
+    assertTonesLandAtTheirGains(encode, delivered, this::decodedChannelFromZero);
+  }
+
+  private void assertTonesLandAtTheirGains(
+      ToneEncode encode, Path delivered, ChannelDecoder decoder) throws Exception {
     // ffprobe's CSV ends an AC-3 or E-AC-3 stream's fields with an empty one.
     assertThat(
             ffprobe(
@@ -8475,7 +8868,7 @@ class WorkerMediaSmokeTest {
             .distinct()
             .toList();
     for (var speaker : LAYOUT_CHANNELS.get(encode.decodedLayout())) {
-      var samples = decodedChannelFromZero(delivered, speaker);
+      var samples = decoder.decode(delivered, speaker);
       for (var frequency : frequencies) {
         var routes =
             encode.routes().stream()
@@ -8508,24 +8901,34 @@ class WorkerMediaSmokeTest {
   // decoded samples line up with the source's. Without -copyts, FFmpeg would move the file's first
   // sample to zero.
   private int[] decodedChannelFromZero(Path file, String channel) throws Exception {
-    var pcm = root.resolve(file.getFileName() + "." + channel + ".s32");
+    return decodedChannel(file, "atrim=start=0,pan=mono|c0=" + channel);
+  }
+
+  // Returns the file's channel as decodedChannelFromZero decodes it, except that the resampler
+  // fills the time from zero to the first decoded sample with silence. Each decoded sample then
+  // keeps its time. The resampler also fills or trims any later gap in the decoded samples, so only
+  // a test that allows for audio missing at the start decodes this way.
+  private int[] decodedChannelFilledFromZero(Path file, String channel) throws Exception {
+    return decodedChannel(
+        file,
+        "atrim=start=0,aresample=async=1:min_hard_comp=0.001:first_pts=0,pan=mono|c0=" + channel);
+  }
+
+  private int[] decodedChannel(Path file, String filter) throws Exception {
+    var pcm = root.resolve(file.getFileName() + ".channel.s32");
     runFfmpeg(
-        List.of(
-            "-copyts",
-            "-i",
-            file.toString(),
-            "-map",
-            "0:a:0",
-            "-af",
-            "atrim=start=0,pan=mono|c0=" + channel,
-            "-f",
-            "s32le"),
+        List.of("-copyts", "-i", file.toString(), "-map", "0:a:0", "-af", filter, "-f", "s32le"),
         pcm);
     var samples =
         ByteBuffer.wrap(Files.readAllBytes(pcm)).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
     var decoded = new int[samples.remaining()];
     samples.get(decoded);
     return decoded;
+  }
+
+  @FunctionalInterface
+  private interface ChannelDecoder {
+    int[] decode(Path file, String channel) throws Exception;
   }
 
   /**
