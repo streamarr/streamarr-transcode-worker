@@ -109,6 +109,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -743,10 +744,12 @@ public final class TranscodeWorker implements AutoCloseable {
   // divided by 20, so the read of a FLAC rendition's stream must name that rate. Every attempt
   // drops each copied packet that starts before zero, and the grids count from the copied default
   // track's first packet at or after zero. So when the copied default track starts before zero and
-  // is not Opus, the reads include that track's stream. The read of each of those streams also
-  // decodes the stream's first packets. A copied Opus track's PreSkip falls by the samples of the
-  // packets before zero. The worker then reads each copied Opus track whose first packet starts
-  // before zero, with the track's first packets, in ascending source stream index.
+  // is neither Opus nor E-AC-3, the reads include that track's stream. The read of each of those
+  // streams also decodes the stream's first packets. The engine counts a copied E-AC-3 track's
+  // packets from the track's sample rate alone, so the worker reads such a default track's facts
+  // and decodes none of the track's packets. A copied Opus track's PreSkip falls by the samples
+  // of the packets before zero. The worker then reads each copied Opus track whose first packet
+  // starts before zero, with the track's first packets, in ascending source stream index.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
@@ -755,8 +758,10 @@ public final class TranscodeWorker implements AutoCloseable {
     var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
     var flac = WorkerVariantJobMapper.flacRenditionsOf(job);
     var copiedDefault = copiedDefaultFromBeforeZero(job, firstSamples);
+    var copiedEac3 = WorkerVariantJobMapper.copiedEac3RenditionStreamsOf(job);
+    var decodedDefault = copiedDefault.filter(Predicate.not(copiedEac3::contains));
     var streams =
-        Stream.of(layouts.keySet().stream(), flac.stream(), copiedDefault.stream())
+        Stream.of(layouts.keySet().stream(), flac.stream(), decodedDefault.stream())
             .flatMap(Function.identity())
             .sorted()
             .distinct()
@@ -776,6 +781,13 @@ public final class TranscodeWorker implements AutoCloseable {
       var levels = downmixLevelsWhen(mixes, source, specifier);
       var frames = read.firstFrames().map(TranscodeWorker::trackFramesOf);
       facts.put(streamIndex, ChosenAudio.factsOf(stream, levels, frames));
+    }
+
+    var eac3Default = copiedDefault.filter(copiedEac3::contains);
+    if (eac3Default.isPresent()) {
+      var streamIndex = eac3Default.orElseThrow();
+      var stream = ffprobe.readChosenAudio(source, String.valueOf(streamIndex));
+      facts.put(streamIndex, ChosenAudio.factsOf(stream, Optional.empty()));
     }
 
     for (var streamIndex : copiedOpusFromBeforeZero(job, firstSamples)) {
