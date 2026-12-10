@@ -1284,8 +1284,9 @@ class TranscodeWorkerAudioRenditionTest {
   @DisplayName(
       "Should upload a copied Opus rendition's initialization segment with the PreSkip that the"
           + " track's packets before zero leave when the job copies an Opus track")
-  void shouldUploadACopiedOpusRenditionWithThePreSkipThatItsPacketsBeforeZeroLeave(
-      String copy, CopiedOpus track, int preSkip) throws Exception {
+  void
+      shouldUploadACopiedOpusRenditionWithThePreSkipThatItsPacketsBeforeZeroLeaveWhenTheJobCopiesAnOpusTrack(
+          String copy, CopiedOpus track, int preSkip) throws Exception {
     var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_REMUX, copied("opus"));
     var launcher =
         new ScriptedProcessLauncher(

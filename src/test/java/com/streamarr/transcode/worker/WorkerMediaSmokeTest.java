@@ -3361,8 +3361,8 @@ class WorkerMediaSmokeTest {
     return at + OGG_SEGMENT_TABLE + segments + body;
   }
 
-  // Ogg's CRC-32: the polynomial 0x04C11DB7 from 0, with neither the input nor the output
-  // reflected.
+  // Ogg's CRC-32 uses the polynomial 0x04C11DB7, starts from 0, and reflects neither the input nor
+  // the output.
   private static int oggChecksumOf(byte[] page) {
     var crc = 0;
     for (var octet : page) {
