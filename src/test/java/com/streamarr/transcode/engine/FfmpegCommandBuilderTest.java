@@ -4393,6 +4393,46 @@ class FfmpegCommandBuilderTest {
             ",fps=24000/1001:eof_action=pass,tpad=stop=-1:stop_mode=clone,trim=start=0:end_pts=1583");
   }
 
+  // The encode of a profile 5 source's copy reads the copy's video on its standard input and the
+  // renditions from the source, an input of its own, so each encoded rendition keeps its filters
+  // on its own stream of the output.
+  @Test
+  @DisplayName(
+      "Should filter an encoded rendition on its own stream of the output when a profile 5 encode"
+          + " that holds its last frame encodes it beside a copied one")
+  void shouldFilterAnEncodedRenditionOnItsOwnStreamWhenAProfile5EncodeThatHoldsEncodesOne() {
+    var renditions =
+        AudioRenditions.builder()
+            .renditions(
+                List.of(
+                    AudioRendition.builder()
+                        .streamIndex(1)
+                        .decision(copiedAudioBuilder("aac").build())
+                        .build(),
+                    AudioRendition.builder().streamIndex(2).decision(paddedAac()).build()))
+            .defaultTrackStreamIndex(1)
+            .build();
+    var decision =
+        decision(TranscodeMode.FULL_TRANSCODE)
+            .videoDecision(
+                profile5Encode(DolbyVisionRpuPlacement.STARTS_SAMPLE)
+                    .holdsLastFrameToAdvertisedEnd(true)
+                    .build())
+            .audioDecision(NO_AUDIO)
+            .audioRenditions(Optional.of(renditions))
+            .build();
+    var request = request(decision).advertisedEnd(Optional.of(Duration.ofSeconds(66))).build();
+
+    var pipe = rpuMovingPipe(builder.buildPipeline(job(request, "libx264")));
+
+    assertThat(pipe.encodeCommand())
+        .containsSequence("-map", "0:v:0", "-map", "1:1?", "-map", "1:2?")
+        .containsSequence("-c:a:0", "copy")
+        .contains("-filter:a:1")
+        .doesNotContain("-filter_complex", "-af", "-filter:a:0");
+    assertThat(videoFilter(pipe.encodeCommand())).contains("tpad=stop=-1:stop_mode=clone");
+  }
+
   @Test
   @DisplayName(
       "Should pad the libopus audio of the encoding FFmpeg when a profile 5 encode pads Opus audio")

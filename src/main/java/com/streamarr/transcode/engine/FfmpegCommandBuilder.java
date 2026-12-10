@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import lombok.Builder;
 import lombok.NonNull;
@@ -888,14 +889,14 @@ public class FfmpegCommandBuilder {
     addStreamSelection(cmd, request.transcodeDecision(), AUDIO_INPUT);
   }
 
-  // An encode that holds no frame keeps the one input. The held encode names its audio as the
-  // input of a filter graph, which FFmpeg refuses for a stream that is no audio stream, so its
-  // named stream that the worker did not read as audio stays with the one input's optional map,
-  // and the producer refuses the output without a sound track as the job's error. A copy's
-  // optional map does the same from the second input.
+  // An encode that holds no frame keeps the one input. The held encode names the audio that it
+  // encodes as the input of a filter graph, which FFmpeg refuses for a stream that is no audio
+  // stream, so a named stream that the worker did not read as audio, the variant's or an encoded
+  // rendition's, stays with the one input's optional map, and the producer refuses the output
+  // without that sound track as the job's error. A copy's optional map does the same from the
+  // second input.
   private static boolean readsAudioFromItsOwnInput(TranscodeRequest request, EncoderInput input) {
     var decision = request.transcodeDecision();
-    var audio = decision.audioDecision();
     if (input != EncoderInput.SOURCE || !encodesAudio(decision)) {
       return false;
     }
@@ -904,8 +905,18 @@ public class FfmpegCommandBuilder {
       return true;
     }
 
-    return holdsLastFrame(request)
-        && (!namesAudioStream(audio) || request.sourceAudio().isPresent());
+    return holdsLastFrame(request) && readEveryNamedStreamThatItEncodes(request);
+  }
+
+  // A rendition always names its stream.
+  private static boolean readEveryNamedStreamThatItEncodes(TranscodeRequest request) {
+    var decision = request.transcodeDecision();
+    var readTheVariantsAudio =
+        !namesAudioStream(decision.audioDecision()) || request.sourceAudio().isPresent();
+    return readTheVariantsAudio
+        && decision.renditions().stream()
+            .filter(AudioRendition::encodes)
+            .allMatch(rendition -> rendition.sourceAudio().isPresent());
   }
 
   // A rendition that the job encodes trails as the variant's own encoded audio does.
@@ -914,69 +925,115 @@ public class FfmpegCommandBuilder {
         || decision.renditions().stream().anyMatch(AudioRendition::encodes);
   }
 
-  // The encode's video filters and filtered audio, as one filter graph of the two inputs, and the
-  // maps of its two outputs. The video's filters and the audio's, which may be a graph of their own
-  // whose one unlabelled input and output these labels name, leave the output's options for the
-  // graphs. FFmpeg rebuilds a whole filter graph when the frames of one of its inputs change
-  // format, and a rebuilt tpad has no picture left to hold once the video has ended. The audio's
-  // filters therefore run in a graph of their own, whose output keeps its first format through a
-  // rebuild, so the graph that holds the picture is never rebuilt for the audio. That output takes
-  // the encoder's input, which the encoder could no longer negotiate across the graphs: the format
-  // of the first frames would decide the channels, and an integer downmix would lower the level.
+  // The encode's video filters and each audio stream's that it encodes, as one filter graph of the
+  // two inputs, and the maps of the output's streams: the video, then the variant's audio or each
+  // rendition in turn, a copied one straight from the audio's input. The video's filters and the
+  // audio's, which may be a graph of their own whose one unlabelled input and output these labels
+  // name, leave the output's options for the graphs. FFmpeg rebuilds a whole filter graph when the
+  // frames of one of its inputs change format, and a rebuilt tpad has no picture left to hold once
+  // the video has ended. Each audio stream's filters therefore run in a graph of their own, whose
+  // output keeps its first format through a rebuild, so the graph that holds the picture is never
+  // rebuilt for the audio. That output takes the encoder's input, which the encoder could no longer
+  // negotiate across the graphs: the format of the first frames would decide the channels, and an
+  // integer downmix would lower the level.
   private static void addOneFilterGraphOfBothInputs(List<String> cmd, TranscodeDecision decision) {
     var video = takeOptionValue(cmd, "-vf").orElseThrow();
     var heldVideo =
         new StringBuilder(
             "[0:" + decision.videoDecision().streamIndex() + "]" + video + HELD_VIDEO_LABEL);
     var maps = new ArrayList<>(List.of("-map", HELD_VIDEO_LABEL));
-    for (var audio : filteredHeldAudio(cmd, decision)) {
-      cmd.addAll(
-          List.of(
-              FILTER_COMPLEX,
-              "["
-                  + AUDIO_INPUT
-                  + ":"
-                  + audio.streamSpecifier()
-                  + "]"
-                  + audio.filters()
-                  + audio.filteredLabel()));
-      heldVideo.append(';').append(audio.filteredLabel()).append("anull").append(audio.label());
-      maps.addAll(List.of("-map", audio.label()));
+    var tracks = heldAudio(cmd, decision);
+    for (var track : tracks) {
+      if (track instanceof HeldAudio.Filtered audio) {
+        cmd.addAll(
+            List.of(
+                FILTER_COMPLEX,
+                "["
+                    + AUDIO_INPUT
+                    + ":"
+                    + audio.streamSpecifier()
+                    + "]"
+                    + audio.filters()
+                    + audio.filteredLabel()));
+        heldVideo.append(';').append(audio.filteredLabel()).append("anull").append(audio.map());
+      }
+
+      maps.addAll(List.of("-map", track.map()));
     }
 
     cmd.addAll(List.of(FILTER_COMPLEX, heldVideo.toString()));
     cmd.addAll(maps);
+    if (tracks.stream().anyMatch(HeldAudio.Copied.class::isInstance)) {
+      addNamedAudioStreamExclusions(cmd, decision.renditions().getFirst().decision(), AUDIO_INPUT);
+    }
   }
 
-  private static List<FilteredHeldAudio> filteredHeldAudio(
-      List<String> cmd, TranscodeDecision decision) {
-    var audio = decision.audioDecision();
-    var filters = takeOptionValue(cmd, "-af").orElse("anull") + encoderInputOfTheAudio(cmd, audio);
-    return List.of(new FilteredHeldAudio(audio.sourceStreamSpecifier(), filters, "held_audio"));
+  private static List<HeldAudio> heldAudio(List<String> cmd, TranscodeDecision decision) {
+    var renditions = decision.renditions();
+    if (renditions.isEmpty()) {
+      var audio = decision.audioDecision();
+      var filters = heldFilters(cmd, audio, UnaryOperator.identity());
+      return List.of(new HeldAudio.Filtered(audio.sourceStreamSpecifier(), filters, "held_audio"));
+    }
+
+    return IntStream.range(0, renditions.size())
+        .mapToObj(position -> heldRendition(cmd, renditions.get(position), position))
+        .toList();
   }
 
-  // An audio output of the held encode: the stream that it reads from the audio's input, the
-  // filters of its graph, and the name of the graph's output, which the video's graph passes on
-  // under the name of the encode's output.
-  private record FilteredHeldAudio(String streamSpecifier, String filters, String name) {
-
-    String filteredLabel() {
-      return "[filtered_" + name + "]";
+  // A rendition's options name its stream: the output's audio stream at its position.
+  private static HeldAudio heldRendition(List<String> cmd, AudioRendition rendition, int position) {
+    var audio = rendition.decision();
+    if (!rendition.encodes()) {
+      return new HeldAudio.Copied(audioMap(audio, AUDIO_INPUT));
     }
 
-    String label() {
-      return "[" + name + "]";
+    UnaryOperator<String> naming = option -> PER_STREAM_AUDIO_OPTIONS.get(option) + position;
+    return new HeldAudio.Filtered(
+        audio.sourceStreamSpecifier(), heldFilters(cmd, audio, naming), "held_audio_" + position);
+  }
+
+  // The audio's filters, which leave the output's options, and then the encoder's input. naming
+  // gives the form of an audio option that names the audio's stream of the output.
+  private static String heldFilters(
+      List<String> cmd, AudioDecision audio, UnaryOperator<String> naming) {
+    return takeOptionValue(cmd, naming.apply("-af")).orElse("anull")
+        + encoderInputOfTheAudio(cmd, audio, naming);
+  }
+
+  // An audio stream of the held encode's output, mapped from the output of a graph of its filters
+  // when the encode encodes it, or from the audio's input when it copies it.
+  private sealed interface HeldAudio {
+
+    String map();
+
+    // The stream that the graph reads from the audio's input, the graph's filters, and the name of
+    // its output, which the video's graph passes on under the name of the encode's output.
+    record Filtered(String streamSpecifier, String filters, String name) implements HeldAudio {
+
+      String filteredLabel() {
+        return "[filtered_" + name + "]";
+      }
+
+      @Override
+      public String map() {
+        return "[" + name + "]";
+      }
     }
+
+    record Copied(String map) implements HeldAudio {}
   }
 
   // The encoder's input as FFmpeg negotiates it: the sample formats and rates that the encoder
   // lists, and a named layout's -ch_layout or the layout FFmpeg gives -ac's count, which is the
   // count's default layout for an encoder that lists none.
-  private static String encoderInputOfTheAudio(List<String> cmd, AudioDecision audio) {
+  private static String encoderInputOfTheAudio(
+      List<String> cmd, AudioDecision audio, UnaryOperator<String> naming) {
     var input =
-        Optional.ofNullable(AUDIO_ENCODER_INPUTS.get(optionValue(cmd, "-c:a").orElseThrow()));
+        Optional.ofNullable(
+            AUDIO_ENCODER_INPUTS.get(optionValue(cmd, naming.apply("-c:a")).orElseThrow()));
     var layout =
-        optionValue(cmd, "-ch_layout")
+        optionValue(cmd, naming.apply("-ch_layout"))
             .or(() -> input.flatMap(encoder -> encoder.layoutOf(audio.channels())))
             .orElse(audio.channels() + "c");
     return ",aformat="

@@ -36,9 +36,12 @@ class FfmpegCommandBuilderRenditionTest {
   // starts later, and drops the samples of one that starts earlier.
   private static final String PADDED_OR_TRIMMED_TO_ZERO =
       "aresample=async=1:min_comp=0:min_hard_comp=0.01:first_pts=0";
-  private static final String AAC_STEREO_INPUT =
+  private static final String AAC_STEREO_ENCODER_INPUT =
       "aformat=sample_fmts=fltp:sample_rates=96000|88200|64000|48000|44100|32000|24000|22050"
-          + "|16000|12000|11025|8000|7350:channel_layouts=stereo,";
+          + "|16000|12000|11025|8000|7350:channel_layouts=stereo";
+  private static final String AAC_STEREO_INPUT = AAC_STEREO_ENCODER_INPUT + ",";
+  private static final List<String> NOT_AUDIO_OF_INPUT_1 =
+      List.of("-map", "-1:s", "-map", "-1:d", "-map", "-1:t", "-map", "-1:disp:attached_pic");
   private static final StreamTime MINUS_21_MS = new StreamTime(-21, 1, 1000);
   private static final StreamTime AT_21_MS = new StreamTime(21, 1, 1000);
   private static final StreamTime AT_HALF_A_SECOND = new StreamTime(500, 1, 1000);
@@ -339,6 +342,109 @@ class FfmpegCommandBuilderRenditionTest {
         .containsSequence("-map", "0:0", "-map", "0:1?", "-map", "0:2?")
         .containsSequence("-c:a:0", "copy")
         .containsSequence("-c:a:1", "copy");
+  }
+
+  // ADR 0094: the server holds the last frame whenever the video ends before the advertised end.
+  // The held encode filters an encoded rendition as an encode that holds no frame does, in a graph
+  // of its own that the held video's graph takes in, and copies a copied one from the audio's
+  // input. The framecrc reads every rendition's stream from the first input.
+  @Test
+  @DisplayName(
+      "Should map the held video and then each rendition in its order, the encoded one from a graph"
+          + " of its own filters and the copied one from the audio's input, when an encode that"
+          + " holds its last frame encodes a rendition beside a copied one")
+  void shouldMapEachRenditionInItsOrderWhenAnEncodeThatHoldsItsLastFrameEncodesOneBesideACopy() {
+    var padded =
+        encode("aac", "stereo").bitrate(128_000L).padsWithSilenceToAdvertisedEnd(true).build();
+    var encoded = rendition(2, padded, source("aac", "stereo"));
+    var unheld = decisionOf(TranscodeMode.FULL_TRANSCODE, copy(1, "aac"), encoded);
+    var held = heldDecision(copy(1, "aac"), encoded);
+
+    var unheldFilters = valueOf(command(advertised(unheld)), "-filter:a:1");
+    var request = advertised(held);
+    var cmd = command(request);
+
+    assertThat(filterGraphs(cmd))
+        .hasSize(2)
+        .first()
+        .isEqualTo(
+            "[1:2]" + unheldFilters + "," + AAC_STEREO_ENCODER_INPUT + "[filtered_held_audio_1]");
+    assertThat(filterGraphs(cmd).getLast())
+        .startsWith("[0:0]")
+        .endsWith("[held_video];[filtered_held_audio_1]anull[held_audio_1]");
+    var maps =
+        new ArrayList<>(List.of("-map", "[held_video]", "-map", "1:1?", "-map", "[held_audio_1]"));
+    maps.addAll(NOT_AUDIO_OF_INPUT_1);
+    assertThat(variantOutput(cmd))
+        .containsSequence("-i", SOURCE, "-isync", "0", "-i", SOURCE)
+        .containsSequence(maps)
+        .containsSequence("-c:a:0", "copy")
+        .containsSequence("-c:a:1", "aac")
+        .doesNotContain("-vf", "-filter:a:1", "0:1?", "0:2?");
+    assertThat(sourceStreamsOutput(cmd))
+        .containsSequence("-map", "0:0", "-map", "0:1?", "-map", "0:2?")
+        .containsSequence("-c:a:1", "pcm_f32le");
+    assertThat(pipeline(request).audioInputReadsAhead()).isTrue();
+  }
+
+  // Each graph ends in its own encoder's input: the encoder and layout that name its rendition's
+  // audio stream of the output.
+  @Test
+  @DisplayName(
+      "Should filter each encoded rendition in a graph of its own that ends in its encoder's input,"
+          + " and pass each through the held video's graph, when an encode that holds its last"
+          + " frame encodes two renditions")
+  void shouldFilterEachEncodedRenditionInAGraphOfItsOwnWhenAnEncodeThatHoldsEncodesTwo() {
+    var cmd =
+        command(
+            advertised(
+                heldDecision(
+                    rendition(1, encode("aac", "stereo").build(), source("aac", "stereo")),
+                    rendition(2, encode("ac3", "5.1").build(), source("truehd", "5.1")))));
+
+    var graphs = filterGraphs(cmd);
+    assertThat(graphs).hasSize(3);
+    assertThat(graphs.get(0))
+        .startsWith("[1:1]")
+        .endsWith("," + AAC_STEREO_ENCODER_INPUT + "[filtered_held_audio_0]");
+    assertThat(graphs.get(1))
+        .startsWith("[1:2]")
+        .endsWith(
+            ",aformat=sample_fmts=fltp:sample_rates=48000|44100|32000:channel_layouts="
+                + valueOf(cmd, "-ch_layout:a:1")
+                + "[filtered_held_audio_1]");
+    assertThat(graphs.get(2))
+        .startsWith("[0:0]")
+        .endsWith(
+            "[held_video];[filtered_held_audio_0]anull[held_audio_0]"
+                + ";[filtered_held_audio_1]anull[held_audio_1]");
+    assertThat(variantOutput(cmd))
+        .containsSequence(
+            "-map", "[held_video]", "-map", "[held_audio_0]", "-map", "[held_audio_1]")
+        .doesNotContain("-filter:a:0", "-filter:a:1");
+  }
+
+  // A rendition that the job encodes without naming a layout carries no facts of its stream, which
+  // may then be no audio stream. FFmpeg refuses such a stream as a graph's input, so the encode
+  // keeps the one input's optional map, as for the variant's own audio, and the producer refuses
+  // the output that lacks the sound track.
+  @Test
+  @DisplayName(
+      "Should keep the one input when an encode that holds its last frame encodes a rendition whose"
+          + " stream the worker did not read")
+  void shouldKeepTheOneInputWhenAnEncodeThatHoldsEncodesARenditionWhoseStreamWasNotRead() {
+    var unread =
+        AudioDecision.builder()
+            .mode(AudioMode.TRANSCODE)
+            .codec("aac")
+            .channels(2)
+            .bitrate(128_000L)
+            .build();
+
+    var cmd = command(advertised(heldDecision(copy(1, "aac"), rendition(2, unread))));
+
+    assertThat(cmd).containsOnlyOnce("-i").doesNotContain("-filter_complex");
+    assertThat(variantOutput(cmd)).containsSequence("-map", "0:0", "-map", "0:1?", "-map", "0:2?");
   }
 
   // ADR 0037 (seek): a check's times lie on the attempt's zero-based timeline only when the check
@@ -1137,6 +1243,26 @@ class FfmpegCommandBuilderRenditionTest {
     return assertThat(builder.buildPipeline(job))
         .asInstanceOf(InstanceOfAssertFactories.type(FfmpegPipeline.SingleProcess.class))
         .actual();
+  }
+
+  // The renditions beside an encode that holds its last frame.
+  private static TranscodeDecision heldDecision(AudioRendition... renditions) {
+    return decision(TranscodeMode.FULL_TRANSCODE)
+        .videoDecision(
+            VideoDecisionFixtures.encodeBuilder().holdsLastFrameToAdvertisedEnd(true).build())
+        .audioRenditions(Optional.of(renditions(renditions)))
+        .build();
+  }
+
+  private static TranscodeRequest advertised(TranscodeDecision decision) {
+    return request(decision).advertisedEnd(Optional.of(ADVERTISED_END)).build();
+  }
+
+  private static List<String> filterGraphs(List<String> cmd) {
+    return IntStream.range(0, cmd.size() - 1)
+        .filter(index -> cmd.get(index).equals("-filter_complex"))
+        .mapToObj(index -> cmd.get(index + 1))
+        .toList();
   }
 
   // The command's second output: the framecrc of the chosen source streams on standard error.

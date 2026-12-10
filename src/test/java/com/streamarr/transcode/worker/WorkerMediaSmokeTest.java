@@ -2200,6 +2200,48 @@ class WorkerMediaSmokeTest {
         Arguments.of(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditionWith(encoded)));
   }
 
+  // ADR 0094: the server holds the last frame whenever the video ends before the advertised end.
+  // The fixture's 10 s of video end inside segment 1 of four advertised segments of 6 s, and both
+  // tracks' tones last 20 s, into segment 3. Holding the frame must not change either rendition.
+  @Test
+  @DisplayName(
+      "Should deliver every advertised segment, and each rendition's audio as an encode that holds"
+          + " no frame delivers it, when an encode that holds its last frame encodes one rendition"
+          + " and copies another")
+  void shouldDeliverEveryAdvertisedSegmentWhenAnEncodeThatHoldsItsLastFrameEncodesARendition()
+      throws Exception {
+    var source = sourceWithAacTracksLasting(20, 20);
+    var paddedStereoAac =
+        encodedTo("aac")
+            .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO)
+            .setPadWithSilenceToAdvertisedEnd(true);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, renditionWith(paddedStereoAac))
+            .setDefaultTrackStreamIndex(1);
+    var job =
+        renditionJob(TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE, source, renditions).toBuilder();
+    job.getExecutionBuilder().setMediaSegmentCount(4);
+    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(24);
+    var held = job.clone();
+    held.getDecisionBuilder().getVideoBuilder().setHoldLastFrameToAdvertisedEnd(true);
+
+    var heldUploads = execute(engine(softwareCapabilities()), root, held.build());
+    var uploads = execute(engine(softwareCapabilities()), root, job.build());
+
+    assertThat(heldUploads.names())
+        .as("the held pictures up to the advertised end")
+        .containsAll(uploadNames(4));
+    for (var streamIndex : List.of(1, 2)) {
+      var names = uploadNames(4).stream().map(name -> streamIndex + "/" + name).toList();
+      assertThat(decodedAudio(heldUploads.contentOf(names)))
+          .as("the decoded audio of the held encode's rendition of stream %d", streamIndex)
+          .isNotEmpty()
+          .isEqualTo(decodedAudio(uploads.contentOf(names)));
+    }
+  }
+
   // The video and eleven tracks are twelve streams, so the framecrc names its last two streams by
   // an index of two digits. The tone of the track at stream index n lasts n seconds.
   @Test

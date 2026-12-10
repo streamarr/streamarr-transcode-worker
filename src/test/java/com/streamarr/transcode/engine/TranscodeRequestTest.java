@@ -146,29 +146,14 @@ class TranscodeRequestTest {
 
   @Test
   @DisplayName(
-      "Should reject the request when an encode that holds its last frame encodes a rendition")
-  void shouldRejectTheRequestWhenAnEncodeThatHoldsItsLastFrameEncodesARendition() {
+      "Should accept the request when an encode that holds its last frame encodes a rendition"
+          + " beside a copied one")
+  void shouldAcceptTheRequestWhenAnEncodeThatHoldsItsLastFrameEncodesARendition() {
     var request =
         heldEncode()
             .transcodeDecision(
                 renditionDecision(heldVideo())
                     .audioRenditions(Optional.of(renditionsOf(copiedAc3(), stereoAac().build())))
-                    .build());
-
-    assertThatIllegalArgumentException()
-        .isThrownBy(request::build)
-        .withMessageContaining("copied audio renditions only");
-  }
-
-  @Test
-  @DisplayName(
-      "Should accept the request when an encode that holds its last frame copies every rendition")
-  void shouldAcceptTheRequestWhenAnEncodeThatHoldsItsLastFrameCopiesEveryRendition() {
-    var request =
-        heldEncode()
-            .transcodeDecision(
-                renditionDecision(heldVideo())
-                    .audioRenditions(Optional.of(renditionsOf(copiedAc3(), copiedAc3())))
                     .build())
             .build();
 

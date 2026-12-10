@@ -53,11 +53,6 @@ public record TranscodeRequest(
           "Holding the last frame or padding with silence requires the advertised end");
     }
 
-    if (holdsLastFrame(transcodeDecision) && encodesARendition(transcodeDecision)) {
-      throw new IllegalArgumentException(
-          "An encode that holds its last frame delivers copied audio renditions only");
-    }
-
     if (burnsInASubtitle(transcodeDecision) && !encodesVideo(transcodeDecision)) {
       throw new IllegalArgumentException(
           "Burning in a subtitle requires a mode that encodes the video");
@@ -100,10 +95,6 @@ public record TranscodeRequest(
   private static boolean holdsLastFrame(TranscodeDecision decision) {
     return decision.videoDecision() instanceof VideoDecision.Encode encode
         && encode.holdsLastFrameToAdvertisedEnd();
-  }
-
-  private static boolean encodesARendition(TranscodeDecision decision) {
-    return decision.renditions().stream().anyMatch(AudioRendition::encodes);
   }
 
   private static boolean burnsInASubtitle(TranscodeDecision decision) {
