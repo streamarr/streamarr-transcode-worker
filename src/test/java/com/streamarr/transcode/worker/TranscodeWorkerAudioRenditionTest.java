@@ -146,6 +146,8 @@ class TranscodeWorkerAudioRenditionTest {
   private static final int CELT_5_MS = 0xE8;
   private static final int CELT_20_MS = 0xF8;
   private static final String STARTS_AT_ZERO = starts("matroska,webm", "0.000000", Map.of());
+  private static final String STREAM_2_STARTS_AT_HALF_A_SECOND =
+      starts("matroska,webm", "0.000000", Map.of(1, "0.000000", 2, "0.500000"));
 
   @TempDir Path tempDir;
 
@@ -1489,8 +1491,7 @@ class TranscodeWorkerAudioRenditionTest {
   // AAC priming packet lies, and whose stream 2 starts half a second after that start.
   private FfprobeExecutor matroskaWhoseStream2StartsAtHalfASecond() {
     return ffprobeOfSource(
-        starts("matroska,webm", "0.000000", Map.of(1, "0.000000", 2, "0.500000")),
-        Map.of("1", firstPacket(-21, "1/1000")));
+        STREAM_2_STARTS_AT_HALF_A_SECOND, Map.of("1", firstPacket(-21, "1/1000")));
   }
 
   private static String optionOf(ScriptedProcessLauncher launcher, VariantJob job, String option) {
