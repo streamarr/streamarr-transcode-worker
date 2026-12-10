@@ -2,7 +2,8 @@ package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
+import java.util.Optional;
 import java.util.stream.IntStream;
 import lombok.NonNull;
 
@@ -46,23 +47,29 @@ record RenditionSplit(
   }
 
   /**
-   * Returns this split with a PreSkip of 0 in the Opus track of each rendition that a stream index
-   * names: a rendition whose media segments hold none of its track's priming samples.
+   * Returns this split with a lower PreSkip in the Opus track of each rendition that drops priming
+   * samples from the start of its track. The PreSkip falls by the samples that the rendition drops,
+   * and never below 0.
    *
+   * @param droppedPrimingSamples the priming samples that each rendition drops, by its source
+   *     stream index
    * @throws FragmentedMp4Exception with {@link Reason#MALFORMED_BOX} when such a rendition's {@code
    *     dOps} box ends before its PreSkip
    */
-  RenditionSplit withoutPrimingOf(@NonNull Set<Integer> unprimedStreamIndexes) {
+  RenditionSplit withoutPrimingOf(@NonNull Map<Integer, Integer> droppedPrimingSamples) {
     return new RenditionSplit(
         variant,
         renditions.stream()
             .map(
                 rendition ->
-                    unprimedStreamIndexes.contains(rendition.renditionStreamIndex())
-                        ? new ClosedSegment.RenditionInitialization(
-                            rendition.renditionStreamIndex(),
-                            InitializationSegmentSplit.withOpusPreSkipOf0(rendition.segment()))
-                        : rendition)
+                    Optional.ofNullable(droppedPrimingSamples.get(rendition.renditionStreamIndex()))
+                        .map(
+                            dropped ->
+                                new ClosedSegment.RenditionInitialization(
+                                    rendition.renditionStreamIndex(),
+                                    InitializationSegmentSplit.withOpusPreSkipLoweredBy(
+                                        rendition.segment(), dropped)))
+                        .orElse(rendition))
             .toList());
   }
 

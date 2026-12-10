@@ -24,9 +24,9 @@ import lombok.NonNull;
  * trex} alone, where the track is track 1, enabled, in the alternate group that FFmpeg gives a lone
  * track of its type. Every box it writes has a compact header, as FFmpeg writes them.
  *
- * <p>A rendition whose media segments hold none of its track's priming samples writes a PreSkip of
- * 0 in its Opus track's {@code dOps} box, so that a decoder discards none of the samples that the
- * rendition keeps.
+ * <p>A rendition that drops priming samples from the start of its track lowers the PreSkip of its
+ * Opus track's {@code dOps} box by those samples, so that a decoder discards only the priming
+ * samples that the rendition keeps.
  */
 final class InitializationSegmentSplit {
 
@@ -87,15 +87,16 @@ final class InitializationSegmentSplit {
   }
 
   /**
-   * Returns the lone track's initialization segment with a PreSkip of 0 in the {@code dOps} box of
-   * each of its sample entries, for a rendition whose media segments hold none of the track's
-   * priming samples.
+   * Returns the lone track's initialization segment with the PreSkip of the {@code dOps} box of
+   * each of its sample entries lowered by the priming samples that a rendition drops, and never
+   * below 0.
    *
    * @throws FragmentedMp4Exception with {@link FragmentedMp4Exception.Reason#MALFORMED_BOX} when a
    *     box on the way to the track's sample entries is missing, its {@code stsd} counts other
    *     sample entries than it holds, or a {@code dOps} box ends before its PreSkip
    */
-  static InitializationSegment withOpusPreSkipOf0(@NonNull InitializationSegment lone) {
+  static InitializationSegment withOpusPreSkipLoweredBy(
+      @NonNull InitializationSegment lone, int droppedPrimingSamples) {
     var bytes = lone.bytes().clone();
     var trak =
         new BoxView("initialization segment", ByteBuffer.wrap(bytes))
@@ -103,17 +104,18 @@ final class InitializationSegmentSplit {
             .requiredChild("trak");
     LoneTrak.sampleEntriesOf(trak).stream()
         .flatMap(entry -> CodecConfigurationReader.audioChildrenOf(entry).children("dOps").stream())
-        .forEach(InitializationSegmentSplit::clearPreSkip);
+        .forEach(dOps -> lowerPreSkip(dOps, droppedPrimingSamples));
     return new InitializationSegment(bytes);
   }
 
-  private static void clearPreSkip(BoxView dOps) {
+  private static void lowerPreSkip(BoxView dOps, int droppedPrimingSamples) {
     var fields = dOps.body();
     if (fields.remaining() < OPUS_PRE_SKIP + Short.BYTES) {
       throw FragmentedMp4Exception.malformed("dOps ends before its PreSkip");
     }
 
-    fields.putShort(OPUS_PRE_SKIP, (short) 0);
+    var preSkip = Short.toUnsignedInt(fields.getShort(OPUS_PRE_SKIP));
+    fields.putShort(OPUS_PRE_SKIP, (short) Math.max(0, preSkip - droppedPrimingSamples));
   }
 
   private static void requireTrex(BoxView mvex, long trackId) {

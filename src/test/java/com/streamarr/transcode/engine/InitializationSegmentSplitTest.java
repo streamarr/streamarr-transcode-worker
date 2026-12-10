@@ -189,7 +189,7 @@ class InitializationSegmentSplitTest {
     var opus =
         InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output)).get(2L);
 
-    var unprimed = InitializationSegmentSplit.withOpusPreSkipOf0(opus);
+    var unprimed = InitializationSegmentSplit.withOpusPreSkipLoweredBy(opus, LIBOPUS_PRE_SKIP);
 
     assertThat(opusPreSkipsOf(unprimed)).isEqualTo(Collections.nCopies(entries, 0));
     assertThat(unprimed.bytes())
@@ -211,7 +211,8 @@ class InitializationSegmentSplitTest {
                 moov(Track.video().build(), Track.audio().sampleEntry(sampleEntry).build())));
     var opus = InitializationSegmentSplit.byTrack(ENCODE, output).lastEntry().getValue();
 
-    assertThatThrownBy(() -> InitializationSegmentSplit.withOpusPreSkipOf0(opus))
+    assertThatThrownBy(
+            () -> InitializationSegmentSplit.withOpusPreSkipLoweredBy(opus, LIBOPUS_PRE_SKIP))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));

@@ -5,7 +5,7 @@ import static com.streamarr.transcode.engine.InitializationSegmentFixtures.withE
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -20,6 +20,8 @@ class RenditionSplitTest {
 
   // The split reads only whether a copy strips Dolby Vision, which no encode does.
   private static final VideoDecision ENCODE = VideoDecisionFixtures.encodeBuilder().build();
+  // A rendition that drops libopus's first packet drops 960 samples, more than its 312 of priming.
+  private static final int OPUS_PACKET_SAMPLES = 960;
 
   @Test
   @DisplayName(
@@ -34,7 +36,7 @@ class RenditionSplitTest {
             List.of(1, 2, 3));
     var opus = split.renditions().getFirst().segment().bytes();
 
-    var unprimed = split.withoutPrimingOf(Set.of(1));
+    var unprimed = split.withoutPrimingOf(Map.of(1, OPUS_PACKET_SAMPLES));
 
     assertThat(withEveryPreSkipOf0(opus)).as("the Opus track's patched bytes").isNotEqualTo(opus);
     assertThat(unprimed.variant()).isSameAs(split.variant());
@@ -44,6 +46,6 @@ class RenditionSplitTest {
             withEveryPreSkipOf0(opus),
             split.renditions().get(1).segment().bytes(),
             split.renditions().get(2).segment().bytes());
-    assertThat(split.withoutPrimingOf(Set.of())).isEqualTo(split);
+    assertThat(split.withoutPrimingOf(Map.of())).isEqualTo(split);
   }
 }

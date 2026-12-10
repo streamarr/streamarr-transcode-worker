@@ -18,6 +18,8 @@ public class FfmpegTranscodeEngine {
   // once a stop asks it to quit, and after the producer asks it to terminate, before the producer
   // ends it.
   private static final Duration GRACE_PERIOD = Duration.ofSeconds(5);
+  // dOps holds its PreSkip in 16 bits, so a PreSkip lowered by this many samples is 0.
+  private static final int EVERY_PRIMING_SAMPLE = 0xFFFF;
 
   /** How long FFmpeg may write nothing while its producer reads its output, unless configured. */
   public static final Duration DEFAULT_ENCODER_STALL_TIMEOUT = Duration.ofSeconds(30);
@@ -99,7 +101,7 @@ public class FfmpegTranscodeEngine {
             .requiresSoundTrack(namesItsAudioStream(request))
             .renditionStreamIndexes(renditionStreamIndexesOf(request))
             .copiedRenditionOrigins(copiedRenditionOriginsOf(request))
-            .unprimedRenditionStreamIndexes(unprimedRenditionStreamIndexesOf(request))
+            .droppedPrimingSamples(droppedPrimingSamplesOf(request))
             .copiedRenditionStreamIndexes(copiedRenditionStreamIndexesOf(request))
             .paddedAudioEnd(paddedAudioEndOf(request))
             .paddedRenditionStreamIndexes(paddedRenditionStreamIndexesOf(request))
@@ -263,16 +265,16 @@ public class FfmpegTranscodeEngine {
                 rendition -> rendition.firstSample().orElseThrow().mediaTime()));
   }
 
-  // A copy's first packet holds the track's priming samples. Every attempt drops that packet when
-  // it starts before zero. A copy whose first packet starts at or after zero, or whose first sample
-  // the worker did not read, keeps FFmpeg's pre-skip, as the variant does. An encode's first packet
-  // starts before zero unless the encode's track starts late, and its priming then covers the
-  // silence that the encode writes before the track.
-  private static Set<Integer> unprimedRenditionStreamIndexesOf(TranscodeRequest request) {
+  // A copy's first packet holds the track's priming samples. Every attempt drops the packet when
+  // the packet starts before zero. A copy whose first packet starts at or after zero, or whose
+  // first sample the worker did not read, keeps FFmpeg's pre-skip, as the variant does. An encode's
+  // first packet starts before zero unless the encode's track starts late, and the encode's priming
+  // then covers the silence that the encode writes before the track.
+  private static Map<Integer, Integer> droppedPrimingSamplesOf(TranscodeRequest request) {
     return request.transcodeDecision().renditions().stream()
         .filter(rendition -> rendition.encodes() || startsBeforeZero(rendition))
-        .map(AudioRendition::streamIndex)
-        .collect(Collectors.toUnmodifiableSet());
+        .collect(
+            Collectors.toUnmodifiableMap(AudioRendition::streamIndex, _ -> EVERY_PRIMING_SAMPLE));
   }
 
   private static boolean startsBeforeZero(AudioRendition rendition) {
