@@ -27,6 +27,34 @@ public final class RenditionOutputs {
         IsoBoxes.Track.audio().sampleEntry(sampleEntry), soundTracks, seconds);
   }
 
+  /**
+   * Returns the output that {@link #videoWithSoundTracks(int, int)} returns, with an Opus sample
+   * entry in each sound track. The entry holds 28 bytes of AudioSampleEntry fields and then a dOps
+   * box, which names 2 channels, the given PreSkip and an input rate of 48 kHz.
+   */
+  public static byte[] videoWithOpusTracks(int soundTracks, int seconds, int preSkip) {
+    var opus =
+        IsoBoxes.box(
+            "Opus",
+            new byte[28],
+            IsoBoxes.box(
+                "dOps",
+                new byte[] {
+                  0,
+                  2,
+                  (byte) (preSkip >>> 8),
+                  (byte) preSkip,
+                  0,
+                  0,
+                  (byte) 0xBB,
+                  (byte) 0x80,
+                  0,
+                  0,
+                  0
+                }));
+    return videoWithSoundTracks(soundTracks, seconds, opus);
+  }
+
   private static byte[] videoWithSoundTracksOf(
       IsoBoxes.Track.TrackBuilder soundTrack, int soundTracks, int seconds) {
     var tracks =

@@ -15,6 +15,7 @@ import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.fixtures.Mp4Samples;
 import com.streamarr.transcode.fixtures.Mp4Samples.Sample;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -23,6 +24,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +48,12 @@ class FfmpegTranscodeEngineTest {
   // An Opus sample entry holds 28 bytes of AudioSampleEntry fields and then a dOps box, which names
   // 2 channels, libopus's pre-skip of 312 samples and an input rate of 48 kHz.
   private static final int LIBOPUS_PRE_SKIP = 312;
+  // Each TOC byte names a mono packet of one CELT frame of 2.5, 5 or 20 ms (RFC 6716, 3.1), or a
+  // packet whose frame count byte follows (code 3).
+  private static final int CELT_2_5_MS = 0xE0;
+  private static final int CELT_5_MS = 0xE8;
+  private static final int CELT_20_MS = 0xF8;
+  private static final int NO_FRAMES = 0x03;
   private static final byte[] OPUS_ENTRY =
       IsoBoxes.box(
           "Opus",
@@ -488,11 +496,12 @@ class FfmpegTranscodeEngineTest {
 
   // Each sound track holds an Opus sample entry whose dOps box names libopus's pre-skip of 312
   // samples. Every attempt drops each copied packet that starts before zero. Stream 2's first
-  // packet starts at -7 ms, and the worker read no packet length of stream 2. Stream 3's first
-  // packet starts at zero, and the worker read no first sample of stream 4. The job encodes stream
-  // 5. Stream 6's first packet of 120 samples starts 120 samples before zero. Stream 7's first
-  // packet of 960 samples starts at -7 ms. The first 2 packets of stream 8, of 120 samples each,
-  // start before zero.
+  // packet starts at -7 ms, and the worker read no packet of stream 2. Stream 3's first packet
+  // starts at zero, and the worker read no first sample of stream 4. The job encodes stream 5.
+  // Stream 6's first packet of 120 samples starts 120 samples before zero. Stream 7's first packet
+  // of 240 samples starts at -5 ms, and a packet of 960 samples follows it. The first 2 packets of
+  // stream 8, of 120 samples each, start before zero. Stream 9's first packet names 0 frames in its
+  // frame count byte, which the producer's reader refuses.
   @Test
   @DisplayName(
       "Should lower each Opus rendition's pre-skip by the priming samples that the rendition drops"
@@ -502,7 +511,7 @@ class FfmpegTranscodeEngineTest {
     executor =
         engineLaunching(
             ScriptedProcess.builder()
-                .output(RenditionOutputs.videoWithSoundTracks(7, 2, OPUS_ENTRY))
+                .output(RenditionOutputs.videoWithSoundTracks(8, 2, OPUS_ENTRY))
                 .build(),
             createCapabilityService(true, noHardware()));
     var renditions =
@@ -515,9 +524,12 @@ class FfmpegTranscodeEngineTest {
                     .streamIndex(5)
                     .decision(stereoAac().codec("opus").build())
                     .build())
-            .rendition(copiedOpusOfPackets(6, new StreamTime(-120, 1, 48_000), 120))
-            .rendition(copiedOpusOfPackets(7, new StreamTime(-7, 1, 1000), 960))
-            .rendition(copiedOpusOfPackets(8, new StreamTime(-200, 1, 48_000), 120))
+            .rendition(copiedOpusOfPackets(6, new StreamTime(-120, 1, 48_000), CELT_2_5_MS))
+            .rendition(copiedOpusOfPackets(7, new StreamTime(-5, 1, 1000), CELT_5_MS, CELT_20_MS))
+            .rendition(
+                copiedOpusOfPackets(
+                    8, new StreamTime(-200, 1, 48_000), CELT_2_5_MS, CELT_2_5_MS, CELT_2_5_MS))
+            .rendition(copiedOpusOfPackets(9, new StreamTime(-120, 1, 48_000), NO_FRAMES))
             .defaultTrackStreamIndex(2)
             .build();
     var sink = new RecordingSegmentSink();
@@ -530,7 +542,7 @@ class FfmpegTranscodeEngineTest {
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
     assertThat(
-            Stream.of(2, 3, 4, 5, 6, 7, 8)
+            Stream.of(2, 3, 4, 5, 6, 7, 8, 9)
                 .map(
                     stream ->
                         opusPreSkipsOf(
@@ -541,24 +553,29 @@ class FfmpegTranscodeEngineTest {
             List.of(LIBOPUS_PRE_SKIP),
             List.of(0),
             List.of(LIBOPUS_PRE_SKIP - 120),
-            List.of(0),
-            List.of(LIBOPUS_PRE_SKIP - 240));
+            List.of(LIBOPUS_PRE_SKIP - 240),
+            List.of(LIBOPUS_PRE_SKIP - 240),
+            List.of(0));
   }
 
   private static AudioRendition copiedOpusFrom(int streamIndex, StreamTime firstSample) {
     return copiedOpusBuilder(streamIndex).firstSample(Optional.of(firstSample)).build();
   }
 
-  // A copy of 48 kHz Opus whose first packet starts at the given time, and whose frames after the
-  // first hold the given samples each, as the worker read them from the track's first frames.
+  // Returns a copy of 48 kHz Opus whose first packet starts at the given time, with the first
+  // packets that the worker read. Each packet holds the given TOC byte and one more byte.
   private static AudioRendition copiedOpusOfPackets(
-      int streamIndex, StreamTime firstSample, int packetSamples) {
+      int streamIndex, StreamTime firstSample, int... tocBytes) {
+    var packets =
+        IntStream.of(tocBytes)
+            .mapToObj(toc -> ByteBuffer.wrap(new byte[] {(byte) toc, 0}).asReadOnlyBuffer())
+            .toList();
     var source =
         SourceAudio.builder()
             .codec("opus")
             .channels(2)
             .sampleRate(OptionalInt.of(48_000))
-            .frames(Optional.of(new TrackFrames(firstSample, packetSamples, packetSamples)))
+            .firstPackets(packets)
             .build();
     return copiedOpusBuilder(streamIndex)
         .firstSample(Optional.of(firstSample))

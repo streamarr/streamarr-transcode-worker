@@ -268,11 +268,12 @@ public class FfmpegTranscodeEngine {
   // Every attempt drops each copied packet that starts before zero, so the PreSkip of a copy falls
   // by the samples of those packets (RFC 7845, 4.2). An Opus track decodes at 48 kHz, the rate of
   // the PreSkip. A copy whose first packet starts at or after zero, or whose first sample the
-  // worker did not read, keeps FFmpeg's PreSkip, as the variant does. A copy whose packet length
-  // the worker did not read gets a PreSkip of 0: in every Opus track that FFmpeg's encoders write,
-  // the packets before zero hold the whole PreSkip. An encode gets a PreSkip of 0. The encode's
-  // first packet starts before zero, unless the encode's track starts late, and the priming
-  // samples of a later first packet decode to the codec's pre-echo of the track's start.
+  // worker did not read, keeps FFmpeg's PreSkip, as the variant does. A copy gets a PreSkip of 0
+  // when the packets that the worker read end before zero, or when the producer's reader refuses
+  // one of those packets: in every Opus track that FFmpeg's encoders write, the packets before zero
+  // hold the whole PreSkip. An encode gets a PreSkip of 0. The encode's first packet starts before
+  // zero, unless the encode's track starts late, and the priming samples of a later first packet
+  // decode to the codec's pre-echo of the track's start.
   private static Map<Integer, Integer> droppedPrimingSamplesOf(TranscodeRequest request) {
     return request.transcodeDecision().renditions().stream()
         .flatMap(
@@ -294,8 +295,9 @@ public class FfmpegTranscodeEngine {
             firstSample ->
                 rendition
                     .sourceAudio()
-                    .flatMap(CopiedPackets::of)
-                    .map(packets -> packets.samplesBeforeZero(firstSample))
+                    .flatMap(
+                        source ->
+                            CopiedOpusPackets.samplesBeforeZero(firstSample, source.firstPackets()))
                     .orElse(EVERY_PRIMING_SAMPLE));
   }
 

@@ -40,12 +40,14 @@ import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.SilentFfprobe;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -140,6 +142,9 @@ class TranscodeWorkerAudioRenditionTest {
         {"pts":614,"nb_samples":960},{"pts":634,"nb_samples":960}]""";
 
   private static final String FIRST_PACKET_ONLY = "%+#1";
+  // Each TOC byte names a mono packet of one CELT frame of 5 or 20 ms (RFC 6716, 3.1).
+  private static final int CELT_5_MS = 0xE8;
+  private static final int CELT_20_MS = 0xF8;
   private static final String STARTS_AT_ZERO = starts("matroska,webm", "0.000000", Map.of());
 
   @TempDir Path tempDir;
@@ -1272,33 +1277,77 @@ class TranscodeWorkerAudioRenditionTest {
   }
 
   // Every attempt drops each copied packet that starts before zero, and a copied Opus track's
-  // PreSkip falls by the samples of those packets. The track's first frames show the packets'
+  // PreSkip falls by the samples of those packets. Each packet's TOC byte gives the packet's
   // length.
   @ParameterizedTest(name = "{0}")
-  @MethodSource("copiesOfStream2")
+  @MethodSource("copiedOpusTracks")
   @DisplayName(
-      "Should read the first frames of a copied Opus track only when the track's first packet"
-          + " starts before zero")
-  void shouldReadTheFirstFramesOfACopiedOpusTrackOnlyWhenTheTracksFirstPacketStartsBeforeZero(
-      String copy, String codec, String firstPacket, int reads) throws Exception {
-    var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_REMUX, copied(codec));
+      "Should upload a copied Opus rendition's initialization segment with the PreSkip that the"
+          + " track's packets before zero leave when the job copies an Opus track")
+  void shouldUploadACopiedOpusRenditionWithThePreSkipThatItsPacketsBeforeZeroLeave(
+      String copy, CopiedOpus track, int preSkip) throws Exception {
+    var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_REMUX, copied("opus"));
+    var launcher =
+        new ScriptedProcessLauncher(
+            _ ->
+                ScriptedProcess.builder()
+                    .output(RenditionOutputs.videoWithOpusTracks(2, 2, track.preSkip()))
+                    .build());
+    var ffprobe =
+        opusStream2Of(track.firstPacket(), () -> printing(opusPacketsOf(track.tocBytes())));
 
-    var connection =
-        start(ScriptedProcessLauncher.running(), stream2WhoseFirstPacketIs(firstPacket), job);
+    var connection = start(launcher, ffprobe, job);
 
-    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
-    assertThat(readsOfStream2())
-        .as(copy)
-        .hasSize(reads)
-        .allSatisfy(read -> assertReadsTheStreamAndItsFirstFrames(read, "2"));
+    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(preSkipOf(contentOf(connection, job, "2/init.mp4"))).as(copy).isEqualTo(preSkip);
   }
 
-  private static Stream<Arguments> copiesOfStream2() {
-    var beforeZero = firstPacket(-7, "1/1000");
+  private static Stream<Arguments> copiedOpusTracks() {
     return Stream.of(
-        Arguments.of("Opus from before zero", "opus", beforeZero, 1),
-        Arguments.of("Opus from zero", "opus", FIRST_PACKET_AT_ZERO, 0),
-        Arguments.of("AAC from before zero", "aac", beforeZero, 0));
+        Arguments.of(
+            "a packet of 5 ms before packets of 20 ms",
+            new CopiedOpus(
+                312, firstPacket(-5, "1/1000"), List.of(CELT_5_MS, CELT_20_MS, CELT_20_MS)),
+            72),
+        Arguments.of(
+            "a PreSkip of 5,760 that outlasts the packet before zero",
+            new CopiedOpus(5_760, firstPacket(-20, "1/1000"), Collections.nCopies(8, CELT_20_MS)),
+            4_800),
+        Arguments.of(
+            "a first packet at zero",
+            new CopiedOpus(312, firstPacket(0, "1/1000"), List.of()),
+            312));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("failingPacketReads")
+  @DisplayName(
+      "Should fail the attempt at startup and start no FFmpeg when ffprobe cannot read the first"
+          + " packets of a copied Opus track that starts before zero")
+  void shouldFailTheAttemptAtStartupWhenFfprobeCannotReadTheFirstPacketsOfACopiedOpusTrack(
+      String read, Supplier<Process> packetsRead) throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var ffprobe = opusStream2Of(firstPacket(-5, "1/1000"), packetsRead);
+
+    var connection =
+        start(
+            launcher,
+            ffprobe,
+            jobWithStream2As(TranscodeMode.TRANSCODE_MODE_REMUX, copied("opus")));
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+    assertThat(launcher.hasLaunchedAny()).as(read).isFalse();
+  }
+
+  // The read holds at most 32 MiB of ffprobe's output.
+  private static Stream<Arguments> failingPacketReads() {
+    Supplier<Process> failing =
+        () -> ScriptedProcess.builder().output(new byte[0]).exitCode(1).build();
+    Supplier<Process> oversized =
+        () -> ScriptedProcess.builder().output(new byte[(32 << 20) + 1]).build();
+    return Stream.of(
+        Arguments.of("ffprobe exits with an error", failing),
+        Arguments.of("ffprobe prints more than the read holds", oversized));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -1677,18 +1726,59 @@ class TranscodeWorkerAudioRenditionTest {
     return ffprobeOfSource(STARTS_AT_ZERO, answersBySpecifier);
   }
 
-  // ffprobe prints the given first packet for the read of stream 2's first packet, and the Opus
-  // track of opusDecodedAs for the read of stream 2. Every other read answers as answerOf does.
-  private FfprobeExecutor stream2WhoseFirstPacketIs(String firstPacket) {
-    var opus = Map.of("2", opusDecodedAs(OPUS_FRAMES));
+  // ffprobe prints the given first packet for the read of stream 2's first packet, and the given
+  // process is its read of stream 2's first packets. Every other read answers as answerOf does,
+  // with the Opus track of opusDecodedAs as stream 2.
+  private FfprobeExecutor opusStream2Of(String firstPacket, Supplier<Process> packetsRead) {
+    var opus = Map.of("2", opusDecodedAs("[]"));
     return ffprobeStarting(
-        command ->
-            readsTheFirstPacketOfStream2(command)
-                ? ScriptedProcess.builder()
-                    .output(firstPacket.getBytes(StandardCharsets.UTF_8))
-                    .build()
-                : answerOf(opus, command));
+        command -> {
+          if (readsTheFirstPacketOfStream2(command)) {
+            return printing(firstPacket);
+          }
+
+          return readsThePacketsOfStream2(command) ? packetsRead.get() : answerOf(opus, command);
+        });
   }
+
+  private static boolean readsThePacketsOfStream2(ProbeCommand command) {
+    return selectsAStream(command)
+        && "2".equals(selectedStreamOf(command))
+        && command.arguments().contains("packet=data");
+  }
+
+  private static Process printing(String output) {
+    return ScriptedProcess.builder().output(output.getBytes(StandardCharsets.UTF_8)).build();
+  }
+
+  // Returns what the pinned ffprobe prints for the read of stream 2's first packets, Opus stereo in
+  // Matroska. Each packet holds the given TOC byte and one more byte.
+  private static String opusPacketsOf(List<Integer> tocBytes) {
+    var packets =
+        tocBytes.stream()
+            .map(
+                "{\"data\":\"\\n00000000: %02x00                                     ..\\n\"}"
+                    ::formatted)
+            .collect(Collectors.joining(","));
+    return """
+        {"packets":[%s],
+          "streams":[{"index":2,"codec_name":"opus","codec_type":"audio","sample_fmt":"fltp",
+            "sample_rate":"48000","channels":2,"channel_layout":"stereo","bits_per_sample":0,
+            "time_base":"1/1000"}]}
+        """
+        .formatted(packets);
+  }
+
+  // Returns the PreSkip of the initialization segment's one dOps box, which follows the box's
+  // Version and OutputChannelCount (Encapsulation of Opus in ISO Base Media File Format, 4.3.2).
+  private static int preSkipOf(byte[] initialization) {
+    var dOps = new String(initialization, StandardCharsets.ISO_8859_1).indexOf("dOps");
+    return Short.toUnsignedInt(ByteBuffer.wrap(initialization).getShort(dOps + 6));
+  }
+
+  // FFmpeg copies an Opus track with the given PreSkip. ffprobe prints the track's first packet as
+  // firstPacket, and the track's first packets hold the given TOC bytes.
+  private record CopiedOpus(int preSkip, String firstPacket, List<Integer> tocBytes) {}
 
   private static boolean readsTheFirstPacketOfStream2(ProbeCommand command) {
     return selectsAStream(command)

@@ -126,7 +126,13 @@ class FfprobeExecutorTest {
                 () -> executor.readChosenAudioWithItsSampleRate(SOURCE, null, start)),
         Arguments.of(
             "inputStart",
-            (ThrowingCallable) () -> executor.readChosenAudioWithItsSampleRate(SOURCE, "1", null)));
+            (ThrowingCallable) () -> executor.readChosenAudioWithItsSampleRate(SOURCE, "1", null)),
+        Arguments.of(
+            "source",
+            (ThrowingCallable) () -> executor.readCopiedAudioAndItsFirstPackets(null, "1")),
+        Arguments.of(
+            "streamSpecifier",
+            (ThrowingCallable) () -> executor.readCopiedAudioAndItsFirstPackets(SOURCE, null)));
   }
 
   @Test
