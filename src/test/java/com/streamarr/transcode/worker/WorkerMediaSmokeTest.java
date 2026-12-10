@@ -2525,37 +2525,61 @@ class WorkerMediaSmokeTest {
   }
 
   // Each encode names the stereo layout, so the worker reads the ALAC track's first frames before
-  // FFmpeg starts. Every encoder here keeps the track's 44.1 kHz but libopus, whose output holds 48
-  // kHz. The attempt from segment 2 seeks its audio to 3 s, and reads ALAC packets whose times
-  // Matroska rounded.
+  // FFmpeg starts. The attempt from segment 2 seeks its audio to 3 s, and reads ALAC packets whose
+  // times Matroska rounded.
   @ParameterizedTest(name = "{0}")
-  @CsvSource({
-    "aac, aac, 44100, 1024",
-    "ac3, ac3, 44100, 1536",
-    "eac3, eac3, 44100, 1536",
-    "flac, flac, 44100, 2205",
-    "alac, alac, 44100, 4096",
-    "libopus, opus, 48000, 960"
-  })
+  @MethodSource("encodesOfTheAlacTrack")
   @DisplayName(
       "Should start every frame of an ALAC track's encoded rendition on the copied default track's"
           + " grid when an attempt starts at segment 0 or later")
   void
       shouldStartEveryFrameOfAnAlacTracksEncodedRenditionOnTheCopiedDefaultTracksGridWhenAnAttemptStartsAtSegment0OrLater(
-          String encoder, String codec, int rate, int frameSamples) throws Exception {
+          AlacTrackEncode encode) throws Exception {
     var source = sourceWithALateStereoAlacTrack();
-    var job = inSegmentsOf3Seconds(lateTrackJob(source, stereo(encoder)));
+    var job = inSegmentsOf3Seconds(lateTrackJob(source, stereo(encode.encoder())));
     var uploads = execute(engine(softwareCapabilities()), root, job);
 
     var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
 
-    assertThat(renditionOf(uploads, 2)).containsExactly("%s,audio,%d,2".formatted(codec, rate));
+    assertThat(renditionOf(uploads, 2))
+        .containsExactly("%s,audio,%d,2".formatted(encode.codec(), encode.rate()));
     assertEveryFrameStartsOnTheGrid(
-        uploads, 2, new FrameGrid(firstSampleOf(source, 1, rate), frameSamples));
+        uploads, 2, new FrameGrid(firstSampleOf(source, 1, encode.rate()), encode.frameSamples()));
     assertThat(frameStartsOf(laterUploads, 2, 2))
         .as("the frames of segment 2 that the attempt from segment 2 writes")
         .isNotEmpty()
         .containsExactlyElementsOf(frameStartsOf(uploads, 2, 2));
+  }
+
+  // An encode of the ALAC track: the encoder that the job names, and the codec, rate and frame
+  // length that the rendition must hold.
+  @Builder
+  record AlacTrackEncode(String encoder, String codec, int rate, int frameSamples) {
+
+    @Override
+    public String toString() {
+      return encoder;
+    }
+  }
+
+  // Every encoder here keeps the track's 44.1 kHz but libopus, whose output holds 48 kHz.
+  static Stream<AlacTrackEncode> encodesOfTheAlacTrack() {
+    return Stream.of(
+        keepingTheTracksRate("aac").frameSamples(1_024).build(),
+        keepingTheTracksRate("ac3").frameSamples(1_536).build(),
+        keepingTheTracksRate("eac3").frameSamples(1_536).build(),
+        keepingTheTracksRate("flac").frameSamples(2_205).build(),
+        keepingTheTracksRate("alac").frameSamples(ALAC_FRAME_SAMPLES).build(),
+        AlacTrackEncode.builder()
+            .encoder("libopus")
+            .codec("opus")
+            .rate(48_000)
+            .frameSamples(960)
+            .build());
+  }
+
+  private static AlacTrackEncode.AlacTrackEncodeBuilder keepingTheTracksRate(String codec) {
+    return AlacTrackEncode.builder().encoder(codec).codec(codec).rate(44_100);
   }
 
   // FLAC and ALAC keep every sample of the ALAC track, and each sample holds 24 bits. Each encode
