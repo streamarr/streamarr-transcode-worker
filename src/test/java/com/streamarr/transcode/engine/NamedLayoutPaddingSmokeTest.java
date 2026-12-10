@@ -75,7 +75,7 @@ class NamedLayoutPaddingSmokeTest {
         .containsOnly((short) 0);
   }
 
-  // Pink noise for two seconds as 96 kHz 16-bit stereo FLAC.
+  // Seeded pink noise for two seconds as 96 kHz 16-bit stereo FLAC.
   private Path pinkNoiseThatEndsAtTwoSeconds() throws Exception {
     var source = root.resolve("pink-noise.flac");
     ffmpeg(
@@ -83,7 +83,7 @@ class NamedLayoutPaddingSmokeTest {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=color=pink:amplitude=0.5:sample_rate="
+            "anoisesrc=color=pink:amplitude=0.5:seed=0:sample_rate="
                 + SOURCE_SAMPLE_RATE
                 + ":duration="
                 + SOURCE_SECONDS

@@ -32,6 +32,11 @@ import org.junit.jupiter.params.provider.MethodSource;
 @DisplayName("Keyframe Search Smoke Tests")
 class KeyframeSearchSmokeTest {
 
+  // anoisesrc draws a new seed on every run unless it is given one, and the noise sets the size of
+  // each AAC packet and with it the byte layout of a fixture.
+  private static final String PINK_NOISE =
+      "anoisesrc=color=pink:sample_rate=48000:amplitude=0.1:seed=0";
+
   @TempDir Path root;
 
   // At 4 fps with three B-frames in a pyramid, each picture decodes 0.5 s before it presents. An
@@ -349,7 +354,7 @@ class KeyframeSearchSmokeTest {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=duration=120:color=pink:sample_rate=48000:amplitude=0.1",
+            PINK_NOISE + ":duration=120",
             "-c:a",
             "aac",
             "-b:a",
@@ -387,7 +392,7 @@ class KeyframeSearchSmokeTest {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=duration=30:color=pink:sample_rate=48000:amplitude=0.1",
+            PINK_NOISE + ":duration=30",
             "-c:v",
             "libx264",
             "-bf",
@@ -423,7 +428,7 @@ class KeyframeSearchSmokeTest {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=duration=30:color=pink:sample_rate=48000:amplitude=0.1",
+            PINK_NOISE + ":duration=30",
             "-c:v",
             "libx265",
             "-x265-params",
@@ -470,7 +475,7 @@ class KeyframeSearchSmokeTest {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=duration=30:color=pink:sample_rate=48000:amplitude=0.1",
+            PINK_NOISE + ":duration=30",
             "-map",
             "0:v",
             "-map",
@@ -500,7 +505,7 @@ class KeyframeSearchSmokeTest {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=duration=120:color=pink:sample_rate=48000:amplitude=0.1",
+            PINK_NOISE + ":duration=120",
             "-c:v",
             "libx264",
             "-bf",
