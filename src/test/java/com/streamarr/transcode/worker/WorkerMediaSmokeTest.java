@@ -1816,6 +1816,71 @@ class WorkerMediaSmokeTest {
     assertThat(renditionOf(uploads, 2)).containsExactly("aac,audio,44100,2");
   }
 
+  // The job copies the source's AAC track as the default track and encodes its AC-3 track to AAC.
+  // FFmpeg lists the av01 brand in the ftyp box of an output that holds AV1 video, and each
+  // rendition's initialization segment must leave that brand out.
+  @Test
+  @DisplayName(
+      "Should upload the same initialization segment of each rendition when the variants copy the"
+          + " video, encode H.264 at two sizes or encode AV1, and when an attempt starts at segment 1")
+  void shouldUploadTheSameInitializationSegmentOfEachRenditionAcrossVariantsVideoCodecsAndAttempts()
+      throws Exception {
+    var source = sourceWithTwoAudioTracks();
+    var stereoAac =
+        encodedTo("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, renditionWith(stereoAac))
+            .setDefaultTrackStreamIndex(1);
+    var copy = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, source, renditions);
+    var h264 = renditionJob(TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE, source, renditions);
+    var smallerH264 = h264.toBuilder().setJobAttemptId(toProto(UUID.randomUUID()));
+    smallerH264.getVariantBuilder().setWidth(256).setHeight(144).setBitrateBitsPerSecond(300_000);
+    var av1 = h264.toBuilder().setJobAttemptId(toProto(UUID.randomUUID()));
+    withVideo(av1, forcedSoftwareEncode("av1", TINY_VARIANT_LEVELS.get("av1")));
+    av1.getDecisionBuilder().setVideoCodecFamily("av1");
+    var launcher = new TeeingProcessLauncher(new ProcessBuilderLauncher());
+
+    var fromTheCopy = execute(engine(softwareCapabilities()), root, copy);
+    var fromTheOthers =
+        Map.of(
+            "H.264 at 320x180",
+            execute(engine(softwareCapabilities()), root, h264),
+            "H.264 at 256x144",
+            execute(engine(softwareCapabilities()), root, smallerH264.build()),
+            "AV1 at 320x180",
+            execute(engine(softwareCapabilities(), launcher), root, av1.build()),
+            "H.264 at 320x180 from segment 1",
+            execute(engine(softwareCapabilities()), root, attemptFromSegment(h264, 1)));
+
+    assertThat(brandsOf(launcher.outputOf(fromProto(av1.getJobAttemptId()))))
+        .as("the brands of FFmpeg's output that holds AV1 video")
+        .contains("av01");
+    for (var streamIndex : List.of(1, 2)) {
+      var name = streamIndex + "/init.mp4";
+      var initialization = fromTheCopy.segments().get(name);
+      assertThat(brandsOf(initialization)).as("the brands of %s", name).doesNotContain("av01");
+      fromTheOthers.forEach(
+          (variant, uploads) ->
+              assertThat(uploads.segments())
+                  .as("%s of the attempt that writes %s", name, variant)
+                  .containsEntry(name, initialization));
+    }
+  }
+
+  // The major brand and the compatible brands of the ftyp box that opens the media.
+  private static List<String> brandsOf(byte[] media) {
+    assertThat(new String(media, 4, 4, StandardCharsets.US_ASCII)).isEqualTo("ftyp");
+    var size = ByteBuffer.wrap(media, 0, 4).getInt();
+    var brands = new ArrayList<>(List.of(new String(media, 8, 4, StandardCharsets.US_ASCII)));
+    for (var position = 16; position < size; position += 4) {
+      brands.add(new String(media, position, 4, StandardCharsets.US_ASCII));
+    }
+
+    return brands;
+  }
+
   @Test
   @DisplayName(
       "Should declare the undetermined language on every rendition's track when the source tags"
