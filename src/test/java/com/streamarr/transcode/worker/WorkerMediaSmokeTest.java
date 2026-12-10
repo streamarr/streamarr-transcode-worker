@@ -7444,6 +7444,88 @@ class WorkerMediaSmokeTest {
     }
   }
 
+  // #395's dialogue scene holds a 1 kHz tone at -20 dBFS peak in the centre of a 5.1 track alone.
+  // The job copies the source's stereo AAC track as the default track, and downmixes the dialogue
+  // track to an AAC stereo rendition with ADR 0050's matrix and limiter.
+  @Test
+  @DisplayName(
+      "Should write the dialogue at -3 dB on each side and decode no sample above full scale when a"
+          + " rendition downmixes a 5.1 track to AAC stereo beside a copied track")
+  void shouldWriteTheDialogueAtMinus3DbOnEachSideWhenARenditionDownmixes51ToAacStereoBesideACopy()
+      throws Exception {
+    var source = sourceWithAStereoTrackBeforeTheDialogueTrack();
+    var stereoAac =
+        encodedTo("aac")
+            .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO)
+            .setBitrateBitsPerSecond(192_000);
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, renditionWith(stereoAac))
+            .setDefaultTrackStreamIndex(1);
+
+    var uploads =
+        execute(
+            engine(realCapabilities()), seekableSources, seekableRenditionJob(source, renditions));
+
+    assertThat(uploads.names())
+        .containsExactlyInAnyOrder(
+            "init.mp4",
+            "segment0.m4s",
+            "1/init.mp4",
+            "1/segment0.m4s",
+            "2/init.mp4",
+            "2/segment0.m4s");
+    // A rendition drops the AAC priming frame, the source's first packet, which starts before zero.
+    var sourcePackets = audioPacketHashes(source);
+    assertThat(audioPacketHashes(renditionFile(uploads, 1)))
+        .as("the packets of the copied rendition")
+        .isEqualTo(sourcePackets.subList(1, sourcePackets.size()));
+    var delivered = decodedFloatChannels(renditionFile(uploads, 2), 2, List.of());
+    for (var side = 0; side < 2; side++) {
+      assertThat(decibels(toneAmplitude(delivered[side], 1000)))
+          .as("side %d of the dialogue, dBFS", side)
+          .isCloseTo(DIALOGUE_SIDE_DB, within(LOSSY_TONE_TOLERANCE_DB));
+      assertThat(samplePeak(delivered[side])).as("side %d's sample peak", side).isLessThan(1.0);
+    }
+  }
+
+  // Returns a source that holds the 5.1 dialogue scene's video, a 48 kHz stereo AAC tone as
+  // stream 1 and the 5.1 dialogue track as stream 2.
+  private static synchronized Path sourceWithAStereoTrackBeforeTheDialogueTrack() throws Exception {
+    var dialogue =
+        matrixSourceFile(
+            matrixSource("dialogue-5.1", "5.1").channels(Map.of("FC", DIALOGUE_TONE)).build());
+    var source = seekableSources.resolve("stereo-then-dialogue-5.1.mkv");
+    if (generatedSeekableSources.contains(source)) {
+      return source;
+    }
+
+    runFfmpeg(
+        List.of(
+            "-i",
+            dialogue.toString(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=" + MATRIX_SOURCE_SECONDS,
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "0:a",
+            "-c:v",
+            "copy",
+            "-c:a:0",
+            "aac",
+            "-c:a:1",
+            "copy"),
+        source);
+    generatedSeekableSources.add(source);
+    return source;
+  }
+
   @ParameterizedTest(name = "{0} to {1}")
   @MethodSource("surroundSourcesAndStereoDownmixes")
   @DisplayName(
