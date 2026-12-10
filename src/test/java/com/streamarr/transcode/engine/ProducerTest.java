@@ -5647,8 +5647,6 @@ class ProducerTest {
     return offsetOfMediaSegment(recording, position) + 10;
   }
 
-  // The recording up to the end of the fragment that opens media segment 1, and then a moof with no
-  // size.
   private static byte[] unsizedBoxAfterTheFragmentOpeningSegment1(Recording recording) {
     var recorded = bytesOf(recording.file());
     var openingSegment1 = endOfFragmentAt(recorded, offsetOfMediaSegment(recording, 1));
