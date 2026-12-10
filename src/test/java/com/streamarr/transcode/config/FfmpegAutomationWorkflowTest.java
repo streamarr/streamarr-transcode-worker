@@ -1451,7 +1451,7 @@ class FfmpegAutomationWorkflowTest {
   }
 
   private Path capturePath(String architecture) throws IOException {
-    return Files.createDirectories(temporaryDirectory.resolve("buildconf"))
+    return Files.createDirectories(temporaryDirectory.resolve("captures"))
         .resolve(buildconfFile(architecture));
   }
 
