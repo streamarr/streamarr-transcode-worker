@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -485,19 +486,23 @@ class FfmpegTranscodeEngineTest {
         .containsExactly(List.of(0L), List.of(48_000L));
   }
 
-  // Each sound track holds an Opus sample entry whose dOps box names libopus's pre-skip. Stream 2's
-  // first packet, at -7 ms, lies before zero, so every attempt drops that packet and the priming
-  // samples in it. Stream 3's first packet, at zero, holds its priming in segment 0. The worker
-  // read no first sample of stream 4.
+  // Each sound track holds an Opus sample entry whose dOps box names libopus's pre-skip of 312
+  // samples. Every attempt drops each copied packet that starts before zero. Stream 2's first
+  // packet starts at -7 ms, and the worker read no packet length of stream 2. Stream 3's first
+  // packet starts at zero, and the worker read no first sample of stream 4. The job encodes stream
+  // 5. Stream 6's first packet of 120 samples starts 120 samples before zero. Stream 7's first
+  // packet of 960 samples starts at -7 ms. The first 2 packets of stream 8, of 120 samples each,
+  // start before zero.
   @Test
   @DisplayName(
-      "Should write a pre-skip of 0 only for an encode or a copy from before zero when a job holds"
-          + " Opus renditions")
-  void shouldWriteAPreSkipOf0OnlyForAnEncodeOrACopyFromBeforeZeroWhenAJobHoldsOpusRenditions() {
+      "Should lower each Opus rendition's pre-skip by the priming samples that the rendition drops"
+          + " when a job holds Opus renditions")
+  void
+      shouldLowerEachOpusRenditionsPreSkipByThePrimingSamplesThatTheRenditionDropsWhenAJobHoldsOpusRenditions() {
     executor =
         engineLaunching(
             ScriptedProcess.builder()
-                .output(RenditionOutputs.videoWithSoundTracks(4, 2, OPUS_ENTRY))
+                .output(RenditionOutputs.videoWithSoundTracks(7, 2, OPUS_ENTRY))
                 .build(),
             createCapabilityService(true, noHardware()));
     var renditions =
@@ -510,6 +515,9 @@ class FfmpegTranscodeEngineTest {
                     .streamIndex(5)
                     .decision(stereoAac().codec("opus").build())
                     .build())
+            .rendition(copiedOpusOfPackets(6, new StreamTime(-120, 1, 48_000), 120))
+            .rendition(copiedOpusOfPackets(7, new StreamTime(-7, 1, 1000), 960))
+            .rendition(copiedOpusOfPackets(8, new StreamTime(-200, 1, 48_000), 120))
             .defaultTrackStreamIndex(2)
             .build();
     var sink = new RecordingSegmentSink();
@@ -522,17 +530,40 @@ class FfmpegTranscodeEngineTest {
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
     assertThat(
-            Stream.of(2, 3, 4, 5)
+            Stream.of(2, 3, 4, 5, 6, 7, 8)
                 .map(
                     stream ->
                         opusPreSkipsOf(
                             new InitializationSegment(sink.contentOf(stream + "/init.mp4")))))
         .containsExactly(
-            List.of(0), List.of(LIBOPUS_PRE_SKIP), List.of(LIBOPUS_PRE_SKIP), List.of(0));
+            List.of(0),
+            List.of(LIBOPUS_PRE_SKIP),
+            List.of(LIBOPUS_PRE_SKIP),
+            List.of(0),
+            List.of(LIBOPUS_PRE_SKIP - 120),
+            List.of(0),
+            List.of(LIBOPUS_PRE_SKIP - 240));
   }
 
   private static AudioRendition copiedOpusFrom(int streamIndex, StreamTime firstSample) {
     return copiedOpusBuilder(streamIndex).firstSample(Optional.of(firstSample)).build();
+  }
+
+  // A copy of 48 kHz Opus whose first packet starts at the given time, and whose frames after the
+  // first hold the given samples each, as the worker read them from the track's first frames.
+  private static AudioRendition copiedOpusOfPackets(
+      int streamIndex, StreamTime firstSample, int packetSamples) {
+    var source =
+        SourceAudio.builder()
+            .codec("opus")
+            .channels(2)
+            .sampleRate(OptionalInt.of(48_000))
+            .frames(Optional.of(new TrackFrames(firstSample, packetSamples, packetSamples)))
+            .build();
+    return copiedOpusBuilder(streamIndex)
+        .firstSample(Optional.of(firstSample))
+        .sourceAudio(Optional.of(source))
+        .build();
   }
 
   private static AudioRendition.AudioRenditionBuilder copiedOpusBuilder(int streamIndex) {

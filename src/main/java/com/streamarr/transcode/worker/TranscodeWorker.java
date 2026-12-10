@@ -741,7 +741,10 @@ public final class TranscodeWorker implements AutoCloseable {
   // 0043), and then, in ascending source stream index, the stream of each rendition that the job
   // encodes in a layout that it names or to FLAC. A FLAC frame holds its track's sample rate
   // divided by 20, so the read of a FLAC rendition's stream must name that rate. The read of each
-  // encoded stream also decodes the stream's first packets.
+  // encoded stream also decodes the stream's first packets. Every attempt drops each copied packet
+  // that starts before zero, and a copied Opus track's PreSkip falls by the samples of those
+  // packets. The reads therefore include each copied Opus track whose first packet starts before
+  // zero, with the track's first packets.
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
@@ -749,8 +752,13 @@ public final class TranscodeWorker implements AutoCloseable {
     var firstSamples = readFirstSamples(job, source, starts);
     var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
     var flac = WorkerVariantJobMapper.flacRenditionsOf(job);
+    var copiedOpus = copiedOpusFromBeforeZero(job, firstSamples);
     var streams =
-        Stream.concat(layouts.keySet().stream(), flac.stream()).sorted().distinct().toList();
+        Stream.of(layouts.keySet().stream(), flac.stream(), copiedOpus.stream())
+            .flatMap(Function.identity())
+            .sorted()
+            .distinct()
+            .toList();
     var facts = new TreeMap<Integer, SourceAudio>();
     for (var streamIndex : streams) {
       var specifier = String.valueOf(streamIndex);
@@ -769,6 +777,17 @@ public final class TranscodeWorker implements AutoCloseable {
     }
 
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
+  }
+
+  private static List<Integer> copiedOpusFromBeforeZero(
+      VariantJob job, Map<Integer, StreamTime> firstSamples) {
+    return WorkerVariantJobMapper.copiedOpusRenditionStreamsOf(job).stream()
+        .filter(
+            streamIndex ->
+                Optional.ofNullable(firstSamples.get(streamIndex))
+                    .filter(firstSample -> firstSample.ticks() < 0)
+                    .isPresent())
+        .toList();
   }
 
   // A copied track's first sample is its first packet, which one more ffprobe run reads, in

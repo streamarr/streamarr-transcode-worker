@@ -44,22 +44,20 @@ final class InitializationSegmentFixtures {
   }
 
   /**
-   * Returns the segment's bytes with 0 in the two PreSkip bytes after each dOps type that a byte
-   * search finds. The search reads no box, so an expectation built with it does not depend on the
-   * box reader that the worker uses.
+   * Returns the segment's bytes with the given PreSkip, big-endian, in the two PreSkip bytes after
+   * each dOps type that a byte search finds. The search reads no box, so an expectation built with
+   * it does not depend on the box reader that the worker uses.
    */
-  static byte[] withEveryPreSkipOf0(byte[] segment) {
+  static byte[] withEveryPreSkipOf(byte[] segment, int preSkip) {
     var bytes = segment.clone();
     IntStream.rangeClosed(0, segment.length - DOPS_TYPE.length)
         .filter(
             at -> Arrays.equals(segment, at, at + DOPS_TYPE.length, DOPS_TYPE, 0, DOPS_TYPE.length))
         .forEach(
-            at ->
-                Arrays.fill(
-                    bytes,
-                    at + PRE_SKIP_AFTER_DOPS_TYPE,
-                    at + PRE_SKIP_AFTER_DOPS_TYPE + 2,
-                    (byte) 0));
+            at -> {
+              bytes[at + PRE_SKIP_AFTER_DOPS_TYPE] = (byte) (preSkip >>> Byte.SIZE);
+              bytes[at + PRE_SKIP_AFTER_DOPS_TYPE + 1] = (byte) preSkip;
+            });
     return bytes;
   }
 

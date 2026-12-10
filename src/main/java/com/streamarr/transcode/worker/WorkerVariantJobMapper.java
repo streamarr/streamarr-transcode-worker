@@ -650,6 +650,17 @@ final class WorkerVariantJobMapper {
     return renditionStreamsWhere(job, rendition -> rendition.mode() == AudioMode.COPY);
   }
 
+  /**
+   * Returns the source stream index of each Opus audio rendition that the job copies, in ascending
+   * order.
+   *
+   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
+   */
+  static SortedSet<Integer> copiedOpusRenditionStreamsOf(VariantJob job) {
+    return renditionStreamsWhere(
+        job, rendition -> rendition.mode() == AudioMode.COPY && "opus".equals(rendition.codec()));
+  }
+
   private static SortedSet<Integer> renditionStreamsWhere(
       VariantJob job, Predicate<AudioDecision> condition) {
     var streams = new TreeSet<Integer>();

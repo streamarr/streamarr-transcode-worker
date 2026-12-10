@@ -265,20 +265,38 @@ public class FfmpegTranscodeEngine {
                 rendition -> rendition.firstSample().orElseThrow().mediaTime()));
   }
 
-  // A copy's first packet holds the track's priming samples. Every attempt drops the packet when
-  // the packet starts before zero. A copy whose first packet starts at or after zero, or whose
-  // first sample the worker did not read, keeps FFmpeg's pre-skip, as the variant does. An encode's
-  // first packet starts before zero unless the encode's track starts late, and the encode's priming
-  // then covers the silence that the encode writes before the track.
+  // Every attempt drops each copied packet that starts before zero, so the PreSkip of a copy falls
+  // by the samples of those packets (RFC 7845, 4.2). An Opus track decodes at 48 kHz, the rate of
+  // the PreSkip. A copy whose first packet starts at or after zero, or whose first sample the
+  // worker did not read, keeps FFmpeg's PreSkip, as the variant does. A copy whose packet length
+  // the worker did not read gets a PreSkip of 0: in every Opus track that FFmpeg's encoders write,
+  // the packets before zero hold the whole PreSkip. An encode gets a PreSkip of 0. The encode's
+  // first packet starts before zero, unless the encode's track starts late, and the priming
+  // samples of a later first packet decode to the codec's pre-echo of the track's start.
   private static Map<Integer, Integer> droppedPrimingSamplesOf(TranscodeRequest request) {
     return request.transcodeDecision().renditions().stream()
-        .filter(rendition -> rendition.encodes() || startsBeforeZero(rendition))
-        .collect(
-            Collectors.toUnmodifiableMap(AudioRendition::streamIndex, _ -> EVERY_PRIMING_SAMPLE));
+        .flatMap(
+            rendition ->
+                droppedPrimingSamplesOf(rendition).stream()
+                    .map(samples -> Map.entry(rendition.streamIndex(), samples)))
+        .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
   }
 
-  private static boolean startsBeforeZero(AudioRendition rendition) {
-    return rendition.firstSample().filter(firstSample -> firstSample.ticks() < 0).isPresent();
+  private static Optional<Integer> droppedPrimingSamplesOf(AudioRendition rendition) {
+    if (rendition.encodes()) {
+      return Optional.of(EVERY_PRIMING_SAMPLE);
+    }
+
+    return rendition
+        .firstSample()
+        .filter(firstSample -> firstSample.ticks() < 0)
+        .map(
+            firstSample ->
+                rendition
+                    .sourceAudio()
+                    .flatMap(CopiedPackets::of)
+                    .map(packets -> packets.samplesBeforeZero(firstSample))
+                    .orElse(EVERY_PRIMING_SAMPLE));
   }
 
   private static Set<Integer> copiedRenditionStreamIndexesOf(TranscodeRequest request) {

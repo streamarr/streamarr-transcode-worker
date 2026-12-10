@@ -1271,6 +1271,36 @@ class TranscodeWorkerAudioRenditionTest {
         .isEqualTo(readsOfTheFirstAttempt);
   }
 
+  // Every attempt drops each copied packet that starts before zero, and a copied Opus track's
+  // PreSkip falls by the samples of those packets. The track's first frames show the packets'
+  // length.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("copiesOfStream2")
+  @DisplayName(
+      "Should read the first frames of a copied Opus track only when the track's first packet"
+          + " starts before zero")
+  void shouldReadTheFirstFramesOfACopiedOpusTrackOnlyWhenTheTracksFirstPacketStartsBeforeZero(
+      String copy, String codec, String firstPacket, int reads) throws Exception {
+    var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_REMUX, copied(codec));
+
+    var connection =
+        start(ScriptedProcessLauncher.running(), stream2WhoseFirstPacketIs(firstPacket), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(readsOfStream2())
+        .as(copy)
+        .hasSize(reads)
+        .allSatisfy(read -> assertReadsTheStreamAndItsFirstFrames(read, "2"));
+  }
+
+  private static Stream<Arguments> copiesOfStream2() {
+    var beforeZero = firstPacket(-7, "1/1000");
+    return Stream.of(
+        Arguments.of("Opus from before zero", "opus", beforeZero, 1),
+        Arguments.of("Opus from zero", "opus", FIRST_PACKET_AT_ZERO, 0),
+        Arguments.of("AAC from before zero", "aac", beforeZero, 0));
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("failingReadsOfACopiedRendition")
   @DisplayName(
@@ -1645,6 +1675,25 @@ class TranscodeWorkerAudioRenditionTest {
   // command selects, or a first packet at 0. The source's streams all start at 0.
   private FfprobeExecutor ffprobeAnsweringFirstPackets(Map<String, String> answersBySpecifier) {
     return ffprobeOfSource(STARTS_AT_ZERO, answersBySpecifier);
+  }
+
+  // ffprobe prints the given first packet for the read of stream 2's first packet, and the Opus
+  // track of opusDecodedAs for the read of stream 2. Every other read answers as answerOf does.
+  private FfprobeExecutor stream2WhoseFirstPacketIs(String firstPacket) {
+    var opus = Map.of("2", opusDecodedAs(OPUS_FRAMES));
+    return ffprobeStarting(
+        command ->
+            readsTheFirstPacketOfStream2(command)
+                ? ScriptedProcess.builder()
+                    .output(firstPacket.getBytes(StandardCharsets.UTF_8))
+                    .build()
+                : answerOf(opus, command));
+  }
+
+  private static boolean readsTheFirstPacketOfStream2(ProbeCommand command) {
+    return selectsAStream(command)
+        && "2".equals(selectedStreamOf(command))
+        && command.arguments().contains(FIRST_PACKET_ONLY);
   }
 
   // ffprobe prints the given start times for the read that selects no stream.

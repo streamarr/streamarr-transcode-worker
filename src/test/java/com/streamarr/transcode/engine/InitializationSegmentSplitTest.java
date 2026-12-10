@@ -4,7 +4,7 @@ import static com.streamarr.transcode.engine.InitializationSegmentFixtures.bytes
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.initializationSegment;
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.opusPreSkipsOf;
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.sampleEntriesOf;
-import static com.streamarr.transcode.engine.InitializationSegmentFixtures.withEveryPreSkipOf0;
+import static com.streamarr.transcode.engine.InitializationSegmentFixtures.withEveryPreSkipOf;
 import static com.streamarr.transcode.engine.IsoBoxes.VIDEO_TRACK_ID;
 import static com.streamarr.transcode.engine.IsoBoxes.box;
 import static com.streamarr.transcode.engine.IsoBoxes.concat;
@@ -33,8 +33,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Splits initialization segments that the pinned worker image wrote;
@@ -172,13 +172,14 @@ class InitializationSegmentSplitTest {
             2L, segment -> assertThat(elementaryStreamIdsOf(segment)).containsExactly(1, 1));
   }
 
-  @ParameterizedTest(name = "{0} sample entries")
-  @ValueSource(ints = {1, 2})
+  // libopus's PreSkip of 312 samples falls by the samples that a rendition drops, and stops at 0.
+  @ParameterizedTest(name = "{0} sample entries, {1} samples dropped")
+  @CsvSource({"1, 312, 0", "2, 312, 0", "1, 120, 192", "2, 120, 192", "1, 960, 0"})
   @DisplayName(
-      "Should write a pre-skip of 0 in every sample entry of a lone Opus track and leave FFmpeg's"
-          + " track as it was when a rendition holds none of the track's priming")
-  void shouldWriteAPreSkipOf0InEverySampleEntryOfALoneOpusTrackWhenARenditionHoldsNoneOfItsPriming(
-      int entries) {
+      "Should lower the pre-skip in every sample entry of a lone Opus track, and leave FFmpeg's"
+          + " track as it was, when a rendition drops priming samples")
+  void shouldLowerThePreSkipInEverySampleEntryOfALoneOpusTrackWhenARenditionDropsPrimingSamples(
+      int entries, int dropped, int preSkip) {
     var output =
         SampleDescription.builder()
             .trackId(2)
@@ -189,12 +190,12 @@ class InitializationSegmentSplitTest {
     var opus =
         InitializationSegmentSplit.byTrack(ENCODE, new InitializationSegment(output)).get(2L);
 
-    var unprimed = InitializationSegmentSplit.withOpusPreSkipLoweredBy(opus, LIBOPUS_PRE_SKIP);
+    var lowered = InitializationSegmentSplit.withOpusPreSkipLoweredBy(opus, dropped);
 
-    assertThat(opusPreSkipsOf(unprimed)).isEqualTo(Collections.nCopies(entries, 0));
-    assertThat(unprimed.bytes())
-        .as("FFmpeg's track with each PreSkip patched to 0")
-        .isEqualTo(withEveryPreSkipOf0(opus.bytes()));
+    assertThat(opusPreSkipsOf(lowered)).isEqualTo(Collections.nCopies(entries, preSkip));
+    assertThat(lowered.bytes())
+        .as("FFmpeg's track with each PreSkip patched to %d", preSkip)
+        .isEqualTo(withEveryPreSkipOf(opus.bytes(), preSkip));
     assertThat(opusPreSkipsOf(opus))
         .as("the pre-skips of FFmpeg's track")
         .isEqualTo(Collections.nCopies(entries, LIBOPUS_PRE_SKIP));

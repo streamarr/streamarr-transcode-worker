@@ -172,6 +172,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 @DisplayName("Worker Media Smoke Tests")
 class WorkerMediaSmokeTest {
 
+  // The fields of an Ogg page header, by their byte offsets, and the PreSkip of an OpusHead packet.
+  private static final int OGG_GRANULE_POSITION = 6;
+  private static final int OGG_CHECKSUM = 22;
+  private static final int OGG_SEGMENT_COUNT = 26;
+  private static final int OGG_SEGMENT_TABLE = 27;
+  private static final int OPUS_HEAD_PRE_SKIP = 10;
+
   // The 10 s fixture at the default 6 s period: the server advertises segments 0 and 1.
   private static final int FIXTURE_SEGMENT_COUNT = 2;
 
@@ -2503,6 +2510,54 @@ class WorkerMediaSmokeTest {
         .isEqualTo(uploads.contentOf(List.of("2/init.mp4")));
   }
 
+  // The source's Opus track names a PreSkip of 3,840 samples, and the track's first packet starts
+  // 960 samples before zero, so the source's decode starts at 2,880. Every attempt drops that
+  // first packet, and the copy keeps the other 2,880 samples of the PreSkip.
+  @Test
+  @DisplayName(
+      "Should start the decode where the source's decode starts when a copied Opus track's"
+          + " pre-skip outlasts the track's packets before zero")
+  void
+      shouldStartTheDecodeWhereTheSourcesDecodeStartsWhenACopiedOpusTracksPreSkipOutlastsTheTracksPacketsBeforeZero()
+          throws Exception {
+    var source = sourceWhoseOpusPreSkipOutlastsItsFirstPacket();
+    var renditions =
+        AudioRenditions.newBuilder()
+            .putRenditionsByStreamIndex(1, copiedRendition("aac"))
+            .putRenditionsByStreamIndex(2, copiedRendition("opus"))
+            .setDefaultTrackStreamIndex(1);
+    var job =
+        inSegmentsOf3Seconds(renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, source, renditions));
+    var uploads = execute(engine(softwareCapabilities()), root, job);
+
+    var laterUploads = execute(engine(softwareCapabilities()), root, attemptFromSegment(job, 2));
+
+    assertThat(firstSampleOf(source, 2, 48_000))
+        .as("the source's first Opus packet")
+        .isEqualTo(-960);
+    assertThat(
+            ffprobe(
+                    List.of(
+                        "-select_streams",
+                        "2",
+                        "-read_intervals",
+                        "%+#8",
+                        "-show_entries",
+                        "frame=pts_time"),
+                    source)
+                .lines()
+                .findFirst()
+                .orElseThrow())
+        .as("the time of the source's first decoded Opus sample")
+        .isEqualTo("0.060000");
+    assertThat(firstDecodedSampleOf(playable(uploads.contentOf(uploadsOfRendition(uploads, 2)))))
+        .as("the time of the rendition's first decoded sample")
+        .isEqualTo(2_880);
+    assertThat(laterUploads.contentOf(List.of("2/init.mp4")))
+        .as("the initialization segment of the attempt from segment 2")
+        .isEqualTo(uploads.contentOf(List.of("2/init.mp4")));
+  }
+
   // Returns the time of the media's first decoded audio sample, in samples at 48 kHz. The decoder
   // gives its first frame the time of the first sample that it keeps after the track's pre-skip.
   private static long firstDecodedSampleOf(Path media) throws Exception {
@@ -3184,6 +3239,106 @@ class WorkerMediaSmokeTest {
             .toList();
     runFfmpeg(arguments, source);
     return source;
+  }
+
+  // Returns a source with the fixture's video, a 48 kHz tone as an AAC track, and a 660 Hz tone
+  // that libopus coded in Ogg. The test raises the OpusHead's PreSkip from 312 to 3,840 samples,
+  // and each audio page's granule position by 2,880 samples. FFmpeg times an Ogg packet by its
+  // granule position less the PreSkip, so the track's first packet starts at 2,880 - 3,840 = -960
+  // samples. Matroska keeps that time.
+  private Path sourceWhoseOpusPreSkipOutlastsItsFirstPacket() throws Exception {
+    copyMedia();
+    var ogg = root.resolve("tone.ogg");
+    runFfmpeg(
+        List.of(
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:sample_rate=48000:duration=10",
+            "-c:a",
+            "libopus"),
+        ogg);
+    Files.write(ogg, withOpusPreSkipOf3840(Files.readAllBytes(ogg)));
+    var source = root.resolve("opus-pre-skip-outlasts-its-first-packet.mkv");
+    runFfmpeg(
+        List.of(
+            "-i",
+            root.resolve("movie.mkv").toString(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+            "-i",
+            ogg.toString(),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "2:a:0",
+            "-c:v",
+            "copy",
+            "-c:a:0",
+            "aac",
+            "-c:a:1",
+            "copy",
+            "-copyts"),
+        source);
+    return source;
+  }
+
+  // Returns the Ogg Opus stream with a PreSkip of 3,840 in its OpusHead, and 2,880 more samples in
+  // the granule position of each page that ends an audio packet. Each page gets its checksum again.
+  private static byte[] withOpusPreSkipOf3840(byte[] ogg) {
+    var pages = ByteBuffer.wrap(ogg.clone()).order(ByteOrder.LITTLE_ENDIAN);
+    for (var at = 0; at < ogg.length; at = endOfOggPage(pages, at)) {
+      raiseOpusPreSkipAndGranule(pages, at);
+    }
+
+    return pages.array();
+  }
+
+  private static int endOfOggPage(ByteBuffer pages, int at) {
+    var segments = Byte.toUnsignedInt(pages.get(at + OGG_SEGMENT_COUNT));
+    var body =
+        IntStream.range(0, segments)
+            .map(segment -> Byte.toUnsignedInt(pages.get(at + OGG_SEGMENT_TABLE + segment)))
+            .sum();
+    return at + OGG_SEGMENT_TABLE + segments + body;
+  }
+
+  // The OpusHead page and the OpusTags page hold a granule position of 0.
+  private static void raiseOpusPreSkipAndGranule(ByteBuffer pages, int at) {
+    var end = endOfOggPage(pages, at);
+    var head =
+        indexOf(
+            Arrays.copyOfRange(pages.array(), at, end),
+            "OpusHead".getBytes(StandardCharsets.US_ASCII));
+    if (head >= 0) {
+      pages.putShort(at + head + OPUS_HEAD_PRE_SKIP, (short) 3_840);
+    }
+
+    var granule = pages.getLong(at + OGG_GRANULE_POSITION);
+    if (granule > 0) {
+      pages.putLong(at + OGG_GRANULE_POSITION, granule + 2_880);
+    }
+
+    pages.putInt(at + OGG_CHECKSUM, 0);
+    pages.putInt(at + OGG_CHECKSUM, oggChecksumOf(Arrays.copyOfRange(pages.array(), at, end)));
+  }
+
+  // Ogg's CRC-32: the polynomial 0x04C11DB7 from 0, with neither the input nor the output
+  // reflected.
+  private static int oggChecksumOf(byte[] page) {
+    var crc = 0;
+    for (var octet : page) {
+      crc ^= Byte.toUnsignedInt(octet) << 24;
+      for (var bit = 0; bit < Byte.SIZE; bit++) {
+        crc = crc < 0 ? (crc << 1) ^ 0x04C11DB7 : crc << 1;
+      }
+    }
+
+    return crc;
   }
 
   // 15 s of the fixture's video, a 48 kHz tone of that length as an AAC track, and a 44.1 kHz tone
