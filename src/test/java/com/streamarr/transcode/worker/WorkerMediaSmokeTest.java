@@ -8264,6 +8264,59 @@ class WorkerMediaSmokeTest {
         .containsOnly(0);
   }
 
+  // 5.1(side) carries its surround pair in the side channels, and AAC's 5.1 in the back channels.
+  @Test
+  @DisplayName(
+      "Should move the side pair to the back pair and keep every other tone in its channel when an"
+          + " AAC rendition renames 5.1(side) to 5.1")
+  void shouldMoveTheSidePairToTheBackPairWhenAnAacRenditionRenames51SideTo51() throws Exception {
+    var encode =
+        ToneEncode.builder()
+            .sourceLayout("5.1(side)")
+            .tones(ToneSet.OWN_TONE_IN_EACH_CHANNEL)
+            .codec("aac")
+            .outputLayout("5.1")
+            .decodedLayout("5.1")
+            .routes(
+                List.of(
+                    route("FL", "FL", 1.0),
+                    route("FR", "FR", 1.0),
+                    route("FC", "FC", 1.0),
+                    route("LFE", "LFE", 1.0),
+                    route("SL", "BL", 1.0),
+                    route("SR", "BR", 1.0)))
+            .build();
+
+    var delivered = deliveredToneRendition(encode);
+
+    assertTonesLandAtTheirGains(encode, delivered);
+  }
+
+  // RFC 7845's channel mapping family 1 orders 5 to 8 channels as Vorbis does, and FFmpeg's
+  // decoder reads that order back into FFmpeg's layout of the same name.
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"5.0", "5.1", "6.1", "7.1"})
+  @DisplayName(
+      "Should write channel mapping family 1 and keep each tone in its own channel when an Opus"
+          + " rendition keeps a layout of 5 to 8 channels")
+  void shouldWriteChannelMappingFamily1AndKeepEachToneInItsChannelWhenAnOpusRenditionKeepsALayout(
+      String layout) throws Exception {
+    var encode = keptLayout(layout, "opus").tones(ToneSet.OWN_TONE_IN_EACH_CHANNEL).build();
+
+    var delivered = deliveredToneRendition(encode);
+
+    assertThat(opusChannelMappingFamilyOf(Files.readAllBytes(delivered))).isEqualTo(1);
+    assertTonesLandAtTheirGains(encode, delivered);
+  }
+
+  // The ChannelMappingFamily field of the Opus sample entry's dOps box, which follows the box's
+  // type and the Version, OutputChannelCount, PreSkip, InputSampleRate and OutputGain fields.
+  private static int opusChannelMappingFamilyOf(byte[] media) {
+    var type = indexOf(media, "dOps".getBytes(StandardCharsets.US_ASCII));
+    assertThat(type).as("the position of the dOps box's type").isNotNegative();
+    return Byte.toUnsignedInt(media[type + BOX_TYPE_BYTES + DOPS_FIELDS_BEFORE_MAPPING_FAMILY]);
+  }
+
   static Stream<ToneEncode> sixPointOneEncodes() {
     return Stream.of(
         sixPointOneTo51("ac3", "5.1(side)"),
@@ -8288,6 +8341,8 @@ class WorkerMediaSmokeTest {
     return layoutToneEncodes().filter(encode -> "aac".equals(encode.codec()));
   }
 
+  private static final int BOX_TYPE_BYTES = 4;
+  private static final int DOPS_FIELDS_BEFORE_MAPPING_FAMILY = 10;
   // ADR 0050's −3 dB, at which a downmix mixes one channel into another.
   private static final double MINUS_3_DB = Math.sqrt(0.5);
   // Every tone peaks at −20 dBFS, so that no sum of the matrix reaches the lossy limiter's −3 dBFS.
@@ -8543,6 +8598,17 @@ class WorkerMediaSmokeTest {
     return "B" + side;
   }
 
+  // The job encodes the toned source's audio in the named layout as the default track's
+  // rendition; the delivered file is the rendition's initialization segment and one media segment.
+  private Path deliveredToneRendition(ToneEncode encode) throws Exception {
+    var source = tonedSource(encode.sourceLayout(), encode.tones());
+    var job = seekableRenditionJob(source, soleRendition(toneEncodeDecision(encode)));
+
+    var uploads = execute(engine(realCapabilities()), seekableSources, job);
+
+    return renditionFile(uploads, 1);
+  }
+
   // The job encodes the toned source's audio in the named layout and copies its video; the
   // delivered file is the job's initialization segment and its one media segment.
   private Path deliveredToneEncode(ToneEncode encode) throws Exception {
@@ -8611,10 +8677,12 @@ class WorkerMediaSmokeTest {
     }
   }
 
-  // The file's channel of FFmpeg's name, decoded to 32-bit samples from media time zero. The
-  // encoder's priming samples, which the worker writes before zero, are left out, so that the
-  // decoded samples line up with the source's. Without -copyts, FFmpeg would move the file's first
-  // sample to zero.
+  // The file's channel of FFmpeg's name, decoded to 32-bit samples from media time zero, so that
+  // the decoded samples line up with the source's. The encoder's priming samples, which a variant
+  // writes before zero, are left out. An audio rendition drops the Opus frame that holds the
+  // encoder's pre-skip, so the decoder discards the first 312 samples of the rendition's first
+  // frame, and the resampler fills the time before the first decoded sample with silence. Without
+  // -copyts, FFmpeg would move the file's first sample to zero.
   private int[] decodedChannelFromZero(Path file, String channel) throws Exception {
     var pcm = root.resolve(file.getFileName() + "." + channel + ".s32");
     runFfmpeg(
@@ -8625,7 +8693,8 @@ class WorkerMediaSmokeTest {
             "-map",
             "0:a:0",
             "-af",
-            "atrim=start=0,pan=mono|c0=" + channel,
+            "atrim=start=0,aresample=async=1:min_hard_comp=0.001:first_pts=0,pan=mono|c0="
+                + channel,
             "-f",
             "s32le"),
         pcm);
