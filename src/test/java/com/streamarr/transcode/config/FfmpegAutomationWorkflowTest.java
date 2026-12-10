@@ -398,9 +398,9 @@ class FfmpegAutomationWorkflowTest {
         regenerateStep().generatorReporting("- unchanged").generatorExitingWith(0).execute();
 
     assertThat(result.exitCode()).as(result.output()).isZero();
-    assertThat(Files.readString(temporaryDirectory.resolve("generator-arguments")))
-        .isEqualTo(
-            "trusted/buildpacks/ffmpeg/bin/vendor-notices.mjs --root %s --build-sources %s\n"
+    assertThat(Files.readAllLines(temporaryDirectory.resolve("generator-arguments")))
+        .containsExactly(
+            "trusted/buildpacks/ffmpeg/bin/vendor-notices.mjs --root %s --build-sources %s"
                 .formatted(
                     temporaryDirectory.resolve("workspace/trusted/buildpacks/ffmpeg"),
                     temporaryDirectory.resolve("captures")));
