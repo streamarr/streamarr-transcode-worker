@@ -373,24 +373,28 @@ class InitializationSegmentSplitTest {
   // it: after its version and flags, the ES_Descriptor's tag and four length bytes
   // (libavformat/movenc.c, put_descr).
   private static List<Integer> elementaryStreamIdsOf(InitializationSegment segment) {
+    return sampleEntriesOf(segment).stream()
+        .map(
+            entry ->
+                CodecConfigurationReader.audioChildrenOf(entry)
+                    .requiredChild("esds")
+                    .fields()
+                    .skip(ESDS_BYTES_BEFORE_ES_ID)
+                    .u16())
+        .toList();
+  }
+
+  // Returns every sample entry of the segment's one track.
+  private static List<BoxView> sampleEntriesOf(InitializationSegment segment) {
     return new BoxView("initialization segment", ByteBuffer.wrap(segment.bytes()))
-            .requiredChild("moov")
-            .requiredChild("trak")
-            .requiredChild("mdia")
-            .requiredChild("minf")
-            .requiredChild("stbl")
-            .requiredChild("stsd")
-            .after(SAMPLE_DESCRIPTION_FIELDS)
-            .children()
-            .stream()
-            .map(
-                entry ->
-                    CodecConfigurationReader.audioChildrenOf(entry)
-                        .requiredChild("esds")
-                        .fields()
-                        .skip(ESDS_BYTES_BEFORE_ES_ID)
-                        .u16())
-            .toList();
+        .requiredChild("moov")
+        .requiredChild("trak")
+        .requiredChild("mdia")
+        .requiredChild("minf")
+        .requiredChild("stbl")
+        .requiredChild("stsd")
+        .after(SAMPLE_DESCRIPTION_FIELDS)
+        .children();
   }
 
   /**
