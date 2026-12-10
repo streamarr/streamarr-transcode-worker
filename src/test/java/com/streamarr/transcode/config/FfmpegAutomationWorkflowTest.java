@@ -359,6 +359,53 @@ class FfmpegAutomationWorkflowTest {
   }
 
   @Test
+  @DisplayName("Should hand each locked archive's build-source record to the synchronization job")
+  void shouldHandEachLockedArchivesBuildSourceRecordToTheSynchronizationJob() throws IOException {
+    var jobs = map(yaml(".github/workflows/sync-ffmpeg-lock.yml").get("jobs"));
+    var captureSteps = listOfMaps(map(jobs.get("capture_buildconf")).get("steps"));
+    var capture =
+        (String)
+            stepNamed(
+                    captureSteps,
+                    "Capture build configuration and build sources from the locked archive")
+                .get("run");
+    var handOver =
+        map(stepNamed(captureSteps, "Hand the capture to the synchronization job").get("with"));
+    var receive =
+        map(
+            stepNamed(syncSteps(), "Receive captured build configurations and build sources")
+                .get("with"));
+
+    assertThat(capture)
+        .contains(
+            "--output \"${RUNNER_TEMP}/buildconf-${ARCHITECTURE}.txt\"",
+            "--build-sources \"${RUNNER_TEMP}/build-sources-${ARCHITECTURE}.txt\"");
+    assertThat(((String) handOver.get("path")).lines())
+        .containsExactly(
+            "${{ runner.temp }}/buildconf-${{ matrix.architecture }}.txt",
+            "${{ runner.temp }}/build-sources-${{ matrix.architecture }}.txt");
+    assertThat(handOver).containsEntry("name", "ffmpeg-capture-${{ matrix.architecture }}");
+    assertThat(receive)
+        .containsEntry("pattern", "ffmpeg-capture-*")
+        .containsEntry("path", "${{ runner.temp }}/captures")
+        .containsEntry("merge-multiple", true);
+  }
+
+  @Test
+  @DisplayName("Should regenerate the notice inputs from the build-source records it received")
+  void shouldRegenerateTheNoticeInputsFromTheBuildSourceRecordsItReceived() throws Exception {
+    var result = regenerateStep().generatorReporting("- unchanged").generatorExitingWith(0).execute();
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    assertThat(Files.readString(temporaryDirectory.resolve("generator-arguments")))
+        .isEqualTo(
+            "trusted/buildpacks/ffmpeg/bin/vendor-notices.mjs --root %s --build-sources %s\n"
+                .formatted(
+                    temporaryDirectory.resolve("workspace/trusted/buildpacks/ffmpeg"),
+                    temporaryDirectory.resolve("captures")));
+  }
+
+  @Test
   @DisplayName("Should withhold the manifest and request review when the inventory changed")
   void shouldWithholdTheManifestAndRequestReviewWhenTheInventoryChanged() throws IOException {
     var workflow = yaml(".github/workflows/sync-ffmpeg-lock.yml");
@@ -794,7 +841,9 @@ class FfmpegAutomationWorkflowTest {
 
     assertThat(comment)
         .contains(
-            "buildpacks/ffmpeg/ffmpeg.lock", "    node buildpacks/ffmpeg/bin/vendor-notices.mjs");
+            "buildpacks/ffmpeg/ffmpeg.lock",
+            "    node buildpacks/ffmpeg/bin/vendor-notices.mjs --build-sources <directory>",
+            "`build-sources-amd64.txt` and `build-sources-arm64.txt`");
   }
 
   @ParameterizedTest
@@ -1477,6 +1526,7 @@ class FfmpegAutomationWorkflowTest {
         commands,
         "node",
         """
+        printf '%s\\n' "$*" >"${RUNNER_TEMP}/generator-arguments"
         printf '%s\\n' "${FAKE_REPORT}"
         exit "${FAKE_GENERATOR_EXIT}"
         """);

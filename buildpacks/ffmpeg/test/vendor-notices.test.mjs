@@ -25,6 +25,36 @@ const API = "https://api.github.com/repos";
 const LICENSE = "Alpha license\n";
 const HEADER = "/* Copyright Beta */\n";
 const INDEX = "Component source index\n======================\n\n";
+const ARCHITECTURES = ["amd64", "arm64"];
+const archives = (version) => ({
+    amd64: `streamarr-ffmpeg_${version}_portable_linux64-gpl.tar.xz`,
+    arm64: `streamarr-ffmpeg_${version}_portable_linuxarm64-gpl.tar.xz`,
+});
+const REVIEWED_ARCHIVES = archives("8.1.2-4-streamarr.1");
+const LOCKED_ARCHIVES = archives("9.0.0-1-streamarr.1");
+const REVIEWED_DIGESTS = { amd64: "a".repeat(64), arm64: "b".repeat(64) };
+const LOCKED_DIGESTS = { amd64: "d".repeat(64), arm64: "e".repeat(64) };
+const IMPLIB_CLONE = `/opt/implib https://github.com/yugr/Implib.so ${"3".repeat(40)}`;
+const ALPHA_CLONE = `alpha https://github.com/example/alpha.git ${ALPHA_1}`;
+const NE10_CLONE = `Ne10 https://github.com/gnattu/Ne10.git ${"4".repeat(40)}`;
+const BUILD_SOURCES = { amd64: [IMPLIB_CLONE, ALPHA_CLONE], arm64: [IMPLIB_CLONE, NE10_CLONE] };
+const RECORDS_INTRODUCTION =
+    "Build-source records\n====================\nEach archive carries the revision every clone resolved to.\n\n";
+const afterRecords = (alpha) => `The patched alpha tree is at https://github.com/example/alpha/tree/${alpha}.\n\n`;
+const buildSourcesFile = (sources) => sources.map((source) => `${source}\n`).join("");
+const buildSourceRecord = (archive, sha256, sources) =>
+    `${archive}\nSHA-256 ${sha256}\n${sources.map((source) => `  ${source}\n`).join("")}\n`;
+const buildSourceRecords = (names, digests, sources = BUILD_SOURCES) =>
+    ARCHITECTURES.map((architecture) =>
+        buildSourceRecord(names[architecture], digests[architecture], sources[architecture]),
+    ).join("");
+// SOURCE.txt up to the component index, as a run for the locked release writes it.
+const lockedProse = (records, alpha = ALPHA_1) =>
+    `Binary release: ${FFMPEG}/releases/tag/v9.0.0-1-streamarr.1\nFFmpeg source revision: ${LOCKED}\n\n` +
+    RECORDS_INTRODUCTION +
+    records +
+    afterRecords(alpha);
+const proseOf = (source) => source.slice(0, source.indexOf(INDEX));
 
 // A shim names the library the recipe builds shared and replaces with generated import stubs, as
 // 50-vaapi/50-libva.sh does for libva.
@@ -58,6 +88,8 @@ function fixture(t) {
     const commands = path.join(root, "commands");
     const buildpack = path.join(root, "ffmpeg");
     const temporary = path.join(root, "tmp");
+    // Where the synchronization receives each locked archive's BUILD-SOURCES.txt.
+    const captures = path.join(root, "captures");
     for (const directory of [upstream, commands, buildpack, temporary])
         fs.mkdirSync(directory);
     fs.writeFileSync(
@@ -253,6 +285,13 @@ deliver(fs.readFileSync(file));
         return { status: result.status, output: result.stdout + result.stderr };
     };
     const inventory = () => JSON.parse(read("notices/sources.json"));
+    // The section SOURCE.txt carries the build-source records in, with a paragraph after them.
+    const recordBuildSources = (records) =>
+        write("SOURCE.txt", read("SOURCE.txt").replace(INDEX, RECORDS_INTRODUCTION + records + afterRecords(ALPHA_1) + INDEX));
+    const supply = (architecture, text) => {
+        fs.mkdirSync(captures, { recursive: true });
+        fs.writeFileSync(path.join(captures, `build-sources-${architecture}.txt`), text);
+    };
     const validate = () => {
         write(
             "notices/manifest",
@@ -265,6 +304,7 @@ deliver(fs.readFileSync(file));
     };
     return {
         buildpack,
+        captures,
         components,
         interrupt,
         inventory,
@@ -277,6 +317,8 @@ deliver(fs.readFileSync(file));
         serveRecipes,
         stall,
         unserve,
+        recordBuildSources,
+        supply,
         validate,
         write,
         writeInventory,
@@ -2266,3 +2308,131 @@ for (const [name, file, listing] of [
         assert.deepEqual(result.output.split("\n").filter((line) => line.startsWith("Inventory content")), [], result.output);
     });
 }
+
+// BUILD-SOURCES.txt names the revision every clone of a build resolved to, which completes the
+// Corresponding Source of that archive alone (ADR 0057).
+const reportLines = (output) => output.split("\n");
+
+test("Should replace the reviewed archives' build-source records with the BUILD-SOURCES.txt of each locked archive", (t) => {
+    const { captures, read, recordBuildSources, run, supply, validate } = fixture(t);
+    recordBuildSources(buildSourceRecords(REVIEWED_ARCHIVES, REVIEWED_DIGESTS));
+    const resolved = { amd64: BUILD_SOURCES.amd64, arm64: [IMPLIB_CLONE, `Ne10 https://github.com/gnattu/Ne10.git ${"5".repeat(40)}`] };
+    for (const architecture of ARCHITECTURES) supply(architecture, buildSourcesFile(resolved[architecture]));
+
+    const result = run("--build-sources", captures);
+
+    assert.equal(result.status, 0, result.output);
+    assert.equal(proseOf(read("SOURCE.txt")), lockedProse(buildSourceRecords(LOCKED_ARCHIVES, LOCKED_DIGESTS, resolved)));
+    assert.deepEqual(
+        reportLines(result.output).filter((line) => line.includes("Build sources")),
+        [`- Build sources changed: ${LOCKED_ARCHIVES.arm64}`],
+    );
+    assert.match(result.output, /^Inventory content changed/m);
+    assert.equal(validate().status, 0);
+});
+
+test("Should report an unchanged inventory when the locked archives resolved the sources the review read", (t) => {
+    const { captures, read, recordBuildSources, run, supply } = fixture(t);
+    recordBuildSources(buildSourceRecords(REVIEWED_ARCHIVES, REVIEWED_DIGESTS));
+    for (const architecture of ARCHITECTURES) supply(architecture, buildSourcesFile(BUILD_SOURCES[architecture]));
+
+    const result = run("--build-sources", captures);
+
+    assert.equal(result.status, 0, result.output);
+    assert.equal(proseOf(read("SOURCE.txt")), lockedProse(buildSourceRecords(LOCKED_ARCHIVES, LOCKED_DIGESTS)));
+    assert.doesNotMatch(result.output, /build.source/i);
+    assert.match(result.output, /^Inventory content unchanged/m);
+});
+
+test("Should keep the revisions an archive resolved when the component index moves a pin they name", (t) => {
+    const { captures, read, recipes, recordBuildSources, run, serve, serveRecipes, supply } = fixture(t);
+    recordBuildSources(buildSourceRecords(REVIEWED_ARCHIVES, REVIEWED_DIGESTS));
+    serveRecipes(LOCKED, new Map(recipes).set("50-alpha.sh", recipe([["https://github.com/example/alpha", ALPHA_2]], "--enable-libalpha")));
+    serve(`${RAW}/example/alpha/${ALPHA_2}/COPYING`, LICENSE);
+    for (const architecture of ARCHITECTURES) supply(architecture, buildSourcesFile(BUILD_SOURCES[architecture]));
+
+    const result = run("--build-sources", captures);
+
+    assert.equal(result.status, 0, result.output);
+    assert.equal(proseOf(read("SOURCE.txt")), lockedProse(buildSourceRecords(LOCKED_ARCHIVES, LOCKED_DIGESTS), ALPHA_2));
+});
+
+for (const [name, args] of [
+    ["no BUILD-SOURCES.txt is supplied", () => []],
+    ["the archive's BUILD-SOURCES.txt names the sources it records", ({ captures, supply }) => {
+        for (const architecture of ARCHITECTURES) supply(architecture, buildSourcesFile(BUILD_SOURCES[architecture]));
+        return ["--build-sources", captures];
+    }],
+]) {
+    test(`Should leave a record already under the locked digest as it is when ${name}`, (t) => {
+        const context = fixture(t);
+        context.recordBuildSources(buildSourceRecords(LOCKED_ARCHIVES, LOCKED_DIGESTS));
+
+        const result = context.run(...args(context));
+
+        assert.equal(result.status, 0, result.output);
+        assert.equal(proseOf(context.read("SOURCE.txt")), lockedProse(buildSourceRecords(LOCKED_ARCHIVES, LOCKED_DIGESTS)));
+        assert.doesNotMatch(result.output, /build.source/i);
+        assert.match(result.output, /^Inventory content unchanged/m);
+    });
+}
+
+const forged = `::error title=forged::${ALPHA_CLONE}`;
+for (const [name, supplyArm64, reason] of [
+    ["is not supplied", () => {}, "BUILD-SOURCES.txt not supplied"],
+    ["is empty", (supply) => supply(""), "BUILD-SOURCES.txt is empty"],
+    ["is a blank line", (supply) => supply("\n"), "BUILD-SOURCES.txt line 1 is not a name, an HTTPS URL and a full revision"],
+    ["names no revision", (supply) => supply(`${IMPLIB_CLONE}\nalpha https://github.com/example/alpha.git\n`), "BUILD-SOURCES.txt line 2 is not a name, an HTTPS URL and a full revision"],
+    ["names an abbreviated revision", (supply) => supply(`alpha https://github.com/example/alpha.git ${ALPHA_1.slice(0, 12)}\n`), "BUILD-SOURCES.txt line 1 is not a name, an HTTPS URL and a full revision"],
+    ["names a revision in capitals", (supply) => supply(`alpha https://github.com/example/alpha.git ${"A".repeat(40)}\n`), "BUILD-SOURCES.txt line 1 is not a name, an HTTPS URL and a full revision"],
+    ["names a Subversion revision, which the fork's release never records", (supply) => supply(`lame https://svn.code.sf.net/p/lame/svn/trunk/lame 6531\n`), "BUILD-SOURCES.txt line 1 is not a name, an HTTPS URL and a full revision"],
+    ["names a remote that is not HTTPS", (supply) => supply(`alpha git://example.org/alpha.git ${ALPHA_1}\n`), "BUILD-SOURCES.txt line 1 is not a name, an HTTPS URL and a full revision"],
+    ["carries a field after the revision", (supply) => supply(`${ALPHA_CLONE} main\n`), "BUILD-SOURCES.txt line 1 is not a name, an HTTPS URL and a full revision"],
+    ["separates records with a blank line", (supply) => supply(`${IMPLIB_CLONE}\n\n${ALPHA_CLONE}\n`), "BUILD-SOURCES.txt line 2 is not a name, an HTTPS URL and a full revision"],
+    ["ends its lines with a carriage return", (supply) => supply(`${IMPLIB_CLONE}\r\n`), "BUILD-SOURCES.txt line 1 is not a name, an HTTPS URL and a full revision"],
+    ["carries a runner command", (supply) => supply(`${IMPLIB_CLONE}\n${forged}\n`), "BUILD-SOURCES.txt line 2 is not a name, an HTTPS URL and a full revision"],
+    ["carries a terminal escape", (supply) => supply(`alpha\u001b[2J https://github.com/example/alpha.git ${ALPHA_1}\n`), "BUILD-SOURCES.txt line 1 is not a name, an HTTPS URL and a full revision"],
+    ["carries a byte outside ASCII", (supply) => supply(`alpha https://github.com/example/alphä.git ${ALPHA_1}\n`), "BUILD-SOURCES.txt line 1 is not a name, an HTTPS URL and a full revision"],
+    ["is larger than 64 KiB", (supply) => supply(`${IMPLIB_CLONE}\n`.repeat(800)), "BUILD-SOURCES.txt is larger than 64 KiB"],
+    ["is a symbolic link", (supply, captures) => {
+        supply(buildSourcesFile(BUILD_SOURCES.arm64));
+        const file = path.join(captures, "build-sources-arm64.txt");
+        fs.renameSync(file, path.join(captures, "elsewhere.txt"));
+        fs.symlinkSync(path.join(captures, "elsewhere.txt"), file);
+    }, "BUILD-SOURCES.txt is not a regular file"],
+    ["is a directory", (supply, captures) => fs.mkdirSync(path.join(captures, "build-sources-arm64.txt"), { recursive: true }), "BUILD-SOURCES.txt is not a regular file"],
+]) {
+    test(`Should write no build-source record of a locked archive whose BUILD-SOURCES.txt ${name}`, (t) => {
+        const { captures, read, recordBuildSources, run, supply } = fixture(t);
+        recordBuildSources(buildSourceRecords(REVIEWED_ARCHIVES, REVIEWED_DIGESTS));
+        supply("amd64", buildSourcesFile(BUILD_SOURCES.amd64));
+        supplyArm64((text) => supply("arm64", text), captures);
+
+        const result = run("--build-sources", captures);
+
+        assert.equal(result.status, 0, result.output);
+        assert.equal(
+            proseOf(read("SOURCE.txt")),
+            lockedProse(buildSourceRecord(LOCKED_ARCHIVES.amd64, LOCKED_DIGESTS.amd64, BUILD_SOURCES.amd64)),
+        );
+        assert.deepEqual(
+            reportLines(result.output).filter((line) => line.includes("build-source record")),
+            [`- No build-source record: ${LOCKED_ARCHIVES.arm64} (${reason})`],
+        );
+        assert.doesNotMatch(result.output, /forged|\u001b|alphä/, "the report never quotes the archive's text");
+        assert.match(result.output, /^Inventory content changed/m);
+    });
+}
+
+test("Should change nothing and fail when SOURCE.txt has no build-source records for the locked archives' BUILD-SOURCES.txt", (t) => {
+    const { captures, read, run, supply } = fixture(t);
+    for (const architecture of ARCHITECTURES) supply(architecture, buildSourcesFile(BUILD_SOURCES[architecture]));
+    const inputs = ["notices/sources.json", "SOURCE.txt"];
+    const arranged = inputs.map(read);
+
+    const result = run("--build-sources", captures);
+
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /SOURCE\.txt has no build-source records/);
+    assert.deepEqual(inputs.map(read), arranged);
+});

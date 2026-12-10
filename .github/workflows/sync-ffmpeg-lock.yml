@@ -63,20 +63,23 @@ jobs:
             --release-file "${release_file}"
 
       # The only job that runs the downloaded binary holds no secret and no write permission.
-      - name: Capture build configuration from the locked binary
+      - name: Capture build configuration and build sources from the locked archive
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           trusted/buildpacks/ffmpeg/bin/capture-buildconf \
             --root "${GITHUB_WORKSPACE}/trusted" \
             --architecture "${ARCHITECTURE}" \
-            --output "${RUNNER_TEMP}/buildconf-${ARCHITECTURE}.txt"
+            --output "${RUNNER_TEMP}/buildconf-${ARCHITECTURE}.txt" \
+            --build-sources "${RUNNER_TEMP}/build-sources-${ARCHITECTURE}.txt"
 
       - name: Hand the capture to the synchronization job
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ffmpeg-capture-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/buildconf-${{ matrix.architecture }}.txt
+          path: |
+            ${{ runner.temp }}/buildconf-${{ matrix.architecture }}.txt
+            ${{ runner.temp }}/build-sources-${{ matrix.architecture }}.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -120,7 +123,7 @@ jobs:
             --root "${GITHUB_WORKSPACE}/trusted" \
             --release-file "${release_file}"
 
-      - name: Receive captured build configurations
+      - name: Receive captured build configurations and build sources
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: ffmpeg-capture-*
@@ -158,6 +161,7 @@ jobs:
           package-manager-cache: false
 
       # A pin the tool cannot follow still synchronizes the lock and asks a maintainer to look.
+      # The captured BUILD-SOURCES.txt files are data that the trusted generator checks and writes.
       - name: Regenerate notice inputs from trusted code
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -168,7 +172,8 @@ jobs:
           resume="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
           echo "::stop-commands::${resume}"
           node trusted/buildpacks/ffmpeg/bin/vendor-notices.mjs \
-            --root "${GITHUB_WORKSPACE}/trusted/buildpacks/ffmpeg" 2>&1 \
+            --root "${GITHUB_WORKSPACE}/trusted/buildpacks/ffmpeg" \
+            --build-sources "${RUNNER_TEMP}/captures" 2>&1 \
             | tee "${RUNNER_TEMP}/ffmpeg-review" || status=$?
           echo "::${resume}::"
           if (( status != 0 )); then
@@ -430,7 +435,11 @@ jobs:
           them to this branch, which later runs keep as pushed:
 
               nvm use "$(cat buildpacks/ffmpeg/.nvmrc)"
-              node buildpacks/ffmpeg/bin/vendor-notices.mjs
+              node buildpacks/ffmpeg/bin/vendor-notices.mjs --build-sources <directory>
+
+          The directory holds each locked archive's `BUILD-SOURCES.txt` as
+          `build-sources-amd64.txt` and `build-sources-arm64.txt`, as this run's
+          `ffmpeg-capture-*` artifacts do.
 
           MARKDOWN
             fi

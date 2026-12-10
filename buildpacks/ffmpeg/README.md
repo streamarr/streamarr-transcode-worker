@@ -95,10 +95,15 @@ pull request (see [Renovate synchronization](#renovate-synchronization)), or wit
 
 Every fork release builds new archives, and a recipe that clones without a revision can
 resolve to another source each time, so the build-source records in `SOURCE.txt` never carry
-forward. Before binding, replace that section's records with each locked archive's
-`BUILD-SOURCES.txt` (`tar -xJOf <archive> BUILD-SOURCES.txt`) under its `SHA-256` line.
-`review-release` asks for a person, and `--approved` refuses, while `SOURCE.txt` lacks either
-locked archive's digest.
+forward. `bin/vendor-notices.mjs --build-sources <directory>` replaces that section's records
+with each locked archive's `BUILD-SOURCES.txt` under its `SHA-256` line, read from
+`build-sources-amd64.txt` and `build-sources-arm64.txt` in that directory: `bin/capture-buildconf
+--build-sources <file>` writes one from the verified archive, as does `tar -xJOf <archive>
+BUILD-SOURCES.txt`. It takes a record only in the shape the fork's release writes, one clone per
+line as a name, an HTTPS URL and a full 40-character revision, and reports a record it could not
+take, or sources that differ from the reviewed release's, as a change to the inventory. Without
+the option it keeps a record already under a locked digest. `review-release` asks for a person,
+and `--approved` refuses, while `SOURCE.txt` lacks either locked archive's digest.
 
 The quilt patches under `debian/patches/`, upstream's and Streamarr's alike, are judged by what they do, not by their
 path: upstream's Linux build applies them to the FFmpeg tree before compiling, so a patch can
@@ -318,12 +323,14 @@ notice review must complete before CI and image packaging can pass.
 The synchronization workflow does the mechanical work and leaves the judgement to a person:
 
 1. An unprivileged job per architecture downloads the locked archive, verifies it and captures
-   its `-buildconf` with `bin/capture-buildconf`. It is the only job that runs upstream's binary;
-   it holds no secret and no write permission, and hands over a text artifact.
-2. The synchronization job adopts those captures as data: each is a regular file of at most
-   64 KiB that starts with the banner and holds nothing but printable bytes and newlines, so an
-   adopted capture stays a text the review reads as a diff. It then regenerates the notice inputs
-   with `bin/vendor-notices.mjs` and runs `bin/review-release`: for real when nothing in the
+   its `-buildconf` and its `BUILD-SOURCES.txt` with `bin/capture-buildconf`. It is the only job
+   that runs upstream's binary; it holds no secret and no write permission, and hands over text
+   artifacts.
+2. The synchronization job adopts the build configurations as data: each is a regular file of at
+   most 64 KiB that starts with the banner and holds nothing but printable bytes and newlines, so
+   an adopted capture stays a text the review reads as a diff. It then regenerates the notice
+   inputs with `bin/vendor-notices.mjs`, which writes the build-source records from the captured
+   `BUILD-SOURCES.txt` files, and runs `bin/review-release`: for real when nothing in the
    inventory or the build configurations changed, and with `--dry-run` otherwise, so that what
    upstream's patches do reaches the report even when a person has to review anyway.
 3. An unchanged inventory is bound and committed with the lock. A changed one is committed

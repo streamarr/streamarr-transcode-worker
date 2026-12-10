@@ -313,7 +313,7 @@ if [[ "${approved}" == true ]]; then
   fi
   if ! offer_names_locked_archives "${source_access}"; then
     echo "SOURCE.txt has no build-source record of a locked archive;" \
-      "add each locked archive's BUILD-SOURCES.txt under its digest before approving" >&2
+      "write the records with vendor-notices.mjs --build-sources before approving" >&2
     exit 1
   fi
   write_manifest "${manifest}.approved"

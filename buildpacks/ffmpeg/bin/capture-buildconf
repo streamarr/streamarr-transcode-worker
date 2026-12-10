@@ -15,9 +15,10 @@ repository_root="$(cd "${script_dir}/../../.." && pwd)"
 . "${script_dir}/../lib/runtime.sh"
 requested_architecture=
 output=
+build_sources=
 
 usage() {
-  echo "Usage: $0 --architecture ARCHITECTURE --output FILE [--root REPOSITORY]" >&2
+  echo "Usage: $0 --architecture ARCHITECTURE --output FILE --build-sources FILE [--root REPOSITORY]" >&2
   exit 2
 }
 
@@ -26,12 +27,13 @@ while (( $# > 0 )); do
   case "$1" in
     --architecture) requested_architecture="$2" ;;
     --output) output="$2" ;;
+    --build-sources) build_sources="$2" ;;
     --root) repository_root="$(cd "$2" && pwd)" ;;
     *) usage ;;
   esac
   shift 2
 done
-if [[ -z "${requested_architecture}" || -z "${output}" ]]; then
+if [[ -z "${requested_architecture}" || -z "${output}" || -z "${build_sources}" ]]; then
   usage
 fi
 
@@ -41,10 +43,12 @@ architecture="$(ffmpeg_runtime_architecture "${requested_architecture}")"
 runtime="$(mktemp -d)"
 trap 'rm -rf "${runtime}"' EXIT
 
-ffmpeg_runtime_extract "${lock_file}" "${architecture}" "${runtime}" ffmpeg
+# The archive's BUILD-SOURCES.txt names the revision every clone of its build resolved to.
+ffmpeg_runtime_extract "${lock_file}" "${architecture}" "${runtime}" ffmpeg BUILD-SOURCES.txt
 ffmpeg_runtime_buildconf "${runtime}/ffmpeg" >"${runtime}/buildconf" || true
 if [[ ! -s "${runtime}/buildconf" ]]; then
   echo "The locked ${architecture} binary did not print a build configuration" >&2
   exit 1
 fi
 mv "${runtime}/buildconf" "${output}"
+mv "${runtime}/BUILD-SOURCES.txt" "${build_sources}"
