@@ -1,6 +1,7 @@
 package com.streamarr.transcode.engine;
 
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.initializationSegment;
+import static com.streamarr.transcode.engine.InitializationSegmentFixtures.withEveryPreSkipOf0;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
@@ -31,15 +32,16 @@ class RenditionSplitTest {
             ENCODE,
             initializationSegment("renditions-libsvtav1-opus-eac3-alac.mp4"),
             List.of(1, 2, 3));
-    var opus = split.renditions().getFirst().segment();
+    var opus = split.renditions().getFirst().segment().bytes();
 
     var unprimed = split.withoutPrimingOf(Set.of(1));
 
+    assertThat(withEveryPreSkipOf0(opus)).as("the Opus track's patched bytes").isNotEqualTo(opus);
     assertThat(unprimed.variant()).isSameAs(split.variant());
     assertThat(unprimed.renditions())
         .extracting(rendition -> rendition.segment().bytes())
         .containsExactly(
-            InitializationSegmentSplit.withOpusPreSkipOf0(opus).bytes(),
+            withEveryPreSkipOf0(opus),
             split.renditions().get(1).segment().bytes(),
             split.renditions().get(2).segment().bytes());
     assertThat(split.withoutPrimingOf(Set.of())).isEqualTo(split);

@@ -4,6 +4,7 @@ import static com.streamarr.transcode.engine.InitializationSegmentFixtures.bytes
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.initializationSegment;
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.opusPreSkipsOf;
 import static com.streamarr.transcode.engine.InitializationSegmentFixtures.sampleEntriesOf;
+import static com.streamarr.transcode.engine.InitializationSegmentFixtures.withEveryPreSkipOf0;
 import static com.streamarr.transcode.engine.IsoBoxes.VIDEO_TRACK_ID;
 import static com.streamarr.transcode.engine.IsoBoxes.box;
 import static com.streamarr.transcode.engine.IsoBoxes.concat;
@@ -191,6 +192,9 @@ class InitializationSegmentSplitTest {
     var unprimed = InitializationSegmentSplit.withOpusPreSkipOf0(opus);
 
     assertThat(opusPreSkipsOf(unprimed)).isEqualTo(Collections.nCopies(entries, 0));
+    assertThat(unprimed.bytes())
+        .as("FFmpeg's track with each PreSkip patched to 0")
+        .isEqualTo(withEveryPreSkipOf0(opus.bytes()));
     assertThat(opusPreSkipsOf(opus))
         .as("the pre-skips of FFmpeg's track")
         .isEqualTo(Collections.nCopies(entries, LIBOPUS_PRE_SKIP));

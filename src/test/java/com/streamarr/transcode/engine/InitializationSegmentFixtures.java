@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.IntStream;
 
 /**
  * Reads the initialization segments that the pinned worker image wrote;
@@ -19,6 +22,9 @@ final class InitializationSegmentFixtures {
   // A dOps box holds its Version and OutputChannelCount before its PreSkip (Encapsulation of
   // Opus in ISO Base Media File Format, 4.3.2).
   private static final int DOPS_FIELDS_BEFORE_PRE_SKIP = 2;
+  private static final byte[] DOPS_TYPE = "dOps".getBytes(StandardCharsets.US_ASCII);
+  private static final int PRE_SKIP_AFTER_DOPS_TYPE =
+      DOPS_TYPE.length + DOPS_FIELDS_BEFORE_PRE_SKIP;
 
   private InitializationSegmentFixtures() {}
 
@@ -35,6 +41,26 @@ final class InitializationSegmentFixtures {
 
   static InitializationSegment initializationSegment(String file) {
     return new InitializationSegment(bytesOfInitializationSegment(file));
+  }
+
+  /**
+   * Returns the segment's bytes with 0 in the two PreSkip bytes after each dOps type that a byte
+   * search finds. The search reads no box, so an expectation built with it does not depend on the
+   * box reader that the worker uses.
+   */
+  static byte[] withEveryPreSkipOf0(byte[] segment) {
+    var bytes = segment.clone();
+    IntStream.rangeClosed(0, segment.length - DOPS_TYPE.length)
+        .filter(
+            at -> Arrays.equals(segment, at, at + DOPS_TYPE.length, DOPS_TYPE, 0, DOPS_TYPE.length))
+        .forEach(
+            at ->
+                Arrays.fill(
+                    bytes,
+                    at + PRE_SKIP_AFTER_DOPS_TYPE,
+                    at + PRE_SKIP_AFTER_DOPS_TYPE + 2,
+                    (byte) 0));
+    return bytes;
   }
 
   static List<Integer> opusPreSkipsOf(InitializationSegment segment) {
