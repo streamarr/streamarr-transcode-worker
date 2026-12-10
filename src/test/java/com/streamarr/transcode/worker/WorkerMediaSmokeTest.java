@@ -1877,7 +1877,7 @@ class WorkerMediaSmokeTest {
     }
   }
 
-  // The major brand and the compatible brands of the ftyp box that opens the media.
+  // Returns the major brand and the compatible brands of the ftyp box that opens the media.
   private static List<String> brandsOf(byte[] media) {
     assertThat(new String(media, 4, 4, StandardCharsets.US_ASCII)).isEqualTo("ftyp");
     var size = ByteBuffer.wrap(media, 0, 4).getInt();
@@ -7058,10 +7058,6 @@ class WorkerMediaSmokeTest {
     assertEverySourceSampleInItsChannel(change, source, delivered);
   }
 
-  // The job encodes the source's track as the default track's rendition. The cases cover each FLAC
-  // and ALAC layout that pads its source's layout, each rename of a surround pair to ALAC, and a
-  // 24-bit 5.1(side) track that FLAC keeps. A pad adds silent channels. A rename moves the side
-  // pair to the back pair. Each rendition must decode to its source's samples.
   @ParameterizedTest(name = "{0}")
   @MethodSource("losslessRenditionLayoutChanges")
   @DisplayName(
@@ -7135,7 +7131,6 @@ class WorkerMediaSmokeTest {
             Collectors.toMap(channel -> moves.getOrDefault(channel, channel), Function.identity()));
   }
 
-  // The job reads the seekable source and delivers its audio as renditions, in one media segment.
   private static VariantJob seekableRenditionJob(Path source, AudioRenditions.Builder renditions) {
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
     job.getDecisionBuilder().setAudioRenditions(renditions);
@@ -7143,7 +7138,7 @@ class WorkerMediaSmokeTest {
     return job.build();
   }
 
-  // The source's one audio stream, stream 1, becomes the default track's rendition.
+  // A seekable source holds its video as stream 0 and its one audio stream as stream 1.
   private static AudioRenditions.Builder soleRendition(AudioDecision.Builder decision) {
     return AudioRenditions.newBuilder()
         .putRenditionsByStreamIndex(1, renditionWith(decision))
@@ -7567,9 +7562,11 @@ class WorkerMediaSmokeTest {
 
   // A -6 dBFS tone in every channel of a 5.1 track sums above full scale in a stereo downmix. The
   // job copies the source's stereo AAC track as the default track and downmixes the loud track to
-  // a stereo rendition, whose limiter must hold the codec's ceiling. No decoded sample may reach
-  // full scale. The rendition drops the frame before zero, as #503 requires, so a lossy decoder
-  // starts without that frame's overlap: the true peak reads from the rendition's second frame on.
+  // a stereo rendition. The limiter holds −3 dBTP before a lossy encode and −1 dBTP before a
+  // lossless one. The decoded true peak must stay below the threshold that the variant's loud test
+  // uses for the codec, and no decoded sample may reach full scale. The rendition drops the frame
+  // before zero, as #503 requires, so a lossy decoder starts without that frame's overlap: the true
+  // peak reads from the rendition's second frame on.
   @ParameterizedTest(name = "5.1 to {0}")
   @MethodSource("stereoDownmixes")
   @DisplayName(
@@ -8289,8 +8286,8 @@ class WorkerMediaSmokeTest {
     }
   }
 
-  // The seekable source's video, and 24-bit FLAC in the layout whose channels each hold noise of
-  // their own seed, so that a moved channel cannot match its place.
+  // Returns a source that holds the seekable source's video and a 24-bit FLAC track in the layout.
+  // Each channel holds white noise of its own seed, so a moved channel cannot match its place.
   // White noise at full scale peaks above every limiter's ceiling, so a limiter on a lossless
   // encode of this source would change the decoded samples.
   private static Path losslessLayoutSource(String layout) throws Exception {
@@ -8475,7 +8472,8 @@ class WorkerMediaSmokeTest {
         .containsOnly(0);
   }
 
-  // 5.1(side) carries its surround pair in the side channels, and AAC's 5.1 in the back channels.
+  // 5.1(side) carries its surround pair in the side channels, and AAC's 5.1 carries its surround
+  // pair in the back channels.
   @Test
   @DisplayName(
       "Should move the side pair to the back pair and keep every other tone in its channel when an"
@@ -8524,8 +8522,9 @@ class WorkerMediaSmokeTest {
     assertTonesLandAtTheirGains(encode, delivered, this::decodedChannelFilledFromZero);
   }
 
-  // The ChannelMappingFamily field of the Opus sample entry's dOps box, which follows the box's
-  // type and the Version, OutputChannelCount, PreSkip, InputSampleRate and OutputGain fields.
+  // Returns the ChannelMappingFamily field of the Opus sample entry's dOps box. The field follows
+  // the box's type and the Version, OutputChannelCount, PreSkip, InputSampleRate and OutputGain
+  // fields.
   private static int opusChannelMappingFamilyOf(byte[] media) {
     var type = indexOf(media, "dOps".getBytes(StandardCharsets.US_ASCII));
     assertThat(type).as("the position of the dOps box's type").isNotNegative();
