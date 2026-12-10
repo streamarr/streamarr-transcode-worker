@@ -7565,8 +7565,8 @@ class WorkerMediaSmokeTest {
   // a stereo rendition. The limiter holds −3 dBTP before a lossy encode and −1 dBTP before a
   // lossless one. The decoded true peak must stay below the threshold that the variant's loud test
   // uses for the codec, and no decoded sample may reach full scale. The rendition drops the frame
-  // before zero, as #503 requires, so a lossy decoder starts without that frame's overlap: the true
-  // peak reads from the rendition's second frame on.
+  // before zero, as #503 requires, so a lossy decoder starts without that frame's overlap. The test
+  // therefore reads the true peak starting with the rendition's second frame.
   @ParameterizedTest(name = "5.1 to {0}")
   @MethodSource("stereoDownmixes")
   @DisplayName(
@@ -7597,7 +7597,7 @@ class WorkerMediaSmokeTest {
     for (var side = 0; side < 2; side++) {
       assertThat(samplePeak(delivered[side])).as("side %d's sample peak", side).isLessThan(1.0);
       assertThat(AnnexTwoMeter.truePeakDb(delivered[side], renditionFrameSamples(downmix.codec())))
-          .as("side %d's true peak from the second frame on, dBTP", side)
+          .as("side %d's true peak starting with the second frame, dBTP", side)
           .isLessThan(ceiling);
     }
   }
@@ -8904,7 +8904,7 @@ class WorkerMediaSmokeTest {
     return decodedChannel(file, "atrim=start=0,pan=mono|c0=" + channel);
   }
 
-  // The file's channel, decoded as decodedChannelFromZero decodes it, except that the resampler
+  // Returns the file's channel as decodedChannelFromZero decodes it, except that the resampler
   // fills the time from zero to the first decoded sample with silence. Each decoded sample then
   // keeps its time. The resampler also fills or trims any later gap in the decoded samples, so only
   // a test that allows for audio missing at the start decodes this way.
