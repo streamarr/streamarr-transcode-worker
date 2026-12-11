@@ -1,0 +1,49 @@
+#!/bin/bash
+# shellcheck source-path=SCRIPTDIR
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repository_root="$(cd "${script_dir}/../../.." && pwd)"
+# shellcheck source=../lib/http.sh
+. "${script_dir}/../lib/http.sh"
+# shellcheck source=../lib/lock.sh
+. "${script_dir}/../lib/lock.sh"
+# shellcheck source=../lib/checksum.sh
+. "${script_dir}/../lib/checksum.sh"
+# shellcheck source=../lib/runtime.sh
+. "${script_dir}/../lib/runtime.sh"
+requested_architecture=
+build_sources=
+
+usage() {
+  echo "Usage: $0 --architecture ARCHITECTURE --build-sources DIRECTORY [--root REPOSITORY]" >&2
+  exit 2
+}
+
+while (( $# > 0 )); do
+  (( $# >= 2 )) || usage
+  case "$1" in
+    --architecture) requested_architecture="$2" ;;
+    --build-sources) build_sources="$2" ;;
+    --root) repository_root="$(cd "$2" && pwd)" ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+if [[ -z "${requested_architecture}" || ! -d "${build_sources}" ]]; then
+  usage
+fi
+
+lock_file="${repository_root}/buildpacks/ffmpeg/ffmpeg.lock"
+ffmpeg_lock_validate "${lock_file}"
+architecture="$(ffmpeg_runtime_architecture "${requested_architecture}")"
+runtime="$(mktemp -d)"
+trap 'rm -rf "${runtime}"' EXIT
+
+# The archive's BUILD-SOURCES.txt names the revision every clone of its build resolved to. Nothing
+# else leaves the archive and nothing from it runs, so the record is handed over as the archive
+# verified against its locked digest holds it, under that digest.
+verified_sha256="$(ffmpeg_lock_value "${lock_file}" "${architecture}_sha256")"
+ffmpeg_runtime_extract "${lock_file}" "${architecture}" "${runtime}" BUILD-SOURCES.txt
+mv "${runtime}/BUILD-SOURCES.txt" "${build_sources}/build-sources-${verified_sha256}.txt"
