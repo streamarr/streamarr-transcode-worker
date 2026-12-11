@@ -2474,3 +2474,18 @@ for (const [name, layout] of [
         assert.deepEqual(inputs.map(read), arranged);
     });
 }
+
+// review-release refuses a NUL byte, since some awk implementations end a line at one.
+test("Should change nothing and fail when SOURCE.txt holds a NUL byte", (t) => {
+    const { captures, read, recordBuildSources, run, supply } = fixture(t);
+    recordBuildSources(buildSourceRecords(REVIEWED_ARCHIVES, REVIEWED_DIGESTS) + staleRecord(`\0SHA-256 ${STALE_DIGEST}`));
+    for (const architecture of ARCHITECTURES) supply(architecture, buildSourcesFile(BUILD_SOURCES[architecture]));
+    const inputs = ["notices/sources.json", "SOURCE.txt"];
+    const arranged = inputs.map(read);
+
+    const result = run("--build-sources", captures);
+
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /SOURCE\.txt cannot be read unambiguously \(a NUL byte\)/);
+    assert.deepEqual(inputs.map(read), arranged);
+});

@@ -109,7 +109,8 @@ first letters and digits spell `SHA-256`, in any case, as a digest line, and ref
 `SOURCE.txt` with one anywhere but as the second line of a record in that section's run of
 records, written `SHA-256 <digest>` in lowercase hexadecimal. `review-release` asks for a person,
 and `--approved` refuses, while `SOURCE.txt` lacks either locked archive's digest line or has any
-other digest line.
+other digest line. Both refuse a `SOURCE.txt` holding a NUL byte, at which some awk
+implementations end a line.
 
 The quilt patches under `debian/patches/`, upstream's and Streamarr's alike, are judged by what they do, not by their
 path: upstream's Linux build applies them to the FFmpeg tree before compiling, so a patch can

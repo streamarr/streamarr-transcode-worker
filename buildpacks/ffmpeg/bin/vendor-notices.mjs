@@ -677,6 +677,8 @@ function lockedRecord(architecture, { held, lock, manifest }) {
 // A record the run of records does not reach would stay in the prose under a digest the lock may
 // not name, so SOURCE.txt is refused rather than guessed at.
 function lockedRecords(source, lock, manifest) {
+    // review-release refuses a NUL byte, since some awk implementations end a line at one.
+    if (source.includes("\0")) throw new Error("SOURCE.txt cannot be read unambiguously (a NUL byte)");
     const section = buildSourceSection(source);
     const { start, end } = section ?? { start: 0, end: 0 };
     if (hasDigestLine(source.slice(0, start)) || hasDigestLine(source.slice(end)))

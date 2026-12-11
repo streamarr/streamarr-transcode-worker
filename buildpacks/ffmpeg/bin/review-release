@@ -262,6 +262,11 @@ offer_names_locked_archives() {
   done
 }
 
+# Some awk implementations end a line at a NUL byte, which would hide a digest line behind it.
+offer_holds_a_nul_byte() {
+  (( $(LC_ALL=C tr -cd '\000' <"$1" | wc -c) > 0 ))
+}
+
 # A record under any other digest describes binaries the image does not ship. Every line whose
 # first letters and digits spell the digest's name, in any case, is read as a digest line, as
 # vendor-notices.mjs reads it, and only the locked archives' lines as it writes them pass.
@@ -321,6 +326,10 @@ if [[ "${approved}" == true ]]; then
     || ! grep -Eq "$(whole_value "releases/tag/${approved_release}")" "${source_access}" \
     || ! grep -Fq "${approved_revision}" "${source_access}"; then
     echo "Reviewed inputs do not describe the locked release; regenerate them before approving" >&2
+    exit 1
+  fi
+  if offer_holds_a_nul_byte "${source_access}"; then
+    echo "SOURCE.txt cannot be read unambiguously (a NUL byte)" >&2
     exit 1
   fi
   if ! offer_names_locked_archives "${source_access}"; then
@@ -424,6 +433,10 @@ if ! jq -e --arg revision "${locked_revision}" \
   echo "Reviewed inputs do not reference the reviewed release as expected;" \
     "regenerate them and bind with an approving review" >&2
   exit 1
+fi
+# sed may drop or end a line at a NUL byte, so the offer is read before any rewrite.
+if offer_holds_a_nul_byte "${source_access}"; then
+  require_human_review "SOURCE.txt cannot be read unambiguously (a NUL byte)"
 fi
 if ! offer_names_locked_archives "${temporary_directory}/SOURCE.txt"; then
   require_human_review "SOURCE.txt has no build-source record of a locked archive"

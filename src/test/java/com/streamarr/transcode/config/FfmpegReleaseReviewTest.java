@@ -42,6 +42,7 @@ class FfmpegReleaseReviewTest {
   private static final String UNRECORDED_SHA256 = "d".repeat(64);
   private static final String OTHER_DIGEST_LINE =
       "SOURCE.txt has a SHA-256 line that is not a locked archive's digest line";
+  private static final String NUL_BYTE = "SOURCE.txt cannot be read unambiguously (a NUL byte)";
   private static final String PATCH = "debian/patches/0099-fix-qsv-av1-hdr-side-data.patch";
   private static final String CONTENTS_URL =
       "https://api.github.com/repos/streamarr/streamarr-ffmpeg/contents";
@@ -1068,19 +1069,21 @@ class FfmpegReleaseReviewTest {
   }
 
   // vendor-notices.mjs writes a digest line only as `SHA-256 <locked digest>`, so any other line
-  // whose first letters spell the digest's name, in any case, describes other binaries or was
-  // written by hand.
-  private static Stream<String> otherDigestLines() {
+  // whose first letters and digits spell the digest's name, in any case, describes other binaries
+  // or was written by hand. Some awk implementations end a line at a NUL byte, which would hide
+  // the digest line behind it.
+  private static Stream<Arguments> otherDigestLines() {
     return Stream.of(
-        "SHA-256 " + UNRECORDED_SHA256,
-        "SHA-256 " + UNRECORDED_SHA256.toUpperCase(Locale.ROOT),
-        "SHA-256 " + UNRECORDED_SHA256 + " ",
-        "\tSHA-256 " + UNRECORDED_SHA256,
-        "\u00a0SHA-256 " + UNRECORDED_SHA256,
-        "\u000bSHA-256 " + UNRECORDED_SHA256,
-        "- SHA-256 " + UNRECORDED_SHA256,
-        "sha-256 " + UNRECORDED_SHA256,
-        "SHA-256 " + LOCKED_AMD64_SHA256.toUpperCase(Locale.ROOT));
+        Arguments.of("SHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("SHA-256 " + UNRECORDED_SHA256.toUpperCase(Locale.ROOT), OTHER_DIGEST_LINE),
+        Arguments.of("SHA-256 " + UNRECORDED_SHA256 + " ", OTHER_DIGEST_LINE),
+        Arguments.of("\tSHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("\u00a0SHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("\u000bSHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("- SHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("sha-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("SHA-256 " + LOCKED_AMD64_SHA256.toUpperCase(Locale.ROOT), OTHER_DIGEST_LINE),
+        Arguments.of("\u0000SHA-256 " + UNRECORDED_SHA256, NUL_BYTE));
   }
 
   @ParameterizedTest
@@ -1089,7 +1092,7 @@ class FfmpegReleaseReviewTest {
       "Should require human review when the source offer has a SHA-256 line that is not a locked"
           + " archive's digest line")
   void shouldRequireHumanReviewWhenTheSourceOfferHasASha256LineThatIsNotALockedArchivesDigestLine(
-      String digestLine) throws Exception {
+      String digestLine, String reason) throws Exception {
     var review = review().upstreamChanges("debian/changelog");
     recordAnotherArchive(review, digestLine);
     var reviewedInputs = review.reviewedInputs();
@@ -1097,7 +1100,7 @@ class FfmpegReleaseReviewTest {
     var result = review.execute();
 
     assertThat(result.exitCode()).as(result.output()).isEqualTo(HUMAN_REVIEW_REQUIRED);
-    assertThat(result.output()).contains(OTHER_DIGEST_LINE);
+    assertThat(result.output()).contains(reason);
     assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
   }
 
@@ -1107,7 +1110,7 @@ class FfmpegReleaseReviewTest {
       "Should refuse an approval when the source offer has a SHA-256 line that is not a locked"
           + " archive's digest line")
   void shouldRefuseAnApprovalWhenTheSourceOfferHasASha256LineThatIsNotALockedArchivesDigestLine(
-      String digestLine) throws Exception {
+      String digestLine, String reason) throws Exception {
     var review = review();
     for (var input : List.of(review.inventory(), review.sourceAccess())) {
       rebindRevision(input);
@@ -1122,7 +1125,7 @@ class FfmpegReleaseReviewTest {
     var result = review.approved().execute();
 
     assertThat(result.exitCode()).as(result.output()).isEqualTo(1);
-    assertThat(result.output()).contains(OTHER_DIGEST_LINE);
+    assertThat(result.output()).contains(reason);
     assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
   }
 
