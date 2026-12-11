@@ -633,6 +633,22 @@ final class WorkerVariantJobMapper {
   }
 
   /**
+   * The source stream index of each audio rendition that the job encodes, in ascending order, when
+   * the job holds the last frame to the advertised end; empty for any other job. The encode that
+   * holds the last frame names each such stream as the input of a filter graph, which FFmpeg
+   * refuses for a stream that is no audio stream.
+   *
+   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
+   */
+  static SortedSet<Integer> encodedRenditionStreamsOfAHold(VariantJob job) {
+    if (!job.getDecision().getVideo().getHoldLastFrameToAdvertisedEnd()) {
+      return new TreeSet<>();
+    }
+
+    return renditionStreamsWhere(job, rendition -> rendition.mode() == AudioMode.TRANSCODE);
+  }
+
+  /**
    * The source stream index of each audio rendition of the job, in ascending order.
    *
    * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions

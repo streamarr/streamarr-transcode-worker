@@ -956,8 +956,8 @@ class TranscodeWorkerAudioRenditionTest {
   @Test
   @DisplayName(
       "Should read the source's start times and nothing else when the job encodes every rendition"
-          + " without naming a layout")
-  void shouldReadTheStartTimesAndNothingElseWhenEveryRenditionsEncodeNamesNoLayout()
+          + " without naming a layout and holds no frame")
+  void shouldReadTheStartTimesAndNothingElseWhenEveryRenditionsEncodeNamesNoLayoutAndHoldsNoFrame()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = twoEncodedRenditions();
@@ -973,6 +973,76 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSequence("-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "128k")
         .containsSequence("-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "128k");
+  }
+
+  // ADR 0094: the server holds the last frame of every video encode that has an advertised end.
+  // The held encode filters each encoded rendition in a graph of its own, which names the
+  // rendition's stream as its input. The read takes the stream's facts and decodes none of its
+  // frames, so the rendition's filters stay those of an encode that holds no frame.
+  @Test
+  @DisplayName(
+      "Should read only the facts of the stream of a rendition that the job encodes without naming"
+          + " a layout, and filter that rendition in a graph of its own, when the encode holds its"
+          + " last frame")
+  void shouldReadOnlyTheFactsOfAnEncodeThatNamesNoLayoutAndFilterItApartWhenTheEncodeHoldsItsFrame()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = heldEncodeWithStream2As(renditionOf(encoded("aac")));
+
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", AC3_SIDE_SURROUND)), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(readsOfStream2())
+        .singleElement()
+        .satisfies(
+            read ->
+                assertThat(read)
+                    .containsSubsequence("-show_streams", "-select_streams", "2")
+                    .doesNotContain("-read_intervals", "-show_entries"));
+    var command = launcher.command(fromProto(job.getJobAttemptId()));
+    assertThat(command.get(command.indexOf("-filter_complex") + 1))
+        .startsWith("[1:2]")
+        .endsWith(":channel_layouts=stereo[filtered_held_audio_1]");
+    assertThat(command)
+        .containsSequence("-map", "[held_video]", "-map", "1:1?", "-map", "[held_audio_1]");
+  }
+
+  // A rendition in a named layout needs its stream's first decoded frames, held or not, and that
+  // one read also gives the held encode the facts that its graph needs.
+  @Test
+  @DisplayName(
+      "Should read the stream of a rendition that the job encodes in a named layout once, with its"
+          + " first decoded frames, when the encode holds its last frame")
+  void shouldReadTheStreamOfAnEncodeInANamedLayoutOnceWhenTheEncodeHoldsItsFrame()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var stereo = encoded("aac").setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO);
+    var job = heldEncodeWithStream2As(renditionOf(stereo));
+
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", AC3_SIDE_SURROUND)), job);
+
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
+    assertThat(readsOfStream2())
+        .singleElement()
+        .satisfies(read -> assertReadsTheStreamAndItsFirstFrames(read, "2"));
+    var command = launcher.command(fromProto(job.getJobAttemptId()));
+    assertThat(command.get(command.indexOf("-filter_complex") + 1)).startsWith("[1:2]");
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse the job as an invalid specification and start no FFmpeg when an encode that"
+          + " holds its last frame encodes, without naming a layout, a stream that is not an audio"
+          + " stream")
+  void shouldRefuseTheJobWhenAHeldEncodeEncodesAStreamThatIsNotAudioWithoutNamingALayout()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var job = heldEncodeWithStream2As(renditionOf(encoded("aac")));
+
+    var connection = start(launcher, ffprobeAnswering(Map.of("2", SUBTITLE)), job);
+
+    assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+    assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
   // Every attempt drops the copy's first packet, which starts 1,008 samples of 48 kHz before zero.
@@ -1756,6 +1826,14 @@ class TranscodeWorkerAudioRenditionTest {
             .putRenditionsByStreamIndex(2, rendition)
             .setDefaultTrackStreamIndex(1);
     return renditionJob(mode, renditions).build();
+  }
+
+  // A copy of stream 1, the default track, beside the rendition of stream 2, in an encode that
+  // holds its last frame to the advertised end.
+  private static VariantJob heldEncodeWithStream2As(AudioRendition rendition) {
+    var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE, rendition).toBuilder();
+    job.getDecisionBuilder().getVideoBuilder().setHoldLastFrameToAdvertisedEnd(true);
+    return withAdvertisedEnd(job.build());
   }
 
   // A copy of stream 1, the default track, beside the same rendition of streams 2 and 4.
