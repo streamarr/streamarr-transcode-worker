@@ -28,29 +28,34 @@ final class SubtitleFiles {
         continue;
       }
 
-      var result =
-          file.isPresent()
-              ? delivered(requestIndex, track, file.get())
-              : new FailedSubtitleTrack(
-                  SubtitleTrackFailureReason.SOURCE_UNAVAILABLE,
-                  "the subtitle file did not resolve under the source root");
-      results.settle(requestIndex, result);
+      if (file.isEmpty()) {
+        results.settle(
+            requestIndex,
+            new FailedSubtitleTrack(
+                SubtitleTrackFailureReason.SOURCE_UNAVAILABLE,
+                "the subtitle file did not resolve under the source root"));
+        continue;
+      }
+
+      switch (decide(file.get())) {
+        case SubtitleGate.Passed(var streamIndex, var codec) ->
+            deliver(new GatedTrack(requestIndex, streamIndex, track, codec), file.get(), results);
+        case SubtitleGate.Failed(var reason, var diagnostic) ->
+            results.settle(requestIndex, new FailedSubtitleTrack(reason, diagnostic));
+      }
     }
   }
 
-  private SubtitleTrackResult delivered(int requestIndex, SubtitleTrackRequest track, Path file)
-      throws InterruptedException {
-    var decision =
-        switch (probe.probe(file)) {
-          case FileProbe.Streams(var streams, _) -> SubtitleGate.decideFile(streams);
-          case FileProbe.Failure(var reason, var diagnostic) ->
-              new SubtitleGate.Failed(reason, diagnostic);
-        };
-    return switch (decision) {
-      case SubtitleGate.Passed(var streamIndex, var codec) ->
-          documents.deliverFileTrack(new GatedTrack(requestIndex, streamIndex, track, codec), file);
-      case SubtitleGate.Failed(var reason, var diagnostic) ->
-          new FailedSubtitleTrack(reason, diagnostic);
+  private SubtitleGate.Decision decide(Path file) throws InterruptedException {
+    return switch (probe.probe(file)) {
+      case FileProbe.Streams(var streams, _) -> SubtitleGate.decideFile(streams);
+      case FileProbe.Failure(var reason, var diagnostic) ->
+          new SubtitleGate.Failed(reason, diagnostic);
     };
+  }
+
+  private void deliver(GatedTrack track, Path file, TrackResults results)
+      throws InterruptedException {
+    results.settle(track, documents.deliverFileTrack(track, file));
   }
 }
