@@ -428,46 +428,32 @@ class SourceEndRuleTest {
     assertThat(report.endedEarly()).contains(new EndedEarly(0, List.of()));
   }
 
-  // Each rendition fills segments of its own, so the variant's last segment with source media is
-  // the one where its held video ends, 0, while both renditions run on into segment 1.
+  // The held encode carries each rendition's samples to the advertised end, as it carries the
+  // variant's own audio, so the renditions' segment 1 is the last with source media, not the
+  // video's segment 0.
   @Test
   @DisplayName(
-      "Should report the segment where the video ends and list each rendition that runs on after it"
-          + " when an encode that holds the last frame reads renditions that outlast the video")
-  void
-      shouldReportTheVideosSegmentAndListTheRenditionsAfterItWhenAHeldEncodesRenditionsOutlastIt() {
-    var video =
-        videoEndingAt64Seconds()
-            .lastStart(MediaTime.of(Duration.ofMillis(3_958)))
-            .end(MediaTime.of(Duration.ofSeconds(4)))
-            .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ZERO)))
-            .build();
-    var copied =
-        audioEndingAt84Seconds()
-            .sourceIndex(COPIED_RENDITION_INDEX)
-            .lastStart(MediaTime.of(Duration.ofMillis(7_979)))
-            .end(MediaTime.of(Duration.ofSeconds(8)))
-            .build();
-    var encoded =
-        audioEndingAt84Seconds()
-            .sourceIndex(ENCODED_RENDITION_INDEX)
-            .lastStart(MediaTime.of(Duration.ofMillis(9_979)))
-            .end(MediaTime.of(Duration.ofSeconds(10)))
-            .build();
-    var rule =
-        SourceEndRule.builder()
-            .intervals(SegmentIntervals.onPlainGrid(6))
-            .mediaSegmentCount(3)
-            .video(held())
-            .renditionStreamIndex(COPIED_RENDITION_INDEX)
-            .renditionStreamIndex(ENCODED_RENDITION_INDEX)
-            .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
-            .build();
+      "Should report the segment where the renditions end and list none when an encode that holds"
+          + " the last frame reads renditions that outlast the video and end before the last"
+          + " advertised segment")
+  void shouldReportTheRenditionsSegmentAndListNoneWhenAHeldEncodesRenditionsOutlastTheVideo() {
+    var report =
+        heldEncodeBesideTwoRenditionsOf(3)
+            .reportOn(videoAndTwoRenditionsOutlastingIt(), NOTHING_DELIVERED);
 
-    var report = rule.reportOn(chosen(video, copied, encoded), NOTHING_DELIVERED);
+    assertThat(report.endedEarly()).contains(new EndedEarly(1, List.of()));
+  }
 
-    assertThat(report.endedEarly())
-        .contains(new EndedEarly(0, List.of(COPIED_RENDITION_INDEX, ENCODED_RENDITION_INDEX)));
+  @Test
+  @DisplayName(
+      "Should report no early end when an encode that holds the last frame reads renditions that"
+          + " outlast the video into the last advertised segment")
+  void shouldReportNoEarlyEndWhenAHeldEncodesRenditionsReachTheLastSegment() {
+    var report =
+        heldEncodeBesideTwoRenditionsOf(2)
+            .reportOn(videoAndTwoRenditionsOutlastingIt(), NOTHING_DELIVERED);
+
+    assertThat(report.endedEarly()).isEmpty();
   }
 
   @Test
@@ -559,10 +545,6 @@ class SourceEndRuleTest {
             .startSequenceNumber(11)
             .mediaSegmentCount(14)
             .video(copy())
-            .renditionStreamIndex(AUDIO_INDEX)
-            .renditionStreamIndex(unobserved)
-            .renditionStreamIndex(unpadded)
-            .renditionStreamIndex(runningOn)
             .paddedRenditionStreamIndex(AUDIO_INDEX)
             .paddedRenditionStreamIndex(unobserved)
             .paddedRenditionStreamIndex(runningOn)
@@ -635,10 +617,6 @@ class SourceEndRuleTest {
             .startSequenceNumber(11)
             .mediaSegmentCount(14)
             .video(held())
-            .renditionStreamIndex(AUDIO_INDEX)
-            .renditionStreamIndex(unobserved)
-            .renditionStreamIndex(padded)
-            .renditionStreamIndex(runningOn)
             .paddedRenditionStreamIndex(padded)
             .build();
     var chosen =
@@ -802,6 +780,41 @@ class SourceEndRuleTest {
         .lastStart(MediaTime.of(Duration.ofMillis(83_989)))
         .end(MediaTime.of(Duration.ofSeconds(84)))
         .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ofMillis(83_989))));
+  }
+
+  // Video that ends at 4 s, inside segment 0, beside a copied rendition whose last packet starts at
+  // 7.979 s and an encoded one whose last sample ends at 10 s, both inside segment 1.
+  private static ChosenSourceStreams videoAndTwoRenditionsOutlastingIt() {
+    var video =
+        videoEndingAt64Seconds()
+            .lastStart(MediaTime.of(Duration.ofMillis(3_958)))
+            .end(MediaTime.of(Duration.ofSeconds(4)))
+            .lastKeyframeStart(Optional.of(MediaTime.of(Duration.ZERO)))
+            .build();
+    var copied =
+        audioEndingAt84Seconds()
+            .sourceIndex(COPIED_RENDITION_INDEX)
+            .lastStart(MediaTime.of(Duration.ofMillis(7_979)))
+            .end(MediaTime.of(Duration.ofSeconds(8)))
+            .build();
+    var encoded =
+        audioEndingAt84Seconds()
+            .sourceIndex(ENCODED_RENDITION_INDEX)
+            .lastStart(MediaTime.of(Duration.ofMillis(9_979)))
+            .end(MediaTime.of(Duration.ofSeconds(10)))
+            .build();
+    return chosen(video, copied, encoded);
+  }
+
+  // An encode that holds the last frame beside the copied and the encoded rendition, over media
+  // segments of 6 s.
+  private static SourceEndRule heldEncodeBesideTwoRenditionsOf(int mediaSegmentCount) {
+    return SourceEndRule.builder()
+        .intervals(SegmentIntervals.onPlainGrid(6))
+        .mediaSegmentCount(mediaSegmentCount)
+        .video(held())
+        .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
+        .build();
   }
 
   // The streams that the stream mapping chose, each with samples that the framecrc showed.

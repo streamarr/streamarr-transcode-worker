@@ -2284,7 +2284,7 @@ class WorkerMediaSmokeTest {
 
   // ADR 0094: an attempt that starts at a later segment, as after a seek, holds the last frame as
   // the attempt from segment 0 does. The source's video ends inside segment 10, and both of its
-  // tracks run on through segment 13.
+  // tracks run on through segment 13, the last, so the source has media in every segment.
   @ParameterizedTest(name = "from segment {0}")
   @ValueSource(
       ints = {
@@ -2294,8 +2294,9 @@ class WorkerMediaSmokeTest {
   @DisplayName(
       "Should upload every advertised segment from the attempt's first, each opening at a keyframe"
           + " with one period of video and each rendition's with only its own interval's audio,"
-          + " when an encode that holds its last frame encodes renditions from a later segment")
-  void shouldUploadEverySegmentWhenAnEncodeThatHoldsItsLastFrameEncodesRenditionsFromALaterSegment(
+          + " and report no early end, when an encode that holds its last frame encodes renditions"
+          + " from a later segment")
+  void shouldUploadEverySegmentAndReportNoEarlyEndWhenAHeldEncodeEncodesRenditionsFromALaterSegment(
       int startSequenceNumber) throws Exception {
     var source = videoEndsBeforeTwoAudioTracksSource();
     var segmentCount = VIDEO_ENDS_BEFORE_AUDIO_SEGMENT_COUNT;
@@ -2315,8 +2316,11 @@ class WorkerMediaSmokeTest {
         .getAdvertisedEndBuilder()
         .setSeconds(segmentCount * 6L);
 
-    var uploads = execute(engine(softwareCapabilities()), source.getParent(), job.build());
+    var completion =
+        executeToCompletion(engine(softwareCapabilities()), source.getParent(), job.build());
 
+    assertThat(completion.report().hasSourceEndedEarly()).isFalse();
+    var uploads = completion.uploads();
     var delivered =
         uploadNames(segmentCount).stream()
             .filter(name -> !name.startsWith("segment") || numberOf(name) >= startSequenceNumber)
