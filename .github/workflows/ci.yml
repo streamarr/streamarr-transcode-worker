@@ -15,7 +15,21 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  seed_maven:
+    name: Seed Maven dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Seed Maven dependencies
+        uses: streamarr/streamarr-workflows/.github/actions/setup-maven@e59b132c5dca9d3e6b7c65709ec0be8a32d568cd
+        with:
+          seed: 'true'
+          seed-test: CircularLineBufferTest
+
   verify:
+    needs: seed_maven
     name: Verify worker
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -30,11 +44,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          distribution: zulu
-          java-version: '25'
-          cache: maven
+      - name: Set up Maven
+        uses: streamarr/streamarr-workflows/.github/actions/setup-maven@e59b132c5dca9d3e6b7c65709ec0be8a32d568cd
       - name: Read Maven version
         id: version
         run: |
@@ -108,6 +119,7 @@ jobs:
         run: node src/test/fmp4-recorder/check-expectations.mjs
 
   smoke:
+    needs: seed_maven
     name: Verify real FFmpeg execution
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -115,11 +127,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          distribution: zulu
-          java-version: '25'
-          cache: maven
+      - name: Set up Maven
+        uses: streamarr/streamarr-workflows/.github/actions/setup-maven@e59b132c5dca9d3e6b7c65709ec0be8a32d568cd
       - uses: ./.github/actions/setup-ffmpeg
       - name: Exercise the worker with real media processes
         run: ./mvnw -B test -Dtest=WorkerMediaSmokeTest,WorkerBitrateScanSmokeTest,DownmixLimiterSmokeTest,NamedLayoutPaddingSmokeTest,BitstreamRewriteSmokeTest,HdrCopySmokeTest,AssumedMatrixCopySmokeTest,Av1SequenceHeaderSmokeTest,HdrEncodeSmokeTest,FfmpegSchedulerSmokeTest,KeyframeSearchSmokeTest,SubtitleExtractionSmokeTest,WorkerSubtitleExtractionSmokeTest,CaptionExtractionSmokeTest,RenditionFramePlacementSmokeTest,PgsExtractionSmokeTest,CaptionDataProbeSmokeTest,SubtitleBurnInSmokeTest -Dsurefire.excludedGroups=
@@ -143,11 +152,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - name: Set up Maven
+        uses: streamarr/streamarr-workflows/.github/actions/setup-maven@e59b132c5dca9d3e6b7c65709ec0be8a32d568cd
         with:
-          distribution: zulu
-          java-version: '25'
-          cache: maven
+          seed: ${{ matrix.architecture == 'arm64' }}
+          seed-test: CircularLineBufferTest
       - uses: ./.github/actions/prepare-ffmpeg
       - uses: buildpacks/github-actions/setup-pack@e3b14c6e906f91da358e01dc2849ce068188107f # v5.12.5
       - name: Build the unpublished image and verify its media runtime
@@ -186,7 +195,7 @@ jobs:
   build:
     name: build
     if: ${{ always() }}
-    needs: [verify, tooling, smoke, image]
+    needs: [seed_maven, verify, tooling, smoke, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
