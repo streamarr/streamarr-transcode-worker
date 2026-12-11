@@ -262,14 +262,14 @@ offer_names_locked_archives() {
   done
 }
 
-# A record under any other digest describes binaries the image does not ship. Every line that
-# opens with the digest's name, in any case and after spaces or tabs, is read as a digest line, as
+# A record under any other digest describes binaries the image does not ship. Every line whose
+# first letters and digits spell the digest's name, in any case, is read as a digest line, as
 # vendor-notices.mjs reads it, and only the locked archives' lines as it writes them pass.
 offer_names_only_locked_archives() {
   LC_ALL=C awk \
     -v amd64="SHA-256 $(ffmpeg_lock_value "${lock_file}" amd64_sha256)" \
     -v arm64="SHA-256 $(ffmpeg_lock_value "${lock_file}" arm64_sha256)" \
-    'toupper($0) ~ /^[ \t]*SHA-256/ && $0 != amd64 && $0 != arm64 { other = 1 }
+    'toupper($0) ~ /^[^A-Z0-9]*SHA-256/ && $0 != amd64 && $0 != arm64 { other = 1 }
      END { exit other }' \
     "$1"
 }

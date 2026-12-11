@@ -31,9 +31,9 @@ const BUILD_SOURCE =
     /^[A-Za-z0-9._+/-]+ https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9._~+-]+)+ [0-9a-f]{40}$/;
 const BUILD_SOURCES_LIMIT = 64 * 1024;
 const RECORD_DIGEST = /^SHA-256 ([0-9a-f]{64})$/;
-// review-release reads every line that opens with the digest's name, in any case and after spaces
-// or tabs, as a digest line, so SOURCE.txt is read the same way here.
-const DIGEST_LINE = /^[ \t]*SHA-256/i;
+// review-release reads every line whose first letters and digits spell the digest's name, in any
+// case, as a digest line, so SOURCE.txt is read the same way here.
+const DIGEST_LINE = /^[^A-Za-z0-9]*SHA-256/i;
 const isDigestLine = (line) => DIGEST_LINE.test(line);
 const hasDigestLine = (text) => text.split("\n").some(isDigestLine);
 const RECIPE = /^builder\/scripts\.d\/[^;]+\.sh$/;

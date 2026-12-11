@@ -1068,14 +1068,17 @@ class FfmpegReleaseReviewTest {
   }
 
   // vendor-notices.mjs writes a digest line only as `SHA-256 <locked digest>`, so any other line
-  // that opens with the digest's name, in any case and after spaces or tabs, describes other
-  // binaries or was written by hand.
+  // whose first letters spell the digest's name, in any case, describes other binaries or was
+  // written by hand.
   private static Stream<String> otherDigestLines() {
     return Stream.of(
         "SHA-256 " + UNRECORDED_SHA256,
         "SHA-256 " + UNRECORDED_SHA256.toUpperCase(Locale.ROOT),
         "SHA-256 " + UNRECORDED_SHA256 + " ",
         "\tSHA-256 " + UNRECORDED_SHA256,
+        "\u00a0SHA-256 " + UNRECORDED_SHA256,
+        "\u000bSHA-256 " + UNRECORDED_SHA256,
+        "- SHA-256 " + UNRECORDED_SHA256,
         "sha-256 " + UNRECORDED_SHA256,
         "SHA-256 " + LOCKED_AMD64_SHA256.toUpperCase(Locale.ROOT));
   }

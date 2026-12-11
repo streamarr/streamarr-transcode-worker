@@ -2450,6 +2450,9 @@ for (const [name, layout] of [
     ["its digest is written in capitals", (records) => records.amd64 + records.arm64 + staleRecord(`SHA-256 ${STALE_DIGEST.toUpperCase()}`)],
     ["it ends in a space", (records) => records.amd64 + records.arm64 + staleRecord(`SHA-256 ${STALE_DIGEST} `)],
     ["it is indented", (records) => records.amd64 + records.arm64 + staleRecord(`\tSHA-256 ${STALE_DIGEST}`)],
+    ["it opens with a no-break space", (records) => records.amd64 + records.arm64 + staleRecord(`\u00a0SHA-256 ${STALE_DIGEST}`)],
+    ["it opens with a control character", (records) => records.amd64 + records.arm64 + staleRecord(`\u000bSHA-256 ${STALE_DIGEST}`)],
+    ["it opens with a list marker", (records) => records.amd64 + records.arm64 + staleRecord(`- SHA-256 ${STALE_DIGEST}`)],
     ["it names the digest in lower case", (records) => records.amd64 + records.arm64 + staleRecord(`sha-256 ${STALE_DIGEST}`)],
     ["it is a source line of a record", (records) => records.amd64.replace(`  ${IMPLIB_CLONE}\n`, `  ${IMPLIB_CLONE}\n  SHA-256 ${STALE_DIGEST}\n`) + records.arm64],
 ]) {
