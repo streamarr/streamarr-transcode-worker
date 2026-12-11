@@ -53,6 +53,8 @@ class FfmpegAutomationWorkflowTest {
   private static final String HEAD_ONLY_NOTICE = "buildpacks/ffmpeg/notices/x264/COPYING";
   private static final String ANOTHER_HEAD = "0".repeat(40);
   private static final List<String> ARCHITECTURES = List.of("amd64", "arm64");
+  private static final String CAPTURE_BUILD_SOURCES =
+      "Capture build sources from the locked archives";
 
   @TempDir Path temporaryDirectory;
 
@@ -356,6 +358,75 @@ class FfmpegAutomationWorkflowTest {
       assertThat(adoptedNotices().resolve(buildconfFile(architecture)))
           .hasSameBinaryContentAs(Path.of(buildconfNotice(architecture)));
     }
+  }
+
+  // The binary that prints the build configuration could rewrite a BUILD-SOURCES.txt beside it,
+  // so the job that runs it hands over the build configuration alone.
+  @Test
+  @DisplayName(
+      "Should capture the build sources where no binary runs when the synchronization job"
+          + " regenerates")
+  void shouldCaptureTheBuildSourcesWhereNoBinaryRunsWhenTheSynchronizationJobRegenerates()
+      throws IOException {
+    var jobs = map(yaml(".github/workflows/sync-ffmpeg-lock.yml").get("jobs"));
+    var captureSteps = listOfMaps(map(jobs.get("capture_buildconf")).get("steps"));
+    var handOver =
+        map(stepNamed(captureSteps, "Hand the capture to the synchronization job").get("with"));
+    var steps = syncSteps();
+    var capture = stepNamed(steps, CAPTURE_BUILD_SOURCES);
+    var receive = map(stepNamed(steps, "Receive captured build configurations").get("with"));
+
+    assertThat(captureSteps.toString()).doesNotContain("build-sources", "BUILD-SOURCES");
+    assertThat(handOver)
+        .containsEntry("name", "ffmpeg-capture-${{ matrix.architecture }}")
+        .containsEntry("path", "${{ runner.temp }}/buildconf-${{ matrix.architecture }}.txt");
+    assertThat(receive)
+        .containsEntry("pattern", "ffmpeg-capture-*")
+        .containsEntry("path", "${{ runner.temp }}/captures")
+        .containsEntry("merge-multiple", true);
+    assertThat(steps.indexOf(stepNamed(steps, "Resolve FFmpeg lock from trusted code")))
+        .isLessThan(steps.indexOf(capture));
+    assertThat(steps.indexOf(capture))
+        .isLessThan(steps.indexOf(stepNamed(steps, "Regenerate notice inputs from trusted code")));
+  }
+
+  @Test
+  @DisplayName(
+      "Should capture each locked archive's build sources and go on when one capture fails")
+  void shouldCaptureEachLockedArchivesBuildSourcesAndGoOnWhenOneCaptureFails() throws Exception {
+    var result = captureBuildSourcesStep().environment("FAKE_FAILING", "amd64").execute();
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    assertThat(temporaryDirectory.resolve("build-sources")).isEmptyDirectory();
+    assertThat(Files.readAllLines(temporaryDirectory.resolve("capture-arguments")))
+        .containsExactly(
+            ARCHITECTURES.stream()
+                .map(
+                    architecture ->
+                        "--root %s --architecture %s --build-sources %s"
+                            .formatted(
+                                temporaryDirectory.resolve("workspace/trusted"),
+                                architecture,
+                                temporaryDirectory.resolve("build-sources")))
+                .toArray(String[]::new));
+  }
+
+  @Test
+  @DisplayName(
+      "Should hand the captured build sources to the generator when it regenerates the notice"
+          + " inputs")
+  void shouldHandTheCapturedBuildSourcesToTheGeneratorWhenItRegeneratesTheNoticeInputs()
+      throws Exception {
+    var result =
+        regenerateStep().generatorReporting("- unchanged").generatorExitingWith(0).execute();
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    assertThat(Files.readAllLines(temporaryDirectory.resolve("generator-arguments")))
+        .containsExactly(
+            "trusted/buildpacks/ffmpeg/bin/vendor-notices.mjs --root %s --build-sources %s"
+                .formatted(
+                    temporaryDirectory.resolve("workspace/trusted/buildpacks/ffmpeg"),
+                    temporaryDirectory.resolve("build-sources")));
   }
 
   @Test
@@ -794,7 +865,10 @@ class FfmpegAutomationWorkflowTest {
 
     assertThat(comment)
         .contains(
-            "buildpacks/ffmpeg/ffmpeg.lock", "    node buildpacks/ffmpeg/bin/vendor-notices.mjs");
+            "buildpacks/ffmpeg/ffmpeg.lock",
+            "    node buildpacks/ffmpeg/bin/vendor-notices.mjs --build-sources <directory>",
+            "    buildpacks/ffmpeg/bin/capture-build-sources --architecture <architecture>"
+                + " --build-sources <directory>");
   }
 
   @ParameterizedTest
@@ -1476,7 +1550,7 @@ class FfmpegAutomationWorkflowTest {
   }
 
   private Path capturePath(String architecture) throws IOException {
-    return Files.createDirectories(temporaryDirectory.resolve("buildconf"))
+    return Files.createDirectories(temporaryDirectory.resolve("captures"))
         .resolve(buildconfFile(architecture));
   }
 
@@ -1496,12 +1570,33 @@ class FfmpegAutomationWorkflowTest {
         .environment("RUNNER_TEMP", temporaryDirectory.toString());
   }
 
+  private ScriptCommand captureBuildSourcesStep() throws IOException {
+    var bin =
+        Files.createDirectories(
+            temporaryDirectory.resolve("workspace/trusted/buildpacks/ffmpeg/bin"));
+    ScriptCommand.writeFake(
+        bin,
+        "capture-build-sources",
+        """
+        printf '%s\\n' "$*" >>"${RUNNER_TEMP}/capture-arguments"
+        [[ " $* " != *" --architecture ${FAKE_FAILING} "* ]]
+        """);
+    ScriptCommand.writeFake(
+        temporaryDirectory,
+        "capture-build-sources-step",
+        "cd \"${GITHUB_WORKSPACE}\"\n" + stepNamed(syncSteps(), CAPTURE_BUILD_SOURCES).get("run"));
+    return ScriptCommand.of(temporaryDirectory.resolve("capture-build-sources-step"))
+        .environment("GITHUB_WORKSPACE", temporaryDirectory.resolve("workspace").toString())
+        .environment("RUNNER_TEMP", temporaryDirectory.toString());
+  }
+
   private GeneratorStep regenerateStep() throws IOException {
     var commands = Files.createDirectory(temporaryDirectory.resolve("commands"));
     ScriptCommand.writeFake(
         commands,
         "node",
         """
+        printf '%s\\n' "$*" >"${RUNNER_TEMP}/generator-arguments"
         printf '%s\\n' "${FAKE_REPORT}"
         exit "${FAKE_GENERATOR_EXIT}"
         """);

@@ -7,7 +7,11 @@ import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
 const { values } = parseArgs({
-    options: { root: { type: "string" }, "dry-run": { type: "boolean" } },
+    options: {
+        root: { type: "string" },
+        "dry-run": { type: "boolean" },
+        "build-sources": { type: "string" },
+    },
 });
 const root = path.resolve(
     values.root ?? fileURLToPath(new URL("..", import.meta.url)),
@@ -19,6 +23,19 @@ const SOURCE_REPOSITORY = "streamarr/streamarr-ffmpeg";
 const FFMPEG_RAW = `https://raw.githubusercontent.com/${SOURCE_REPOSITORY}`;
 const FFMPEG_API = `https://api.github.com/repos/${SOURCE_REPOSITORY}`;
 const INDEX = "Component source index\n======================\n\n";
+const RECORDS = "Build-source records\n====================\n";
+const ARCHITECTURES = ["amd64", "arm64"];
+// A clone's directory or name, its HTTPS remote and the full revision it resolved to. The fork's
+// release refuses an archive whose record has a line without a full revision.
+const BUILD_SOURCE =
+    /^[A-Za-z0-9._+/-]+ https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9._~+-]+)+ [0-9a-f]{40}$/;
+const BUILD_SOURCES_LIMIT = 64 * 1024;
+const RECORD_DIGEST = /^SHA-256 ([0-9a-f]{64})$/;
+// review-release reads every line whose first letters and digits spell the digest's name, in any
+// case, as a digest line, so SOURCE.txt is read the same way here.
+const DIGEST_LINE = /^[^A-Za-z0-9]*SHA-256/i;
+const isDigestLine = (line) => DIGEST_LINE.test(line);
+const hasDigestLine = (text) => text.split("\n").some(isDigestLine);
 const RECIPE = /^builder\/scripts\.d\/[^;]+\.sh$/;
 const DEPENDENCY_FILE = /^([a-z0-9-]+)\/DEPS$/;
 const SUBMODULE = /^([a-z0-9-]+)\/(.+) \(gitlink\)$/;
@@ -590,12 +607,106 @@ function replaceToken(text, reviewed, locked) {
     return text.replace(token(reviewed), locked);
 }
 
-function sourceAccess(source, components, replacements) {
+// SOURCE.txt carries the record of every pinned archive (ADR 0057) after the paragraph that opens
+// their section: the archive's name, its digest and its BUILD-SOURCES.txt indented by two spaces.
+function buildSourceSection(source) {
+    const heading = source.indexOf(RECORDS);
+    if (heading < 0) return undefined;
+    const start = source.indexOf("\n\n", heading) + 2;
+    const records = [];
+    let end = start;
+    for (const paragraph of source.slice(start).split("\n\n")) {
+        const record = sectionRecord(paragraph);
+        if (!record) break;
+        records.push(record);
+        end += paragraph.length + 2;
+    }
+    return { start, end, records };
+}
+
+// A record's second line is its only digest line, written as this generator writes it.
+function sectionRecord(paragraph) {
+    const [archive, digest, ...sources] = paragraph.split("\n");
+    const sha256 = digest?.match(RECORD_DIGEST)?.[1];
+    if (!sha256 || !sources.length || [archive, ...sources].some(isDigestLine)) return undefined;
+    if (!sources.every((line) => line.startsWith("  "))) return undefined;
+    return { archive, sha256, sources: sources.map((line) => line.slice(2)) };
+}
+
+const recordText = ({ archive, sha256, sources }) =>
+    `${archive}\nSHA-256 ${sha256}\n${sources.map((line) => `  ${line}\n`).join("")}\n`;
+
+// The text comes from a downloaded archive, so it is taken only in the shape the fork's release
+// writes, and a rejection never quotes it. A capture is named after the digest of the archive it
+// was verified against, so one from any other archive is never recorded under the locked digest.
+function readBuildSources(sha256) {
+    const directory = values["build-sources"];
+    const file = directory && path.join(directory, `build-sources-${sha256}.txt`);
+    const stats = file && fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stats) return { reason: "BUILD-SOURCES.txt not supplied" };
+    if (!stats.isFile()) return { reason: "BUILD-SOURCES.txt is not a regular file" };
+    if (stats.size > BUILD_SOURCES_LIMIT)
+        return { reason: "BUILD-SOURCES.txt is larger than 64 KiB" };
+    const text = fs.readFileSync(file, "latin1");
+    if (!text) return { reason: "BUILD-SOURCES.txt is empty" };
+    const sources = text.replace(/\n$/, "").split("\n");
+    const malformed = sources.findIndex((line) => !BUILD_SOURCE.test(line));
+    if (malformed >= 0)
+        return {
+            reason: `BUILD-SOURCES.txt line ${malformed + 1} is not a name, an HTTPS URL and a full revision`,
+        };
+    return { sources };
+}
+
+// A record under another digest describes other binaries, so only the locked archives keep one:
+// each from its BUILD-SOURCES.txt, or else the record SOURCE.txt already holds under its digest.
+function lockedRecord(architecture, { held, lock, manifest }) {
+    const archive = lock[`${architecture}_asset`];
+    const sha256 = lock[`${architecture}_sha256`];
+    const recorded = (digest) => held.find((record) => record.sha256 === digest);
+    const kept = recorded(sha256);
+    const { sources, reason } = readBuildSources(sha256);
+    if (!sources && kept) return { record: kept };
+    if (!sources) return { finding: `No build-source record: ${archive} (${reason})` };
+    const record = { archive, sha256, sources };
+    const reviewed = kept ?? recorded(manifest[`${architecture}_sha256`]);
+    if (reviewed?.sources.join("\n") === sources.join("\n")) return { record };
+    return { record, finding: `Build sources changed: ${archive}` };
+}
+
+// A record the run of records does not reach would stay in the prose under a digest the lock may
+// not name, so SOURCE.txt is refused rather than guessed at.
+function lockedRecords(source, lock, manifest) {
+    // review-release refuses a NUL byte, since some awk implementations end a line at one.
+    if (source.includes("\0")) throw new Error("SOURCE.txt cannot be read unambiguously (a NUL byte)");
+    const section = buildSourceSection(source);
+    const { start, end } = section ?? { start: 0, end: 0 };
+    if (hasDigestLine(source.slice(0, start)) || hasDigestLine(source.slice(end)))
+        throw new Error("SOURCE.txt has a SHA-256 line that is not a build-source record's digest line");
+    if (!section && values["build-sources"])
+        throw new Error("SOURCE.txt has no build-source records to replace");
+    if (!section) return { records: [], findings: [] };
+    const locked = ARCHITECTURES.map((architecture) =>
+        lockedRecord(architecture, { held: section.records, lock, manifest }),
+    );
+    return {
+        section,
+        records: locked.flatMap(({ record }) => (record ? [record] : [])),
+        findings: locked.flatMap(({ finding }) => (finding ? [finding] : [])),
+    };
+}
+
+// Each record is an archive's own account of its sources, so no rewrite of the prose reaches it.
+function sourceAccess(source, components, { replacements, section, records }) {
     if (!source.includes(INDEX))
         throw new Error("SOURCE.txt has no component source index");
-    let prose = source.slice(0, source.indexOf(INDEX));
-    for (const [reviewed, locked] of replacements)
-        prose = replaceToken(prose, reviewed, locked);
+    const prose = source.slice(0, source.indexOf(INDEX));
+    const { start, end } = section ?? { start: prose.length, end: prose.length };
+    const replaced = (text) =>
+        replacements.reduce(
+            (rewritten, [reviewed, locked]) => replaceToken(rewritten, reviewed, locked),
+            text,
+        );
     const index = components.map(
         (component) =>
             `${component.id} (${component.architectures.join(", ")})\n  ${component.role}\n` +
@@ -603,7 +714,13 @@ function sourceAccess(source, components, replacements) {
             `  Recipe: ${component.recipe}\n  Notices: see notices/sources.json (${component.id})\n` +
             (component.version_note ? `  ${component.version_note}\n` : ""),
     );
-    return prose + INDEX + index.join("\n");
+    return (
+        replaced(prose.slice(0, start)) +
+        records.map(recordText).join("") +
+        replaced(prose.slice(end)) +
+        INDEX +
+        index.join("\n")
+    );
 }
 
 const reviewedBytes = (file) => fs.readFileSync(path.join(root, "notices", file));
@@ -750,6 +867,8 @@ async function main() {
             ),
         ]),
     );
+    const reviewedSource = fs.readFileSync(path.join(root, "SOURCE.txt"), "utf8");
+    const { section, records, findings } = lockedRecords(reviewedSource, lock, manifest);
     const locked = lock.source_revision;
     const [reviewedPaths, lockedPaths] = await Promise.all([
         recipePaths(manifest.source_revision),
@@ -865,11 +984,11 @@ async function main() {
             ].filter(([reviewed, locked]) => reviewed !== locked);
         }),
     ];
-    const source = sourceAccess(
-        fs.readFileSync(path.join(root, "SOURCE.txt"), "utf8"),
-        components,
+    const source = sourceAccess(reviewedSource, components, {
         replacements,
-    );
+        section,
+        records,
+    });
     const referenced = new Set(
         components.flatMap((component) =>
             component.notices.map((notice) => notice.file),
@@ -884,6 +1003,7 @@ async function main() {
         ...[...report.changed].map((entry) => `License text changed: ${entry}`),
         ...[...report.added].map(([id, kind]) => `Added component: ${id}${kind}`),
         ...report.removed.map((id) => `Removed component: ${id}`),
+        ...findings,
     ];
     // The report's baseline is notices/sources.json. A rewrite for a new release moves its ffmpeg
     // entry away from the revision notices/manifest binds, which marks it unreviewed; a rewrite at

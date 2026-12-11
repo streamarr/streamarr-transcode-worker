@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -39,6 +40,9 @@ class FfmpegReleaseReviewTest {
   private static final String LOCKED_AMD64_SHA256 = reviewedOrFail("amd64_sha256");
   private static final String LOCKED_ARM64_SHA256 = reviewedOrFail("arm64_sha256");
   private static final String UNRECORDED_SHA256 = "d".repeat(64);
+  private static final String OTHER_DIGEST_LINE =
+      "SOURCE.txt has a SHA-256 line that is not a locked archive's digest line";
+  private static final String NUL_BYTE = "SOURCE.txt cannot be read unambiguously (a NUL byte)";
   private static final String PATCH = "debian/patches/0099-fix-qsv-av1-hdr-side-data.patch";
   private static final String CONTENTS_URL =
       "https://api.github.com/repos/streamarr/streamarr-ffmpeg/contents";
@@ -1064,6 +1068,67 @@ class FfmpegReleaseReviewTest {
     assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
   }
 
+  // vendor-notices.mjs writes a digest line only as `SHA-256 <locked digest>`, so any other line
+  // whose first letters and digits spell the digest's name, in any case, describes other binaries
+  // or was written by hand. Some awk implementations end a line at a NUL byte, which would hide
+  // the digest line behind it.
+  private static Stream<Arguments> otherDigestLines() {
+    return Stream.of(
+        Arguments.of("SHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("SHA-256 " + UNRECORDED_SHA256.toUpperCase(Locale.ROOT), OTHER_DIGEST_LINE),
+        Arguments.of("SHA-256 " + UNRECORDED_SHA256 + " ", OTHER_DIGEST_LINE),
+        Arguments.of("\tSHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("\u00a0SHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("\u000bSHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("- SHA-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("sha-256 " + UNRECORDED_SHA256, OTHER_DIGEST_LINE),
+        Arguments.of("SHA-256 " + LOCKED_AMD64_SHA256.toUpperCase(Locale.ROOT), OTHER_DIGEST_LINE),
+        Arguments.of("\u0000SHA-256 " + UNRECORDED_SHA256, NUL_BYTE));
+  }
+
+  @ParameterizedTest
+  @MethodSource("otherDigestLines")
+  @DisplayName(
+      "Should require human review when the source offer has a SHA-256 line that is not a locked"
+          + " archive's digest line")
+  void shouldRequireHumanReviewWhenTheSourceOfferHasASha256LineThatIsNotALockedArchivesDigestLine(
+      String digestLine, String reason) throws Exception {
+    var review = review().upstreamChanges("debian/changelog");
+    recordAnotherArchive(review, digestLine);
+    var reviewedInputs = review.reviewedInputs();
+
+    var result = review.execute();
+
+    assertThat(result.exitCode()).as(result.output()).isEqualTo(HUMAN_REVIEW_REQUIRED);
+    assertThat(result.output()).contains(reason);
+    assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
+  }
+
+  @ParameterizedTest
+  @MethodSource("otherDigestLines")
+  @DisplayName(
+      "Should refuse an approval when the source offer has a SHA-256 line that is not a locked"
+          + " archive's digest line")
+  void shouldRefuseAnApprovalWhenTheSourceOfferHasASha256LineThatIsNotALockedArchivesDigestLine(
+      String digestLine, String reason) throws Exception {
+    var review = review();
+    for (var input : List.of(review.inventory(), review.sourceAccess())) {
+      rebindRevision(input);
+    }
+    Files.writeString(
+        review.sourceAccess(),
+        Files.readString(review.sourceAccess())
+            .replace("releases/tag/" + reviewed("release"), "releases/tag/" + LOCKED_RELEASE));
+    recordAnotherArchive(review, digestLine);
+    var reviewedInputs = review.reviewedInputs();
+
+    var result = review.approved().execute();
+
+    assertThat(result.exitCode()).as(result.output()).isEqualTo(1);
+    assertThat(result.output()).contains(reason);
+    assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
+  }
+
   @Test
   @DisplayName("Should refuse an approval when the reviewed inputs describe another release")
   void shouldRefuseAnApprovalWhenTheReviewedInputsDescribeAnotherRelease() throws Exception {
@@ -1285,6 +1350,24 @@ class FfmpegReleaseReviewTest {
     var locked = key + "=" + reviewed(key);
     assertThat(Files.readString(lock)).contains(locked);
     Files.writeString(lock, Files.readString(lock).replace(locked, key + "=" + digest));
+  }
+
+  // Both locked records stay, so only the extra record's digest line can refuse the offer.
+  private static void recordAnotherArchive(ReviewFixture review, String digestLine)
+      throws IOException {
+    var index = "Component source index\n";
+    var sourceAccess = Files.readString(review.sourceAccess());
+    assertThat(sourceAccess)
+        .contains(index, "SHA-256 " + LOCKED_AMD64_SHA256, "SHA-256 " + LOCKED_ARM64_SHA256);
+    var unpinned =
+        """
+        streamarr-ffmpeg_99.0.0-1-streamarr.0_portable_linux64-gpl.tar.xz
+        %s
+          zvbi https://github.com/zapping-vbi/zvbi.git %s
+
+        """
+            .formatted(digestLine, "4".repeat(40));
+    Files.writeString(review.sourceAccess(), sourceAccess.replace(index, unpinned + index));
   }
 
   private static void rebindRevision(Path input) throws IOException {
