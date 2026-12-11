@@ -2440,11 +2440,20 @@ test("Should change nothing and fail when SOURCE.txt has no build-source records
     assert.deepEqual(inputs.map(read), arranged);
 });
 
+// A record of an archive that no lock pins any longer, under the digest line given.
+const STALE_DIGEST = "c".repeat(64);
+const staleRecord = (digestLine) =>
+    `${archives("8.1.1-1-streamarr.1").amd64}\n${digestLine}\n  ${IMPLIB_CLONE}\n\n`;
 for (const [name, layout] of [
-    ["a blank line too many parts it from the records before it", (records) => records.amd64 + "\n" + records.arm64],
-    ["it follows the paragraph after the records", (records) => records.amd64 + afterRecords(ALPHA_1) + records.arm64],
+    ["a blank line too many parts its record from the records before it", (records) => records.amd64 + "\n" + records.arm64],
+    ["its record follows the paragraph after the records", (records) => records.amd64 + afterRecords(ALPHA_1) + records.arm64],
+    ["its digest is written in capitals", (records) => records.amd64 + records.arm64 + staleRecord(`SHA-256 ${STALE_DIGEST.toUpperCase()}`)],
+    ["it ends in a space", (records) => records.amd64 + records.arm64 + staleRecord(`SHA-256 ${STALE_DIGEST} `)],
+    ["it is indented", (records) => records.amd64 + records.arm64 + staleRecord(`\tSHA-256 ${STALE_DIGEST}`)],
+    ["it names the digest in lower case", (records) => records.amd64 + records.arm64 + staleRecord(`sha-256 ${STALE_DIGEST}`)],
+    ["it is a source line of a record", (records) => records.amd64.replace(`  ${IMPLIB_CLONE}\n`, `  ${IMPLIB_CLONE}\n  SHA-256 ${STALE_DIGEST}\n`) + records.arm64],
 ]) {
-    test(`Should change nothing and fail when SOURCE.txt holds a build-source record outside its run of records because ${name}`, (t) => {
+    test(`Should change nothing and fail when SOURCE.txt has a SHA-256 line that is not a build-source record's digest line because ${name}`, (t) => {
         const { captures, read, run, supply, write } = fixture(t);
         const records = Object.fromEntries(ARCHITECTURES.map((architecture) => [
             architecture,
@@ -2458,7 +2467,7 @@ for (const [name, layout] of [
         const result = run("--build-sources", captures);
 
         assert.equal(result.status, 1, result.output);
-        assert.match(result.output, /SOURCE\.txt holds a build-source record outside its run of records/);
+        assert.match(result.output, /SOURCE\.txt has a SHA-256 line that is not a build-source record's digest line/);
         assert.deepEqual(inputs.map(read), arranged);
     });
 }

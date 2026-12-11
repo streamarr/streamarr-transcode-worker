@@ -103,8 +103,12 @@ writes one from the verified archive, and `tar -xJOf <archive> BUILD-SOURCES.txt
 save under that name. It takes a record only in the shape the fork's release writes, one clone
 per line as a name, an HTTPS URL and a full 40-character revision, and reports a record it could
 not take, or sources that differ from the reviewed release's, as a change to the inventory.
-Without the option it keeps a record already under a locked digest. `review-release` asks for a
-person, and `--approved` refuses, while `SOURCE.txt` lacks either locked archive's digest.
+Without the option it keeps a record already under a locked digest. It reads every line that
+opens with `SHA-256`, in any case and after spaces or tabs, as a digest line, and refuses a
+`SOURCE.txt` with one anywhere but as the second line of a record in that section's run of
+records, written `SHA-256 <digest>` in lowercase hexadecimal. `review-release` asks for a person,
+and `--approved` refuses, while `SOURCE.txt` lacks either locked archive's digest line or has any
+other digest line.
 
 The quilt patches under `debian/patches/`, upstream's and Streamarr's alike, are judged by what they do, not by their
 path: upstream's Linux build applies them to the FFmpeg tree before compiling, so a patch can

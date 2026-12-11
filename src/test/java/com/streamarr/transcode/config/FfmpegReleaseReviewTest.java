@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -39,6 +40,8 @@ class FfmpegReleaseReviewTest {
   private static final String LOCKED_AMD64_SHA256 = reviewedOrFail("amd64_sha256");
   private static final String LOCKED_ARM64_SHA256 = reviewedOrFail("arm64_sha256");
   private static final String UNRECORDED_SHA256 = "d".repeat(64);
+  private static final String OTHER_DIGEST_LINE =
+      "SOURCE.txt has a SHA-256 line that is not a locked archive's digest line";
   private static final String PATCH = "debian/patches/0099-fix-qsv-av1-hdr-side-data.patch";
   private static final String CONTENTS_URL =
       "https://api.github.com/repos/streamarr/streamarr-ffmpeg/contents";
@@ -1064,29 +1067,44 @@ class FfmpegReleaseReviewTest {
     assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
   }
 
-  @Test
+  // vendor-notices.mjs writes a digest line only as `SHA-256 <locked digest>`, so any other line
+  // that opens with the digest's name, in any case and after spaces or tabs, describes other
+  // binaries or was written by hand.
+  private static Stream<String> otherDigestLines() {
+    return Stream.of(
+        "SHA-256 " + UNRECORDED_SHA256,
+        "SHA-256 " + UNRECORDED_SHA256.toUpperCase(Locale.ROOT),
+        "SHA-256 " + UNRECORDED_SHA256 + " ",
+        "\tSHA-256 " + UNRECORDED_SHA256,
+        "sha-256 " + UNRECORDED_SHA256,
+        "SHA-256 " + LOCKED_AMD64_SHA256.toUpperCase(Locale.ROOT));
+  }
+
+  @ParameterizedTest
+  @MethodSource("otherDigestLines")
   @DisplayName(
-      "Should require human review when the source offer also holds a build-source record of an"
-          + " archive the lock does not pin")
-  void shouldRequireHumanReviewWhenTheSourceOfferAlsoHoldsABuildSourceRecordOfAnUnpinnedArchive()
-      throws Exception {
+      "Should require human review when the source offer has a SHA-256 line that is not a locked"
+          + " archive's digest line")
+  void shouldRequireHumanReviewWhenTheSourceOfferHasASha256LineThatIsNotALockedArchivesDigestLine(
+      String digestLine) throws Exception {
     var review = review().upstreamChanges("debian/changelog");
-    recordUnpinnedArchive(review);
+    recordAnotherArchive(review, digestLine);
     var reviewedInputs = review.reviewedInputs();
 
     var result = review.execute();
 
     assertThat(result.exitCode()).as(result.output()).isEqualTo(HUMAN_REVIEW_REQUIRED);
-    assertThat(result.output()).contains("build-source record of an archive the lock does not pin");
+    assertThat(result.output()).contains(OTHER_DIGEST_LINE);
     assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
   }
 
-  @Test
+  @ParameterizedTest
+  @MethodSource("otherDigestLines")
   @DisplayName(
-      "Should refuse an approval when the source offer also holds a build-source record of an"
-          + " archive the lock does not pin")
-  void shouldRefuseAnApprovalWhenTheSourceOfferAlsoHoldsABuildSourceRecordOfAnUnpinnedArchive()
-      throws Exception {
+      "Should refuse an approval when the source offer has a SHA-256 line that is not a locked"
+          + " archive's digest line")
+  void shouldRefuseAnApprovalWhenTheSourceOfferHasASha256LineThatIsNotALockedArchivesDigestLine(
+      String digestLine) throws Exception {
     var review = review();
     for (var input : List.of(review.inventory(), review.sourceAccess())) {
       rebindRevision(input);
@@ -1095,13 +1113,13 @@ class FfmpegReleaseReviewTest {
         review.sourceAccess(),
         Files.readString(review.sourceAccess())
             .replace("releases/tag/" + reviewed("release"), "releases/tag/" + LOCKED_RELEASE));
-    recordUnpinnedArchive(review);
+    recordAnotherArchive(review, digestLine);
     var reviewedInputs = review.reviewedInputs();
 
     var result = review.approved().execute();
 
     assertThat(result.exitCode()).as(result.output()).isEqualTo(1);
-    assertThat(result.output()).contains("build-source record of an archive the lock does not pin");
+    assertThat(result.output()).contains(OTHER_DIGEST_LINE);
     assertThat(review.reviewedInputs()).isEqualTo(reviewedInputs);
   }
 
@@ -1328,8 +1346,9 @@ class FfmpegReleaseReviewTest {
     Files.writeString(lock, Files.readString(lock).replace(locked, key + "=" + digest));
   }
 
-  // Both locked records stay, so only the extra record of other binaries can refuse the offer.
-  private static void recordUnpinnedArchive(ReviewFixture review) throws IOException {
+  // Both locked records stay, so only the extra record's digest line can refuse the offer.
+  private static void recordAnotherArchive(ReviewFixture review, String digestLine)
+      throws IOException {
     var index = "Component source index\n";
     var sourceAccess = Files.readString(review.sourceAccess());
     assertThat(sourceAccess)
@@ -1337,11 +1356,11 @@ class FfmpegReleaseReviewTest {
     var unpinned =
         """
         streamarr-ffmpeg_99.0.0-1-streamarr.0_portable_linux64-gpl.tar.xz
-        SHA-256 %s
+        %s
           zvbi https://github.com/zapping-vbi/zvbi.git %s
 
         """
-            .formatted(UNRECORDED_SHA256, "4".repeat(40));
+            .formatted(digestLine, "4".repeat(40));
     Files.writeString(review.sourceAccess(), sourceAccess.replace(index, unpinned + index));
   }
 

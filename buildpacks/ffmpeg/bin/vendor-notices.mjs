@@ -30,7 +30,12 @@ const ARCHITECTURES = ["amd64", "arm64"];
 const BUILD_SOURCE =
     /^[A-Za-z0-9._+/-]+ https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9._~+-]+)+ [0-9a-f]{40}$/;
 const BUILD_SOURCES_LIMIT = 64 * 1024;
-const RECORD_DIGEST = /^SHA-256 ([0-9a-f]{64})$/m;
+const RECORD_DIGEST = /^SHA-256 ([0-9a-f]{64})$/;
+// review-release reads every line that opens with the digest's name, in any case and after spaces
+// or tabs, as a digest line, so SOURCE.txt is read the same way here.
+const DIGEST_LINE = /^[ \t]*SHA-256/i;
+const isDigestLine = (line) => DIGEST_LINE.test(line);
+const hasDigestLine = (text) => text.split("\n").some(isDigestLine);
 const RECIPE = /^builder\/scripts\.d\/[^;]+\.sh$/;
 const DEPENDENCY_FILE = /^([a-z0-9-]+)\/DEPS$/;
 const SUBMODULE = /^([a-z0-9-]+)\/(.+) \(gitlink\)$/;
@@ -611,13 +616,21 @@ function buildSourceSection(source) {
     const records = [];
     let end = start;
     for (const paragraph of source.slice(start).split("\n\n")) {
-        const [archive, digest, ...sources] = paragraph.split("\n");
-        const sha256 = digest?.match(RECORD_DIGEST)?.[1];
-        if (!sha256 || !sources.length || !sources.every((line) => line.startsWith("  "))) break;
-        records.push({ archive, sha256, sources: sources.map((line) => line.slice(2)) });
+        const record = sectionRecord(paragraph);
+        if (!record) break;
+        records.push(record);
         end += paragraph.length + 2;
     }
     return { start, end, records };
+}
+
+// A record's second line is its only digest line, written as this generator writes it.
+function sectionRecord(paragraph) {
+    const [archive, digest, ...sources] = paragraph.split("\n");
+    const sha256 = digest?.match(RECORD_DIGEST)?.[1];
+    if (!sha256 || !sources.length || [archive, ...sources].some(isDigestLine)) return undefined;
+    if (!sources.every((line) => line.startsWith("  "))) return undefined;
+    return { archive, sha256, sources: sources.map((line) => line.slice(2)) };
 }
 
 const recordText = ({ archive, sha256, sources }) =>
@@ -666,8 +679,8 @@ function lockedRecord(architecture, { held, lock, manifest }) {
 function lockedRecords(source, lock, manifest) {
     const section = buildSourceSection(source);
     const { start, end } = section ?? { start: 0, end: 0 };
-    if (RECORD_DIGEST.test(source.slice(0, start)) || RECORD_DIGEST.test(source.slice(end)))
-        throw new Error("SOURCE.txt holds a build-source record outside its run of records");
+    if (hasDigestLine(source.slice(0, start)) || hasDigestLine(source.slice(end)))
+        throw new Error("SOURCE.txt has a SHA-256 line that is not a build-source record's digest line");
     if (!section && values["build-sources"])
         throw new Error("SOURCE.txt has no build-source records to replace");
     if (!section) return { records: [], findings: [] };
