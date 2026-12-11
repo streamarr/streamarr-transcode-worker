@@ -48,7 +48,6 @@ record SourceEndRule(
     @NonNull VideoDecision video,
     boolean copiesAudio,
     boolean padsAudio,
-    @NonNull @Singular("renditionStreamIndex") Set<Integer> renditionStreamIndexes,
     @NonNull @Singular("copiedRenditionStreamIndex") Set<Integer> copiedRenditionStreamIndexes,
     @NonNull @Singular("paddedRenditionStreamIndex") Set<Integer> paddedRenditionStreamIndexes) {
 

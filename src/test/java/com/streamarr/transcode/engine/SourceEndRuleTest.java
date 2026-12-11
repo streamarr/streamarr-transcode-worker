@@ -545,10 +545,6 @@ class SourceEndRuleTest {
             .startSequenceNumber(11)
             .mediaSegmentCount(14)
             .video(copy())
-            .renditionStreamIndex(AUDIO_INDEX)
-            .renditionStreamIndex(unobserved)
-            .renditionStreamIndex(unpadded)
-            .renditionStreamIndex(runningOn)
             .paddedRenditionStreamIndex(AUDIO_INDEX)
             .paddedRenditionStreamIndex(unobserved)
             .paddedRenditionStreamIndex(runningOn)
@@ -621,10 +617,6 @@ class SourceEndRuleTest {
             .startSequenceNumber(11)
             .mediaSegmentCount(14)
             .video(held())
-            .renditionStreamIndex(AUDIO_INDEX)
-            .renditionStreamIndex(unobserved)
-            .renditionStreamIndex(padded)
-            .renditionStreamIndex(runningOn)
             .paddedRenditionStreamIndex(padded)
             .build();
     var chosen =
@@ -821,8 +813,6 @@ class SourceEndRuleTest {
         .intervals(SegmentIntervals.onPlainGrid(6))
         .mediaSegmentCount(mediaSegmentCount)
         .video(held())
-        .renditionStreamIndex(COPIED_RENDITION_INDEX)
-        .renditionStreamIndex(ENCODED_RENDITION_INDEX)
         .copiedRenditionStreamIndex(COPIED_RENDITION_INDEX)
         .build();
   }
