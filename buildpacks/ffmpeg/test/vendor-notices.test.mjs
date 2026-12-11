@@ -2315,7 +2315,7 @@ for (const [name, file, listing] of [
 // Corresponding Source of that archive alone (ADR 0057).
 const reportLines = (output) => output.split("\n");
 
-test("Should replace the reviewed archives' build-source records with the BUILD-SOURCES.txt of each locked archive", (t) => {
+test("Should replace the reviewed archives' build-source records with each locked archive's own when both archives' BUILD-SOURCES.txt are supplied", (t) => {
     const { captures, read, recordBuildSources, run, supply, validate } = fixture(t);
     recordBuildSources(buildSourceRecords(REVIEWED_ARCHIVES, REVIEWED_DIGESTS));
     const resolved = { amd64: BUILD_SOURCES.amd64, arm64: [IMPLIB_CLONE, `Ne10 https://github.com/gnattu/Ne10.git ${"5".repeat(40)}`] };
@@ -2405,7 +2405,7 @@ for (const [name, supplyArm64, reason] of [
     ["is a directory", (supply, captures) => fs.mkdirSync(path.join(captures, `build-sources-${LOCKED_DIGESTS.arm64}.txt`), { recursive: true }), "BUILD-SOURCES.txt is not a regular file"],
     ["was captured from an archive the release has since replaced", (supply) => supply(buildSourcesFile(BUILD_SOURCES.arm64), "f".repeat(64)), "BUILD-SOURCES.txt not supplied"],
 ]) {
-    test(`Should write no build-source record of a locked archive whose BUILD-SOURCES.txt ${name}`, (t) => {
+    test(`Should write no build-source record of a locked archive when its BUILD-SOURCES.txt ${name}`, (t) => {
         const { captures, read, recordBuildSources, run, supply } = fixture(t);
         recordBuildSources(buildSourceRecords(REVIEWED_ARCHIVES, REVIEWED_DIGESTS));
         supply("amd64", buildSourcesFile(BUILD_SOURCES.amd64));
