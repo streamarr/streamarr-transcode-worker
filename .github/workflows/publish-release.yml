@@ -52,11 +52,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          distribution: zulu
-          java-version: '25'
-          cache: maven
+      - name: Set up Maven
+        uses: streamarr/streamarr-workflows/.github/actions/setup-maven@5a831e70d8f6c2738f37400059a39a067e83b5aa
       - uses: ./.github/actions/prepare-ffmpeg
       - uses: buildpacks/github-actions/setup-pack@e3b14c6e906f91da358e01dc2849ce068188107f # v5.12.5
       - name: Build the unpublished image and verify its media runtime
