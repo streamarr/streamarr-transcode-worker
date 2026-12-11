@@ -1,7 +1,6 @@
 package com.streamarr.transcode.engine.subtitle;
 
 import com.streamarr.transcode.engine.subtitle.SubtitleSource.SubtitleFile;
-import java.nio.file.Path;
 import java.util.List;
 import lombok.NonNull;
 
@@ -24,38 +23,37 @@ final class SubtitleFiles {
       throws InterruptedException {
     for (var requestIndex = 0; requestIndex < tracks.size(); requestIndex++) {
       var track = tracks.get(requestIndex);
-      if (!(track.source() instanceof SubtitleFile(var file))) {
+      if (!(track.source() instanceof SubtitleFile subtitleFile)) {
         continue;
       }
 
-      if (file.isEmpty()) {
-        results.settle(
-            requestIndex,
-            new FailedSubtitleTrack(
-                SubtitleTrackFailureReason.SOURCE_UNAVAILABLE,
-                "the subtitle file did not resolve under the source root"));
-        continue;
-      }
-
-      switch (decide(file.get())) {
+      switch (decide(subtitleFile)) {
         case SubtitleGate.Passed(var streamIndex, var codec) ->
-            deliver(new GatedTrack(requestIndex, streamIndex, track, codec), file.get(), results);
+            deliver(new GatedTrack(requestIndex, streamIndex, track, codec), subtitleFile, results);
         case SubtitleGate.Failed(var reason, var diagnostic) ->
             results.settle(requestIndex, new FailedSubtitleTrack(reason, diagnostic));
       }
     }
   }
 
-  private SubtitleGate.Decision decide(Path file) throws InterruptedException {
-    return switch (probe.probe(file)) {
+  private SubtitleGate.Decision decide(SubtitleFile subtitleFile) throws InterruptedException {
+    var file = subtitleFile.file();
+    if (file.isEmpty()) {
+      return new SubtitleGate.Failed(
+          SubtitleTrackFailureReason.SOURCE_UNAVAILABLE,
+          "the subtitle file did not resolve under the source root");
+    }
+
+    return switch (probe.probe(file.get())) {
       case FileProbe.Streams(var streams, _) -> SubtitleGate.decideFile(streams);
       case FileProbe.Failure(var reason, var diagnostic) ->
           new SubtitleGate.Failed(reason, diagnostic);
     };
   }
 
-  private void deliver(GatedTrack track, Path file, TrackResults results)
+  // The gate passes only a file that resolved and was probed.
+  private void deliver(GatedTrack track, SubtitleFile subtitleFile, TrackResults results)
       throws InterruptedException {
-    results.settle(track, documents.deliverFileTrack(track, file));
+    results.settle(track, documents.deliverFileTrack(track, subtitleFile.file().orElseThrow()));
   }
 }
