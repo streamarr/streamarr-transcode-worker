@@ -523,6 +523,33 @@ class TranscodeWorkerSubtitleExtractionTest {
                 ByteString.EMPTY));
   }
 
+  @Test
+  @DisplayName(
+      "Should report each font attachment beside the ASS track's failure when its document is"
+          + " longer than the document length limit that the server stated")
+  void shouldReportEachFontBesideTheAssTracksFailureWhenItsDocumentIsLongerThanTheStatedLimit()
+      throws Exception {
+    var limited =
+        ScriptedWorkerRuntime.accepting(
+            subtitleLimits().setSubtitleDocumentLengthLimitBytes(utf8(ASS_DOCUMENT).length - 1L));
+    var tools =
+        new ScriptedSubtitleTools()
+            .probing(FONT_STREAMS)
+            .document(ASS, utf8(ASS_DOCUMENT))
+            .font(TRUETYPE, bytes(3000, 0x54))
+            .font(OPENTYPE, OPENTYPE_BYTES);
+
+    var report =
+        extract(limited, tools.launcher(), extractionRequestBuilder().addTracks(streamTrack(ASS)));
+
+    assertThat(report.result())
+        .isEqualTo(tracks(failed(SubtitleTrackFailure.SUBTITLE_TRACK_FAILURE_DOCUMENT_TOO_LARGE)));
+    assertThat(report.documents()).isEmpty();
+    assertThat(report.fonts())
+        .extracting(font -> font.header().getStreamIndex(), font -> font.content().size())
+        .containsExactly(tuple(TRUETYPE, 3000), tuple(OPENTYPE, OPENTYPE_BYTES.length));
+  }
+
   // The contract states both limits as unsigned 64-bit counts.
   @ParameterizedTest(name = "a stated limit of {0}")
   @MethodSource("limitsAboveTheLargestSignedLength")

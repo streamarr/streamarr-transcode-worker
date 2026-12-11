@@ -61,7 +61,7 @@ public final class SubtitleExtractor {
     files.run(tracks, results);
 
     var fonts =
-        results.deliversAnAssDocument()
+        results.settledAnAssTrack()
             ? new FontReads(processes, commands).read(media, streams, limits)
             : List.<SubtitleFont>of();
     return results.extraction(fonts);

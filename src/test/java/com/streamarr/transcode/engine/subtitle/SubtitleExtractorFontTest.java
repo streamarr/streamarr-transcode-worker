@@ -180,8 +180,8 @@ class SubtitleExtractorFontTest {
   }
 
   @Test
-  @DisplayName("Should read no font when the report holds no ASS document")
-  void shouldReadNoFontWhenTheReportHoldsNoAssDocument() throws InterruptedException {
+  @DisplayName("Should read no font when the request holds no ASS track")
+  void shouldReadNoFontWhenTheRequestHoldsNoAssTrack() throws InterruptedException {
     var tools =
         new ScriptedSubtitleTools()
             .probing(MEDIA_STREAMS)
@@ -220,23 +220,75 @@ class SubtitleExtractorFontTest {
   }
 
   @Test
-  @DisplayName("Should read no font when the ASS track fails")
-  void shouldReadNoFontWhenTheAssTrackFails() throws InterruptedException {
+  @DisplayName("Should deliver each font attachment when the ASS track fails")
+  void shouldDeliverEachFontAttachmentWhenTheAssTrackFails() throws InterruptedException {
     var tools =
-        new ScriptedSubtitleTools()
-            .probing(MEDIA_STREAMS)
+        assTrackWithFonts()
             .document(
                 ASS,
                 ScriptedSubtitleTools.readingInput()
                     .exitCode(1)
                     .stderr("[in#0/matroska @ 0xaaaab48e0a10] Error opening input files\n"));
-    var launcher = tools.launcher();
 
-    var extraction = extractor(launcher).extract(request(track(ASS)).build());
+    var extraction = extractor(tools.launcher()).extract(request(track(ASS)).build());
 
     assertThat(outcomes(extraction)).containsExactly("EXTRACTION_FAILED");
-    assertThat(extraction.fonts()).isEmpty();
-    assertThat(launcher.commands(ATTEMPT_ID)).noneMatch(SubtitleExtractorFontTest::isFontDump);
+    assertThat(extraction.fonts()).extracting(SubtitleFont::streamIndex).containsExactly(3, 4);
+  }
+
+  @Test
+  @DisplayName(
+      "Should deliver each font attachment when the ASS track's document is longer than the"
+          + " document length limit")
+  void shouldDeliverEachFontAttachmentWhenTheAssTracksDocumentIsLongerThanTheDocumentLimit()
+      throws InterruptedException {
+    var limit = OptionalLong.of(utf8(ASS_DOCUMENT).length - 1L);
+    var request = request(track(ASS)).limits(limits().documentLengthLimit(limit).build()).build();
+
+    var extraction = extractor(assTrackWithFonts().launcher()).extract(request);
+
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
+    assertThat(extraction.fonts()).extracting(SubtitleFont::streamIndex).containsExactly(3, 4);
+  }
+
+  @Test
+  @DisplayName(
+      "Should deliver each font attachment when the ASS track's pass writes past its output limit")
+  void shouldDeliverEachFontAttachmentWhenTheAssTracksPassWritesPastItsOutputLimit()
+      throws InterruptedException {
+    var tools = assTrackWithFonts();
+    var launcher = tools.launcherWritingWithoutEnd(Run.PASS);
+    var request =
+        request(track(ASS)).limits(limits().documentLengthLimit(OptionalLong.of(1)).build());
+
+    var extraction = extractor(launcher).extract(request.build());
+
+    assertThat(outcomes(extraction)).containsExactly("DOCUMENT_TOO_LARGE");
+    assertThat(extraction.fonts()).extracting(SubtitleFont::streamIndex).containsExactly(3, 4);
+  }
+
+  @Test
+  @DisplayName("Should deliver the media file's fonts when a subtitle file's ASS track fails")
+  void shouldDeliverTheMediaFilesFontsWhenASubtitleFilesAssTrackFails()
+      throws InterruptedException {
+    var tools =
+        assTrackWithFonts()
+            .probing(
+                ASS_FILE,
+                """
+                {"streams": [{"index": 0, "codec_name": "ass", "codec_type": "subtitle"}]}
+                """)
+            .fileDocument(
+                ASS_FILE,
+                ScriptedProcess.builder()
+                    .output(new byte[0])
+                    .exitCode(1)
+                    .stderr(ASS_FILE + ": Invalid data found when processing input\n"));
+
+    var extraction = extractor(tools.launcher()).extract(request(fileTrack(ASS_FILE)).build());
+
+    assertThat(outcomes(extraction)).containsExactly("EXTRACTION_FAILED");
+    assertThat(extraction.fonts()).extracting(SubtitleFont::streamIndex).containsExactly(3, 4);
   }
 
   @Test
