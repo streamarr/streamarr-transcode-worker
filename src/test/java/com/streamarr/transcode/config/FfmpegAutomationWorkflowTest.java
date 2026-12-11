@@ -1099,7 +1099,10 @@ class FfmpegAutomationWorkflowTest {
         stepNamed(listOfMaps(map(jobs.get("seed_maven")).get("steps")), "Seed Maven dependencies");
     assertThat(seed.get("uses").toString())
         .matches("streamarr/streamarr-workflows/.github/actions/setup-maven@[a-f0-9]{40}");
-    assertThat(map(seed.get("with"))).containsEntry("seed", "true");
+    assertThat(map(seed.get("with")))
+        .containsEntry("seed", "true")
+        .containsEntry("seed-test", "CircularLineBufferTest");
+
     for (var name : List.of("verify", "smoke")) {
       var job = map(jobs.get(name));
       assertThat(job).containsEntry("needs", "seed_maven");
@@ -1107,6 +1110,7 @@ class FfmpegAutomationWorkflowTest {
           .containsEntry("uses", seed.get("uses"))
           .doesNotContainKey("with");
     }
+
     var image = stepNamed(listOfMaps(map(jobs.get("image")).get("steps")), "Set up Maven");
     assertThat(map(image.get("with")))
         .containsEntry("seed", "${{ matrix.architecture == 'arm64' }}");
