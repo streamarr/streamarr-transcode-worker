@@ -550,13 +550,16 @@ class SourceEndRuleTest {
             .paddedRenditionStreamIndex(runningOn)
             .build();
     var chosen =
-        new ChosenSourceStreams(
-            List.of(VIDEO_INDEX, AUDIO_INDEX, unobserved, unpadded, runningOn),
-            List.of(
-                video,
-                endingBeforeTheStart,
-                audioEndingAt84Seconds().sourceIndex(runningOn).build()),
-            Set.of());
+        ChosenSourceStreams.builder()
+            .streamIndexes(List.of(VIDEO_INDEX, AUDIO_INDEX, unobserved, unpadded, runningOn))
+            .observed(
+                List.of(
+                    video,
+                    endingBeforeTheStart,
+                    audioEndingAt84Seconds().sourceIndex(runningOn).build()))
+            .possiblyShown(Set.of())
+            .hasCompleteTimingHeader(true)
+            .build();
 
     var report = rule.reportOn(chosen, OptionalInt.of(13));
 
@@ -620,18 +623,58 @@ class SourceEndRuleTest {
             .paddedRenditionStreamIndex(padded)
             .build();
     var chosen =
-        new ChosenSourceStreams(
-            List.of(VIDEO_INDEX, AUDIO_INDEX, unobserved, padded, runningOn),
-            List.of(
-                VIDEO_ENDING_AT_64_SECONDS,
-                endingBeforeTheStart,
-                audioEndingAt84Seconds().sourceIndex(runningOn).build()),
-            Set.of());
+        ChosenSourceStreams.builder()
+            .streamIndexes(List.of(VIDEO_INDEX, AUDIO_INDEX, unobserved, padded, runningOn))
+            .observed(
+                List.of(
+                    VIDEO_ENDING_AT_64_SECONDS,
+                    endingBeforeTheStart,
+                    audioEndingAt84Seconds().sourceIndex(runningOn).build()))
+            .possiblyShown(Set.of())
+            .hasCompleteTimingHeader(true)
+            .build();
 
     assertThat(rule.unfilledStreamsWithoutSamples(chosen))
         .containsExactly(
             new StreamWithoutSamples(AUDIO_INDEX, Duration.ofSeconds(66)),
             new StreamWithoutSamples(unobserved, Duration.ofSeconds(66)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("streamsReadBeforeTheFirstSegment")
+  @DisplayName("Should require mapped video and missing audio when only preroll was read")
+  void shouldRequireMappedVideoAndMissingAudioWhenOnlyPrerollWasRead(
+      String description, ChosenSourceStreams streams, List<StreamWithoutSamples> expected) {
+    var rule =
+        SourceEndRule.builder()
+            .intervals(SegmentIntervals.onPlainGrid(6))
+            .startSequenceNumber(15)
+            .mediaSegmentCount(17)
+            .video(copy())
+            .build();
+
+    assertThat(rule.unfilledStreamsOnMissingAudioPacket(streams))
+        .containsExactlyElementsOf(expected);
+  }
+
+  static Stream<Arguments> streamsReadBeforeTheFirstSegment() {
+    var preroll =
+        ChosenSourceStreams.builder()
+            .streamIndexes(List.of(VIDEO_INDEX, AUDIO_INDEX))
+            .observed(List.of(AUDIO_ENDING_AT_84_SECONDS))
+            .possiblyShown(Set.of())
+            .hasCompleteTimingHeader(true)
+            .build();
+    var at = Duration.ofSeconds(90);
+    return Stream.of(
+        Arguments.of(
+            "audio preroll with both streams mapped",
+            preroll,
+            List.of(
+                new StreamWithoutSamples(VIDEO_INDEX, at),
+                new StreamWithoutSamples(AUDIO_INDEX, at))),
+        Arguments.of("no video mapping", chosen(AUDIO_ENDING_AT_84_SECONDS), List.of()),
+        Arguments.of("only video ended", chosen(VIDEO_ENDING_AT_64_SECONDS), List.of()));
   }
 
   // The attempt starts at segment 11, at 66 s, and the video ends at 64 s.
@@ -649,9 +692,7 @@ class SourceEndRuleTest {
             .mediaSegmentCount(14)
             .video(video)
             .build();
-    var chosen =
-        new ChosenSourceStreams(
-            List.of(VIDEO_INDEX), List.of(VIDEO_ENDING_AT_64_SECONDS), Set.of());
+    var chosen = chosen(VIDEO_ENDING_AT_64_SECONDS);
 
     assertThat(rule.unfilledStreamsWithoutSamples(chosen))
         .containsExactly(new StreamWithoutSamples(VIDEO_INDEX, Duration.ofSeconds(66)));
@@ -820,8 +861,12 @@ class SourceEndRuleTest {
   // The streams that the stream mapping chose, each with samples that the framecrc showed.
   private static ChosenSourceStreams chosen(ObservedSourceStream... streams) {
     var observed = List.of(streams);
-    return new ChosenSourceStreams(
-        observed.stream().map(ObservedSourceStream::sourceIndex).toList(), observed, Set.of());
+    return ChosenSourceStreams.builder()
+        .streamIndexes(observed.stream().map(ObservedSourceStream::sourceIndex).toList())
+        .observed(observed)
+        .possiblyShown(Set.of())
+        .hasCompleteTimingHeader(true)
+        .build();
   }
 
   // 14 segments of 6 s: the last advertised segment, 13, runs from 78 s to 84 s.

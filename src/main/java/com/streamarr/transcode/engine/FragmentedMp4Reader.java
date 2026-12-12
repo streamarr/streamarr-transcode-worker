@@ -90,7 +90,10 @@ final class FragmentedMp4Reader {
     var moovHeader =
         readHeader()
             .map(header -> requireType(header, "moov", missing))
-            .orElseThrow(() -> unexpected(missing, "moov", "the end of the stream"));
+            .orElseThrow(
+                () ->
+                    unexpected(
+                        Reason.END_OF_FILE_AFTER_FILE_TYPE, "moov", "the end of the stream"));
     readBox(moovHeader, ftypHeader.size());
     var boxes = unitBoxes.takePair();
     var ftyp = boxes.first();

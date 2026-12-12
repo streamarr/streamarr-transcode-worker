@@ -86,6 +86,21 @@ record SourceEndRule(
         .toList();
   }
 
+  // A transport stream seek can yield only audio preroll even when the video is mapped.
+  List<StreamWithoutSamples> unfilledStreamsOnMissingAudioPacket(
+      @NonNull ChosenSourceStreams chosen) {
+    if (!chosen.hasCompleteTimingHeader()
+        || !chosen.streamIndexes().contains(video.streamIndex())
+        || chosen.observed().isEmpty()) {
+      return List.of();
+    }
+
+    var unfilled = unfilledStreamsWithoutSamples(chosen);
+    return unfilled.stream().anyMatch(stream -> stream.streamIndex() != video.streamIndex())
+        ? unfilled
+        : List.of();
+  }
+
   private List<StreamWithoutSamples> paddedStreamsWithoutSamples(ChosenSourceStreams chosen) {
     return streamsWithoutSamples(chosen).filter(stream -> pads(stream.streamIndex())).toList();
   }

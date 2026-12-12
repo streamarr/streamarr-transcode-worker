@@ -36,9 +36,9 @@ public sealed interface AttemptOutcome {
   }
 
   /**
-   * FFmpeg exited cleanly or at the stop at the advertised end, and the attempt has no sample of a
-   * stream that it neither pads with silence nor holds as its last frame. Every attempt that starts
-   * at the same segment reads the same samples.
+   * FFmpeg exited cleanly, stopped at the advertised end or lacked an AC-3 or E-AC-3 packet for the
+   * movie header. The attempt has no sample of a stream that it neither pads with silence nor holds
+   * as its last frame. Every attempt that starts at the same segment reads the same samples.
    *
    * @param streams each such stream, in the order that FFmpeg maps the chosen streams
    */
