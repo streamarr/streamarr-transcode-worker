@@ -79,8 +79,9 @@ class Fmp4ArchitectureTest {
   }
 
   @Test
-  @DisplayName("Should keep production fragmented MP4 processing independent of the job lifecycle")
-  void shouldKeepProductionFragmentedMp4ProcessingIndependentOfTheJobLifecycle() {
+  @DisplayName(
+      "Should stay independent of the job lifecycle when production code processes fragmented MP4")
+  void shouldStayIndependentOfTheJobLifecycleWhenProductionCodeProcessesFragmentedMp4() {
     var output =
         new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)

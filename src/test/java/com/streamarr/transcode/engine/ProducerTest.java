@@ -2764,7 +2764,8 @@ class ProducerTest {
   @DisplayName(
       "Should build a fragment's samples only once the worker's budget also holds their heap when"
           + " another attempt's reservations leave room for the fragment's bytes alone")
-  void shouldBuildAFragmentsSamplesOnlyOnceTheWorkersBudgetAlsoHoldsTheirHeap() {
+  void
+      shouldBuildAFragmentsSamplesOnlyOnceTheWorkersBudgetAlsoHoldsTheirHeapWhenOtherReservationsLeaveRoomForItsBytesAlone() {
     var workerBudget = SegmentMemoryBudget.forSlots(1);
     var samples = 1_000;
     var initializationSegment =
