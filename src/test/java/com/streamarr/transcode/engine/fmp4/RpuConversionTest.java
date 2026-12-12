@@ -156,6 +156,11 @@ class RpuConversionTest {
             "a final extension block that overlaps the CRC32",
             SyntheticRpus.profile7().emptyBlocks(8).withoutLastSyntaxByte().payload(),
             "syntax runs into its CRC32"),
+        // A 24-byte claim consumes later blocks, leaving too few bits for a subsequent field.
+        Arguments.of(
+            "an extension block that leaves the RPU short of bits",
+            SyntheticRpus.profile7().firstBlockClaiming(24).payload(),
+            "ends before its syntax"),
         Arguments.of(
             "an extension block that claims more bytes than the RPU holds",
             SyntheticRpus.profile7().firstBlockClaiming(1_000).payload(),
@@ -287,11 +292,11 @@ class RpuConversionTest {
             SyntheticRpus.profile7().lumaMappingIdc(2).payload(),
             "mapping_idc 2"),
         Arguments.of(
-            "a piece of mapping_idc 4294967296, which is 0 in 32 bits",
+            "a mapping_idc of 4294967296 whose code needs 32 leading zeros",
             SyntheticRpus.profile7().lumaMappingIdc(4_294_967_296L).payload(),
             "leading zeros"),
         Arguments.of(
-            "a piece of mapping_idc 4294967297, which is 1 in 32 bits",
+            "a mapping_idc of 4294967297 whose code needs 32 leading zeros",
             SyntheticRpus.profile7().lumaMappingIdc(4_294_967_297L).payload(),
             "leading zeros"),
         Arguments.of(

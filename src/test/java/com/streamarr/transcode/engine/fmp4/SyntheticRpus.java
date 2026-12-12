@@ -421,7 +421,7 @@ public final class SyntheticRpus {
       return this;
     }
 
-    Builder polynomialOrder(int order) {
+    public Builder polynomialOrder(int order) {
       polynomialOrder = order;
       return this;
     }
@@ -431,7 +431,7 @@ public final class SyntheticRpus {
       return this;
     }
 
-    Builder mmrOrder(int order) {
+    public Builder mmrOrder(int order) {
       mmrOrder = order;
       return this;
     }
@@ -634,7 +634,7 @@ public final class SyntheticRpus {
       sink.u(0, fractionBits);
       for (var power = 2; power <= polynomialOrder; power++) {
         integerPart(sink, 0);
-        sink.u(0, fractionBits);
+        sink.u(1, fractionBits);
       }
     }
 
