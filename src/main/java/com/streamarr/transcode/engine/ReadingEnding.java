@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
+import lombok.NonNull;
 
 /** Why a producer stopped reading FFmpeg's output. */
 sealed interface ReadingEnding {
@@ -12,6 +13,10 @@ sealed interface ReadingEnding {
    */
   static ReadingEnding refused(FragmentedMp4Exception exception) {
     var failure = new Failed(ProducerFailure.of(exception.getReason()), exception.getMessage());
+    if (exception.getReason() == Reason.END_OF_FILE_AFTER_FILE_TYPE) {
+      return new MissingMovie(failure);
+    }
+
     if (exception.getReason() == Reason.UNSIZED_BOX) {
       return new UnsizedBox(failure);
     }
@@ -41,9 +46,12 @@ sealed interface ReadingEnding {
   /** The output ended inside a box or after a moof with no mdat. */
   record TruncatedOutput(Failed failure) implements ReadingEnding {}
 
+  /** FFmpeg wrote a complete ftyp and no bytes of the moov. */
+  record MissingMovie(@NonNull Failed failure) implements ReadingEnding {}
+
   /**
-   * The output reached a box that declares no size, as the mp4 muxer writes a moov when a sample
-   * entry needs a packet that the attempt never read. FFmpeg may still be writing.
+   * The output reached a box that declares no size, as earlier muxers wrote a partial moov for a
+   * sample entry without a packet. FFmpeg may still be writing.
    */
   record UnsizedBox(Failed failure) implements ReadingEnding {}
 

@@ -110,7 +110,13 @@ final class SourceStreamObservation {
     var streamIndexes = new TreeMap<>(sourceIndexes).values().stream().distinct().toList();
     var possiblyShown =
         streamsOfUnclearRecords.stream().map(sourceIndexes::get).collect(Collectors.toSet());
-    return new ChosenSourceStreams(streamIndexes, streams(), possiblyShown);
+    return ChosenSourceStreams.builder()
+        .streamIndexes(streamIndexes)
+        .observed(streams())
+        .possiblyShown(possiblyShown)
+        .hasCompleteTimingHeader(
+            !sourceIndexes.isEmpty() && sourceIndexes.keySet().equals(timeBases.keySet()))
+        .build();
   }
 
   /**

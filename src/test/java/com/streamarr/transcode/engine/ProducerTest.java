@@ -87,7 +87,7 @@ class ProducerTest {
   // A scripted FFmpeg writes no framecrc of the source's streams.
   private static final SourceEnd NOTHING_READ_FROM_THE_SOURCE =
       new SourceEnd(List.of(), Optional.empty());
-  // The mp4 muxer writes a moov with no size when the AC-3 or E-AC-3 sample entry has no packet.
+  // Earlier muxers left the moov unsized when the AC-3 or E-AC-3 sample entry lacked a packet.
   private static final byte[] UNSIZED_MOOV =
       IsoBoxes.concat(IsoBoxes.ftyp(), IsoBoxes.header(0, "moov"));
   private static final String REPLACEMENT_COPY_RECORDING = "07-copy-seek30.fmp4";
@@ -3815,6 +3815,99 @@ class ProducerTest {
     assertThat(sink.acceptedNames()).isEmpty();
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"AC3 packets", "EAC3 packets parsed"})
+  @DisplayName(
+      "Should report the missing audio sample when FFmpeg cannot write the movie after ftyp")
+  void shouldReportTheMissingAudioSampleWhenFfmpegCannotWriteTheMovieAfterFtyp(String packet) {
+    var process =
+        missingMovie()
+            .stderr(
+                FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE
+                    + """
+                [mp4 @ 0xabc] Cannot write moov atom before %s.
+                [out#0/mp4 @ 0xdef] Error writing trailer: Invalid argument
+                """
+                        .formatted(packet))
+            .build();
+
+    assertMissingAudioWithoutDelivery(process);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("missingMoviesWithoutEvidenceOfMissingAudio")
+  @DisplayName("Should reject malformed output when a missing movie does not prove missing audio")
+  void shouldRejectMalformedOutputWhenAMissingMovieDoesNotProveMissingAudio(
+      String description, ScriptedProcess.ScriptedProcessBuilder builder) {
+    assertMalformedOutputWithoutDelivery(builder.build());
+  }
+
+  static Stream<Arguments> missingMoviesWithoutEvidenceOfMissingAudio() {
+    var noPacket = "[mp4 @ 0xabc] Cannot write moov atom before AC3 packets.";
+    var videoAlone = FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE;
+    var noAudio = videoAlone + noPacket;
+    return Stream.of(
+        Arguments.of("other exit", missingMovie().exitCode(1).stderr(noAudio)),
+        Arguments.of(
+            "another muxing error",
+            missingMovie().stderr(videoAlone + "[mp4 @ 0xabc] Invalid argument")),
+        Arguments.of("no framecrc", missingMovie().stderr(noPacket)),
+        Arguments.of(
+            "missing audio time base despite a packet",
+            missingMovie()
+                .stderr(
+                    FramecrcFixtures.VIDEO_AND_AUDIO_WITH_A_RECORD_OF_EACH.replace(
+                            "#tb 1: 1/48000\n", "")
+                        + noPacket)),
+        Arguments.of(
+            "only an audio mapping",
+            missingMovie()
+                .stderr(
+                    """
+                Stream mapping:
+                  Stream #0:1 -> #1:1 (copy)
+                """
+                        + noPacket)),
+        Arguments.of(
+            "no video samples",
+            missingMovie()
+                .stderr(
+                    """
+                Stream mapping:
+                  Stream #0:0 -> #1:0 (copy)
+                  Stream #0:1 -> #1:1 (copy)
+                #tb 0: 1/1000
+                #tb 1: 1/48000
+                """
+                        + noPacket)),
+        Arguments.of(
+            "message outside the muxer", missingMovie().stderr(videoAlone + "title: " + noPacket)),
+        Arguments.of(
+            "incomplete drain", missingMovie().stderr(noAudio).errorOutputOutlivesExit(true)),
+        Arguments.of(
+            "both have samples",
+            missingMovie()
+                .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_A_RECORD_OF_EACH + noPacket)),
+        Arguments.of(
+            "another box follows ftyp",
+            missingMovie()
+                .output(IsoBoxes.concat(IsoBoxes.ftyp(), IsoBoxes.box("free")))
+                .stderr(noAudio)));
+  }
+
+  private static ScriptedProcess.ScriptedProcessBuilder missingMovie() {
+    return ScriptedProcess.builder().output(IsoBoxes.ftyp()).exitCode(234);
+  }
+
+  @Test
+  @DisplayName("Should terminate FFmpeg when it closes output after ftyp and fails to exit")
+  void shouldTerminateFfmpegWhenItClosesOutputAfterFtypAndFailsToExit() {
+    var process = missingMovie().exitTiming(ExitTiming.WHEN_TEST_EXITS).build();
+
+    assertMalformedOutputAndTermination(process);
+    assertThat(sink.acceptedNames()).isEmpty();
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("unsizedMoovsThatShowNoStreamWithoutSamples")
   @DisplayName(
@@ -3824,6 +3917,10 @@ class ProducerTest {
       String description, ScriptedProcess.ScriptedProcessBuilder builder) {
     var process = builder.output(UNSIZED_MOOV).exitTiming(ExitTiming.AT_LAUNCH).build();
 
+    assertMalformedOutputWithoutDelivery(process);
+  }
+
+  private void assertMalformedOutputWithoutDelivery(ScriptedProcess process) {
     var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
 
     try {
@@ -3864,6 +3961,10 @@ class ProducerTest {
             .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
             .build();
 
+    assertMalformedOutputAndTermination(process);
+  }
+
+  private void assertMalformedOutputAndTermination(ScriptedProcess process) {
     var producer =
         producerLaunching(process)
             .intervals(SegmentIntervals.onPlainGrid(6))
@@ -3886,6 +3987,10 @@ class ProducerTest {
             .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
             .build();
 
+    assertMissingAudioWithoutDelivery(process);
+  }
+
+  private void assertMissingAudioWithoutDelivery(ScriptedProcess process) {
     var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
 
     assertThat(producer.outcome())

@@ -301,7 +301,7 @@ class FragmentedMp4ReaderTest {
   @Test
   @DisplayName("Should fail when the stream ends after ftyp")
   void shouldFailWhenTheStreamEndsAfterFtyp() {
-    assertFailure(readerOf(ftyp()), Reason.MISSING_INITIALIZATION_SEGMENT);
+    assertFailure(readerOf(ftyp()), Reason.END_OF_FILE_AFTER_FILE_TYPE);
   }
 
   @ParameterizedTest

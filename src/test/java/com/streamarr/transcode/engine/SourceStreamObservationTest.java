@@ -184,6 +184,18 @@ class SourceStreamObservationTest {
     assertThat(chosen.observed()).extracting(ObservedSourceStream::sourceIndex).containsExactly(2);
   }
 
+  @Test
+  @DisplayName("Should require a time base for each output when the framecrc maps one source twice")
+  void shouldRequireATimeBaseForEachOutputWhenTheFramecrcMapsOneSourceTwice() {
+    readAll(DECODED_AUDIO_MAPPING + DECODED_AUDIO_HEADER.replace("#tb 2: 1/48000", "#tb 2: 1/0"));
+
+    assertThat(observation.chosenStreams().hasCompleteTimingHeader()).isFalse();
+
+    readAll(DECODED_AUDIO_MAPPING + DECODED_AUDIO_HEADER);
+
+    assertThat(observation.chosenStreams().hasCompleteTimingHeader()).isTrue();
+  }
+
   // A command that encodes the audio also decodes it to PCM as the framecrc's third stream. The
   // last Opus packet of a Matroska source lasts its whole 20 ms frame, and its DiscardPadding
   // reaches FFmpeg as side data that the decoder applies: 12 of the frame's 960 samples are the

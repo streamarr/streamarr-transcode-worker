@@ -11820,22 +11820,27 @@ class WorkerMediaSmokeTest {
     return source;
   }
 
-  // With no audio frame to read, the mp4 muxer cannot write the AC-3 or E-AC-3 sample entry: FFmpeg
-  // logs that it cannot write the moov before the first packet, writes the moov's header with no
-  // size, and still exits 0. The framecrc shows that the attempt read no audio sample from its
-  // first segment's start, at 30 s.
-  @ParameterizedTest(name = "{0}")
-  @ValueSource(strings = {"ac3", "eac3"})
+  // The AC-3 and E-AC-3 sample entries need a packet. The framecrc identifies the stream
+  // without samples from 30 s even when the muxer cannot finish the movie header.
+  @ParameterizedTest(name = "{0} in {2}, video also ended {1}")
+  @CsvSource({
+    "ac3,false,mp4",
+    "eac3,false,mp4",
+    "ac3,true,mp4",
+    "eac3,true,mp4",
+    "ac3,true,ts",
+    "eac3,true,ts"
+  })
   @DisplayName(
-      "Should fail the attempt as a stream without samples, naming the audio's stream and the first"
-          + " segment's start, and upload nothing when an attempt that encodes AC-3 or E-AC-3 audio"
-          + " starts after the audio's end")
+      "Should report every stream without samples and upload nothing when an AC-3 or E-AC-3"
+          + " attempt starts after the audio's end")
   void shouldFailAsAStreamWithoutSamplesAndUploadNothingWhenAnAc3AttemptStartsAfterTheAudiosEnd(
-      String codec) throws Exception {
-    var source = audioEndsLongBeforeVideoSource();
+      String codec, boolean videoEnded, String container) throws Exception {
+    var source =
+        videoEnded ? shortSelectedTracksSource(container) : audioEndsLongBeforeVideoSource();
     var job = seekableSourceJob(source, TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
     job.getExecutionBuilder()
-        .setMediaSegmentCount(AUDIO_ENDS_LONG_BEFORE_VIDEO_SEGMENT_COUNT)
+        .setMediaSegmentCount(videoEnded ? 7 : AUDIO_ENDS_LONG_BEFORE_VIDEO_SEGMENT_COUNT)
         .setStartSequenceNumber(AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER);
     job.getDecisionBuilder()
         .getAudioBuilder()
@@ -11843,14 +11848,57 @@ class WorkerMediaSmokeTest {
         .setChannels(2)
         .setBitrateBitsPerSecond(192_000);
 
+    if (videoEnded) {
+      job.getDecisionBuilder().getAudioBuilder().setStreamIndex(1);
+    }
+
     var failure =
-        executeExpectingFailure(engine(softwareCapabilities()), source.getParent(), job.build());
+        executeProbedJobExpectingFailure(
+            engine(softwareCapabilities()), source.getParent(), job.build());
 
     assertThat(failure.failure().getFailure())
         .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STREAM_WITHOUT_SAMPLES);
+    var at = Duration.ofSeconds(30);
+    var audio = streamWithoutSamples(1, at);
+    var expected = videoEnded ? List.of(streamWithoutSamples(0, at), audio) : List.of(audio);
     assertThat(failure.failure().getStreamsWithoutSamplesList())
-        .containsExactly(streamWithoutSamples(1, Duration.ofSeconds(30)));
+        .containsExactlyElementsOf(expected);
     assertThat(failure.uploads().names()).isEmpty();
+  }
+
+  private Path shortSelectedTracksSource(String container) throws Exception {
+    var source = root.resolve("short-selection." + container);
+    var videoSeconds = container.equals("ts") ? 15 : 25;
+    runFfmpeg(
+        List.of(
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=64x36:rate=24000/1001:duration=" + videoSeconds,
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=48000:duration=42",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:a",
+            "-c:v",
+            "libx264",
+            "-g",
+            "48",
+            "-keyint_min",
+            "48",
+            "-c:a",
+            "aac"),
+        source);
+    return source;
   }
 
   @ParameterizedTest(name = "{0} from segment {2}")

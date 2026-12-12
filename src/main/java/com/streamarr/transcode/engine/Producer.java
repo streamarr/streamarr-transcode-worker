@@ -11,6 +11,7 @@ import com.streamarr.transcode.engine.ReadingEnding.Decided;
 import com.streamarr.transcode.engine.ReadingEnding.EndOfOutput;
 import com.streamarr.transcode.engine.ReadingEnding.EndOfOutputWithFailedExit;
 import com.streamarr.transcode.engine.ReadingEnding.EndOfOutputWithoutExit;
+import com.streamarr.transcode.engine.ReadingEnding.MissingMovie;
 import com.streamarr.transcode.engine.ReadingEnding.TruncatedOutput;
 import com.streamarr.transcode.engine.ReadingEnding.UnsizedBox;
 import java.io.IOException;
@@ -77,6 +78,8 @@ public final class Producer {
   static final long BUDGET_BYTES = 2 * MAXIMUM_SEGMENT_BYTES;
 
   private static final long NANOSECONDS_PER_SECOND = Duration.ofSeconds(1).toNanos();
+  // FFmpeg returns AVERROR(EINVAL) through the low eight bits of the process exit status.
+  private static final int INVALID_ARGUMENT_EXIT = 234;
   private static final Duration BEFORE_ANY_SAMPLE = Duration.ofSeconds(Long.MIN_VALUE);
   private static final SourceEnd NO_REPORT_OF_THE_SOURCE =
       new SourceEnd(List.of(), Optional.empty());
@@ -732,6 +735,7 @@ public final class Producer {
           case EndOfOutputWithoutExit() -> () -> failAndTerminateFfmpeg(notExited());
           case AdvertisedEnd() -> this::completeAtAdvertisedEnd;
           case TruncatedOutput(var failure) -> () -> settleTruncatedOutputAtExit(failure);
+          case MissingMovie(var failure) -> () -> settleMissingMovieAtExit(failure);
           case UnsizedBox(var failure) -> () -> settleUnsizedBoxAtExit(failure);
           case Abandoned(var failure) -> () -> abandon(failure);
           case Decided() -> ffmpeg::discardRemainingOutput;
@@ -794,8 +798,48 @@ public final class Producer {
     settleUnlessDecided(ffmpeg.failureAtExit().orElse(truncation));
   }
 
-  // The mp4 muxer writes a moov with no size when the AC-3 or E-AC-3 sample entry has no packet,
-  // and FFmpeg then exits cleanly. The framecrc then shows the chosen stream without a sample. The
+  // The muxer buffers the whole moov. Without an AC-3 packet it discards that box and fails
+  // at the trailer. Only the complete framecrc can identify the stream and its read position.
+  private void settleMissingMovieAtExit(@NonNull Failed missing) {
+    if (!ffmpeg.tryAwaitExitWithinGracePeriod()) {
+      abandon(missing);
+      return;
+    }
+
+    if (ffmpeg.audioReadingProcess().exitValue() != INVALID_ARGUMENT_EXIT
+        || ffmpeg.failureAtExit().filter(Producer::lacksAc3Packet).isEmpty()) {
+      settleUnlessDecided(missing);
+      return;
+    }
+
+    var unfilled =
+        ffmpeg
+            .chosenSourceStreams()
+            .map(sourceEndRule::unfilledStreamsOnMissingAudioPacket)
+            .orElse(List.of());
+    if (unfilled.isEmpty()) {
+      settleUnlessDecided(missing);
+      return;
+    }
+
+    settleUnlessDecided(new StreamsWithoutSamples(unfilled));
+  }
+
+  private static boolean lacksAc3Packet(@NonNull Failed failure) {
+    return failure.reason() == ProducerFailure.PROCESS_EXITED_WITH_ERROR
+        && failure
+            .errorOutput()
+            .lines()
+            .anyMatch(
+                line ->
+                    line.startsWith("[mp4 @ ")
+                        && (line.contains("] Cannot write moov atom before AC3 packets.")
+                            || line.contains(
+                                "] Cannot write moov atom before EAC3 packets parsed.")));
+  }
+
+  // Earlier muxers wrote an unsized moov when an AC-3 or E-AC-3 sample entry lacked a packet,
+  // then exited cleanly. The framecrc then shows the chosen stream without a sample. The
   // unsized box only ends the reading, so every other outcome keeps the box's failure.
   private void settleUnsizedBoxAtExit(Failed unsized) {
     if (!tryAwaitAcceptanceOfDeliveryInFlight() || !ffmpeg.tryAwaitExitWithinGracePeriod()) {
