@@ -3824,6 +3824,10 @@ class ProducerTest {
       String description, ScriptedProcess.ScriptedProcessBuilder builder) {
     var process = builder.output(UNSIZED_MOOV).exitTiming(ExitTiming.AT_LAUNCH).build();
 
+    assertMalformedOutputWithoutDelivery(process);
+  }
+
+  private void assertMalformedOutputWithoutDelivery(ScriptedProcess process) {
     var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
 
     try {
@@ -3864,6 +3868,10 @@ class ProducerTest {
             .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
             .build();
 
+    assertMalformedOutputAndTermination(process);
+  }
+
+  private void assertMalformedOutputAndTermination(ScriptedProcess process) {
     var producer =
         producerLaunching(process)
             .intervals(SegmentIntervals.onPlainGrid(6))
@@ -3886,6 +3894,10 @@ class ProducerTest {
             .stderr(FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE)
             .build();
 
+    assertMissingAudioWithoutDelivery(process);
+  }
+
+  private void assertMissingAudioWithoutDelivery(ScriptedProcess process) {
     var producer = producerLaunching(process).intervals(SegmentIntervals.onPlainGrid(6)).start();
 
     assertThat(producer.outcome())
