@@ -396,17 +396,17 @@ class Mp4SyncSampleReaderTest {
   @Test
   @DisplayName("Should require a packet scan when the movie box is larger than the reader accepts")
   void shouldRequirePacketScanWhenMovieBoxIsLargerThanReaderAccepts() throws Exception {
-    // The reader accepts a movie box of up to 256 MiB; this one declares 257 MiB.
-    var payloadSize = 257 << 20;
+    // Pad an otherwise readable movie past 256 MiB so only the size limit forces a packet scan.
+    var bytes =
+        SyntheticMp4.builder().mediaTimescale(1_000).sampleDurations(2, 100).build().bytes();
+    var padding = 257 << 20;
+    var movieBox = indexOf(bytes, "moov") - Integer.BYTES;
+    putInt32(bytes, movieBox, bytes.length - movieBox + padding);
     var source =
-        write(
-            SyntheticMp4.concat(
-                SyntheticMp4.box("ftyp", SyntheticMp4.ascii("isom"), SyntheticMp4.int32(0)),
-                SyntheticMp4.int32(payloadSize + 8),
-                SyntheticMp4.ascii("moov")));
+        write(SyntheticMp4.concat(bytes, SyntheticMp4.int32(padding), SyntheticMp4.ascii("free")));
     try (var file = new RandomAccessFile(source.toFile(), "rw")) {
       // The file system stores the extension as a hole, so the test writes no payload bytes.
-      file.setLength(file.length() + payloadSize);
+      file.setLength((long) bytes.length + padding);
     }
 
     assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);

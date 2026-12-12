@@ -336,6 +336,25 @@ class Mp4StreamMeasurerTest {
     assertThat(index.measured().getFirst().measuredBytes()).isEqualTo(4L * size);
   }
 
+  // ISO/IEC 14496-12 puts the first of two 4-bit sizes in the high bits of their byte.
+  @Test
+  @DisplayName(
+      "Should give each sample its own size when the stz2 packs two 4-bit sizes into one byte")
+  void shouldGiveEachSampleItsOwnSizeWhenStz2PacksTwo4BitSizesIntoOneByte() throws Exception {
+    var source =
+        write(
+            SyntheticMp4.builder()
+                .mediaTimescale(1_000)
+                .sampleDurations(3, 500)
+                .compactSampleSizes(true)
+                .compactFieldBits(4)
+                .compactSizeFields(new byte[] {(byte) 0x93, (byte) 0xC0}));
+
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
+
+    assertThat(index.measured().getFirst().intervalBytes()).containsExactly(9, 3, 12);
+  }
+
   // ISO/IEC 14496-12 allows stz2 fields of 4, 8 or 16 bits only.
   @Test
   @DisplayName(

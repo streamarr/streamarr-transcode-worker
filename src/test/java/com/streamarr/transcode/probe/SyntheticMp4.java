@@ -17,8 +17,9 @@ import lombok.Singular;
  * an mdat between the ftyp and the moov, or a co64 of that chunk with {@code largeChunkOffsets}. A
  * track with a {@code largeChunkOffset} has a co64 of one chunk at that offset instead. With {@code
  * compactSampleSizes}, the sizes take fields of {@code compactFieldBits} bits in an stz2, 8 unless
- * set. A track writes each of its {@code sampleToGroups} as an sbgp after its stss. With {@code
- * randomAccessDescription}, an sgpd that holds one 'rap ' description precedes them.
+ * set, and {@code compactSizeFields} replaces the fields themselves. A track writes each of its
+ * {@code sampleToGroups} as an sbgp after its stss. With {@code randomAccessDescription}, an sgpd
+ * that holds one 'rap ' description precedes them.
  */
 @Builder
 record SyntheticMp4(
@@ -47,7 +48,8 @@ record SyntheticMp4(
     byte[] mediaData,
     long largeChunkOffset,
     boolean largeChunkOffsets,
-    int compactFieldBits) {
+    int compactFieldBits,
+    byte[] compactSizeFields) {
 
   static final long TRACK_ID = 1;
 
@@ -239,7 +241,12 @@ record SyntheticMp4(
         }
       }
 
-      return fullBox("stz2", 0, new byte[] {0, 0, 0, (byte) bits}, int32(count), fields.array());
+      return fullBox(
+          "stz2",
+          0,
+          new byte[] {0, 0, 0, (byte) bits},
+          int32(count),
+          compactSizeFields == null ? fields.array() : compactSizeFields);
     }
 
     return fullBox("stsz", 0, int32(size), int32(count));
