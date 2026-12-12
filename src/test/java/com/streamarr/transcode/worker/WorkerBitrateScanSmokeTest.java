@@ -471,43 +471,15 @@ class WorkerBitrateScanSmokeTest {
   @DisplayName("Should count each frame once when a chunk boundary falls inside a FLAC frame")
   void shouldCountEachFrameOnceWhenAChunkBoundaryFallsInsideAFlacFrame() throws Exception {
     var file = root.resolve("crossing.mkv");
-    run(
-        List.of(
-            "ffmpeg",
-            "-v",
-            "error",
-            "-nostdin",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=25:d=6.28",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=f=407:r=48000:d=6.271",
-            "-itsoffset",
-            "1.127",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=f=503:r=44100:d=2.013",
-            "-map",
-            "0",
-            "-map",
-            "1",
-            "-map",
-            "2",
-            "-c:v",
-            "libx264",
-            "-g",
-            "23",
-            "-sc_threshold",
-            "0",
-            "-c:a:0",
-            "pcm_s16le",
-            "-c:a:1",
-            "pcm_s24le",
-            file.toString()));
+    synthesize(
+        file,
+        """
+        -f lavfi -i testsrc2=s=160x90:r=25:d=6.28
+        -f lavfi -i sine=f=407:r=48000:d=6.271
+        -itsoffset 1.127 -f lavfi -i sine=f=503:r=44100:d=2.013
+        -map 0 -map 1 -map 2 -c:v libx264 -g 23 -sc_threshold 0
+        -c:a:0 pcm_s16le -c:a:1 pcm_s24le
+        """);
     var grid = positions(file);
     assertThat(grid.keyframes())
         .extracting(Keyframe::presentationTime)
@@ -629,45 +601,16 @@ class WorkerBitrateScanSmokeTest {
       "Should encode the requested layout, depth and rate when FLAC pads, renames or downmixes")
   void shouldEncodeTheRequestedLayoutDepthAndRateWhenFlacPadsRenamesOrDownmixes() throws Exception {
     var file = root.resolve("layouts.mov");
-    run(
-        List.of(
-            "ffmpeg",
-            "-v",
-            "error",
-            "-nostdin",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=25:d=1.13",
-            "-f",
-            "lavfi",
-            "-i",
-            "aevalsrc=sin(320*t)|0|0|0|0|0|0|0:c=7.1(wide):s=96000:d=1.12",
-            "-f",
-            "lavfi",
-            "-i",
-            "aevalsrc=sin(320*t)|0|0|0:c=4.0:s=44100:d=1.12",
-            "-f",
-            "lavfi",
-            "-i",
-            "aevalsrc=sin(320*t)|0|0|0|0|0:c=5.1:s=48000:d=1.12",
-            "-map",
-            "0",
-            "-map",
-            "1",
-            "-map",
-            "2",
-            "-map",
-            "3",
-            "-c:v",
-            "libx264",
-            "-c:a:0",
-            "pcm_f32le",
-            "-c:a:1",
-            "pcm_s16le",
-            "-c:a:2",
-            "pcm_s24le",
-            file.toString()));
+    synthesize(
+        file,
+        """
+        -f lavfi -i testsrc2=s=160x90:r=25:d=1.13
+        -f lavfi -i aevalsrc=sin(320*t)|0|0|0|0|0|0|0:c=7.1(wide):s=96000:d=1.12
+        -f lavfi -i aevalsrc=sin(320*t)|0|0|0:c=4.0:s=44100:d=1.12
+        -f lavfi -i aevalsrc=sin(320*t)|0|0|0|0|0:c=5.1:s=48000:d=1.12
+        -map 0 -map 1 -map 2 -map 3 -c:v libx264
+        -c:a:0 pcm_f32le -c:a:1 pcm_s16le -c:a:2 pcm_s24le
+        """);
     var grid = positions(file);
     var chunk =
         grid.chunk(0, grid.keyframes().size())
@@ -760,31 +703,13 @@ class WorkerBitrateScanSmokeTest {
   @DisplayName("Should measure FLAC when a copy would change packets")
   void shouldMeasureFlacWhenACopyWouldChangePackets() throws Exception {
     var file = root.resolve("with-commentary.ts");
-    run(
-        List.of(
-            "ffmpeg",
-            "-v",
-            "error",
-            "-nostdin",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=25:d=2",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=r=48000:d=2",
-            "-map",
-            "0",
-            "-map",
-            "1",
-            "-c:v",
-            "libx264",
-            "-g",
-            "25",
-            "-c:a",
-            "aac",
-            file.toString()));
+    synthesize(
+        file,
+        """
+        -f lavfi -i testsrc2=s=160x90:r=25:d=2
+        -f lavfi -i sine=r=48000:d=2
+        -map 0 -map 1 -c:v libx264 -g 25 -c:a aac
+        """);
     var grid = positions(file);
     var chunk = grid.chunk(0, grid.keyframes().size());
     assertThat(
@@ -811,6 +736,13 @@ class WorkerBitrateScanSmokeTest {
               assertThat(stream.getFirstPresentationTime()).isZero();
               assertThat(stream.getEndTime()).isEqualTo(97280);
             });
+  }
+
+  private static void synthesize(Path file, String options) throws Exception {
+    var command = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin"));
+    command.addAll(List.of(options.strip().split("\\s+")));
+    command.add(file.toString());
+    run(command);
   }
 
   private static Positions positions(Path file) {
