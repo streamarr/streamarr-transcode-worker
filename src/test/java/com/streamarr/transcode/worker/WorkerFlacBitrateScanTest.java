@@ -96,6 +96,11 @@ class WorkerFlacBitrateScanTest {
       1, 6615, 6615, 0, 0, 0x00000000, S=1, New Extradata, 34, 0x12345678
       """;
 
+  private static final String EMPTY_COMMENTARY =
+      LISTING
+          .replace("1, 4410, 4410, 2205, 140, 0x12345678\n", "")
+          .replace("1, 6615, 6615", "1, 0, 0");
+
   @TempDir Path root;
 
   private static BitrateScanChunk.Builder chunk() {
@@ -107,8 +112,7 @@ class WorkerFlacBitrateScanTest {
         .keyframe(new Keyframe(51, 40))
         .keyframe(new Keyframe(100, 90))
         .build()
-        .chunk(0, 3)
-        .setMeasurementVersion(3)
+        .flacChunk(0, 3)
         .putFlacOutputsByStreamIndex(3, COMMENTARY)
         .putFlacOutputsByStreamIndex(0, MAIN);
   }
@@ -150,10 +154,6 @@ class WorkerFlacBitrateScanTest {
   @Test
   @DisplayName("Should keep empty intervals when an audio track starts late or ends early")
   void shouldKeepEmptyIntervalsWhenAnAudioTrackStartsLateOrEndsEarly() throws Exception {
-    var listing =
-        LISTING
-            .replace("1, 4410, 4410, 2205, 140, 0x12345678\n", "")
-            .replace("1, 6615, 6615", "1, 0, 0");
     var report =
         measure(
             chunk()
@@ -163,7 +163,7 @@ class WorkerFlacBitrateScanTest {
                 .addPresentationTimeDeltas(20)
                 .setEndPresentationTime(90)
                 .setEndDecodeTime(90),
-            processBuilder().stdout(listing + "2, 90, 90, 50, 200, 0x12345678\n").build());
+            processBuilder().stdout(EMPTY_COMMENTARY + "2, 90, 90, 50, 200, 0x12345678\n").build());
 
     var empty = report.getResult().getBitrateScanChunk().getMeasured().getStreams(1);
     assertThat(empty.getPacketCount()).isZero();
@@ -272,12 +272,7 @@ class WorkerFlacBitrateScanTest {
         processBuilder()
             .stdout(LISTING.replace("1, 4410, 4410, 2205, 140, 0x12345678\n", ""))
             .build(),
-        processBuilder()
-            .stdout(
-                LISTING
-                    .replace("1, 4410, 4410, 2205, 140, 0x12345678\n", "")
-                    .replace("1, 6615, 6615", "1, 0, 0"))
-            .build(),
+        processBuilder().stdout(EMPTY_COMMENTARY).build(),
         processBuilder().stdout(LISTING.replace("0, 0, 0, 2400, 905, 0x12345678\n", "")).build(),
         processBuilder().stdout(LISTING.replace("2: video", "2: audio")).build(),
         processBuilder().stdout(LISTING.replace("905,", "20000,")).build(),

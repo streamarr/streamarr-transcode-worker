@@ -213,11 +213,16 @@ public final class FlacScan {
     }
 
     private void header(String name, String value) {
-      switch (name) {
-        case "tb" -> timeBaseMatches = value.equals("1/" + rate);
-        case "channel_layout_name" -> layoutMatches = value.equals(layout);
-        case "codec_id" -> isFlac = value.equals("flac");
-        default -> {}
+      if (name.equals("tb")) {
+        timeBaseMatches = value.equals("1/" + rate);
+      }
+
+      if (name.equals("channel_layout_name")) {
+        layoutMatches = value.equals(layout);
+      }
+
+      if (name.equals("codec_id")) {
+        isFlac = value.equals("flac");
       }
     }
 

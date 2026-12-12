@@ -34,6 +34,7 @@ import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
+import lombok.Builder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -485,8 +486,7 @@ class WorkerBitrateScanSmokeTest {
         -itsoffset 95 -f lavfi -i sine=f=602:r=48000:d=7
         -map 0 -map 1 -map 2 -map 3 -c:v libx264 -threads:v 1 -g 25 -sc_threshold 0 -c:a pcm_s16le
         """);
-    var chunk =
-        positions(file).chunk(first, end).clearMeasuredStreamIndexes().setMeasurementVersion(3);
+    var chunk = positions(file).flacChunk(first, end);
     for (var track = 1; track <= 3; track++) {
       chunk.putFlacOutputsByStreamIndex(track, mono(48000, 16));
     }
@@ -560,11 +560,7 @@ class WorkerBitrateScanSmokeTest {
     assertThat(grid.keyframes())
         .extracting(Keyframe::presentationTime)
         .containsExactly(0L, 90000L, 91000L);
-    var chunk =
-        grid.chunk(1, 2)
-            .clearMeasuredStreamIndexes()
-            .setMeasurementVersion(3)
-            .putFlacOutputsByStreamIndex(1, mono(48000, 16));
+    var chunk = grid.flacChunk(1, 2).putFlacOutputsByStreamIndex(1, mono(48000, 16));
     var counters = new ArrayList<Path>();
 
     var report = BitrateScanChunks.throughWorker(file, request(chunk), recordingReads(counters));
@@ -637,9 +633,7 @@ class WorkerBitrateScanSmokeTest {
     var grid = positions(file);
     for (var first : List.of(0, 30, 60, 90, grid.keyframes().size() - 1)) {
       var chunk =
-          grid.chunk(first, Math.min(first + 6, grid.keyframes().size()))
-              .clearMeasuredStreamIndexes()
-              .setMeasurementVersion(3)
+          grid.flacChunk(first, Math.min(first + 6, grid.keyframes().size()))
               .putFlacOutputsByStreamIndex(1, mono(48000, 16))
               .putFlacOutputsByStreamIndex(2, mono(48000, 16));
       var counters = new ArrayList<Path>();
@@ -706,9 +700,7 @@ class WorkerBitrateScanSmokeTest {
     var reference = Map.of(1, continuous(file, 1, main), 2, continuous(file, 2, late));
     for (var i = 0; i < grid.keyframes().size(); i++) {
       var scan =
-          grid.chunk(i, i + 1)
-              .clearMeasuredStreamIndexes()
-              .setMeasurementVersion(3)
+          grid.flacChunk(i, i + 1)
               .putFlacOutputsByStreamIndex(2, late)
               .putFlacOutputsByStreamIndex(1, main);
       var report = flacReport(file, scan, FFPROBE);
@@ -747,7 +739,15 @@ class WorkerBitrateScanSmokeTest {
         .build();
   }
 
+  @Builder
   private record EncodedFrame(long start, long end, long bytes, int interval) {}
+
+  private static String csv(Path file, String entries, List<String> options) throws Exception {
+    var command = new ArrayList<>(List.of("ffprobe", "-v", "error", "-of", "csv=p=0"));
+    command.addAll(options);
+    command.addAll(List.of("-show_entries", entries, file.toString()));
+    return run(command);
+  }
 
   private List<EncodedFrame> continuous(Path file, int index, FlacEncodeOutput output)
       throws Exception {
@@ -768,27 +768,21 @@ class WorkerBitrateScanSmokeTest {
             "-frame_size:a",
             String.valueOf(rate / 20),
             encoded.toString()));
-    var packets =
-        run(
-            List.of(
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_packets",
-                "-show_entries",
-                "packet=pts,duration,size",
-                "-of",
-                "csv=p=0",
-                encoded.toString()));
+    var packets = csv(encoded, "packet=pts,duration,size", List.of("-show_packets"));
     var frames = new ArrayList<EncodedFrame>();
     for (var line : packets.lines().toList()) {
       var values = line.split(",");
       var start = Long.parseLong(values[0]) + (index == 2 ? 49701 : 0);
       var interval = (int) (start * 1000 / (rate * 920L));
       frames.add(
-          new EncodedFrame(
-              start, start + Long.parseLong(values[1]), Long.parseLong(values[2]), interval));
+          EncodedFrame.builder()
+              .start(start)
+              .end(start + Long.parseLong(values[1]))
+              .bytes(Long.parseLong(values[2]))
+              .interval(interval)
+              .build());
     }
+
     return frames;
   }
 
@@ -818,9 +812,7 @@ class WorkerBitrateScanSmokeTest {
         """);
     var grid = positions(file);
     var chunk =
-        grid.chunk(0, grid.keyframes().size())
-            .clearMeasuredStreamIndexes()
-            .setMeasurementVersion(3)
+        grid.flacChunk(0, grid.keyframes().size())
             .putFlacOutputsByStreamIndex(
                 1,
                 mono(96000, 24).toBuilder()
@@ -841,34 +833,17 @@ class WorkerBitrateScanSmokeTest {
     var report = flacReport(file, chunk, recordingTo(recording));
 
     var streams =
-        run(
-            List.of(
-                "ffprobe",
-                "-v",
-                "error",
-                "-of",
-                "csv=p=0",
-                "-show_entries",
-                "stream=codec_name,sample_rate,channel_layout,bits_per_raw_sample",
-                recording.toString()));
+        csv(
+            recording,
+            "stream=codec_name,sample_rate,channel_layout,bits_per_raw_sample",
+            List.of());
     assertThat(streams.lines())
         .containsExactly("flac,96000,7.1,24", "flac,44100,6.1,16", "flac,48000,5.1(side),24");
     for (var stream : report.getResult().getBitrateScanChunk().getMeasured().getStreamsList()) {
       var index = stream.getStreamIndex();
       assertThat(stream.getFlacOutput()).isEqualTo(chunk.getFlacOutputsByStreamIndexOrThrow(index));
       var packets =
-          run(
-              List.of(
-                  "ffprobe",
-                  "-v",
-                  "error",
-                  "-select_streams",
-                  "a:" + (index - 1),
-                  "-of",
-                  "csv=p=0",
-                  "-show_entries",
-                  "packet=pts,size",
-                  recording.toString()));
+          csv(recording, "packet=pts,size", List.of("-select_streams", "a:" + (index - 1)));
       var sizes =
           packets.lines().map(line -> line.split(",")).filter(row -> !row[1].equals("0")).toList();
       assertThat(sizes).hasSize(23);
@@ -896,6 +871,7 @@ class WorkerBitrateScanSmokeTest {
             args.add("ffprobe");
             args.addAll(command.arguments());
           }
+
           try {
             return new ProcessBuilder(args).start();
           } catch (IOException failure) {
@@ -926,10 +902,7 @@ class WorkerBitrateScanSmokeTest {
         .isTrue();
 
     var scan =
-        chunk
-            .clearMeasuredStreamIndexes()
-            .setMeasurementVersion(3)
-            .putFlacOutputsByStreamIndex(1, mono(48000, 16));
+        grid.flacChunk(0, grid.keyframes().size()).putFlacOutputsByStreamIndex(1, mono(48000, 16));
     var report = flacReport(file, scan, FFPROBE);
 
     assertThat(report.getResult().getBitrateScanChunk().getMeasured().getStreamsList())

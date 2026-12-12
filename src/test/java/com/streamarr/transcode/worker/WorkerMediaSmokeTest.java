@@ -3250,11 +3250,12 @@ class WorkerMediaSmokeTest {
             .build();
     var last = grid.keyframes().size();
     for (var scan :
-        List.of(grid.chunk(0, last), grid.chunk(0, 6), grid.chunk(6, 12), grid.chunk(12, last))) {
-      scan.clearMeasuredStreamIndexes()
-          .setMeasurementVersion(3)
-          .putFlacOutputsByStreamIndex(1, output)
-          .putFlacOutputsByStreamIndex(2, output);
+        List.of(
+            grid.flacChunk(0, last),
+            grid.flacChunk(0, 6),
+            grid.flacChunk(6, 12),
+            grid.flacChunk(12, last))) {
+      scan.putFlacOutputsByStreamIndex(1, output).putFlacOutputsByStreamIndex(2, output);
       var report =
           BitrateScanChunks.throughWorker(file, BitrateScanChunks.request(scan), probeExecutor());
       var streams = report.getResult().getBitrateScanChunk().getMeasured().getStreamsList();

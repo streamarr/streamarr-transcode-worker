@@ -90,6 +90,10 @@ public final class BitrateScanChunks {
       return keyframes;
     }
 
+    public BitrateScanChunk.Builder flacChunk(int first, int end) {
+      return chunk(first, end).clearMeasuredStreamIndexes().setMeasurementVersion(3);
+    }
+
     /**
      * The chunk that holds the keyframes from {@code first} up to {@code end}, exclusive, as the
      * server sends it: the next chunk's first keyframe ends it, and the last chunk has no end.
