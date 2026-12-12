@@ -195,6 +195,39 @@ class WorkerFlacBitrateScanTest {
   }
 
   @ParameterizedTest
+  @CsvSource({"100,true", "101,false"})
+  @DisplayName("Should reject an empty flush only when the declared start falls inside the chunk")
+  void shouldRejectAnEmptyFlushOnlyWhenTheDeclaredStartFallsInsideTheChunk(
+      int end, boolean measured) throws Exception {
+    var file = Files.writeString(root.resolve("movie.mkv"), "media");
+    var scan =
+        chunk()
+            .removeFlacOutputsByStreamIndex(0)
+            .setPresentationTimeDeltas(2, 39)
+            .setEndPresentationTime(end)
+            .setEndDecodeTime(end);
+    var listing =
+        """
+        #tb 0: 1/44100
+        #codec_id 0: flac
+        #channel_layout_name 0: mono
+        #media_type 1: video
+        #tb 1: 1/1000
+        1, 0, 0, 50, 4200, 0x12345678
+        1, 101, 101, 40, 500, 0x12345678
+        0, 0, 0, 0, 0, 0x00000000, S=1, New Extradata, 34, 0x12345678
+        """;
+    var tools =
+        tools(processBuilder().stdout(listing).build(), SOURCE.replace("\"frames\"", "\"absent\""));
+
+    var report = BitrateScanChunks.throughWorker(file, request(scan), tools);
+
+    var result = report.getResult().getBitrateScanChunk();
+    assertThat(result.hasMeasured()).isEqualTo(measured);
+    assertThat(result.hasFlacUnavailable()).isNotEqualTo(measured);
+  }
+
+  @ParameterizedTest
   @MethodSource("incompleteEncodes")
   @DisplayName(
       "Should report FLAC unavailable when the encoder cannot produce the requested output")
@@ -379,7 +412,8 @@ class WorkerFlacBitrateScanTest {
     "mkv-pipe.mkv,3050,false",
     "mp4-fragmented.mp4,3050,false",
     "avi.avi,3050,false",
-    "mkv-libavformat.mkv,45000,false"
+    "mkv-libavformat.mkv,3917,true",
+    "mkv-libavformat.mkv,3918,false"
   })
   @DisplayName("Should measure a later chunk only when the video index covers the seek")
   void shouldMeasureALaterChunkOnlyWhenTheVideoIndexCoversTheSeek(

@@ -552,6 +552,27 @@ class WorkerBitrateScanSmokeTest {
     checkScanReads(file, live);
   }
 
+  @Test
+  @DisplayName("Should decline a seek inside the index when the previous keyframe is too far away")
+  void shouldDeclineASeekInsideTheIndexWhenThePreviousKeyframeIsTooFarAway() throws Exception {
+    var file = scanSource("mkv", "", "-g 4000 -force_key_frames 90,91");
+    var grid = positions(file);
+    assertThat(grid.keyframes())
+        .extracting(Keyframe::presentationTime)
+        .containsExactly(0L, 90000L, 91000L);
+    var chunk =
+        grid.chunk(1, 2)
+            .clearMeasuredStreamIndexes()
+            .setMeasurementVersion(3)
+            .putFlacOutputsByStreamIndex(1, mono(48000, 16));
+    var counters = new ArrayList<Path>();
+
+    var report = BitrateScanChunks.throughWorker(file, request(chunk), recordingReads(counters));
+
+    assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
+    assertThat(counters).noneMatch(path -> path.getFileName().toString().startsWith("ffmpeg"));
+  }
+
   private Path scanSource(String format, String extraInput, String options) throws Exception {
     var file = root.resolve("scan." + format);
     synthesize(
