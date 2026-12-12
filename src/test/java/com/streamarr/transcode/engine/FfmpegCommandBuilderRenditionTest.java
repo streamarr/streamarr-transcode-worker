@@ -1321,6 +1321,30 @@ class FfmpegCommandBuilderRenditionTest {
     assertThat(scan).isEqualTo(playback);
   }
 
+  @Test
+  @DisplayName("Should seek on the normalized timeline when a FLAC chunk starts after preroll")
+  void shouldSeekOnTheNormalizedTimelineWhenAFlacChunkStartsAfterPreroll() {
+    var audio =
+        encode("flac", "mono")
+            .outputBitDepth(OptionalInt.of(16))
+            .outputSampleRate(OptionalInt.of(48000))
+            .build();
+    var track =
+        startingAt(rendition(1, audio, source("alac", "mono")), new StreamTime(0, 1, 48000));
+    var later =
+        request(decisionOf(TranscodeMode.AUDIO_TRANSCODE, track))
+            .targetSegmentDuration(3)
+            .startSequenceNumber(1)
+            .exactSegmentStarts(Optional.of(new ExactSegmentStarts(List.of(0L, 8660L), 1, 1000)))
+            .build();
+
+    var scan = new FlacScan(later, 1, BigDecimal.valueOf(2)).arguments();
+
+    assertThat(scan)
+        .containsSubsequence("-copyts", "-seek_timestamp", "1", "-ss", "5.66", "-i")
+        .doesNotContain("-start_at_zero");
+  }
+
   private List<String> command(TranscodeMode mode, AudioRendition... renditions) {
     return command(request(decisionOf(mode, renditions)).build());
   }

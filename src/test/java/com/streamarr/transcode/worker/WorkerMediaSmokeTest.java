@@ -21,6 +21,8 @@ import build.buf.gen.streamarr.transcode.v1.AudioDecision;
 import build.buf.gen.streamarr.transcode.v1.AudioMode;
 import build.buf.gen.streamarr.transcode.v1.AudioRendition;
 import build.buf.gen.streamarr.transcode.v1.AudioRenditions;
+import build.buf.gen.streamarr.transcode.v1.BitrateScanChunk;
+import build.buf.gen.streamarr.transcode.v1.BitrateScanChunkStream;
 import build.buf.gen.streamarr.transcode.v1.CompatibleBase;
 import build.buf.gen.streamarr.transcode.v1.Deinterlace;
 import build.buf.gen.streamarr.transcode.v1.DeinterlaceOutput;
@@ -32,6 +34,7 @@ import build.buf.gen.streamarr.transcode.v1.EncoderPreset;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.FieldOrder;
+import build.buf.gen.streamarr.transcode.v1.FlacEncodeOutput;
 import build.buf.gen.streamarr.transcode.v1.Fraction;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptCompleted;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptFailed;
@@ -3212,6 +3215,82 @@ class WorkerMediaSmokeTest {
       assertThat(frameStartsOf(laterUploads, streamIndex, 2).getFirst())
           .as("the start of stream %d's segment 2 in the attempt from segment 2", streamIndex)
           .isEqualTo(endOfRenditionSegment(uploads, streamIndex, 1));
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"mp4,alac,aac", "mp4,alac,libopus", "mov,pcm_s16le,aac", "mkv,pcm_s16le,aac"})
+  @DisplayName("Should measure playback samples when commentary has priming")
+  void shouldMeasurePlaybackSamplesWhenCommentaryHasPriming(
+      String container, String main, String commentary) throws Exception {
+    var file = root.resolve("priming." + container);
+    var offset = container.equals("mov") ? "-itsoffset 0.127" : "";
+    var origin = container.equals("mov") ? "-output_ts_offset 2" : "";
+    var inputs =
+        """
+        -f lavfi -i testsrc2=s=160x90:r=25:d=15.32
+        %s -f lavfi -i sine=f=407:r=48000:d=15.3
+        -f lavfi -i sine=f=610:r=48000:d=15.12
+        -map 0 -map 1 -map 2 -c:v libx264 -g 23 -sc_threshold 0 -c:a:0 %s -c:a:1 %s %s
+        """
+            .formatted(offset, main, commentary, origin);
+    runFfmpeg(List.of(inputs.strip().split("\\s+")), file);
+    var renditions =
+        soleRendition(monoFlac()).putRenditionsByStreamIndex(2, renditionWith(monoFlac()));
+    var job = seekableRenditionJob(file, renditions).toBuilder();
+    withVideo(job, h264VideoFor(job.getDecision().getMode(), new H264Source("avc1.64000B", 11)));
+    job.getExecutionBuilder().setTargetSegmentDurationSeconds(18);
+    var uploads = execute(engine(softwareCapabilities()), root, job.build());
+    var grid = BitrateScanChunks.Positions.of(packetScanThroughWorker(file));
+    var output =
+        FlacEncodeOutput.newBuilder()
+            .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO)
+            .setBitDepth(16)
+            .setSampleRateHz(48000)
+            .build();
+    var last = grid.keyframes().size();
+    for (var scan :
+        List.of(grid.chunk(0, last), grid.chunk(0, 6), grid.chunk(6, 12), grid.chunk(12, last))) {
+      scan.clearMeasuredStreamIndexes()
+          .setMeasurementVersion(3)
+          .putFlacOutputsByStreamIndex(1, output)
+          .putFlacOutputsByStreamIndex(2, output);
+      var report =
+          BitrateScanChunks.throughWorker(file, BitrateScanChunks.request(scan), probeExecutor());
+      var streams = report.getResult().getBitrateScanChunk().getMeasured().getStreamsList();
+      assertThat(streams).as("%s", report.getResult()).hasSize(2);
+      // Only the MP4 fixtures start both tracks on the same playback grid.
+      streams.stream()
+          .limit(container.equals("mp4") ? 2 : 1)
+          .forEach(stream -> assertPlaybackFrames(uploads, scan.build(), stream));
+    }
+  }
+
+  private static void assertPlaybackFrames(
+      MediaUploads uploads, BitrateScanChunk scan, BitrateScanChunkStream stream) {
+    var start = scan.getFirstChunk() ? 0 : scan.getPresentationTimeDeltas(0);
+    var end = scan.hasEndPresentationTime() ? scan.getEndPresentationTime() : Long.MAX_VALUE;
+    var movie =
+        Mp4Samples.read(uploads.contentOf(uploadsOfRendition(uploads, stream.getStreamIndex())));
+    var frames =
+        movie.samplesOf(movie.audioTrack()).stream()
+            .filter(
+                sample -> {
+                  var time =
+                      sample.presentationTime()
+                          * scan.getTimeBaseDenominator()
+                          / (48000L * scan.getTimeBaseNumerator());
+                  return time >= start && time < end;
+                })
+            .toList();
+    assertThat(stream.getFirstPresentationTime()).isEqualTo(frames.getFirst().presentationTime());
+    assertThat(stream.getEndTime())
+        .as("stream %d, chunk from %d", stream.getStreamIndex(), start)
+        .isEqualTo(frames.getLast().end());
+    assertThat(stream.getPacketCount()).isEqualTo(frames.size());
+    if (scan.getFirstChunk() && !scan.hasEndPresentationTime() && stream.getStreamIndex() == 1) {
+      assertThat(stream.getMeasuredBytes())
+          .isEqualTo(frames.stream().mapToLong(Mp4Samples.Sample::size).sum());
     }
   }
 

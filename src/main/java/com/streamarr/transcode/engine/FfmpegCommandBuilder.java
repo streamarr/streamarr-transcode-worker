@@ -827,9 +827,11 @@ public class FfmpegCommandBuilder {
   // A scan has no default track. Each encode counts from its own first sample.
   static List<String> flacScanArguments(
       TranscodeRequest request, Duration until, List<String> input) {
+    // Concat already subtracts the file's start. Its own start can be a negative priming
+    // packet, so neither shift the packets again nor seek relative to that packet.
     var cmd =
         new ArrayList<>(
-            List.of("-nostdin", "-v", "error", "-xerror", COPY_TIMESTAMPS, START_AT_ZERO));
+            List.of("-nostdin", "-v", "error", "-xerror", COPY_TIMESTAMPS, "-seek_timestamp", "1"));
     var seek = inputSeekPosition(request);
     cmd.addAll(List.of("-t", seekArgument(until.minus(seek))));
     addSourceInput(cmd, request, input);
