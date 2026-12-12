@@ -584,6 +584,45 @@ class WorkerBitrateScanSmokeTest {
   }
 
   @ParameterizedTest
+  @ValueSource(longs = {0, 30_000_000_000L, 30_000_000_001L, 30_000_000_002L, 30_001_000_000L})
+  @DisplayName("Should decline before reading when the only keyframe exceeds the duration limit")
+  void shouldDeclineBeforeReadingWhenTheOnlyKeyframeExceedsTheDurationLimit(long pts)
+      throws Throwable {
+    var file = root.toRealPath().resolve("late.mov");
+    synthesize(
+        file,
+        """
+        -f lavfi -i testsrc2=s=160x90:r=25:d=0.04 -f lavfi -i sine=f=407:r=48000:d=30
+        -vf settb=1/1000000000,setpts=PTS+%d -enc_time_base:v filter -fps_mode:v passthrough
+        -video_track_timescale 1000000000 -movie_timescale 1000000000 -c:v libx264 -c:a pcm_s16le
+        """
+            .formatted(pts));
+    var grid = positions(file);
+    assertThat(grid.timeBaseDenominator()).isEqualTo(1_000_000_000L);
+    assertThat(grid.keyframes()).containsExactly(new Keyframe(pts, pts));
+    var scan = grid.flacChunk(0, 1).putFlacOutputsByStreamIndex(1, mono(48000, 16));
+    if (pts <= 30_000_000_001L) {
+      var report = flacReport(file, scan, FFPROBE);
+      assertThat(report.getStreamMeasurementIntervals(0).getKeyframeIntervalPacketCountsList())
+          .containsExactly(600);
+      return;
+    }
+
+    var counters = new ArrayList<Path>();
+    var bytes =
+        sourceReads(
+            file,
+            () -> {
+              var report =
+                  BitrateScanChunks.throughWorker(file, request(scan), recordingReads(counters));
+              assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
+              assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
+            });
+    assertThat(counters).isEmpty();
+    assertThat(bytes).isZero();
+  }
+
+  @ParameterizedTest
   @CsvSource({"mp4,108", "mov,108", "mp4,216", "mov,216"})
   @DisplayName("Should decline before any media process when a movie has fragments")
   void shouldDeclineBeforeAnyMediaProcessWhenAMovieHasFragments(String format, int seconds)

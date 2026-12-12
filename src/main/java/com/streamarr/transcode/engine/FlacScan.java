@@ -50,9 +50,10 @@ public final class FlacScan {
             .toList();
   }
 
-  public static void validateDuration(@NonNull ExactSegmentStarts starts, boolean firstChunk) {
+  public static void validateDuration(
+      @NonNull ExactSegmentStarts starts, boolean firstChunk, long lastTick) {
     var first = new MediaTime(starts.ticks().get(firstChunk ? 0 : 1), starts.timeBase());
-    var last = new MediaTime(starts.ticks().getLast(), starts.timeBase());
+    var last = new MediaTime(lastTick, starts.timeBase());
     if (last.compareTo(limitFrom(first)) > 0) {
       throw new IllegalArgumentException("FLAC chunk exceeds the duration bound");
     }

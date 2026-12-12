@@ -80,7 +80,6 @@ record FlacBitrateScan(
   private ProbeAttemptReport measure(BitrateScanChunk chunk)
       throws ExecutionException, InterruptedException, IOException {
     var boundaries = boundaries(chunk);
-    FlacScan.validateDuration(boundaries, chunk.getFirstChunk());
     var outputs = new TreeMap<>(chunk.getFlacOutputsByStreamIndexMap());
     var starts = tools.readScanStarts(source, chunk, PREROLL_SECONDS);
     var audio = AudioRenditions.builder().defaultTrackStreamIndex(outputs.firstKey());
@@ -109,37 +108,31 @@ record FlacBitrateScan(
   private static ExactSegmentStarts boundaries(BitrateScanChunk chunk) {
     var ticks = new ArrayList<Long>();
     ticks.add(0L);
-    long time = 0;
     for (var delta : chunk.getPresentationTimeDeltasList()) {
-      if (ticks.size() > 1 && delta <= 0) {
-        throw new IllegalArgumentException("FLAC keyframes must increase");
-      }
-
-      time = Math.addExact(time, delta);
-      ticks.add(time);
-    }
-
-    // The first interval also owns audio before the first keyframe.
-    if (chunk.getFirstChunk()) {
-      ticks.remove(1);
-    }
-
-    if (chunk.hasEndPresentationTime() && chunk.getEndPresentationTime() <= time) {
-      throw new IllegalArgumentException("FLAC chunk must end after the last keyframe");
+      ticks.add(Math.addExact(ticks.getLast(), delta));
     }
 
     if (chunk.hasEndPresentationTime()) {
       ticks.add(chunk.getEndPresentationTime());
     }
 
-    for (int i = 1; i < ticks.size(); i++) {
-      if (ticks.get(i) <= ticks.get(i - 1)) {
+    // Only the opening keyframe of the first chunk may be at or before zero.
+    for (int i = chunk.getFirstChunk() ? 2 : 1; i < ticks.size(); i++) {
+      if (ticks.get(i) <= 0 || ticks.get(i) <= ticks.get(i - 1)) {
         throw new IllegalArgumentException("FLAC scan intervals must increase");
       }
     }
 
-    return new ExactSegmentStarts(
-        ticks, chunk.getTimeBaseNumerator(), chunk.getTimeBaseDenominator());
+    // A sole keyframe still bounds the read even though its interval owns audio from zero.
+    var last = ticks.getLast();
+    if (chunk.getFirstChunk()) {
+      ticks.remove(1);
+    }
+
+    var starts =
+        new ExactSegmentStarts(ticks, chunk.getTimeBaseNumerator(), chunk.getTimeBaseDenominator());
+    FlacScan.validateDuration(starts, chunk.getFirstChunk(), last);
+    return starts;
   }
 
   private Optional<AudioRendition> rendition(
