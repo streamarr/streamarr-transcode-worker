@@ -1,6 +1,5 @@
 package com.streamarr.transcode.worker;
 
-import static build.buf.gen.streamarr.transcode.v1.AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO;
 import static build.buf.gen.streamarr.transcode.v1.AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO;
 import static com.streamarr.transcode.worker.support.BitrateScanChunks.intervalCounts;
 import static com.streamarr.transcode.worker.support.BitrateScanChunks.request;
@@ -49,17 +48,8 @@ import tools.jackson.databind.ObjectMapper;
 @DisplayName("Worker FLAC Bitrate Scan Tests")
 class WorkerFlacBitrateScanTest {
   private static final FlacEncodeOutput MAIN =
-      FlacEncodeOutput.newBuilder()
-          .setChannelLayout(AUDIO_CHANNEL_LAYOUT_STEREO)
-          .setSampleRateHz(48000)
-          .setBitDepth(24)
-          .build();
-  private static final FlacEncodeOutput COMMENTARY =
-      FlacEncodeOutput.newBuilder()
-          .setChannelLayout(AUDIO_CHANNEL_LAYOUT_MONO)
-          .setSampleRateHz(44100)
-          .setBitDepth(16)
-          .build();
+      BitrateScanChunks.flac(AUDIO_CHANNEL_LAYOUT_STEREO, 48000, 24);
+  private static final FlacEncodeOutput COMMENTARY = BitrateScanChunks.mono(44100, 16);
   private static final String SOURCE =
       """
       {"format":{"start_time":"2.000"},

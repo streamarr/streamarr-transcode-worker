@@ -34,7 +34,6 @@ import build.buf.gen.streamarr.transcode.v1.EncoderPreset;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.FieldOrder;
-import build.buf.gen.streamarr.transcode.v1.FlacEncodeOutput;
 import build.buf.gen.streamarr.transcode.v1.Fraction;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptCompleted;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptFailed;
@@ -3242,12 +3241,7 @@ class WorkerMediaSmokeTest {
     job.getExecutionBuilder().setTargetSegmentDurationSeconds(18);
     var uploads = execute(engine(softwareCapabilities()), root, job.build());
     var grid = BitrateScanChunks.Positions.of(packetScanThroughWorker(file));
-    var output =
-        FlacEncodeOutput.newBuilder()
-            .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO)
-            .setBitDepth(16)
-            .setSampleRateHz(48000)
-            .build();
+    var output = BitrateScanChunks.mono(48000, 16);
     var last = grid.keyframes().size();
     for (var scan :
         List.of(

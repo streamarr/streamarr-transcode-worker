@@ -2,7 +2,9 @@ package com.streamarr.transcode.worker.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import build.buf.gen.streamarr.transcode.v1.AudioChannelLayout;
 import build.buf.gen.streamarr.transcode.v1.BitrateScanChunk;
+import build.buf.gen.streamarr.transcode.v1.FlacEncodeOutput;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReport;
 import build.buf.gen.streamarr.transcode.v1.ProbePriority;
 import build.buf.gen.streamarr.transcode.v1.ProbeRequest;
@@ -24,6 +26,18 @@ import lombok.Singular;
 public final class BitrateScanChunks {
 
   private BitrateScanChunks() {}
+
+  public static FlacEncodeOutput mono(int rate, int bits) {
+    return flac(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO, rate, bits);
+  }
+
+  public static FlacEncodeOutput flac(@NonNull AudioChannelLayout layout, int rate, int bits) {
+    return FlacEncodeOutput.newBuilder()
+        .setChannelLayout(layout)
+        .setSampleRateHz(rate)
+        .setBitDepth(bits)
+        .build();
+  }
 
   public static ProbeAttemptReport throughWorker(
       Path source, ProbeRequest scan, FfprobeExecutor tools) throws Exception {

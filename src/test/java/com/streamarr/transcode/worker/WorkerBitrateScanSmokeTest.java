@@ -1,7 +1,9 @@
 package com.streamarr.transcode.worker;
 
+import static com.streamarr.transcode.worker.support.BitrateScanChunks.flac;
 import static com.streamarr.transcode.worker.support.BitrateScanChunks.intervalCounts;
 import static com.streamarr.transcode.worker.support.BitrateScanChunks.joined;
+import static com.streamarr.transcode.worker.support.BitrateScanChunks.mono;
 import static com.streamarr.transcode.worker.support.BitrateScanChunks.request;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -731,14 +733,6 @@ class WorkerBitrateScanSmokeTest {
     }
   }
 
-  private static FlacEncodeOutput mono(int rate, int bits) {
-    return FlacEncodeOutput.newBuilder()
-        .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO)
-        .setBitDepth(bits)
-        .setSampleRateHz(rate)
-        .build();
-  }
-
   @Builder
   private record EncodedFrame(long start, long end, long bytes, int interval) {}
 
@@ -753,21 +747,11 @@ class WorkerBitrateScanSmokeTest {
       throws Exception {
     var encoded = root.resolve(index + ".flac");
     var rate = output.getSampleRateHz();
-    run(
-        List.of(
-            "ffmpeg",
-            "-v",
-            "error",
-            "-nostdin",
-            "-i",
-            file.toString(),
-            "-map",
-            "0:" + index,
-            "-c:a",
-            "flac",
-            "-frame_size:a",
-            String.valueOf(rate / 20),
-            encoded.toString()));
+    var command = ffmpeg();
+    command.addAll(List.of("-i", file.toString(), "-map", "0:" + index));
+    command.addAll(List.of("-c:a", "flac", "-frame_size:a", String.valueOf(rate / 20)));
+    command.add(encoded.toString());
+    run(command);
     var packets = csv(encoded, "packet=pts,duration,size", List.of("-show_packets"));
     var frames = new ArrayList<EncodedFrame>();
     for (var line : packets.lines().toList()) {
@@ -814,20 +798,11 @@ class WorkerBitrateScanSmokeTest {
     var chunk =
         grid.flacChunk(0, grid.keyframes().size())
             .putFlacOutputsByStreamIndex(
-                1,
-                mono(96000, 24).toBuilder()
-                    .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SEVEN_POINT_ONE)
-                    .build())
+                1, flac(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SEVEN_POINT_ONE, 96000, 24))
             .putFlacOutputsByStreamIndex(
-                2,
-                mono(44100, 16).toBuilder()
-                    .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SIX_POINT_ONE)
-                    .build())
+                2, flac(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SIX_POINT_ONE, 44100, 16))
             .putFlacOutputsByStreamIndex(
-                3,
-                mono(48000, 24).toBuilder()
-                    .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_FIVE_POINT_ONE_SIDE)
-                    .build());
+                3, flac(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_FIVE_POINT_ONE_SIDE, 48000, 24));
     var recording = root.resolve("encoded.nut");
 
     var report = flacReport(file, chunk, recordingTo(recording));
@@ -916,8 +891,12 @@ class WorkerBitrateScanSmokeTest {
             });
   }
 
+  private static List<String> ffmpeg() {
+    return new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin"));
+  }
+
   private static void synthesize(Path file, String options) throws Exception {
-    var command = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin"));
+    var command = ffmpeg();
     command.addAll(List.of(options.strip().split("\\s+")));
     command.add(file.toString());
     run(command);
