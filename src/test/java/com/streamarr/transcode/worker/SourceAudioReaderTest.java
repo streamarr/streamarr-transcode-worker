@@ -2,6 +2,7 @@ package com.streamarr.transcode.worker;
 
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMESPACE_ID;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.fileContentsProducer;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.processBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -11,6 +12,7 @@ import build.buf.gen.streamarr.transcode.v1.AudioRendition;
 import build.buf.gen.streamarr.transcode.v1.TranscodeMode;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import com.streamarr.transcode.engine.SourceAudio;
+import com.streamarr.transcode.engine.StreamTime;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.worker.support.SilentFfprobe;
 import java.nio.file.Files;
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.ObjectMapper;
 
 @Tag("UnitTest")
 @Timeout(10)
@@ -76,6 +79,59 @@ class SourceAudioReaderTest {
     var audio = reader().readChosenAudio(job.build());
 
     assertThat(audio).isEqualTo(new ChosenAudio.RenditionsRead(Map.of(), Map.of()));
+  }
+
+  @Test
+  @DisplayName("Should use the copied packet and the encoded stream start when the tracks differ")
+  void shouldUseTheCopiedPacketAndTheEncodedStreamStartWhenTheTracksDiffer() throws Exception {
+    Files.createFile(root.resolve("movie.mkv"));
+    var starts =
+        """
+        {"format":{"format_name":"matroska","start_time":"1.000000"},
+         "streams":[{"index":2,"time_base":"1/48000","start_pts":48000},
+                    {"index":4,"time_base":"1/1000","start_pts":1250}]}
+        """;
+    var firstPacket =
+        """
+        {"streams":[{"codec_type":"audio","time_base":"1/48000"}],"packets":[{"pts":48128}]}
+        """;
+    var ffprobe =
+        new FfprobeExecutor(
+            new ObjectMapper(),
+            command ->
+                processBuilder()
+                    .stdout(command.arguments().contains("-select_streams") ? firstPacket : starts)
+                    .build());
+    var job = stereoJob();
+    var encode = job.getDecision().getAudio().toBuilder().clearChannelLayout();
+    var copy = variantJobBuilder().getDecision().getAudio();
+    job.getDecisionBuilder()
+        .getAudioRenditionsBuilder()
+        .putRenditionsByStreamIndex(4, AudioRendition.newBuilder().setDecision(encode).build())
+        .putRenditionsByStreamIndex(2, AudioRendition.newBuilder().setDecision(copy).build())
+        .setDefaultTrackStreamIndex(2);
+    var reader = new SourceAudioReader(sources(), ffprobe, Duration.ofSeconds(5));
+
+    var audio = reader.readChosenAudio(job.build());
+
+    assertThat(audio)
+        .isEqualTo(
+            new ChosenAudio.RenditionsRead(
+                Map.of(),
+                Map.of(2, new StreamTime(128, 1, 48_000), 4, new StreamTime(250, 1, 1000))));
+  }
+
+  @Test
+  @DisplayName("Should fail on the missing source first when the renditions are also invalid")
+  void shouldFailOnTheMissingSourceFirstWhenTheRenditionsAreAlsoInvalid() {
+    var job = variantJobBuilder();
+    job.getDecisionBuilder().getAudioRenditionsBuilder().setDefaultTrackStreamIndex(1);
+
+    assertThat(reader().readChosenAudio(job.build()))
+        .isInstanceOfSatisfying(
+            ChosenAudio.Unreadable.class,
+            unreadable ->
+                assertThat(unreadable.failure()).hasCauseInstanceOf(WorkerJobException.class));
   }
 
   @Test

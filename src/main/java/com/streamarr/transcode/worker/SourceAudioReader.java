@@ -4,6 +4,7 @@ import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
+import com.streamarr.transcode.engine.AudioMode;
 import com.streamarr.transcode.engine.SourceAudio;
 import com.streamarr.transcode.engine.Speaker;
 import com.streamarr.transcode.engine.SpeakerLayout;
@@ -14,20 +15,17 @@ import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.FirstAudioFrames;
 import com.streamarr.transcode.probe.FirstSampleTime;
 import com.streamarr.transcode.probe.SourceStarts;
+import com.streamarr.transcode.worker.WorkerVariantJobMapper.RenditionReadPlan;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.Function;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 
@@ -104,19 +102,19 @@ final class SourceAudioReader {
   private ChosenAudio readRenditionAudio(VariantJob job)
       throws ExecutionException, InterruptedException {
     var source = sources.resolve(job.getSource());
-    var starts = ffprobe.readSourceStarts(source, WorkerVariantJobMapper.usedStreamsOf(job));
-    var firstSamples = readFirstSamples(job, source, starts);
-    var layouts = WorkerVariantJobMapper.renditionLayoutsOf(job);
-    var flac = WorkerVariantJobMapper.flacRenditionsOf(job);
-    var copiedDefault = copiedDefaultFromBeforeZero(job, firstSamples);
-    var copiedEac3 = WorkerVariantJobMapper.copiedEac3RenditionStreamsOf(job);
-    var decodedDefault = copiedDefault.filter(Predicate.not(copiedEac3::contains));
-    var decoded =
-        Stream.of(layouts.keySet().stream(), flac.stream(), decodedDefault.stream())
-            .flatMap(Function.identity())
-            .collect(Collectors.toSet());
-    var held = WorkerVariantJobMapper.encodedRenditionStreamsOfAHold(job);
-    var streams = Stream.concat(decoded.stream(), held.stream()).sorted().distinct().toList();
+    var plan = WorkerVariantJobMapper.renditionReadPlan(job);
+    var starts = ffprobe.readSourceStarts(source, plan.usedStreams());
+    var firstSamples = readFirstSamples(plan, source, starts);
+    var copiedDefault =
+        plan.copiedDefaultForEncodes().filter(index -> startsBeforeZero(firstSamples, index));
+    var eac3Default =
+        copiedDefault.filter(index -> "eac3".equals(plan.decisions().get(index).codec()));
+    var decoded = new TreeSet<>(plan.flacEncodes());
+    plan.decisions()
+        .forEach((index, track) -> track.channelLayout().ifPresent(_ -> decoded.add(index)));
+    copiedDefault.filter(_ -> eac3Default.isEmpty()).ifPresent(decoded::add);
+    var streams = new TreeSet<>(decoded);
+    streams.addAll(plan.heldEncodes());
     var facts = new TreeMap<Integer, SourceAudio>();
     for (var streamIndex : streams) {
       var specifier = String.valueOf(streamIndex);
@@ -127,12 +125,14 @@ final class SourceAudioReader {
       }
 
       var read =
-          flac.contains(streamIndex)
+          plan.flacEncodes().contains(streamIndex)
               ? ffprobe.readChosenAudioWithItsSampleRate(source, specifier, starts.inputStart())
               : ffprobe.readChosenAudioAndItsFirstFrames(source, specifier, starts.inputStart());
       var stream = read.facts();
       var mixes =
-          Optional.ofNullable(layouts.get(streamIndex))
+          plan.decisions()
+              .get(streamIndex)
+              .channelLayout()
               .filter(layout -> mixesWithLoRoLevels(stream, layout))
               .isPresent();
       var levels = downmixLevelsWhen(mixes, source, specifier);
@@ -140,14 +140,15 @@ final class SourceAudioReader {
       facts.put(streamIndex, ChosenAudio.factsOf(stream, levels, frames));
     }
 
-    var eac3Default = copiedDefault.filter(copiedEac3::contains);
     if (eac3Default.isPresent()) {
       var streamIndex = eac3Default.orElseThrow();
       var stream = ffprobe.readChosenAudio(source, String.valueOf(streamIndex));
       facts.put(streamIndex, ChosenAudio.factsOf(stream, Optional.empty()));
     }
 
-    for (var streamIndex : copiedOpusFromBeforeZero(job, firstSamples)) {
+    var earlyOpus =
+        plan.copiedOpus().stream().filter(index -> startsBeforeZero(firstSamples, index)).toList();
+    for (var streamIndex : earlyOpus) {
       var copied = ffprobe.readCopiedAudioAndItsFirstPackets(source, String.valueOf(streamIndex));
       facts.put(streamIndex, ChosenAudio.factsOf(copied));
     }
@@ -155,48 +156,23 @@ final class SourceAudioReader {
     return new ChosenAudio.RenditionsRead(facts, firstSamples);
   }
 
-  // Returns the copied default track's stream when the job encodes a rendition, the track is not
-  // Opus, and the track's first packet starts before zero. Only an encoded rendition counts a grid.
-  // The worker reads a copied Opus track's first packets instead of its frames.
-  private static Optional<Integer> copiedDefaultFromBeforeZero(
-      VariantJob job, Map<Integer, StreamTime> firstSamples) {
-    var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
-    if (copies.containsAll(WorkerVariantJobMapper.renditionStreamsOf(job))) {
-      return Optional.empty();
-    }
-
-    var defaultTrack = job.getDecision().getAudioRenditions().getDefaultTrackStreamIndex();
-    return Optional.ofNullable(firstSamples.get(defaultTrack))
+  private static boolean startsBeforeZero(Map<Integer, StreamTime> firstSamples, int streamIndex) {
+    return Optional.ofNullable(firstSamples.get(streamIndex))
         .filter(firstSample -> firstSample.ticks() < 0)
-        .map(_ -> defaultTrack)
-        .filter(copies::contains)
-        .filter(
-            streamIndex ->
-                !WorkerVariantJobMapper.copiedOpusRenditionStreamsOf(job).contains(streamIndex));
-  }
-
-  private static List<Integer> copiedOpusFromBeforeZero(
-      VariantJob job, Map<Integer, StreamTime> firstSamples) {
-    return WorkerVariantJobMapper.copiedOpusRenditionStreamsOf(job).stream()
-        .filter(
-            streamIndex ->
-                Optional.ofNullable(firstSamples.get(streamIndex))
-                    .filter(firstSample -> firstSample.ticks() < 0)
-                    .isPresent())
-        .toList();
+        .isPresent();
   }
 
   // A copied track's first sample is its first packet, which one more ffprobe run reads, in
   // ascending source stream index. An encoded track's is its stream's probed start, which the read
   // of the source's start times already holds.
   private Map<Integer, StreamTime> readFirstSamples(
-      VariantJob job, Path source, SourceStarts starts)
+      RenditionReadPlan plan, Path source, SourceStarts starts)
       throws ExecutionException, InterruptedException {
     var firstSamples = new TreeMap<Integer, StreamTime>();
-    var copies = WorkerVariantJobMapper.copiedRenditionStreamsOf(job);
-    for (var streamIndex : WorkerVariantJobMapper.renditionStreamsOf(job)) {
+    for (var entry : plan.decisions().entrySet()) {
+      var streamIndex = entry.getKey();
       var first =
-          copies.contains(streamIndex)
+          entry.getValue().mode() == AudioMode.COPY
               ? ffprobe.readFirstSampleTime(
                   source, String.valueOf(streamIndex), starts.inputStart())
               : starts.probedStartOf(streamIndex);

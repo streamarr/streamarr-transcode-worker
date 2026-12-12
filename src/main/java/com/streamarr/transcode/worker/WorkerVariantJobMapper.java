@@ -22,16 +22,18 @@ import com.streamarr.transcode.engine.TranscodeMode;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import java.math.BigInteger;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.SortedMap;
-import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 // Domain and protobuf contracts intentionally share simple names.
 final class WorkerVariantJobMapper {
@@ -602,119 +604,74 @@ final class WorkerVariantJobMapper {
     return audio(job.getDecision().getAudio()).channelLayout();
   }
 
-  /**
-   * The layout that each audio rendition of the job names for its encode, by the rendition's source
-   * stream index in ascending order; empty when no rendition names a layout.
-   *
-   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
-   */
-  static SortedMap<Integer, SpeakerLayout> renditionLayoutsOf(VariantJob job) {
-    var layouts = new TreeMap<Integer, SpeakerLayout>();
-    renditionDecisions(job.getDecision())
-        .forEach(
-            (streamIndex, rendition) ->
-                rendition.channelLayout().ifPresent(layout -> layouts.put(streamIndex, layout)));
-    return layouts;
+  /** Prepares one source read. Keyframe search and launch each validate the job again. */
+  static RenditionReadPlan renditionReadPlan(VariantJob job) {
+    return new RenditionReadPlan(job);
   }
 
-  /**
-   * The source stream index of each audio rendition that the job encodes to FLAC, in ascending
-   * order. The track's sample rate sets the length of such an encode's frames, so the encode needs
-   * that rate.
-   *
-   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
-   */
-  static SortedSet<Integer> flacRenditionsOf(VariantJob job) {
-    return renditionStreamsWhere(job, WorkerVariantJobMapper::encodesFlac);
-  }
+  /** The job's validated rendition decisions and read selections in source stream order. */
+  static final class RenditionReadPlan {
+    private final SortedMap<Integer, AudioDecision> decisions;
+    private final Set<Integer> usedStreams;
+    private final Set<Integer> heldEncodes;
+    private final Set<Integer> flacEncodes;
+    private final Set<Integer> copiedOpus;
+    private final Optional<Integer> copiedDefaultForEncodes;
 
-  private static boolean encodesFlac(AudioDecision rendition) {
-    return rendition.mode() == AudioMode.TRANSCODE && "flac".equals(rendition.codec());
-  }
+    private RenditionReadPlan(VariantJob job) {
+      var decision = job.getDecision();
+      decisions = Collections.unmodifiableSortedMap(renditionDecisions(decision));
+      var streams = new TreeSet<>(decisions.keySet());
+      streams.add(decision.getVideo().getStreamIndex());
+      usedStreams = Collections.unmodifiableSortedSet(streams);
 
-  /**
-   * The source stream index of each audio rendition that the job encodes, in ascending order, when
-   * the job holds the last frame to the advertised end; empty for any other job. The encode that
-   * holds the last frame names each such stream as the input of a filter graph, which FFmpeg
-   * refuses for a stream that is no audio stream.
-   *
-   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
-   */
-  static SortedSet<Integer> encodedRenditionStreamsOfAHold(VariantJob job) {
-    if (!job.getDecision().getVideo().getHoldLastFrameToAdvertisedEnd()) {
-      return new TreeSet<>();
+      var encodes = streamsWhere(track -> track.mode() == AudioMode.TRANSCODE);
+      heldEncodes = decision.getVideo().getHoldLastFrameToAdvertisedEnd() ? encodes : Set.of();
+      flacEncodes =
+          streamsWhere(
+              track -> track.mode() == AudioMode.TRANSCODE && "flac".equals(track.codec()));
+      copiedOpus =
+          streamsWhere(track -> track.mode() == AudioMode.COPY && "opus".equals(track.codec()));
+      copiedDefaultForEncodes =
+          Optional.of(decision.getAudioRenditions().getDefaultTrackStreamIndex())
+              .filter(_ -> !encodes.isEmpty())
+              .filter(index -> decisions.get(index).mode() == AudioMode.COPY)
+              .filter(index -> !copiedOpus.contains(index));
     }
 
-    return renditionStreamsWhere(job, rendition -> rendition.mode() == AudioMode.TRANSCODE);
-  }
+    SortedMap<Integer, AudioDecision> decisions() {
+      return decisions;
+    }
 
-  /**
-   * The source stream index of each audio rendition of the job, in ascending order.
-   *
-   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
-   */
-  static SortedSet<Integer> renditionStreamsOf(VariantJob job) {
-    return new TreeSet<>(renditionDecisions(job.getDecision()).keySet());
-  }
+    Set<Integer> usedStreams() {
+      return usedStreams;
+    }
 
-  /**
-   * The source stream index of each audio rendition that the job copies, in ascending order.
-   *
-   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
-   */
-  static SortedSet<Integer> copiedRenditionStreamsOf(VariantJob job) {
-    return renditionStreamsWhere(job, rendition -> rendition.mode() == AudioMode.COPY);
-  }
+    Set<Integer> heldEncodes() {
+      return heldEncodes;
+    }
 
-  /**
-   * Returns the source stream index of each Opus audio rendition that the job copies, in ascending
-   * order.
-   *
-   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
-   */
-  static SortedSet<Integer> copiedOpusRenditionStreamsOf(VariantJob job) {
-    return copiedRenditionStreamsOf(job, "opus");
-  }
+    Set<Integer> flacEncodes() {
+      return flacEncodes;
+    }
 
-  /**
-   * Returns the source stream index of each E-AC-3 audio rendition that the job copies, in
-   * ascending order.
-   *
-   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
-   */
-  static SortedSet<Integer> copiedEac3RenditionStreamsOf(VariantJob job) {
-    return copiedRenditionStreamsOf(job, "eac3");
-  }
+    Set<Integer> copiedOpus() {
+      return copiedOpus;
+    }
 
-  private static SortedSet<Integer> copiedRenditionStreamsOf(VariantJob job, String codec) {
-    return renditionStreamsWhere(
-        job, rendition -> rendition.mode() == AudioMode.COPY && codec.equals(rendition.codec()));
-  }
+    // Only an encode counts a grid. A copied Opus default uses the packet read instead.
+    Optional<Integer> copiedDefaultForEncodes() {
+      return copiedDefaultForEncodes;
+    }
 
-  private static SortedSet<Integer> renditionStreamsWhere(
-      VariantJob job, Predicate<AudioDecision> condition) {
-    var streams = new TreeSet<Integer>();
-    renditionDecisions(job.getDecision())
-        .forEach(
-            (streamIndex, rendition) -> {
-              if (condition.test(rendition)) {
-                streams.add(streamIndex);
-              }
-            });
-    return streams;
-  }
-
-  /**
-   * The index of each source stream that the FFmpeg command of a job with audio renditions uses:
-   * the video stream and every rendition's stream.
-   *
-   * @throws InvalidJobSpecificationException when the contract refuses the job's audio renditions
-   */
-  static Set<Integer> usedStreamsOf(VariantJob job) {
-    var decision = job.getDecision();
-    var streams = new TreeSet<>(renditionDecisions(decision).keySet());
-    streams.add(decision.getVideo().getStreamIndex());
-    return streams;
+    private Set<Integer> streamsWhere(Predicate<AudioDecision> condition) {
+      var streams =
+          decisions.entrySet().stream()
+              .filter(entry -> condition.test(entry.getValue()))
+              .map(Map.Entry::getKey)
+              .collect(Collectors.toCollection(TreeSet::new));
+      return Collections.unmodifiableSortedSet(streams);
+    }
   }
 
   // The contract refuses a layout on a job that does not encode audio, a value that it does not
