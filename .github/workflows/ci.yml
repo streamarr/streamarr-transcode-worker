@@ -27,6 +27,12 @@ jobs:
         with:
           seed: 'true'
           seed-test: CircularLineBufferTest
+      - name: Verify the seeded Maven cache can read both image versions offline
+        env:
+          MAVEN_ARGS: --offline
+        run: |
+          .github/actions/pack-build/evaluate-maven-expression.sh project.version
+          .github/actions/pack-build/evaluate-maven-expression.sh buf.sdk.version
 
   verify:
     needs: seed_maven
