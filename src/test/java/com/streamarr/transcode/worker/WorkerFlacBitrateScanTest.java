@@ -111,7 +111,7 @@ class WorkerFlacBitrateScanTest {
   @Test
   @DisplayName("Should measure every audio track when lossless audio sits beside AAC commentary")
   void shouldMeasureEveryAudioTrackWhenLosslessAudioSitsBesideAacCommentary() throws Exception {
-    var report = measure(chunk(), processBuilder().stdout(LISTING).build());
+    var report = measure(chunk(), output(LISTING));
 
     assertThat(report.getResult().getBitrateScanChunk().getMeasured().getStreamsList())
         .containsExactly(
@@ -154,7 +154,7 @@ class WorkerFlacBitrateScanTest {
                 .addPresentationTimeDeltas(20)
                 .setEndPresentationTime(90)
                 .setEndDecodeTime(90),
-            processBuilder().stdout(EMPTY_COMMENTARY + "2, 90, 90, 50, 200, 0x12345678\n").build());
+            output(EMPTY_COMMENTARY + "2, 90, 90, 50, 200, 0x12345678\n"));
 
     var empty = report.getResult().getBitrateScanChunk().getMeasured().getStreams(1);
     assertThat(empty.getPacketCount()).isZero();
@@ -170,7 +170,7 @@ class WorkerFlacBitrateScanTest {
   void shouldDeclineAFlacMeasurementWhenAZeroStartHasNoDecodedSample() throws Exception {
     var file = Files.writeString(root.resolve("movie.mkv"), "media");
     var missing = SOURCE.replace("\"frames\"", "\"absent\"");
-    var tools = tools(processBuilder().stdout(LISTING).build(), missing);
+    var tools = tools(output(LISTING), missing);
 
     var report = BitrateScanChunks.throughWorker(file, request(chunk()), tools);
 
@@ -188,7 +188,7 @@ class WorkerFlacBitrateScanTest {
       throws Exception {
     var boxes = missing ? "\0\0\0\bftyp" : "\0\0\0\bfree".repeat(257);
     var file = Files.writeString(root.resolve("movie.bin"), boxes);
-    var tools = tools(processBuilder().stdout(LISTING).build());
+    var tools = tools(output(LISTING));
 
     var report = BitrateScanChunks.throughWorker(file, request(chunk()), tools);
 
@@ -219,8 +219,7 @@ class WorkerFlacBitrateScanTest {
         1, 101, 101, 40, 500, 0x12345678
         0, 0, 0, 0, 0, 0x00000000, S=1, New Extradata, 34, 0x12345678
         """;
-    var tools =
-        tools(processBuilder().stdout(listing).build(), SOURCE.replace("\"frames\"", "\"absent\""));
+    var tools = tools(output(listing), SOURCE.replace("\"frames\"", "\"absent\""));
 
     var report = BitrateScanChunks.throughWorker(file, request(scan), tools);
 
@@ -241,6 +240,10 @@ class WorkerFlacBitrateScanTest {
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
   }
 
+  private static Process output(String stdout) {
+    return processBuilder().stdout(stdout).build();
+  }
+
   private static Stream<Process> incompleteEncodes() {
     return Stream.of(
         processBuilder().stdout(LISTING).exitCode(1).build(),
@@ -249,38 +252,32 @@ class WorkerFlacBitrateScanTest {
             .stderr("Error during demuxing: Input/output error\n")
             .exitCode(0)
             .build(),
-        processBuilder()
-            .stdout(LISTING.replace("New Extradata, 34, 0x12345678", "New Extradata"))
-            .build(),
-        processBuilder().stdout(LISTING.replace("2, 100, 100, 40, 500, 0x12345678\n", "")).build(),
-        processBuilder()
-            .stdout(LISTING.replace("1, 4410, 4410, 2205, 140, 0x12345678\n", ""))
-            .build(),
-        processBuilder().stdout(EMPTY_COMMENTARY).build(),
-        processBuilder().stdout(LISTING.replace("0, 0, 0, 2400, 905, 0x12345678\n", "")).build(),
-        processBuilder().stdout(LISTING.replace("2: video", "2: audio")).build(),
-        processBuilder().stdout(LISTING.replace("905,", "20000,")).build(),
-        processBuilder()
-            .stdout(LISTING.replace("2, 0, 0,", "2, 0, " + Long.MIN_VALUE + ","))
-            .build(),
-        processBuilder().stdout(LISTING.replace("2, 0, 0,", "2, 0, 30001,")).build(),
-        processBuilder().stdout(LISTING.replace("New Extradata", "Discard Padding")).build(),
-        processBuilder().stdout(LISTING.replace("4410, 4410", "4411, 4410")).build(),
-        processBuilder().stdout(LISTING.replace("2205, 140", "2206, 140")).build(),
-        processBuilder().stdout(LISTING.replace("480, 283", "-1, 283")).build(),
-        processBuilder().stdout(LISTING.replace("2400, 905", "2399, 905")).build(),
-        processBuilder().stdout(LISTING.replace("0x12345678", "0x12")).build(),
-        processBuilder().stdout(LISTING + "1, 6615, 6615, 12, 50, 0x12345678").build(),
-        processBuilder().stdout(LISTING + "0, 5280").build(),
-        processBuilder().stdout(LISTING.substring(0, LISTING.indexOf("1, 6615"))).build(),
-        processBuilder().stdout(LISTING.replace("1/44100", "1/48000")).build(),
-        processBuilder().stdout(LISTING.replace("mono", "stereo")).build(),
-        processBuilder().stdout(LISTING.replace("flac", "aac")).build(),
-        processBuilder().stdout(LISTING.replace("905,", "bad,")).build(),
-        processBuilder().stdout(LISTING.replace("701,", "4294967296,")).build(),
-        processBuilder().stdout(LISTING.replace("283,", "0,")).build(),
-        processBuilder().stdout(LISTING.replace("4800, 4800", "4801, 4801")).build(),
-        processBuilder().stdout(LISTING.replace("1, 4410", "5, 4410")).build());
+        output(LISTING.replace("New Extradata, 34, 0x12345678", "New Extradata")),
+        output(LISTING.replace("2, 100, 100, 40, 500, 0x12345678\n", "")),
+        output(LISTING.replace("1, 4410, 4410, 2205, 140, 0x12345678\n", "")),
+        output(EMPTY_COMMENTARY),
+        output(LISTING.replace("0, 0, 0, 2400, 905, 0x12345678\n", "")),
+        output(LISTING.replace("2: video", "2: audio")),
+        output(LISTING.replace("905,", "20000,")),
+        output(LISTING.replace("2, 0, 0,", "2, 0, " + Long.MIN_VALUE + ",")),
+        output(LISTING.replace("2, 0, 0,", "2, 0, 30001,")),
+        output(LISTING.replace("New Extradata", "Discard Padding")),
+        output(LISTING.replace("4410, 4410", "4411, 4410")),
+        output(LISTING.replace("2205, 140", "2206, 140")),
+        output(LISTING.replace("480, 283", "-1, 283")),
+        output(LISTING.replace("2400, 905", "2399, 905")),
+        output(LISTING.replace("0x12345678", "0x12")),
+        output(LISTING + "1, 6615, 6615, 12, 50, 0x12345678"),
+        output(LISTING + "0, 5280"),
+        output(LISTING.substring(0, LISTING.indexOf("1, 6615"))),
+        output(LISTING.replace("1/44100", "1/48000")),
+        output(LISTING.replace("mono", "stereo")),
+        output(LISTING.replace("flac", "aac")),
+        output(LISTING.replace("905,", "bad,")),
+        output(LISTING.replace("701,", "4294967296,")),
+        output(LISTING.replace("283,", "0,")),
+        output(LISTING.replace("4800, 4800", "4801, 4801")),
+        output(LISTING.replace("1, 4410", "5, 4410")));
   }
 
   @Test
@@ -312,10 +309,7 @@ class WorkerFlacBitrateScanTest {
   @DisplayName("Should reject the whole measurement when a requested output cannot be encoded")
   void shouldRejectTheWholeMeasurementWhenARequestedOutputCannotBeEncoded(FlacEncodeOutput output)
       throws Exception {
-    var report =
-        measure(
-            chunk().putFlacOutputsByStreamIndex(0, output),
-            processBuilder().stdout(LISTING).build());
+    var report = measure(chunk().putFlacOutputsByStreamIndex(0, output), output(LISTING));
 
     assertThat(report.getResult().getBitrateScanChunk().getFlacUnavailable().hasStreamIndex())
         .isTrue();
@@ -340,7 +334,7 @@ class WorkerFlacBitrateScanTest {
   @DisplayName("Should reject the probe when a FLAC chunk mixes modes or has an invalid shape")
   void shouldRejectTheProbeWhenAFlacChunkMixesModesOrHasAnInvalidShape(
       BitrateScanChunk.Builder scan) throws Exception {
-    var report = measure(scan, processBuilder().stdout(LISTING).build());
+    var report = measure(scan, output(LISTING));
     assertThat(report.getResult().getFailure())
         .isEqualTo(ProbeFailure.PROBE_FAILURE_EXECUTION_FAILED);
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
@@ -364,7 +358,7 @@ class WorkerFlacBitrateScanTest {
   @DisplayName("Should withhold counts when the scan cannot establish the whole interval")
   void shouldWithholdCountsWhenTheScanCannotEstablishTheWholeInterval(BitrateScanChunk.Builder scan)
       throws Exception {
-    var report = measure(scan, processBuilder().stdout(LISTING).build());
+    var report = measure(scan, output(LISTING));
 
     assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
@@ -393,7 +387,7 @@ class WorkerFlacBitrateScanTest {
         chunk().setTimeBaseDenominator(rate).setEndPresentationTime(end).setEndDecodeTime(end);
     var video = LISTING.replace("2, 100, 100,", "2, 30001, 30001,");
 
-    var report = measure(scan, processBuilder().stdout(video).build());
+    var report = measure(scan, output(video));
 
     if (measured) {
       assertThat(report.getResult().getBitrateScanChunk().hasMeasured()).isTrue();
@@ -454,7 +448,7 @@ class WorkerFlacBitrateScanTest {
     return BitrateScanChunks.throughWorker(
         Path.of("src/test/resources/keyframes", fixture).toAbsolutePath(),
         request(scan),
-        tools(processBuilder().stdout(listing).build(), source));
+        tools(output(listing), source));
   }
 
   @ParameterizedTest
@@ -464,7 +458,7 @@ class WorkerFlacBitrateScanTest {
       throws Exception {
     root = Files.createDirectory(root.resolve("a'" + separator + "file 'b"));
 
-    var report = measure(chunk(), processBuilder().stdout(LISTING).build());
+    var report = measure(chunk(), output(LISTING));
 
     assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
@@ -479,9 +473,7 @@ class WorkerFlacBitrateScanTest {
             .setTimeBaseDenominator(1000000)
             .setPresentationTimeDeltas(0, 50001)
             .setPresentationTimeDeltas(1, 49999);
-    var report =
-        measure(
-            scan, processBuilder().stdout(LISTING.replace("2, 100, 100,", "2, 101, 101,")).build());
+    var report = measure(scan, output(LISTING.replace("2, 100, 100,", "2, 101, 101,")));
     assertThat(intervalCounts(report.getStreamMeasurementIntervalsList()).get(0))
         .isEqualTo(new IntervalCounts(List.of(0L, 283L, 0L), List.of(0L, 1L, 0L)));
   }
@@ -509,15 +501,12 @@ class WorkerFlacBitrateScanTest {
           var args = command.arguments();
           var selected = args.indexOf("-select_streams");
           if (selected < 0 || args.get(selected + 1).equals("0")) {
-            return processBuilder().stdout(source).build();
+            return output(source);
           }
 
-          return processBuilder()
-              .stdout(
-                  source.replace(
-                      "\"index\":0,\"codec_type\":\"audio\"",
-                      "\"index\":0,\"codec_type\":\"data\""))
-              .build();
+          return output(
+              source.replace(
+                  "\"index\":0,\"codec_type\":\"audio\"", "\"index\":0,\"codec_type\":\"data\""));
         });
   }
 }

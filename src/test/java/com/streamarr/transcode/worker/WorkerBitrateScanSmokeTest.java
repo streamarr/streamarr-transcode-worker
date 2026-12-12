@@ -44,6 +44,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -586,28 +587,31 @@ class WorkerBitrateScanSmokeTest {
   @CsvSource({"mp4,108", "mov,108", "mp4,216", "mov,216"})
   @DisplayName("Should decline before any media process when a movie has fragments")
   void shouldDeclineBeforeAnyMediaProcessWhenAMovieHasFragments(String format, int seconds)
-      throws Exception {
+      throws Throwable {
     var file =
         scanSource(
             format, seconds, "-movflags +frag_keyframe+empty_moov+default_base_moof+skip_trailer");
     var source = Files.move(file, root.resolve("fragments.bin")).toRealPath();
     var grid = positions(source);
+    var bytes = sourceReads(source, () -> checkScanReads(source, grid, Coverage.NONE));
+    assertThat(bytes).isPositive().isLessThan(Files.size(source));
+  }
+
+  private long sourceReads(Path source, Executable scan) throws Throwable {
     var events = root.resolve("reads.jfr");
     try (var recording = new Recording()) {
       recording.enable("jdk.FileRead").withoutThreshold();
       recording.start();
-      checkScanReads(source, grid, Coverage.NONE);
+      scan.execute();
       recording.stop();
       recording.dump(events);
     }
 
-    var bytes =
-        RecordingFile.readAllEvents(events).stream()
-            .filter(event -> event.getEventType().getName().equals("jdk.FileRead"))
-            .filter(event -> source.toString().equals(event.getString("path")))
-            .mapToLong(event -> event.getLong("bytesRead"))
-            .sum();
-    assertThat(bytes).isPositive().isLessThan(Files.size(source));
+    return RecordingFile.readAllEvents(events).stream()
+        .filter(event -> event.getEventType().getName().equals("jdk.FileRead"))
+        .filter(event -> source.toString().equals(event.getString("path")))
+        .mapToLong(event -> event.getLong("bytesRead"))
+        .sum();
   }
 
   @ParameterizedTest
