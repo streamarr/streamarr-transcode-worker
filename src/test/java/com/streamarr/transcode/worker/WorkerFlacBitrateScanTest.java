@@ -178,13 +178,7 @@ class WorkerFlacBitrateScanTest {
   void shouldDeclineAFlacMeasurementWhenAZeroStartHasNoDecodedSample() throws Exception {
     var file = Files.writeString(root.resolve("movie.mkv"), "media");
     var missing = SOURCE.replace("\"frames\"", "\"absent\"");
-    var tools =
-        new FfprobeExecutor(
-            new ObjectMapper(),
-            command ->
-                processBuilder()
-                    .stdout(command.tool() == ProbeCommand.ProbeTool.FFMPEG ? LISTING : missing)
-                    .build());
+    var tools = tools(processBuilder().stdout(LISTING).build(), missing);
 
     var report = BitrateScanChunks.throughWorker(file, request(chunk()), tools);
 
@@ -477,14 +471,8 @@ class WorkerFlacBitrateScanTest {
 
   private ProbeAttemptReport measure(BitrateScanChunk.Builder scan, Process encoder)
       throws Exception {
-    Files.writeString(root.resolve("movie.mkv"), "media");
-    var runtime = new ScriptedWorkerRuntime();
-    try (var worker = workerBuilder(root).runtime(runtime).ffprobe(tools(encoder)).build()) {
-      worker.start("localhost", 1);
-      start(runtime.connection(), request(scan));
-      runtime.probes().drain();
-      return runtime.connection().reports().getFirst();
-    }
+    var file = Files.writeString(root.resolve("movie.mkv"), "media");
+    return BitrateScanChunks.throughWorker(file, request(scan), tools(encoder));
   }
 
   private static FfprobeExecutor tools(Process encoder) {
