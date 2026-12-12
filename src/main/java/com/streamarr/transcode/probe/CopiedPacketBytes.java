@@ -59,11 +59,11 @@ final class CopiedPacketBytes {
 
   static boolean keepsVideoSamples(
       CopiedPacketRule rule, String sampleEntry, ByteBuffer configuration) {
-    var record = new byte[configuration.remaining()];
-    configuration.get(record);
+    var bytes = new byte[configuration.remaining()];
+    configuration.get(bytes);
     return switch (rule) {
-      case H264_RECORD -> areKept(ProbedCodecFamily.H264, Optional.of(sampleEntry), record);
-      case HEVC_RECORD -> areKept(ProbedCodecFamily.HEVC, Optional.of(sampleEntry), record);
+      case H264_RECORD -> areKept(ProbedCodecFamily.H264, Optional.of(sampleEntry), bytes);
+      case HEVC_RECORD -> areKept(ProbedCodecFamily.HEVC, Optional.of(sampleEntry), bytes);
       case ALWAYS_CHANGED, AAC_WITHOUT_ADTS, SIX_BLOCK_EAC3, KEPT -> false;
     };
   }

@@ -112,7 +112,7 @@ final class CopiedSampleSizes {
     var recordBox = rule == CopiedPacketRule.H264_RECORD ? "avcC" : "hvcC";
     return child(children(entry, VISUAL_SAMPLE_ENTRY_BYTES), recordBox)
         .filter(ByteBuffer::hasRemaining)
-        .filter(record -> videoRecords.keepsBytes(rule, entry.type(), record.asReadOnlyBuffer()))
+        .filter(buffer -> videoRecords.keepsBytes(rule, entry.type(), buffer.asReadOnlyBuffer()))
         .isPresent();
   }
 

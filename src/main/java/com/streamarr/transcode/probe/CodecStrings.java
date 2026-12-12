@@ -67,7 +67,7 @@ final class CodecStrings {
         "av01.%d.%02d%s.%02d",
         profileAndLevel >> 5,
         profileAndLevel & 0x1F,
-        (flags & 0x80) != 0 ? "H" : "M",
+        (flags & 0x80) == 0 ? "M" : "H",
         av1BitDepth(profileAndLevel, flags));
   }
 

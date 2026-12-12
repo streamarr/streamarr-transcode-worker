@@ -342,7 +342,7 @@ final class CodecConfigurationReader {
             "av01.%d.%02d%s.%02d",
             profile,
             profileAndLevel & 0x1F,
-            (flags & 0x80) != 0 ? "H" : "M",
+            (flags & 0x80) == 0 ? "M" : "H",
             bitDepth);
     return new Video(codecString, Optional.of(new PictureFormat(bitDepth, av1ChromaOf(flags))));
   }

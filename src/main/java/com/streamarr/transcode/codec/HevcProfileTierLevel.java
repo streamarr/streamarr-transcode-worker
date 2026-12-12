@@ -17,7 +17,7 @@ public record HevcProfileTierLevel(int spaceTierAndProfile, int compatibilityFla
         profileSpace(),
         spaceTierAndProfile & 0x1F,
         Integer.reverse(compatibilityFlags),
-        (spaceTierAndProfile & 0x20) != 0 ? "H" : "L",
+        (spaceTierAndProfile & 0x20) == 0 ? "L" : "H",
         level,
         constraintSuffix(constraints));
   }
