@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import lombok.Builder;
@@ -663,17 +664,26 @@ class WorkerBitrateScanSmokeTest {
   }
 
   private FfprobeExecutor recordingReads(List<Path> counters) {
+    return recording(
+        builder -> {
+          var args = builder.command();
+          var path = root.resolve(args.getFirst() + counters.size());
+          counters.add(path);
+          args.set(args.indexOf("-v") + 1, "debug");
+          builder.redirectError(path.toFile());
+        });
+  }
+
+  private static FfprobeExecutor recording(Consumer<ProcessBuilder> configure) {
     return new FfprobeExecutor(
         new ObjectMapper(),
         command -> {
-          var tool = command.tool() == ProbeCommand.ProbeTool.FFMPEG ? "ffmpeg" : "ffprobe";
-          var path = root.resolve(tool + counters.size());
-          counters.add(path);
           var args = new ArrayList<>(command.arguments());
-          args.set(args.indexOf("-v") + 1, "debug");
-          args.addFirst(tool);
+          args.addFirst(command.tool() == ProbeCommand.ProbeTool.FFMPEG ? "ffmpeg" : "ffprobe");
+          var builder = new ProcessBuilder(args);
+          configure.accept(builder);
           try {
-            return new ProcessBuilder(args).redirectError(path.toFile()).start();
+            return builder.start();
           } catch (IOException failure) {
             throw new UncheckedIOException(failure);
           }
@@ -834,23 +844,12 @@ class WorkerBitrateScanSmokeTest {
 
   // Tee the very same packets to a second muxer. A second encode can use different dither.
   private static FfprobeExecutor recordingTo(Path file) {
-    return new FfprobeExecutor(
-        new ObjectMapper(),
-        command -> {
-          var args = new ArrayList<String>();
-          if (command.tool() == ProbeCommand.ProbeTool.FFMPEG) {
-            args.add("ffmpeg");
-            args.addAll(command.arguments().subList(0, command.arguments().size() - 2));
+    return recording(
+        builder -> {
+          var args = builder.command();
+          if (args.getFirst().equals("ffmpeg")) {
+            args.subList(args.size() - 2, args.size()).clear();
             args.addAll(List.of("tee", "[f=framecrc]pipe:1|[select=a:f=nut]" + file));
-          } else {
-            args.add("ffprobe");
-            args.addAll(command.arguments());
-          }
-
-          try {
-            return new ProcessBuilder(args).start();
-          } catch (IOException failure) {
-            throw new UncheckedIOException(failure);
           }
         });
   }
