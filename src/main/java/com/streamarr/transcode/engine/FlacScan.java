@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
+import lombok.Getter;
 import lombok.NonNull;
 
 /** Counts FLAC frames of one bitrate scan chunk on the keyframes' exact presentation timeline. */
@@ -24,7 +25,7 @@ public final class FlacScan {
   private final Optional<MediaTime> end;
   private final MediaTime limit;
   private final MediaTime lastBoundary;
-  private final List<String> arguments;
+  @Getter private final List<String> arguments;
   private Optional<TimeBase> videoTimeBase = Optional.empty();
   private boolean videoMapped;
   private boolean reachedStart;
@@ -101,10 +102,6 @@ public final class FlacScan {
         "data:text/plain;base64," + data);
   }
 
-  public List<String> arguments() {
-    return arguments;
-  }
-
   public void take(@NonNull String line) {
     if (line.startsWith("#")) {
       header(line);
@@ -179,7 +176,7 @@ public final class FlacScan {
   }
 
   public final class Track {
-    private final int streamIndex;
+    @Getter private final int streamIndex;
     private final String layout;
     private final int rate;
     private final int frameSize;
@@ -194,10 +191,10 @@ public final class FlacScan {
     private boolean finished;
     private boolean shortFrame;
     private OptionalLong next = OptionalLong.empty();
-    private OptionalLong startTime = OptionalLong.empty();
-    private OptionalLong endTime = OptionalLong.empty();
-    private long bytes;
-    private long frames;
+    @Getter private OptionalLong startTime = OptionalLong.empty();
+    @Getter private OptionalLong endTime = OptionalLong.empty();
+    @Getter private long bytes;
+    @Getter private long frames;
 
     private Track(AudioRendition track, int count) {
       streamIndex = track.streamIndex();
@@ -277,26 +274,6 @@ public final class FlacScan {
       var startsOnGrid =
           startTime.isPresent() ? startTime.getAsLong() == firstFrame : !startsInChunk;
       return finished && timeBaseMatches && layoutMatches && isFlac && startsOnGrid;
-    }
-
-    public int streamIndex() {
-      return streamIndex;
-    }
-
-    public long bytes() {
-      return bytes;
-    }
-
-    public long frames() {
-      return frames;
-    }
-
-    public OptionalLong start() {
-      return startTime;
-    }
-
-    public OptionalLong end() {
-      return endTime;
     }
 
     public int[] intervalBytes() {

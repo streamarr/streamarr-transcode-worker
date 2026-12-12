@@ -1315,7 +1315,7 @@ class FfmpegCommandBuilderRenditionTest {
             .build();
 
     var playback = valueOf(variantOutput(command(request)), "-filter:a:0");
-    var scan = valueOf(new FlacScan(request, 1, BigDecimal.ZERO).arguments(), "-filter:a:0");
+    var scan = valueOf(new FlacScan(request, 1, BigDecimal.ZERO).getArguments(), "-filter:a:0");
 
     assertThat(playback).contains("dither_method=triangular");
     assertThat(scan).isEqualTo(playback);
@@ -1338,7 +1338,7 @@ class FfmpegCommandBuilderRenditionTest {
             .exactSegmentStarts(Optional.of(new ExactSegmentStarts(List.of(0L, 8660L), 1, 1000)))
             .build();
 
-    var scan = new FlacScan(later, 1, BigDecimal.valueOf(2)).arguments();
+    var scan = new FlacScan(later, 1, BigDecimal.valueOf(2)).getArguments();
 
     assertThat(scan)
         .containsSubsequence("-copyts", "-seek_timestamp", "1", "-ss", "5.66", "-i")

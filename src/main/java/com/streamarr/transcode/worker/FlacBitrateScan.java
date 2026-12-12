@@ -99,7 +99,7 @@ record FlacBitrateScan(
             encode(boundaries, audio.build()),
             chunk.getPresentationTimeDeltasCount(),
             starts.inputStart().seconds());
-    if (!tools.runEncode(scan.arguments(), scan::take) || !scan.complete()) {
+    if (!tools.runEncode(scan.getArguments(), scan::take) || !scan.complete()) {
       return unavailable(BitrateScanFlacUnavailable.newBuilder());
     }
 
@@ -236,18 +236,18 @@ record FlacBitrateScan(
     var streams = BitrateScanChunkStreams.newBuilder();
     var report = ProbeAttemptReport.newBuilder();
     for (var track : scan.tracks()) {
-      var index = track.streamIndex();
+      var index = track.getStreamIndex();
       var output = request.getBitrateScanChunk().getFlacOutputsByStreamIndexOrThrow(index);
       var stream =
           BitrateScanChunkStream.newBuilder()
               .setStreamIndex(index)
               .setFlacOutput(output)
-              .setMeasuredBytes(track.bytes())
-              .setPacketCount(track.frames())
+              .setMeasuredBytes(track.getBytes())
+              .setPacketCount(track.getFrames())
               .setTimeBaseNumerator(1)
               .setTimeBaseDenominator(output.getSampleRateHz());
-      track.start().ifPresent(stream::setFirstPresentationTime);
-      track.end().ifPresent(stream::setEndTime);
+      track.getStartTime().ifPresent(stream::setFirstPresentationTime);
+      track.getEndTime().ifPresent(stream::setEndTime);
       streams.addStreams(stream);
       report.addStreamMeasurementIntervals(
           ProbeReports.intervals(index, track.intervalBytes(), track.intervalFrames()));
