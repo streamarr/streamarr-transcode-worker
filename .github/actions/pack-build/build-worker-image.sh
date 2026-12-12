@@ -9,6 +9,20 @@ version=${2:-$(.github/actions/pack-build/evaluate-maven-expression.sh project.v
 contract=$(.github/actions/pack-build/evaluate-maven-expression.sh buf.sdk.version)
 buildpacks/ffmpeg/bin/prepare
 
+pack_args=(--path .)
+# Only share downloads. Maven settings can contain credentials, and Pack runs as
+# its own user. Keep its writable copy behind a private temporary directory.
+if [[ -n ${RUNNER_TEMP:-} && ( -d $HOME/.m2/repository || -d $HOME/.m2/wrapper/dists ) ]]; then
+  cache="$(mktemp -d "$RUNNER_TEMP/pack-maven.XXXXXXXX")/.m2"
+  mkdir -p "$cache/wrapper"
+  for path in repository wrapper/dists; do
+    [[ -d "$HOME/.m2/$path" ]] || continue
+    cp -R "$HOME/.m2/$path" "$cache/$path"
+  done
+  chmod -R a+rwX "$cache"
+  pack_args+=(--volume "$cache:/home/cnb/.m2:rw")
+fi
+
 pack build "$image" \
   --builder paketobuildpacks/ubuntu-noble-builder:0.0.190 \
   --buildpack paketo-buildpacks/java \
@@ -21,7 +35,7 @@ pack build "$image" \
   --env 'BPE_APPEND_JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED' \
   --env 'BPE_DELIM_JAVA_TOOL_OPTIONS= ' \
   --env BPE_DEFAULT_LANG=C.UTF-8 \
-  --path .
+  "${pack_args[@]}"
 
 .github/actions/pack-build/verify-ffmpeg-image.sh "$image" "$version" \
   https://github.com/streamarr/streamarr-transcode-worker "$revision" "$contract"
