@@ -31,7 +31,7 @@ public final class ProbeReports {
    * One measured stream's unsigned 32-bit bytes and packet counts in each keyframe interval, in
    * interval order. Both arrays hold one entry for each interval.
    */
-  static StreamMeasurementIntervals intervals(
+  public static StreamMeasurementIntervals intervals(
       int streamIndex, int[] intervalBytes, int[] intervalPacketCounts) {
     var intervals = StreamMeasurementIntervals.newBuilder().setStreamIndex(streamIndex);
     for (var index = 0; index < intervalBytes.length; index++) {

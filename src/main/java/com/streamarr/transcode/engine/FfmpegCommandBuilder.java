@@ -824,7 +824,7 @@ public class FfmpegCommandBuilder {
   }
 
   // An input that decodes the audio that the job encodes takes that decoder's options.
-  private void addSourceInput(List<String> cmd, TranscodeRequest request) {
+  private static void addSourceInput(List<String> cmd, TranscodeRequest request) {
     addSeekArgs(cmd, request);
     var decision = request.transcodeDecision();
     encodeInNamedLayout(new OutputAudio(decision.audioDecision(), request.sourceAudio()))

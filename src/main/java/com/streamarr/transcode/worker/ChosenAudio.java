@@ -6,6 +6,8 @@ import com.streamarr.transcode.engine.StreamTime;
 import com.streamarr.transcode.engine.TrackFrames;
 import com.streamarr.transcode.probe.CopiedAudioStream;
 import com.streamarr.transcode.probe.DownmixLevels;
+import com.streamarr.transcode.probe.FirstAudioFrames;
+import com.streamarr.transcode.probe.FirstSampleTime;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -56,6 +58,15 @@ sealed interface ChosenAudio {
     return this instanceof RenditionsRead(_, var firstSamples)
         ? Optional.ofNullable(firstSamples.get(streamIndex))
         : Optional.empty();
+  }
+
+  static StreamTime streamTimeOf(FirstSampleTime first) {
+    return new StreamTime(first.ticks(), first.timeBaseNumerator(), first.timeBaseDenominator());
+  }
+
+  static TrackFrames trackFramesOf(FirstAudioFrames frames) {
+    return new TrackFrames(
+        streamTimeOf(frames.firstFrameStart()), frames.firstFrameSamples(), frames.frameSamples());
   }
 
   static SourceAudio factsOf(ProbeStreamInfo stream, Optional<DownmixLevels> levels) {

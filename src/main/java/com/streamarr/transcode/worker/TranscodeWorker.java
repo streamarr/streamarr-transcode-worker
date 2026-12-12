@@ -71,14 +71,11 @@ import com.streamarr.transcode.engine.SourceEnd;
 import com.streamarr.transcode.engine.Speaker;
 import com.streamarr.transcode.engine.SpeakerLayout;
 import com.streamarr.transcode.engine.StreamTime;
-import com.streamarr.transcode.engine.TrackFrames;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import com.streamarr.transcode.engine.UnadvertisedCodecFamilyException;
 import com.streamarr.transcode.engine.subtitle.SubtitleExtractor;
 import com.streamarr.transcode.probe.DownmixLevels;
 import com.streamarr.transcode.probe.FfprobeExecutor;
-import com.streamarr.transcode.probe.FirstAudioFrames;
-import com.streamarr.transcode.probe.FirstSampleTime;
 import com.streamarr.transcode.probe.SourceStarts;
 import com.streamarr.transcode.protocol.ProtoUuid;
 import io.grpc.Context;
@@ -793,7 +790,7 @@ public final class TranscodeWorker implements AutoCloseable {
               .filter(layout -> mixesWithLoRoLevels(stream, layout))
               .isPresent();
       var levels = downmixLevelsWhen(mixes, source, specifier);
-      var frames = read.firstFrames().map(TranscodeWorker::trackFramesOf);
+      var frames = read.firstFrames().map(ChosenAudio::trackFramesOf);
       facts.put(streamIndex, ChosenAudio.factsOf(stream, levels, frames));
     }
 
@@ -857,19 +854,10 @@ public final class TranscodeWorker implements AutoCloseable {
               ? ffprobe.readFirstSampleTime(
                   source, String.valueOf(streamIndex), starts.inputStart())
               : starts.probedStartOf(streamIndex);
-      first.ifPresent(time -> firstSamples.put(streamIndex, streamTimeOf(time)));
+      first.ifPresent(time -> firstSamples.put(streamIndex, ChosenAudio.streamTimeOf(time)));
     }
 
     return firstSamples;
-  }
-
-  private static StreamTime streamTimeOf(FirstSampleTime first) {
-    return new StreamTime(first.ticks(), first.timeBaseNumerator(), first.timeBaseDenominator());
-  }
-
-  private static TrackFrames trackFramesOf(FirstAudioFrames frames) {
-    return new TrackFrames(
-        streamTimeOf(frames.firstFrameStart()), frames.firstFrameSamples(), frames.frameSamples());
   }
 
   private SourceAudio readStream(Path source, String specifier, SpeakerLayout output)

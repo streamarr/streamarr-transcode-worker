@@ -750,7 +750,7 @@ final class WorkerVariantJobMapper {
     return Optional.of(layout);
   }
 
-  private static String ffmpegName(AudioChannelLayout layout) {
+  static String ffmpegName(AudioChannelLayout layout) {
     return switch (layout) {
       case AUDIO_CHANNEL_LAYOUT_MONO -> "mono";
       case AUDIO_CHANNEL_LAYOUT_STEREO -> "stereo";

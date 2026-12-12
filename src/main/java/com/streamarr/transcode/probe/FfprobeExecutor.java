@@ -406,7 +406,7 @@ public final class FfprobeExecutor {
   }
 
   // Every process of a probe that no playback request waits for starts at the lowest priority.
-  private FfprobeExecutor atCpuPriorityOf(ProbeRequest request) {
+  public FfprobeExecutor atCpuPriorityOf(ProbeRequest request) {
     if (ProbeKind.of(request) == ProbeKind.PLAYBACK) {
       return this;
     }
