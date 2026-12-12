@@ -1,5 +1,7 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.audio;
 
+import com.streamarr.transcode.engine.Speaker;
+import com.streamarr.transcode.engine.SpeakerLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;

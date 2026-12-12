@@ -1,4 +1,4 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.audio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;

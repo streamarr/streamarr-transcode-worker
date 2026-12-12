@@ -7,6 +7,7 @@ import com.streamarr.transcode.engine.SegmentMemoryBudget;
 import com.streamarr.transcode.engine.SegmentSink;
 import com.streamarr.transcode.engine.VideoDecision;
 import com.streamarr.transcode.engine.VideoPacketTimings;
+import com.streamarr.transcode.engine.audio.AudioEncodeOptions;
 
 public final class Fmp4BoundaryFixtures {
 
@@ -19,5 +20,6 @@ public final class Fmp4BoundaryFixtures {
       ProcessLauncher launcher,
       SegmentMemoryBudget budget,
       SegmentSink sink,
+      AudioEncodeOptions audio,
       FfmpegCommandBuilder command) {}
 }

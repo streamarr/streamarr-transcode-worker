@@ -1,7 +1,11 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.audio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.streamarr.transcode.engine.AudioDecision;
+import com.streamarr.transcode.engine.AudioMode;
+import com.streamarr.transcode.engine.SourceAudio;
+import com.streamarr.transcode.engine.SpeakerLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;

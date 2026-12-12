@@ -9,6 +9,8 @@ import java.util.zip.ZipEntry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("IntegrationTest")
 @DisplayName("Worker Packaging Tests")
@@ -43,6 +45,23 @@ class WorkerPackagingIT {
                   name.matches(
                       "BOOT-INF/lib/(server-|spring-security-|spring-data-|hibernate-|flyway-|jooq-|"
                           + "graphql-|dgs-|cedar-).*"));
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"audio/downmix-limiter-phases.txt", "dolby-vision-5-test-frame.mp4"})
+  @DisplayName("Should include the original engine resources when packaging the worker")
+  void shouldIncludeTheOriginalEngineResourcesWhenPackagingTheWorker(String resource)
+      throws Exception {
+    var path = "com/streamarr/transcode/engine/" + resource;
+    try (var jar = applicationJar()) {
+      var entry = jar.getEntry("BOOT-INF/classes/" + path);
+      assertThat(entry).as(path).isNotNull();
+      try (var bytes = jar.getInputStream(entry)) {
+        assertThat(bytes.readAllBytes())
+            .as(path)
+            .isEqualTo(Files.readAllBytes(Path.of("src/main/resources", path)));
+      }
     }
   }
 

@@ -71,8 +71,9 @@ class ProbeContainerArchitectureTest {
   }
 
   @Test
-  @DisplayName("Should allow keyframes when shared index values contain them")
-  void shouldAllowKeyframesWhenSharedIndexValuesContainThem() {
+  @DisplayName(
+      "Should allow keyframes and a packet scan reason when shared index values contain them")
+  void shouldAllowKeyframesAndAPacketScanReasonWhenSharedIndexValuesContainThem() {
     independentReader(COMMON)
         .check(new ClassFileImporter().importClasses(ContainerBoundaryFixtures.Allowed.class));
   }

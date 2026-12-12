@@ -43,7 +43,7 @@ public final class VideoDecisionFixtures {
   }
 
   /** The video decision that the mode implies: the H.264 encode, or a copy of the same string. */
-  static VideoDecision forMode(TranscodeMode mode) {
+  public static VideoDecision forMode(TranscodeMode mode) {
     if (mode.encodesVideo()) {
       return encodeBuilder().build();
     }

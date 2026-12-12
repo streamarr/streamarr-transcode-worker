@@ -1,4 +1,4 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.audio;
 
 import java.util.ArrayList;
 import java.util.List;

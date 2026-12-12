@@ -1,4 +1,4 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.audio;
 
 import static com.streamarr.transcode.engine.Speaker.BL;
 import static com.streamarr.transcode.engine.Speaker.BR;
@@ -10,6 +10,8 @@ import static com.streamarr.transcode.engine.Speaker.SL;
 import static com.streamarr.transcode.engine.Speaker.SR;
 
 import com.streamarr.transcode.engine.SourceAudio.LoRoLevels;
+import com.streamarr.transcode.engine.Speaker;
+import com.streamarr.transcode.engine.SpeakerLayout;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;

@@ -1,5 +1,6 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.engine.audio.AudioEncodeOptions;
 import com.streamarr.transcode.engine.fmp4.CopiedFrames;
 import com.streamarr.transcode.engine.fmp4.CopiedOpusPackets;
 import java.math.BigDecimal;

@@ -6,6 +6,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.codec.HevcProfileTierLevel;
+import com.streamarr.transcode.engine.audio.AudioEncodeOptions;
 import com.streamarr.transcode.engine.fmp4.architecturefixture.Fmp4BoundaryFixtures;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -108,8 +109,9 @@ class Fmp4ArchitectureTest {
   }
 
   @Test
-  @DisplayName("Should reject control over processes, memory and delivery from fragmented MP4")
-  void shouldRejectControlOverProcessesMemoryAndDeliveryFromFragmentedMp4() {
+  @DisplayName(
+      "Should reject audio, command and lifecycle dependencies when assembling fragmented MP4")
+  void shouldRejectAudioCommandAndLifecycleDependenciesWhenAssemblingFragmentedMp4() {
     var output = new ClassFileImporter().importClasses(Fmp4BoundaryFixtures.Forbidden.class);
     var targets = new HashSet<String>();
     OUTPUT_DEPENDENCIES
@@ -123,6 +125,7 @@ class Fmp4ArchitectureTest {
             ProcessLauncher.class.getName(),
             SegmentMemoryBudget.class.getName(),
             SegmentSink.class.getName(),
+            AudioEncodeOptions.class.getName(),
             FfmpegCommandBuilder.class.getName());
   }
 }

@@ -1,4 +1,4 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.audio;
 
 /**
  * The example true-peak filter of ITU-R BS.1770-5 Annex 2, written from Table 2's published taps

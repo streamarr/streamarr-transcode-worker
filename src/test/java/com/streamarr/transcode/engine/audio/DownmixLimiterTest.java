@@ -1,7 +1,8 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.audio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.streamarr.transcode.engine.SpeakerLayout;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;

@@ -1,8 +1,20 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.audio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
+import com.streamarr.transcode.engine.AudioDecision;
+import com.streamarr.transcode.engine.AudioMode;
+import com.streamarr.transcode.engine.FfmpegCommandBuilder;
+import com.streamarr.transcode.engine.FfmpegPipeline;
+import com.streamarr.transcode.engine.SourceAudio;
+import com.streamarr.transcode.engine.SpeakerLayout;
+import com.streamarr.transcode.engine.SubtitleDecisions;
+import com.streamarr.transcode.engine.TranscodeDecision;
+import com.streamarr.transcode.engine.TranscodeJob;
+import com.streamarr.transcode.engine.TranscodeMode;
+import com.streamarr.transcode.engine.TranscodeRequest;
+import com.streamarr.transcode.engine.VideoDecisionFixtures;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -548,7 +560,8 @@ class DownmixLimiterSmokeTest {
 
   private static double[][] searchedBurst(String name) throws IOException {
     try (InputStream stream =
-        DownmixLimiterSmokeTest.class.getResourceAsStream("downmix-bursts/" + name + ".txt")) {
+        DownmixLimiterSmokeTest.class.getResourceAsStream(
+            "/com/streamarr/transcode/engine/downmix-bursts/" + name + ".txt")) {
       assertThat(stream).as(name).isNotNull();
       var text = new String(stream.readAllBytes(), StandardCharsets.US_ASCII);
       return text.lines()

@@ -1,5 +1,9 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.audio;
 
+import com.streamarr.transcode.engine.AudioDecision;
+import com.streamarr.transcode.engine.SourceAudio;
+import com.streamarr.transcode.engine.Speaker;
+import com.streamarr.transcode.engine.SpeakerLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +18,8 @@ import lombok.NonNull;
  * before the input, and the encoder, filter and layout options of the output (ADR 0050's channel
  * layout rule, ADR 0043's sample processing).
  */
-record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<String> outputOptions) {
+public record AudioEncodeOptions(
+    @NonNull List<String> inputOptions, @NonNull List<String> outputOptions) {
 
   // ADR 0043: every rate change uses these resampler settings, because the pinned image has no
   // soxr.
@@ -35,7 +40,7 @@ record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<Stri
     outputOptions = List.copyOf(outputOptions);
   }
 
-  static AudioEncodeOptions of(AudioDecision audio, SourceAudio source) {
+  public static AudioEncodeOptions of(AudioDecision audio, SourceAudio source) {
     var output = audio.channelLayout().orElseThrow();
     var encoder = Encoder.of(audio.codec());
     var channels = ChannelStage.of(source, output);
@@ -64,7 +69,7 @@ record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<Stri
    * These options with {@code filter} after the encode's own filters, in its one filter chain:
    * FFmpeg keeps only the last {@code -af} that an output names.
    */
-  AudioEncodeOptions withTrailingFilter(String filter) {
+  public AudioEncodeOptions withTrailingFilter(String filter) {
     return withFilterChain(chain -> chain + "," + filter);
   }
 
@@ -72,7 +77,7 @@ record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<Stri
    * Returns a copy of these options whose one filter chain runs {@code filter} before the encode's
    * own filters.
    */
-  AudioEncodeOptions withLeadingFilter(String filter) {
+  public AudioEncodeOptions withLeadingFilter(String filter) {
     return withFilterChain(chain -> filter + "," + chain);
   }
 
@@ -84,12 +89,12 @@ record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<Stri
   }
 
   /** The FFmpeg encoder that these options name. */
-  String encoder() {
+  public String encoder() {
     return outputOptions.get(outputOptions.indexOf("-c:a") + 1);
   }
 
   /** The samples in each frame of the encoder, when these options set it. */
-  OptionalInt frameSize() {
+  public OptionalInt frameSize() {
     var option = outputOptions.indexOf("-frame_size:a");
     if (option < 0) {
       return OptionalInt.empty();
@@ -134,7 +139,7 @@ record AudioEncodeOptions(@NonNull List<String> inputOptions, @NonNull List<Stri
     return List.of("-frame_size:a", String.valueOf(flacFrameSamples(written.getAsInt())));
   }
 
-  static int flacFrameSamples(int sampleRate) {
+  public static int flacFrameSamples(int sampleRate) {
     return sampleRate / FLAC_FRAMES_PER_SECOND;
   }
 
