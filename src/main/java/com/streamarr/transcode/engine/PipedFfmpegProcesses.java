@@ -2,6 +2,8 @@ package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.FfmpegProcess.ProcessStarter;
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4Exception;
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4RpuMover;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;

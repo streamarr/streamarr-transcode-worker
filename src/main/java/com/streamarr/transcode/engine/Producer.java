@@ -4,7 +4,6 @@ import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
 import com.streamarr.transcode.engine.AttemptOutcome.StreamsWithoutSamples;
-import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
 import com.streamarr.transcode.engine.ReadingEnding.Abandoned;
 import com.streamarr.transcode.engine.ReadingEnding.AdvertisedEnd;
 import com.streamarr.transcode.engine.ReadingEnding.Decided;
@@ -14,6 +13,13 @@ import com.streamarr.transcode.engine.ReadingEnding.EndOfOutputWithoutExit;
 import com.streamarr.transcode.engine.ReadingEnding.MissingMovie;
 import com.streamarr.transcode.engine.ReadingEnding.TruncatedOutput;
 import com.streamarr.transcode.engine.ReadingEnding.UnsizedBox;
+import com.streamarr.transcode.engine.fmp4.ClosedSegment;
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4Exception;
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4Exception.Reason;
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4Reader;
+import com.streamarr.transcode.engine.fmp4.Mp4Unit;
+import com.streamarr.transcode.engine.fmp4.ProducedSegment;
+import com.streamarr.transcode.engine.fmp4.SegmentAssembler;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -350,7 +356,8 @@ public final class Producer {
   // in fragments without video, and the output still advances.
   private void advanceOutputEnd(Mp4Unit unit) {
     unit.forEachTrackEnd(
-        (end, timescale) -> outputEnd.accumulateAndGet(durationOf(end, timescale), Producer::later));
+        (end, timescale) ->
+            outputEnd.accumulateAndGet(durationOf(end, timescale), Producer::later));
   }
 
   // A 32-bit timescale keeps the remainder's nanoseconds within a signed 64-bit value.

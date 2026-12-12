@@ -14,7 +14,7 @@ import lombok.NonNull;
  * bounds the last segment's video and audio on either timeline; without one, the final listed
  * segment runs to the end of the media.
  */
-final class SegmentIntervals {
+public final class SegmentIntervals {
 
   private final int periodSeconds;
   // Each segment's start in ticks of the start time base, strictly increasing from 0; empty on the
@@ -66,7 +66,7 @@ final class SegmentIntervals {
     return new SegmentIntervals(periodSeconds, starts, startTimeBase, Optional.of(advertisedEnd));
   }
 
-  Optional<Duration> advertisedEnd() {
+  public Optional<Duration> advertisedEnd() {
     return advertisedEnd;
   }
 
@@ -80,7 +80,7 @@ final class SegmentIntervals {
    * The number of the segment whose interval holds this presentation time, negative before the
    * first; on a list, every time from the last listed start on is in the last listed segment.
    */
-  long numberAt(long presentationTime, long timescale) {
+  public long numberAt(long presentationTime, long timescale) {
     if (presentationTime < 0 || isPlainGrid()) {
       return Math.floorDiv(presentationTime, periodSeconds * timescale);
     }
@@ -145,7 +145,7 @@ final class SegmentIntervals {
   }
 
   /** Where segment {@code number}'s interval starts on the zero-based timeline, exactly. */
-  MediaTime startTimeOf(long number) {
+  public MediaTime startTimeOf(long number) {
     if (isPlainGrid()) {
       return new MediaTime(number, slotsOf(periodSeconds));
     }
@@ -179,7 +179,7 @@ final class SegmentIntervals {
    * segment, the first tick at or after the advertised end, where its media ends; empty when that
    * segment runs to the end of the media, and for a number past the list.
    */
-  OptionalLong endOf(long number, long timescale) {
+  public OptionalLong endOf(long number, long timescale) {
     if (isPlainGrid() || number + 1 < starts.length) {
       return OptionalLong.of(
           limitToAdvertisedEnd(startTimeOf(number + 1)).ceilIn(new TimeBase(1, timescale)));
@@ -218,7 +218,7 @@ final class SegmentIntervals {
    * {@link #numberAt}, except that a sample at or after the advertised end belongs past the final
    * segment.
    */
-  long numberOfAudioSampleAt(long presentationTime, long timescale) {
+  public long numberOfAudioSampleAt(long presentationTime, long timescale) {
     if (startsAtOrAfterAdvertisedEnd(presentationTime, timescale)) {
       return isPlainGrid()
           ? MediaTime.of(advertisedEnd.orElseThrow()).ceilIn(slotsOf(periodSeconds))
@@ -228,7 +228,7 @@ final class SegmentIntervals {
     return numberAt(presentationTime, timescale);
   }
 
-  boolean startsAtOrAfterAdvertisedEnd(long presentationTime, long timescale) {
+  public boolean startsAtOrAfterAdvertisedEnd(long presentationTime, long timescale) {
     return advertisedEnd
         .filter(end -> presentationTime >= MediaTicks.firstTickAtOrAfter(end, timescale))
         .isPresent();

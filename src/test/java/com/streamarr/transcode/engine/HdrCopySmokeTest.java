@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
+import com.streamarr.transcode.engine.fmp4.IsoBoxes;
+import com.streamarr.transcode.engine.fmp4.PlannedCopyOutputs;
 import com.streamarr.transcode.fixtures.DetectedCapabilities;
 import com.streamarr.transcode.fixtures.Mp4Samples;
 import com.streamarr.transcode.fixtures.Mp4Samples.Sample;

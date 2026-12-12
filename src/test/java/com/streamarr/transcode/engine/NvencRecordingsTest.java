@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.streamarr.transcode.engine.fmp4.InitializationSegmentFixtures;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -281,15 +282,7 @@ class NvencRecordingsTest {
         Files.readAllBytes(
             RESULTS.resolve(recording.get("initializationSegment").get("file").asString()));
     var decision = encodeDecidedFor(recording.get("plan"));
-    try {
-      // The producer checks the initialization segment that it delivers, after its rewrite.
-      VideoOutputCheck.requireMatch(
-          decision,
-          InitializationSegmentRewrite.rewrite(decision, new InitializationSegment(bytes)));
-      return true;
-    } catch (FragmentedMp4Exception _) {
-      return false;
-    }
+    return InitializationSegmentFixtures.passesAfterRewrite(bytes, decision);
   }
 
   private static VideoDecision.Encode encodeDecidedFor(JsonNode plan) {

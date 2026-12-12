@@ -9,4 +9,4 @@ import lombok.NonNull;
  * unknown.
  */
 @Builder
-record VideoPacketTiming(boolean keyframe, long duration, @NonNull TimeBase timeBase) {}
+public record VideoPacketTiming(boolean keyframe, long duration, @NonNull TimeBase timeBase) {}

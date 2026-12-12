@@ -8,7 +8,7 @@ import java.util.Optional;
  * sdr10}, {@code pq} or {@code hlg} for Main 10 from the HEVC source of that range, and {@code
  * dolby-vision} for Main 10 PQ from the Dolby Vision profile 5 source.
  */
-final class NvencRecordedEncodes {
+public final class NvencRecordedEncodes {
 
   // The constructed static HDR metadata of the recorder's PQ source: a P3 D65 display of 1000
   // cd/m² and 0.005 cd/m², MaxCLL 1000 and MaxFALL 400.
@@ -44,7 +44,7 @@ final class NvencRecordedEncodes {
   private NvencRecordedEncodes() {}
 
   /** The decision without its tier, level and codec string, which each recording's plan names. */
-  static VideoDecision.Encode.EncodeBuilder encodeOf(String encoder, String range) {
+  public static VideoDecision.Encode.EncodeBuilder encodeOf(String encoder, String range) {
     if (range.equals("sdr")) {
       return VideoDecision.Encode.builder()
           .sourceCodecFamily(Optional.of(CodecFamily.H264))

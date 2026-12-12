@@ -4,10 +4,12 @@ import static com.streamarr.transcode.engine.EncodeFeature.DOLBY_VISION_TO_PQ;
 import static com.streamarr.transcode.engine.EncodeFeature.HLG;
 import static com.streamarr.transcode.engine.EncodeFeature.PQ;
 import static com.streamarr.transcode.engine.EncodeFeature.TEN_BIT;
-import static com.streamarr.transcode.engine.IsoBoxes.box;
+import static com.streamarr.transcode.engine.fmp4.IsoBoxes.box;
 import static com.streamarr.transcode.fixtures.FfmpegMuxerHelpFixtures.FRAGMENTED_MP4_MUXER_HELP;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.streamarr.transcode.engine.fmp4.HevcCopies;
+import com.streamarr.transcode.engine.fmp4.IsoBoxes;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import java.io.IOException;
 import java.io.UncheckedIOException;

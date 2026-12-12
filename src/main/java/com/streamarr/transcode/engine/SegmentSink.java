@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.engine.fmp4.ProducedSegment;
+
 /**
  * Receives one job attempt's segments in delivery order: the initialization segment, then each
  * media segment.

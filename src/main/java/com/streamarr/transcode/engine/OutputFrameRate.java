@@ -6,7 +6,7 @@ import java.time.Duration;
 /** The exact fraction an encode forces on its output and uses to count its GOP. */
 public record OutputFrameRate(long numerator, long denominator) {
 
-  String ffmpegArgument() {
+  public String ffmpegArgument() {
     return numerator + "/" + denominator;
   }
 
@@ -52,7 +52,7 @@ public record OutputFrameRate(long numerator, long denominator) {
   }
 
   /** The first frame on this rate's grid from zero that presents at or after the start. */
-  MediaTime firstFrameAtOrAfter(MediaTime start) {
+  public MediaTime firstFrameAtOrAfter(MediaTime start) {
     var frame = new TimeBase(denominator, numerator);
     return new MediaTime(start.ceilIn(frame), frame);
   }

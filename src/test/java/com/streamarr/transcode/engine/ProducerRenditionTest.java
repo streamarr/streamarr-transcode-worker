@@ -1,19 +1,21 @@
 package com.streamarr.transcode.engine;
 
-import static com.streamarr.transcode.engine.InitializationSegmentFixtures.bytesOfInitializationSegment;
-import static com.streamarr.transcode.engine.IsoBoxes.SYNC_SAMPLE_FLAGS;
-import static com.streamarr.transcode.engine.IsoBoxes.concat;
-import static com.streamarr.transcode.engine.IsoBoxes.ftyp;
-import static com.streamarr.transcode.engine.IsoBoxes.moof;
-import static com.streamarr.transcode.engine.IsoBoxes.moov;
+import static com.streamarr.transcode.engine.fmp4.InitializationSegmentFixtures.bytesOfInitializationSegment;
+import static com.streamarr.transcode.engine.fmp4.IsoBoxes.SYNC_SAMPLE_FLAGS;
+import static com.streamarr.transcode.engine.fmp4.IsoBoxes.concat;
+import static com.streamarr.transcode.engine.fmp4.IsoBoxes.ftyp;
+import static com.streamarr.transcode.engine.fmp4.IsoBoxes.moof;
+import static com.streamarr.transcode.engine.fmp4.IsoBoxes.moov;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
-import com.streamarr.transcode.engine.IsoBoxes.Track;
-import com.streamarr.transcode.engine.IsoBoxes.TrackFragment;
+import com.streamarr.transcode.engine.fmp4.IsoBoxes;
+import com.streamarr.transcode.engine.fmp4.IsoBoxes.Track;
+import com.streamarr.transcode.engine.fmp4.IsoBoxes.TrackFragment;
+import com.streamarr.transcode.engine.fmp4.SyntheticSequenceHeader;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.fixtures.Mp4Samples;

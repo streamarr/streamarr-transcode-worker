@@ -93,7 +93,7 @@ public sealed interface VideoDecision {
       return bitstreamRewrites.contains(rewrite);
     }
 
-    Set<BitstreamRewrite> sampleRewrites() {
+    public Set<BitstreamRewrite> sampleRewrites() {
       return bitstreamRewrites.stream()
           .filter(BitstreamRewrite::rewritesSamples)
           .collect(Collectors.toUnmodifiableSet());

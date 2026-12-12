@@ -63,7 +63,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.UnknownFieldSet;
 import com.streamarr.transcode.engine.CopiedVideoTiming;
-import com.streamarr.transcode.engine.RpuMovingCopies;
+import com.streamarr.transcode.engine.fmp4.RpuMovingCopies;
 import com.streamarr.transcode.fakes.ScriptedKeyframeSource;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;

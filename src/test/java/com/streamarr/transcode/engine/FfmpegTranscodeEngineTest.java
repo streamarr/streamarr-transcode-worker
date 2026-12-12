@@ -2,7 +2,7 @@ package com.streamarr.transcode.engine;
 
 import static com.streamarr.transcode.engine.FfmpegRecordings.bytesOf;
 import static com.streamarr.transcode.engine.FfmpegRecordings.recording;
-import static com.streamarr.transcode.engine.InitializationSegmentFixtures.opusPreSkipsOf;
+import static com.streamarr.transcode.engine.fmp4.InitializationSegmentFixtures.opusPreSkipsOf;
 import static com.streamarr.transcode.fixtures.FfmpegMuxerHelpFixtures.FRAGMENTED_MP4_MUXER_HELP;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.SourceEnd.EndedEarly;
+import com.streamarr.transcode.engine.fmp4.IsoBoxes;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.fixtures.Mp4Samples;
@@ -543,10 +544,7 @@ class FfmpegTranscodeEngineTest {
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isInstanceOf(Completed.class);
     assertThat(
             Stream.of(2, 3, 4, 5, 6, 7, 8, 9)
-                .map(
-                    stream ->
-                        opusPreSkipsOf(
-                            new InitializationSegment(sink.contentOf(stream + "/init.mp4")))))
+                .map(stream -> opusPreSkipsOf(sink.contentOf(stream + "/init.mp4"))))
         .containsExactly(
             List.of(0),
             List.of(LIBOPUS_PRE_SKIP),
