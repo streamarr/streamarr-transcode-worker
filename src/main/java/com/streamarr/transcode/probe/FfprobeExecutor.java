@@ -69,6 +69,8 @@ public final class FfprobeExecutor {
   private static final String SELECT_STREAMS = "-select_streams";
   private static final String SHOW_ENTRIES = "-show_entries";
   private static final String READ_INTERVALS = "-read_intervals";
+  private static final String TIMELINE =
+      "format=format_name,start_time:stream=index,start_time,start_pts,time_base";
 
   // The run decodes the stream's first packets beside reading the stream's facts.
   private static final List<String> FIRST_FRAMES =
@@ -315,18 +317,19 @@ public final class FfprobeExecutor {
    */
   public SourceStarts readSourceStarts(@NonNull Path source, @NonNull Set<Integer> usedStreams)
       throws ExecutionException, InterruptedException {
+    return SourceStarts.read(readTimeline(source, TIMELINE), usedStreams);
+  }
+
+  private JsonNode readTimeline(Path source, String entries)
+      throws ExecutionException, InterruptedException {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
-    arguments.addAll(
-        List.of(
-            SHOW_ENTRIES,
-            "format=format_name,start_time:stream=index,start_time,start_pts,time_base",
-            source.toString()));
+    arguments.addAll(List.of(SHOW_ENTRIES, entries, source.toString()));
     var output = run(arguments);
     if (output.exitCode() != 0) {
       throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
     }
 
-    return SourceStarts.read(objectMapper.readTree(output.stdout()), usedStreams);
+    return objectMapper.readTree(output.stdout());
   }
 
   /**

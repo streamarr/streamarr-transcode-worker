@@ -413,6 +413,10 @@ class WorkerFlacBitrateScanTest {
   }
 
   private static FfprobeExecutor tools(Process encoder) {
+    return tools(encoder, SOURCE);
+  }
+
+  private static FfprobeExecutor tools(Process encoder, String source) {
     return new FfprobeExecutor(
         new ObjectMapper(),
         command -> {
@@ -424,12 +428,12 @@ class WorkerFlacBitrateScanTest {
           var args = command.arguments();
           var selected = args.indexOf("-select_streams");
           if (selected < 0 || args.get(selected + 1).equals("0")) {
-            return processBuilder().stdout(SOURCE).build();
+            return processBuilder().stdout(source).build();
           }
 
           return processBuilder()
               .stdout(
-                  SOURCE.replace(
+                  source.replace(
                       "\"index\":0,\"codec_type\":\"audio\"",
                       "\"index\":0,\"codec_type\":\"data\""))
               .build();
