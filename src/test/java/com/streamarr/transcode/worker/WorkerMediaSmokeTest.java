@@ -7885,6 +7885,140 @@ class WorkerMediaSmokeTest {
     }
   }
 
+  @ParameterizedTest(name = "{0} to {1}-bit FLAC")
+  @CsvSource({"pcm_s16le, 16", "pcm_s24le, 24", "truehd, 24"})
+  @DisplayName("Should preserve every decoded sample when FLAC encodes integer PCM or TrueHD")
+  void shouldPreserveEveryDecodedSampleWhenFlacEncodesIntegerPcmOrTrueHd(String codec, int bits)
+      throws Exception {
+    var options =
+        codec.equals("truehd")
+            ? List.of("-c:a", "truehd", "-strict:a", "experimental")
+            : List.of("-c:a", codec);
+    var source = reencodedAudio(losslessSource("stereo", 48_000), codec, options);
+
+    var delivered = encodedRendition(source, stereo("flac"));
+
+    assertFlacDepth(delivered, bits);
+    var original = decodedChannels(source, 2);
+    var encoded = decodedChannels(delivered, 2);
+    for (var channel = 0; channel < original.length; channel++) {
+      assertThat(encoded[channel])
+          .as("channel %d", channel)
+          .isNotEmpty()
+          .isEqualTo(original[channel]);
+    }
+  }
+
+  private Path encodedRendition(Path source, AudioDecision.Builder decision) throws Exception {
+    var job = seekableRenditionJob(source, soleRendition(decision));
+    var uploads = execute(engine(softwareCapabilities()), source.getParent(), job);
+    return renditionFile(uploads, 1);
+  }
+
+  private static void assertFlacDepth(Path delivered, int bits) throws Exception {
+    assertThat(
+            ffprobe(List.of("-show_entries", "stream=codec_name,bits_per_raw_sample"), delivered))
+        .as("rendition codec and written bit depth")
+        .isEqualTo("flac," + bits);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"pcm_s32le", "pcm_f32le"})
+  @DisplayName("Should write 24 bits when FLAC encodes 32-bit integer or floating-point PCM")
+  void shouldWrite24BitsWhenFlacEncodes32BitIntegerOrFloatingPointPcm(String codec)
+      throws Exception {
+    var source = monoSignal(codec, "0.5*sin(2*PI*997*t)", 48_000);
+
+    var delivered = encodedRendition(source, monoFlac());
+
+    assertFlacDepth(delivered, 24);
+    var original = decodedChannels(source, 1)[0];
+    var encoded = decodedChannels(delivered, 1)[0];
+    assertThat(encoded).hasSameSizeAs(original);
+    assertThat(Arrays.stream(original).anyMatch(sample -> (sample & 0xff) != 0))
+        .as("source uses bits below the 24th")
+        .isTrue();
+    // One 24-bit step is 256 in signed 32-bit PCM. Allow two steps for dither and rounding.
+    var peakError =
+        IntStream.range(0, original.length)
+            .mapToLong(i -> Math.abs((long) encoded[i] - original[i]))
+            .max()
+            .orElseThrow();
+    assertThat(peakError).as("peak error in 32-bit PCM").isBetween(1L, 512L);
+  }
+
+  private Path monoSignal(String codec, String expression, int rate) throws Exception {
+    var source = root.resolve(codec + ".mkv");
+    runFfmpeg(
+        List.of(
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=64x36:rate=24:duration=6",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=" + expression + ":s=" + rate + ":d=6",
+            "-c:v",
+            "libx264",
+            "-g",
+            "48",
+            "-c:a",
+            codec),
+        source);
+    return source;
+  }
+
+  @Test
+  @DisplayName("Should suppress quantization harmonics when FLAC dithers decoded AAC to 16 bits")
+  void shouldSuppressQuantizationHarmonicsWhenFlacDithersDecodedAacTo16Bits() throws Exception {
+    var source = monoSignal("aac", "10^(-90/20)*sin(2*PI*1000*t)", 48_000);
+
+    var delivered = encodedRendition(source, monoFlac());
+
+    assertFlacDepth(delivered, 16);
+    var samples = decodedFloatChannels(delivered, 1, List.of())[0];
+    for (var hz = 2000; hz <= MATRIX_SAMPLE_RATE / 2; hz += 1000) {
+      // At Nyquist the positive and negative frequency bins coincide.
+      var amplitude = toneAmplitude(samples, hz);
+      var peak = hz == MATRIX_SAMPLE_RATE / 2 ? amplitude / 2 : amplitude;
+      assertThat(decibels(peak)).as("%d Hz harmonic, dBFS", hz).isLessThanOrEqualTo(-130);
+    }
+
+    var fundamental = toneAmplitude(samples, 1000);
+    assertThat(decibels(fundamental)).as("1 kHz tone, dBFS").isCloseTo(-90, within(0.2));
+    // Triangular dither plus rounding has an RMS error of half a quantization step.
+    var noise = residualBesideTone(samples, 1000) * fundamental / Math.sqrt(2);
+    assertThat(noise * 32_768).as("noise in 16-bit steps").isCloseTo(0.5, within(0.02));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"aac", "ac3", "eac3"})
+  @DisplayName("Should write 48 kHz when AAC, AC-3 or E-AC-3 encodes a 96 kHz track")
+  void shouldWrite48KhzWhenAacAc3OrEac3EncodesA96KhzTrack(String codec) throws Exception {
+    var source = losslessSource("stereo", 96_000);
+
+    var delivered = encodedRendition(source, stereo(codec));
+
+    var stream = ffprobe(List.of("-show_entries", "stream=codec_name,sample_rate"), delivered);
+    assertThat(stream.split(",")).startsWith(codec, "48000");
+  }
+
+  @Test
+  @DisplayName("Should lose at most 0.1 dB at 21 kHz when resampling from 44.1 to 48 kHz")
+  void shouldLoseAtMostPointOneDbAt21KhzWhenResamplingFrom44100To48000Hz() throws Exception {
+    var source = monoSignal("pcm_f32le", "0.5*sin(2*PI*21000*t)", 44_100);
+
+    var delivered = encodedRendition(source, monoFlac().setOutputSampleRateHz(48_000));
+
+    assertThat(ffprobe(List.of("-show_entries", "stream=sample_rate"), delivered))
+        .isEqualTo("48000");
+    var samples = decodedFloatChannels(delivered, 1, List.of())[0];
+    assertThat(decibels(toneAmplitude(samples, 21_000) / 0.5))
+        .as("gain at 21 kHz, dB")
+        .isCloseTo(0, within(0.1));
+  }
+
   @ParameterizedTest(name = "{0} at {1} bits")
   @CsvSource({"flac, 24", "alac, 16"})
   @DisplayName(

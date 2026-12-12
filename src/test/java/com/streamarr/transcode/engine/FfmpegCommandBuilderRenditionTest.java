@@ -217,17 +217,41 @@ class FfmpegCommandBuilderRenditionTest {
         .doesNotContain("-strict");
   }
 
-  @Test
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("videoCopiesWithoutATrueHdCopy")
   @DisplayName(
       "Should write at unofficial compliance, as a job without renditions does, when no rendition"
           + " copies TrueHD beside a copy of the video")
-  void shouldWriteAtUnofficialComplianceWhenNoRenditionCopiesTrueHd() {
-    var cmd = command(TranscodeMode.REMUX, copy(1, "eac3"), copy(2, "ac3"));
+  void shouldWriteAtUnofficialComplianceWhenNoRenditionCopiesTrueHd(
+      String audio, TranscodeDecision decision) {
+    var output = variantOutput(command(request(decision).build()));
 
-    assertThat(variantOutput(cmd))
-        .containsSequence("-strict", "unofficial")
-        .containsOnlyOnce("-strict")
-        .doesNotContain("-f_strict");
+    assertThat(output).as(audio).containsOnlyOnce("-strict").doesNotContain("-f_strict");
+    assertThat(output.subList(output.lastIndexOf("-i") + 2, output.size()))
+        .as("MP4 output with %s", audio)
+        .containsSequence("-strict", "unofficial");
+  }
+
+  private static Stream<Arguments> videoCopiesWithoutATrueHdCopy() {
+    return Stream.of(
+        Arguments.of(
+            "E-AC-3 and AC-3 copies",
+            decisionOf(TranscodeMode.REMUX, copy(1, "eac3"), copy(2, "ac3"))),
+        Arguments.of(
+            "TrueHD encoded to FLAC", decisionOf(TranscodeMode.AUDIO_TRANSCODE, trueHdAsFlac())));
+  }
+
+  @Test
+  @DisplayName(
+      "Should leave compliance unset when the job encodes TrueHD to FLAC beside a video encode")
+  void shouldLeaveComplianceUnsetWhenTheJobEncodesTrueHdToFlacBesideAVideoEncode() {
+    var cmd = command(TranscodeMode.FULL_TRANSCODE, trueHdAsFlac());
+
+    assertThat(variantOutput(cmd)).doesNotContain("-strict", "-f_strict");
+  }
+
+  private static AudioRendition trueHdAsFlac() {
+    return rendition(1, encode("flac", "stereo").build(), source("truehd", "stereo"));
   }
 
   @Test
