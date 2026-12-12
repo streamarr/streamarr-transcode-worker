@@ -720,7 +720,7 @@ public final class FfprobeExecutor {
   }
 
   /** Streams the encoded packets of a bitrate scan. The command logs only errors. */
-  public boolean runEncode(List<String> arguments, Consumer<String> packets)
+  public boolean runEncode(@NonNull List<String> arguments, @NonNull Consumer<String> packets)
       throws ExecutionException, InterruptedException {
     var error = new AtomicBoolean();
     var status =

@@ -37,10 +37,7 @@ public final class FlacScan {
     var last = request.exactSegmentStarts().orElseThrow().ticks().size() - 1;
     lastBoundary = intervals.startTimeOf(last);
     end = last == first + count ? Optional.of(lastBoundary) : Optional.empty();
-    limit = MediaTime.of(start.truncatedToNanoseconds().plus(MAX_DURATION).plusNanos(1));
-    if (lastBoundary.compareTo(limit) > 0) {
-      throw new IllegalArgumentException("FLAC chunk exceeds the duration bound");
-    }
+    limit = limitFrom(start);
 
     var until = end.orElse(limit).truncatedToNanoseconds().plus(FRAME_LOOKAHEAD);
     arguments =
@@ -50,6 +47,18 @@ public final class FlacScan {
         request.transcodeDecision().renditions().stream()
             .map(track -> new Track(track, count))
             .toList();
+  }
+
+  public static void validateDuration(@NonNull ExactSegmentStarts starts, boolean firstChunk) {
+    var first = new MediaTime(starts.ticks().get(firstChunk ? 0 : 1), starts.timeBase());
+    var last = new MediaTime(starts.ticks().getLast(), starts.timeBase());
+    if (last.compareTo(limitFrom(first)) > 0) {
+      throw new IllegalArgumentException("FLAC chunk exceeds the duration bound");
+    }
+  }
+
+  private static MediaTime limitFrom(MediaTime start) {
+    return MediaTime.of(start.truncatedToNanoseconds().plus(MAX_DURATION).plusNanos(1));
   }
 
   /** The beginning of the same input, bounded even when a selected stream has no packets. */
@@ -96,7 +105,7 @@ public final class FlacScan {
     return arguments;
   }
 
-  public void take(String line) {
+  public void take(@NonNull String line) {
     if (line.startsWith("#")) {
       header(line);
       return;

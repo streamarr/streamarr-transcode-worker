@@ -101,6 +101,7 @@ class WorkerFlacBitrateScanTest {
           .replace("1, 4410, 4410, 2205, 140, 0x12345678\n", "")
           .replace("1, 6615, 6615", "1, 0, 0");
 
+  private final List<ProbeCommand> starts = new ArrayList<>();
   @TempDir Path root;
 
   private static BitrateScanChunk.Builder chunk() {
@@ -197,14 +198,7 @@ class WorkerFlacBitrateScanTest {
       throws Exception {
     var boxes = missing ? "\0\0\0\bftyp" : "\0\0\0\bfree".repeat(257);
     var file = Files.writeString(root.resolve("movie.bin"), boxes);
-    var starts = new ArrayList<ProbeCommand>();
-    var tools =
-        new FfprobeExecutor(
-            new ObjectMapper(),
-            command -> {
-              starts.add(command);
-              return processBuilder().exitCode(1).build();
-            });
+    var tools = tools(processBuilder().stdout(LISTING).build());
 
     var report = BitrateScanChunks.throughWorker(file, request(chunk()), tools);
 
@@ -395,14 +389,28 @@ class WorkerFlacBitrateScanTest {
         chunk().setEndPresentationTime(200).setEndDecodeTime(200));
   }
 
-  @Test
+  @ParameterizedTest
+  @CsvSource({
+    "30000,1000,true",
+    "30001,1000,false",
+    "30000000001,1000000000,true",
+    "30000000002,1000000000,false"
+  })
   @DisplayName("Should withhold counts when the chunk spans more than thirty seconds")
-  void shouldWithholdCountsWhenTheChunkSpansMoreThanThirtySeconds() throws Exception {
-    var scan = chunk().setEndPresentationTime(30001).setEndDecodeTime(30001);
+  void shouldWithholdCountsWhenTheChunkSpansMoreThanThirtySeconds(
+      long end, int rate, boolean measured) throws Exception {
+    var scan =
+        chunk().setTimeBaseDenominator(rate).setEndPresentationTime(end).setEndDecodeTime(end);
     var video = LISTING.replace("2, 100, 100,", "2, 30001, 30001,");
 
     var report = measure(scan, processBuilder().stdout(video).build());
 
+    if (measured) {
+      assertThat(report.getResult().getBitrateScanChunk().hasMeasured()).isTrue();
+      return;
+    }
+
+    assertThat(starts).isEmpty();
     assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
   }
@@ -441,8 +449,8 @@ class WorkerFlacBitrateScanTest {
     assertThat(result.hasFlacUnavailable()).isNotEqualTo(covered);
   }
 
-  private static ProbeAttemptReport seek(
-      String fixture, BitrateScanChunk.Builder scan, String listing) throws Exception {
+  private ProbeAttemptReport seek(String fixture, BitrateScanChunk.Builder scan, String listing)
+      throws Exception {
     var format =
         switch (fixture.substring(fixture.lastIndexOf('.') + 1)) {
           case "mkv" -> "matroska,webm";
@@ -494,14 +502,15 @@ class WorkerFlacBitrateScanTest {
     return BitrateScanChunks.throughWorker(file, request(scan), tools(encoder));
   }
 
-  private static FfprobeExecutor tools(Process encoder) {
+  private FfprobeExecutor tools(Process encoder) {
     return tools(encoder, SOURCE);
   }
 
-  private static FfprobeExecutor tools(Process encoder, String source) {
+  private FfprobeExecutor tools(Process encoder, String source) {
     return new FfprobeExecutor(
         new ObjectMapper(),
         command -> {
+          starts.add(command);
           assertThat(command.cpuPriority()).isEqualTo(ProbeCommand.CpuPriority.LOWEST);
           if (command.tool() == ProbeCommand.ProbeTool.FFMPEG) {
             return encoder;

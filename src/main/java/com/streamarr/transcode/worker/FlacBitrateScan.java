@@ -80,6 +80,7 @@ record FlacBitrateScan(
   private ProbeAttemptReport measure(BitrateScanChunk chunk)
       throws ExecutionException, InterruptedException, IOException {
     var boundaries = boundaries(chunk);
+    FlacScan.validateDuration(boundaries, chunk.getFirstChunk());
     var outputs = new TreeMap<>(chunk.getFlacOutputsByStreamIndexMap());
     var starts = tools.readScanStarts(source, chunk, PREROLL_SECONDS);
     var audio = AudioRenditions.builder().defaultTrackStreamIndex(outputs.firstKey());
