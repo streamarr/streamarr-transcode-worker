@@ -869,6 +869,11 @@ public class FfmpegCommandBuilder {
 
   // An input that decodes the audio that the job encodes takes that decoder's options.
   private static void addSourceInput(List<String> cmd, TranscodeRequest request) {
+    addSourceInput(cmd, request, List.of("-i", request.sourcePath().toString()));
+  }
+
+  private static void addSourceInput(
+      List<String> cmd, TranscodeRequest request, List<String> input) {
     addSeekArgs(cmd, request);
     var decision = request.transcodeDecision();
     encodeInNamedLayout(new OutputAudio(decision.audioDecision(), request.sourceAudio()))
@@ -878,7 +883,7 @@ public class FfmpegCommandBuilder {
           .ifPresent(options -> cmd.addAll(options.inputOptions()));
     }
 
-    cmd.addAll(List.of("-i", request.sourcePath().toString()));
+    cmd.addAll(input);
   }
 
   // A demuxer ends every stream of its input only at the end of the whole file, and until then

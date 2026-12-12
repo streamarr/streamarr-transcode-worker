@@ -268,9 +268,15 @@ public final class FfprobeExecutor {
 
   private JsonNode readAudioStream(Path source, String streamSpecifier, List<String> options)
       throws ExecutionException, InterruptedException {
+    return readAudioStream(List.of(source.toString()), streamSpecifier, options);
+  }
+
+  private JsonNode readAudioStream(List<String> input, String streamSpecifier, List<String> options)
+      throws ExecutionException, InterruptedException {
     var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
     arguments.addAll(options);
-    arguments.addAll(List.of(SHOW_STREAMS, SELECT_STREAMS, streamSpecifier, source.toString()));
+    arguments.addAll(List.of(SHOW_STREAMS, SELECT_STREAMS, streamSpecifier));
+    arguments.addAll(input);
     var output = run(arguments);
     if (output.exitCode() != 0) {
       throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
