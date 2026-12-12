@@ -19,6 +19,7 @@ import build.buf.gen.streamarr.transcode.v1.ProbeFailure;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.ProbeCommand;
+import com.streamarr.transcode.worker.support.BitrateScanChunks;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.IntervalCounts;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.Keyframe;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.Positions;
@@ -169,6 +170,27 @@ class WorkerFlacBitrateScanTest {
     assertThat(empty.hasEndTime()).isFalse();
     assertThat(intervalCounts(report.getStreamMeasurementIntervalsList()).get(3))
         .isEqualTo(new IntervalCounts(List.of(0L, 0L, 0L), List.of(0L, 0L, 0L)));
+  }
+
+  @Test
+  @DisplayName("Should decline a FLAC measurement when a zero start has no decoded sample")
+  void shouldDeclineAFlacMeasurementWhenAZeroStartHasNoDecodedSample() throws Exception {
+    var file = Files.writeString(root.resolve("movie.mkv"), "media");
+    var missing = SOURCE.replace("\"frames\"", "\"absent\"");
+    var tools =
+        new FfprobeExecutor(
+            new ObjectMapper(),
+            command ->
+                processBuilder()
+                    .stdout(command.tool() == ProbeCommand.ProbeTool.FFMPEG ? LISTING : missing)
+                    .build());
+
+    var report = BitrateScanChunks.throughWorker(file, request(chunk()), tools);
+
+    var unavailable = report.getResult().getBitrateScanChunk().getFlacUnavailable();
+    assertThat(unavailable.hasStreamIndex()).isTrue();
+    assertThat(unavailable.getStreamIndex()).isZero();
+    assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
   }
 
   @ParameterizedTest

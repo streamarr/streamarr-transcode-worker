@@ -156,9 +156,16 @@ record FlacBitrateScan(
         return Optional.empty();
       }
 
-      var read =
+      var observed =
           tools.readScanAudio(
-              FlacScan.firstFramesInput(source, starts.inputStart().seconds()), index);
+              FlacScan.firstFramesInput(source, starts.inputStart().seconds()),
+              index,
+              first.orElseThrow());
+      if (observed.isEmpty()) {
+        return Optional.empty();
+      }
+
+      var read = observed.orElseThrow();
       if (read.facts().getIndex() != index || read.facts().getSampleRateHz() != rate) {
         return Optional.empty();
       }

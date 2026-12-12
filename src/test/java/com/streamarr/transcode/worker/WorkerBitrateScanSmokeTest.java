@@ -470,11 +470,11 @@ class WorkerBitrateScanSmokeTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"0,6", "30,60"})
+  @CsvSource({"mov,0,6", "mov,30,60", "mkv,0,6", "mkv,30,60"})
   @DisplayName("Should bound every input read when a track ends early and another starts late")
-  void shouldBoundEveryInputReadWhenATrackEndsEarlyAndAnotherStartsLate(int first, int end)
-      throws Exception {
-    var file = root.resolve("a track's timing.mkv");
+  void shouldBoundEveryInputReadWhenATrackEndsEarlyAndAnotherStartsLate(
+      String container, int first, int end) throws Exception {
+    var file = root.resolve("a track's timing." + container);
     synthesize(
         file,
         """
@@ -491,9 +491,18 @@ class WorkerBitrateScanSmokeTest {
     }
 
     var counters = new ArrayList<Path>();
-    var report = flacReport(file, chunk, recordingReads(counters));
+    var report = BitrateScanChunks.throughWorker(file, request(chunk), recordingReads(counters));
 
     assertBoundedReads(file, counters);
+    var result = report.getResult().getBitrateScanChunk();
+    // Matroska gives this track a start of zero. MOV's edit list identifies its real start.
+    if (container.equals("mkv")) {
+      assertThat(result.getFlacUnavailable().getStreamIndex()).isEqualTo(3);
+      assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
+      return;
+    }
+
+    assertThat(result.hasMeasured()).isTrue();
     var streams = report.getResult().getBitrateScanChunk().getMeasured().getStreamsList();
     assertThat(streams)
         .extracting(BitrateScanChunkStream::getPacketCount)

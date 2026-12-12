@@ -267,12 +267,17 @@ public final class FfprobeExecutor {
         audioStreamOf(ffprobeOutput), FirstAudioFrames.read(ffprobeOutput, inputStart));
   }
 
-  /** A scan's bounded concat input presents the source's first frames relative to its start. */
-  public ChosenAudioStream readScanAudio(@NonNull List<String> input, int index)
+  /** Empty if a default start of zero could hide a track beyond the first-frame read. */
+  public Optional<ChosenAudioStream> readScanAudio(
+      @NonNull List<String> input, int index, @NonNull FirstSampleTime start)
       throws ExecutionException, InterruptedException {
-    return chosenAudioStreamOf(
-        readAudioStream(input, String.valueOf(index), FIRST_FRAMES),
-        new InputStart(BigDecimal.ZERO));
+    var audio = readAudioStream(input, String.valueOf(index), FIRST_FRAMES);
+    if (start.ticks() <= 0 && !audio.path("frames").path(0).path("pts").isIntegralNumber()) {
+      return Optional.empty();
+    }
+
+    // Concat already presents decoded times relative to the source's start.
+    return Optional.of(chosenAudioStreamOf(audio, new InputStart(BigDecimal.ZERO)));
   }
 
   private JsonNode readAudioStream(Path source, String streamSpecifier, List<String> options)

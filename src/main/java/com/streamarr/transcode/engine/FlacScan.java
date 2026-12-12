@@ -200,11 +200,8 @@ public final class FlacScan {
       var from = start.ceilIn(samples);
       var skipped = Math.max(0L, Math.ceilDiv(Math.subtractExact(from, origin), frameSize));
       firstFrame = Math.addExact(origin, Math.multiplyExact(skipped, frameSize));
-      // A stream with no packets in the read can still have a probed start of zero.
       startsInChunk =
-          track.sourceAudio().flatMap(SourceAudio::frames).isPresent()
-              && origin >= from
-              && (end.isEmpty() || origin < end.orElseThrow().ceilIn(samples));
+          origin >= from && (end.isEmpty() || origin < end.orElseThrow().ceilIn(samples));
       var channels = track.decision().channels();
       var depth = track.decision().outputBitDepth().orElseThrow();
       // FFmpeg's flac_get_max_frame_size includes the header, subframe headers and CRC.
