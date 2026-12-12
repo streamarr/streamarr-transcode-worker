@@ -50,6 +50,7 @@ class DolbyVisionRpuTest {
 
   static Stream<Arguments> enhancementLayers() {
     var minimal = Nlq.minimal();
+    var offset = minimal.toBuilder().offset(1).build();
     return Stream.of(
         Arguments.of(
             "identity NLQ on every component",
@@ -60,8 +61,24 @@ class DolbyVisionRpuTest {
             SyntheticRpus.profile7(),
             Optional.of(EnhancementLayer.FEL)),
         Arguments.of(
-            "an offset on one chroma component",
-            SyntheticRpus.profile7().nlq(minimal).crNlq(minimal.toBuilder().offset(1).build()),
+            "an offset only on luma",
+            SyntheticRpus.profile7().nlq(minimal).lumaNlq(offset),
+            Optional.of(EnhancementLayer.FEL)),
+        Arguments.of(
+            "an offset only on Cb",
+            SyntheticRpus.profile7().nlq(minimal).cbNlq(offset),
+            Optional.of(EnhancementLayer.FEL)),
+        Arguments.of(
+            "an offset only on Cr",
+            SyntheticRpus.profile7().nlq(minimal).crNlq(offset),
+            Optional.of(EnhancementLayer.FEL)),
+        Arguments.of(
+            "a clamp of 2.0",
+            SyntheticRpus.profile7().nlq(minimal.toBuilder().vdrInMaxInteger(2).build()),
+            Optional.of(EnhancementLayer.FEL)),
+        Arguments.of(
+            "a clamp one fractional step above 1.0",
+            SyntheticRpus.profile7().nlq(minimal.toBuilder().vdrInMax(1).build()),
             Optional.of(EnhancementLayer.FEL)),
         Arguments.of(
             "a clamp below 1.0",
@@ -69,11 +86,19 @@ class DolbyVisionRpuTest {
                 .nlq(minimal.toBuilder().vdrInMaxInteger(0).vdrInMax(1).build()),
             Optional.of(EnhancementLayer.FEL)),
         Arguments.of(
-            "a dead zone slope",
+            "an integer dead zone slope",
+            SyntheticRpus.profile7().nlq(minimal.toBuilder().slopeInteger(1).build()),
+            Optional.of(EnhancementLayer.FEL)),
+        Arguments.of(
+            "a fractional dead zone slope",
             SyntheticRpus.profile7().nlq(minimal.toBuilder().slope(1).build()),
             Optional.of(EnhancementLayer.FEL)),
         Arguments.of(
-            "a dead zone threshold",
+            "a fractional dead zone threshold",
+            SyntheticRpus.profile7().nlq(minimal.toBuilder().threshold(1).build()),
+            Optional.of(EnhancementLayer.FEL)),
+        Arguments.of(
+            "an integer dead zone threshold",
             SyntheticRpus.profile7().nlq(minimal.toBuilder().thresholdInteger(1).build()),
             Optional.of(EnhancementLayer.FEL)),
         Arguments.of(
@@ -149,6 +174,16 @@ class DolbyVisionRpuTest {
     assertThatThrownBy(() -> DolbyVisionRpu.parse(payload))
         .isInstanceOf(DolbyVisionRpuException.class)
         .hasMessageContaining("prev_vdr_rpu_id");
+  }
+
+  @Test
+  @DisplayName("Should reject the previous RPU ID when its Exp-Golomb code needs 32 leading zeros")
+  void shouldRejectThePreviousRpuIdWhenItsExpGolombCodeNeeds32LeadingZeros() {
+    var payload = SyntheticRpus.profile7().previousRpu(4_294_967_295L).payload();
+
+    assertThatThrownBy(() -> DolbyVisionRpu.parse(payload))
+        .isInstanceOf(DolbyVisionRpuException.class)
+        .hasMessageContaining("leading zeros");
   }
 
   @Test

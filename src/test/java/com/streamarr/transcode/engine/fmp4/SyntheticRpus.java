@@ -76,7 +76,8 @@ public final class SyntheticRpus {
           + "E0385450300803E03AEE00C028218008008008008004000100A0000003000F0078024180FA000040"
           + "FA0064003BADF1ED80";
 
-  // dovi_tool 2.3.4, mode 2, on two consecutive pictures that define and reuse mapping 5.
+  // dovi_tool 2.3.4, mode 2, on consecutive pictures. profile7().vdrRpuId(5) goes from
+  // 318 to 158 bytes, then profile7().previousRpu(5) goes from 122 to 125 bytes.
   private static final String CONVERTED_MAPPING_FIVE =
       "1908090840613650637003FF801FFC00FFFD000003008000006800000400000303400000200000"
           + "1A2566000035EA2566F9FCEB1C256644CA0000030100000300080000030008000003001C362243"
@@ -169,6 +170,13 @@ public final class SyntheticRpus {
     private List<Nlq> nlq = List.of(Nlq.full(), Nlq.full(), Nlq.full());
     private boolean residual = true;
     private boolean enhancementLayerFilter = true;
+    private int rpuType = RPU_TYPE;
+    private int nlqMethodIdc;
+    private int polynomialOrder = 1;
+    private boolean linearInterpolation;
+    private int mmrOrder = 3;
+    private boolean setAlignmentBit;
+    private boolean omitLastSyntaxByte;
     private int lumaPieces = 1;
     private boolean mmrChroma = true;
     private boolean dmMetadata = true;
@@ -381,6 +389,16 @@ public final class SyntheticRpus {
       return this;
     }
 
+    public Builder lumaNlq(Nlq luma) {
+      nlq = List.of(luma, nlq.get(1), nlq.getLast());
+      return this;
+    }
+
+    public Builder cbNlq(Nlq cb) {
+      nlq = List.of(nlq.getFirst(), cb, nlq.getLast());
+      return this;
+    }
+
     public Builder crNlq(Nlq cr) {
       nlq = List.of(nlq.getFirst(), nlq.get(1), cr);
       return this;
@@ -390,6 +408,41 @@ public final class SyntheticRpus {
     public Builder withoutResidual() {
       residual = false;
       enhancementLayerFilter = false;
+      return this;
+    }
+
+    Builder rpuType(int type) {
+      rpuType = type;
+      return this;
+    }
+
+    Builder nlqMethodIdc(int method) {
+      nlqMethodIdc = method;
+      return this;
+    }
+
+    Builder polynomialOrder(int order) {
+      polynomialOrder = order;
+      return this;
+    }
+
+    Builder withLinearInterpolation() {
+      linearInterpolation = true;
+      return this;
+    }
+
+    Builder mmrOrder(int order) {
+      mmrOrder = order;
+      return this;
+    }
+
+    Builder withSetAlignmentBit() {
+      setAlignmentBit = true;
+      return this;
+    }
+
+    Builder withoutLastSyntaxByte() {
+      omitLastSyntaxByte = true;
       return this;
     }
 
@@ -467,6 +520,9 @@ public final class SyntheticRpus {
         writeDmData(sink);
       }
 
+      if (setAlignmentBit) {
+        sink.bit(1);
+      }
       sink.align();
       for (var value : bytesBeforeCrc32) {
         sink.u(value & 0xFF, 8);
@@ -474,8 +530,9 @@ public final class SyntheticRpus {
 
       var data = sink.toBytes();
       var out = new ByteArrayOutputStream();
-      out.writeBytes(data);
-      var crc = crc32Mpeg2(data, 1, data.length);
+      var end = omitLastSyntaxByte ? data.length - 1 : data.length;
+      out.write(data, 0, end);
+      var crc = crc32Mpeg2(data, 1, end);
       out.writeBytes(ByteBuffer.allocate(4).putInt(crc).array());
       out.write(FINAL_BYTE);
       out.writeBytes(new byte[trailingZeroBytes]);
@@ -487,7 +544,7 @@ public final class SyntheticRpus {
     }
 
     private void writeHeader(BitSink sink) {
-      sink.u(RPU_TYPE, 6).u(RPU_FORMAT, 11).u(vdrRpuProfile, 4).u(0, 4).bit(1);
+      sink.u(rpuType, 6).u(RPU_FORMAT, 11).u(vdrRpuProfile, 4).u(0, 4).bit(1);
       sink.bit(0);
       writeCoefficientDataType(sink);
       sink.u(1, 2).bit(fullRange ? 1 : 0);
@@ -532,7 +589,7 @@ public final class SyntheticRpus {
       }
 
       if (residual) {
-        sink.u(0, 3).u(0, BL_BIT_DEPTH).u(1023, BL_BIT_DEPTH);
+        sink.u(nlqMethodIdc, 3).u(0, BL_BIT_DEPTH).u(1023, BL_BIT_DEPTH);
       }
 
       sink.ue(xPartitionsMinus1).ue(yPartitionsMinus1);
@@ -561,25 +618,32 @@ public final class SyntheticRpus {
       }
     }
 
-    // mapping_idc 0, first order, no linear interpolation, 0 + 1 * x.
+    // The default polynomial is the identity, 0 + 1 * x.
     private void writeIdentityPolynomial(BitSink sink) {
       writeIdentityPolynomial(sink, 0);
     }
 
     private void writeIdentityPolynomial(BitSink sink, long mappingIdc) {
-      sink.ue(mappingIdc).ue(0).bit(0);
+      sink.ue(mappingIdc).ue(polynomialOrder - 1);
+      if (polynomialOrder == 1) {
+        sink.bit(linearInterpolation ? 1 : 0);
+      }
       integerPart(sink, 0);
       sink.u(0, fractionBits);
       integerPart(sink, 1);
       sink.u(0, fractionBits);
+      for (var power = 2; power <= polynomialOrder; power++) {
+        integerPart(sink, 0);
+        sink.u(0, fractionBits);
+      }
     }
 
-    // mapping_idc 1, third order: a constant and 3 x 7 coefficients, signed integer parts first.
+    // mapping_idc 1, a constant and seven coefficients per order, signed integer parts first.
     private void writeMmr(BitSink sink, int component) {
-      sink.ue(1).u(2, 2);
+      sink.ue(1).u(mmrOrder - 1, 2);
       integerPart(sink, -component);
       sink.u(MMR_COEFFICIENT_FRACTION, fractionBits);
-      for (var order = 0; order < 3; order++) {
+      for (var order = 0; order < mmrOrder; order++) {
         for (var coefficient = 0; coefficient < 7; coefficient++) {
           integerPart(sink, (coefficient % 3) - 1 + order);
           sink.u(MMR_COEFFICIENT_FRACTION, fractionBits);
