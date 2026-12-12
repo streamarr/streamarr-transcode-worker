@@ -1,9 +1,11 @@
 package com.streamarr.transcode.probe;
 
 import java.io.IOException;
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -35,6 +37,27 @@ final class Mp4MovieBox {
     return child(movie, "mvex").isPresent();
   }
 
+  static Optional<ByteBuffer> forScan(Path source) throws IOException {
+    try (var channel = FileChannel.open(source)) {
+      var scan = scanHeaders(channel);
+      if (scan.movie().isEmpty() && scan.lastFileType().isEmpty()) {
+        return Optional.empty();
+      }
+
+      return Optional.of(payload(channel, scan.movie().orElseThrow(() -> malformed(MOVIE_BOX))));
+    }
+  }
+
+  // Before ffprobe identifies the container, follow at most 4 KiB of top-level headers.
+  // A non-movie input, such as Matroska, has no valid sequence of movie box headers.
+  private static TopLevelScan scanHeaders(FileChannel channel) throws IOException {
+    try {
+      return scanThroughMovieBox(channel, 256);
+    } catch (ContainerIndexException | BufferUnderflowException _) {
+      return new TopLevelScan(Optional.empty(), Optional.empty());
+    }
+  }
+
   /**
    * The major brand of the last file type box (ftyp) before the movie box, or empty when no such
    * box holds one. FFmpeg reads every ftyp box until the movie box adds streams, and each one
@@ -59,10 +82,20 @@ final class Mp4MovieBox {
   // Walks the file's top-level boxes up to the first movie box and keeps only the boxes that the
   // readers need, so a file of many small boxes takes no more memory than a file of few.
   private static TopLevelScan scanThroughMovieBox(FileChannel channel) throws IOException {
+    return scanThroughMovieBox(channel, Long.MAX_VALUE);
+  }
+
+  private static TopLevelScan scanThroughMovieBox(FileChannel channel, long headers)
+      throws IOException {
     TopLevelBox lastFileType = null;
     var size = channel.size();
     long position = 0;
     while (position + BOX_HEADER_BYTES <= size) {
+      if (headers == 0) {
+        throw new IOException("Movie box beyond the FLAC scan header limit");
+      }
+
+      headers--;
       var header =
           ContainerFileBytes.read(
               channel, position, (int) Math.min(LARGE_BOX_HEADER_BYTES, size - position));

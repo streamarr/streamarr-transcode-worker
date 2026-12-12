@@ -27,6 +27,7 @@ import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -186,6 +187,29 @@ class WorkerFlacBitrateScanTest {
     assertThat(unavailable.hasStreamIndex()).isTrue();
     assertThat(unavailable.getStreamIndex()).isZero();
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @DisplayName(
+      "Should decline before probing when the movie box is missing or beyond the header limit")
+  void shouldDeclineBeforeProbingWhenTheMovieBoxIsMissingOrBeyondTheHeaderLimit(boolean missing)
+      throws Exception {
+    var boxes = missing ? "\0\0\0\bftyp" : "\0\0\0\bfree".repeat(257);
+    var file = Files.writeString(root.resolve("movie.bin"), boxes);
+    var starts = new ArrayList<ProbeCommand>();
+    var tools =
+        new FfprobeExecutor(
+            new ObjectMapper(),
+            command -> {
+              starts.add(command);
+              return processBuilder().exitCode(1).build();
+            });
+
+    var report = BitrateScanChunks.throughWorker(file, request(chunk()), tools);
+
+    assertThat(starts).isEmpty();
+    assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
   }
 
   @ParameterizedTest

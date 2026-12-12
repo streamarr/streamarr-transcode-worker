@@ -78,7 +78,7 @@ final class Mp4SyncSampleReader {
     }
   }
 
-  private static KeyframeIndex read(ByteBuffer movie, long trackId) {
+  static KeyframeIndex read(ByteBuffer movie, long trackId) {
     var movieTimescale = timescale(child(movie, "mvhd").orElseThrow(() -> malformed("mvhd")));
     var track = track(movie, trackId);
     var media = child(track, "mdia").orElseThrow(() -> malformed("mdia"));

@@ -16,6 +16,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
+import java.nio.BufferUnderflowException;
+import java.nio.ByteBuffer;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -328,39 +330,64 @@ public final class FfprobeExecutor {
   public SourceStarts readScanStarts(
       @NonNull Path source, @NonNull BitrateScanChunk chunk, int prerollSeconds)
       throws ExecutionException, InterruptedException, IOException {
-    var streams = new HashSet<>(chunk.getFlacOutputsByStreamIndexMap().keySet());
-    streams.add(chunk.getChosenVideoStreamIndex());
-    var base = new TimeBase(chunk.getTimeBaseNumerator(), chunk.getTimeBaseDenominator());
-    var first = chunk.getFirstChunk() ? 0 : chunk.getPresentationTimeDeltas(0);
-    var seek = base.rescaleUp(first, MICROSECONDS) - prerollSeconds * 1_000_000L;
-    if (seek <= 0) {
-      return readSourceStarts(source, streams);
-    }
+    try {
+      // A fragmented movie can make even ffprobe's stream discovery read through every fragment.
+      var movie = Mp4MovieBox.forScan(source);
+      if (movie.filter(Mp4MovieBox::fragmented).isPresent()) {
+        throw new ChosenAudioException("Fragmented movie cannot bound FLAC reads");
+      }
 
-    var timeline =
-        readTimeline(source, TIMELINE + ",codec_type,id:stream_disposition=attached_pic");
-    var starts = SourceStarts.read(timeline, streams);
-    var video =
-        ChosenVideoStream.find(timeline.path("streams"))
-            .filter(stream -> stream.streamIndex() == chunk.getChosenVideoStreamIndex())
-            .orElseThrow(() -> new ChosenAudioException("Missing video for FLAC seek"));
-    var index =
-        switch (timeline.path("format").path("format_name").asString("")) {
-          case ProbedSource.MATROSKA_FORMAT -> MatroskaCueReader.read(source, video.videoOrdinal());
-          case ProbedSource.MP4_FORMAT ->
-              Mp4SyncSampleReader.read(
-                  source,
-                  video
-                      .trackId()
-                      .orElseThrow(() -> new ChosenAudioException("Missing MP4 video track ID")));
-          default -> throw new ChosenAudioException("No trusted index for FLAC seek");
-        };
-    if (!(index instanceof KeyframeIndex.Listed listed)
-        || !coversSeek(listed, starts.inputStart().ticks(MICROSECONDS), seek)) {
-      throw new ChosenAudioException("No nearby indexed video keyframe for FLAC seek");
-    }
+      var streams = new HashSet<>(chunk.getFlacOutputsByStreamIndexMap().keySet());
+      streams.add(chunk.getChosenVideoStreamIndex());
+      var base = new TimeBase(chunk.getTimeBaseNumerator(), chunk.getTimeBaseDenominator());
+      var first = chunk.getFirstChunk() ? 0 : chunk.getPresentationTimeDeltas(0);
+      var seek = base.rescaleUp(first, MICROSECONDS) - prerollSeconds * 1_000_000L;
+      if (seek <= 0) {
+        return readSourceStarts(source, streams);
+      }
 
-    return starts;
+      var timeline =
+          readTimeline(source, TIMELINE + ",codec_type,id:stream_disposition=attached_pic");
+      var starts = SourceStarts.read(timeline, streams);
+      var video =
+          ChosenVideoStream.find(timeline.path("streams"))
+              .filter(stream -> stream.streamIndex() == chunk.getChosenVideoStreamIndex())
+              .orElseThrow(() -> new ChosenAudioException("Missing video for FLAC seek"));
+      var indexes =
+          switch (timeline.path("format").path("format_name").asString("")) {
+            case ProbedSource.MATROSKA_FORMAT ->
+                Stream.of(MatroskaCueReader.read(source, video.videoOrdinal()));
+            case ProbedSource.MP4_FORMAT ->
+                movieIndexes(
+                    timeline,
+                    movie.orElseThrow(() -> new ChosenAudioException("Missing movie box")));
+            default -> throw new ChosenAudioException("No trusted index for FLAC seek");
+          };
+      var origin = starts.inputStart().ticks(MICROSECONDS);
+      if (!indexes.allMatch(
+          index ->
+              index instanceof KeyframeIndex.Listed listed && coversSeek(listed, origin, seek))) {
+        throw new ChosenAudioException("No nearby indexed video keyframe for FLAC seek");
+      }
+
+      return starts;
+    } catch (ContainerIndexException | BufferUnderflowException _) {
+      throw new ChosenAudioException("Unreadable movie index");
+    }
+  }
+
+  // The MOV demuxer seeks every video track, including ones absent from the output maps.
+  private static Stream<KeyframeIndex> movieIndexes(JsonNode timeline, ByteBuffer movie) {
+    return timeline
+        .path("streams")
+        .valueStream()
+        .filter(stream -> "video".equals(stream.path("codec_type").asString("")))
+        .filter(stream -> stream.path("disposition").path("attached_pic").asInt() != 1)
+        .map(
+            stream ->
+                ChosenVideoStream.trackId(stream)
+                    .orElseThrow(() -> new ChosenAudioException("Missing MP4 video track ID")))
+        .map(id -> Mp4SyncSampleReader.read(movie, id));
   }
 
   // Beyond the last cue the demuxer may extend the index by reading packets. Allow a GOP

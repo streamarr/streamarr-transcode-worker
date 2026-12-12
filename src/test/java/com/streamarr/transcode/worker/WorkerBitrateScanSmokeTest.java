@@ -548,14 +548,14 @@ class WorkerBitrateScanSmokeTest {
       "Should decline later FLAC chunks before starting an encoder when Matroska has no cues")
   void shouldDeclineLaterFlacChunksBeforeStartingAnEncoderWhenMatroskaHasNoCues(boolean live)
       throws Exception {
-    var file = scanSource("mkv", "", "-live " + (live ? 1 : 0));
-    checkScanReads(file, live);
+    var file = scanSource("mkv", 108, "-live " + (live ? 1 : 0));
+    checkScanReads(file, live ? Coverage.FIRST : Coverage.ALL);
   }
 
   @Test
   @DisplayName("Should decline a seek inside the index when the previous keyframe is too far away")
   void shouldDeclineASeekInsideTheIndexWhenThePreviousKeyframeIsTooFarAway() throws Exception {
-    var file = scanSource("mkv", "", "-g 4000 -force_key_frames 90,91");
+    var file = scanSource("mkv", 108, "-g 4000 -force_key_frames 90,91");
     var grid = positions(file);
     assertThat(grid.keyframes())
         .extracting(Keyframe::presentationTime)
@@ -573,22 +573,69 @@ class WorkerBitrateScanSmokeTest {
     assertThat(counters).noneMatch(path -> path.getFileName().toString().startsWith("ffmpeg"));
   }
 
-  private Path scanSource(String format, String extraInput, String options) throws Exception {
+  @ParameterizedTest
+  @CsvSource({"mp4,108", "mov,108", "mp4,216", "mov,216"})
+  @DisplayName("Should decline before any media process when a movie has fragments")
+  void shouldDeclineBeforeAnyMediaProcessWhenAMovieHasFragments(String format, int seconds)
+      throws Exception {
+    var file =
+        scanSource(
+            format, seconds, "-movflags +frag_keyframe+empty_moov+default_base_moof+skip_trailer");
+    checkScanReads(Files.move(file, root.resolve("fragments.bin")), Coverage.NONE);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "mov,25,0", "mov,25,1", "mp4,25,0", "mp4,25,1",
+    "mov,4000,0", "mov,4000,1", "mp4,4000,0", "mp4,4000,1"
+  })
+  @DisplayName("Should bound seeks on both video tracks when either one is the default")
+  void shouldBoundSeeksOnBothVideoTracksWhenEitherOneIsTheDefault(
+      String format, int gop, int preferred) throws Exception {
+    var file =
+        scanSource(
+            format,
+            108,
+            "-map 3 -g:v:1 %d -disposition:v:0 %d -disposition:v:1 %d"
+                .formatted(gop, 1 - preferred, preferred));
+    checkScanReads(file, gop == 25 ? Coverage.ALL : Coverage.FIRST);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"mov,''", "mp4,''", "mp4,'-map 3 -c:v:1 mjpeg -disposition:v:1 attached_pic'"})
+  @DisplayName("Should keep bounded seeks when a movie has one moving video")
+  void shouldKeepBoundedSeeksWhenAMovieHasOneMovingVideo(String format, String options)
+      throws Exception {
+    checkScanReads(scanSource(format, 108, options), Coverage.ALL);
+  }
+
+  private Path scanSource(String format, int seconds, String options) throws Exception {
     var file = root.resolve("scan." + format);
     synthesize(
         file,
         """
-        -f lavfi -i testsrc2=s=160x90:r=25:d=108.04
-        -f lavfi -i sine=f=407:r=48000:d=108.012 -f lavfi -i sine=f=503:r=48000:d=1.2
-        %s -map 0 -map 1 -map 2 -c:v libx264 -threads:v 1 -g 25 -sc_threshold 0 -c:a %s %s
+        -f lavfi -i testsrc2=s=160x90:r=25:d=%1$d.04
+        -f lavfi -i sine=f=407:r=48000:d=%1$d.012 -f lavfi -i sine=f=503:r=48000:d=1.2
+        -f lavfi -i color=c=red:s=128x80:r=25:d=%2$s
+        -map 0 -map 1 -map 2 -c:v libx264 -threads:v 1 -g 25 -sc_threshold 0 -c:a %3$s %4$s
         """
-            .formatted(extraInput, format.equals("mp4") ? "alac" : "pcm_s16le", options));
+            .formatted(
+                seconds,
+                options.contains("attached_pic") ? "0.04" : seconds + ".04",
+                format.equals("mp4") ? "alac" : "pcm_s16le",
+                options));
     return file;
   }
 
-  private void checkScanReads(Path file, boolean live) throws Exception {
+  private enum Coverage {
+    ALL,
+    FIRST,
+    NONE
+  }
+
+  private void checkScanReads(Path file, Coverage coverage) throws Exception {
     var grid = positions(file);
-    for (var first : List.of(0, 30, 60, 90, 108)) {
+    for (var first : List.of(0, 30, 60, 90, grid.keyframes().size() - 1)) {
       var chunk =
           grid.chunk(first, Math.min(first + 6, grid.keyframes().size()))
               .clearMeasuredStreamIndexes()
@@ -599,11 +646,16 @@ class WorkerBitrateScanSmokeTest {
       var report = BitrateScanChunks.throughWorker(file, request(chunk), recordingReads(counters));
       var result = report.getResult().getBitrateScanChunk();
 
-      assertBoundedReads(file, counters);
-      if (live && first > 0) {
+      if (coverage != Coverage.NONE) {
+        assertBoundedReads(file, counters);
+      }
+
+      if (coverage == Coverage.NONE || coverage == Coverage.FIRST && first > 0) {
         assertThat(result.hasFlacUnavailable()).as("from %d s", first).isTrue();
         assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
-        assertThat(counters).noneMatch(path -> path.getFileName().toString().startsWith("ffmpeg"));
+        assertThat(counters)
+            .hasSize(coverage == Coverage.NONE ? 0 : 1)
+            .allMatch(path -> path.getFileName().toString().startsWith("ffprobe"));
         continue;
       }
 
