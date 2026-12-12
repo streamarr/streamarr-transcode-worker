@@ -1,4 +1,4 @@
-package com.streamarr.transcode.engine.fmp4;
+package com.streamarr.transcode.engine.fmp4.rpu;
 
 /**
  * The CRC-32/MPEG-2 that ends every Dolby Vision RPU: polynomial 0x04C11DB7, an initial value of

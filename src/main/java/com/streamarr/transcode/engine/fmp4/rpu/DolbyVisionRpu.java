@@ -1,4 +1,4 @@
-package com.streamarr.transcode.engine.fmp4;
+package com.streamarr.transcode.engine.fmp4.rpu;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -40,13 +40,13 @@ record DolbyVisionRpu(
   private static final long PROFILE_7_BASE_LAYER_BIT_DEPTH_MINUS8 = 2;
 
   /**
-   * @param escapedPayload the NAL unit's bytes after its 2-byte header, with emulation prevention
+   * @param payload the unescaped RPU starting at the prefix byte
    * @throws DolbyVisionRpuException when the bytes are no RPU that this parser reads: too short, a
    *     last byte other than 0x80, a CRC32 that does not match, a prefix other than 25, bytes
    *     between the syntax and the CRC32, or syntax that the conversion does not handle
    */
-  static DolbyVisionRpu parse(ByteBuffer escapedPayload) {
-    var bytes = withoutTrailingZeros(HevcEmulationPrevention.unescaped(escapedPayload));
+  static DolbyVisionRpu parse(byte[] payload) {
+    var bytes = withoutTrailingZeros(payload);
     if (bytes.length < SHORTEST_RPU_BYTES) {
       throw new DolbyVisionRpuException("an RPU of " + bytes.length + " bytes");
     }
@@ -99,7 +99,7 @@ record DolbyVisionRpu(
     }
   }
 
-  /** The RPU's payload after its NAL unit header, with emulation prevention and a fresh CRC32. */
+  /** The unescaped RPU payload with a fresh CRC32. */
   byte[] write() {
     var writer = new RpuBitWriter().bits(RPU_NAL_PREFIX, 8);
     header.write(writer);
@@ -108,7 +108,7 @@ record DolbyVisionRpu(
     writer.alignToByte();
     var data = writer.toByteArray();
     writer.bits(RpuCrc32.of(data, 1, data.length), 32).bits(FINAL_BYTE, 8);
-    return HevcEmulationPrevention.escaped(writer.toByteArray());
+    return writer.toByteArray();
   }
 
   /** The Dolby Vision profile that the RPU serves, as libdovi and FFmpeg derive it. */

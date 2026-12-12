@@ -1,6 +1,6 @@
-package com.streamarr.transcode.engine.fmp4;
+package com.streamarr.transcode.engine.fmp4.rpu;
 
-import com.streamarr.transcode.engine.fmp4.RpuBitReader.AcceptedRange;
+import com.streamarr.transcode.engine.fmp4.rpu.RpuBitReader.AcceptedRange;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;

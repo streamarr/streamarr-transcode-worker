@@ -4,6 +4,8 @@ import com.streamarr.transcode.engine.AssumedSourceMatrix;
 import com.streamarr.transcode.engine.BitstreamRewrite;
 import com.streamarr.transcode.engine.VideoDecision;
 import com.streamarr.transcode.engine.fmp4.FragmentedMp4Exception.Reason;
+import com.streamarr.transcode.engine.fmp4.rpu.DolbyVisionRpuException;
+import com.streamarr.transcode.engine.fmp4.rpu.Profile81Converter;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -48,7 +50,7 @@ final class NalUnitSampleRewrite implements SampleRewrite {
   private final boolean stripsHdr10Plus;
   private final boolean convertsProfile7;
   private final Optional<AssumedSourceMatrix> assumedSourceMatrix;
-  private final DefinedRpuMappings definedMappings = new DefinedRpuMappings();
+  private final Profile81Converter converter = new Profile81Converter();
 
   /**
    * @param lengthSize the bytes of each NAL unit's length: 1, 2 or 4
@@ -319,14 +321,9 @@ final class NalUnitSampleRewrite implements SampleRewrite {
     }
 
     private byte[] convertedToProfile81(ByteBuffer escapedPayload, boolean randomAccessPoint) {
-      if (randomAccessPoint) {
-        definedMappings.startAtRandomAccessPoint();
-      }
-
       try {
-        var rpu = DolbyVisionRpu.parse(escapedPayload);
-        definedMappings.resolve(rpu);
-        return rpu.convertedToProfile81().write();
+        var payload = HevcEmulationPrevention.unescaped(escapedPayload);
+        return HevcEmulationPrevention.escaped(converter.convert(payload, randomAccessPoint));
       } catch (DolbyVisionRpuException exception) {
         throw conversionFailed(exception.getMessage());
       }

@@ -8,9 +8,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.streamarr.transcode.codec.HevcProfileTierLevel;
 import com.streamarr.transcode.engine.audio.AudioEncodeOptions;
 import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
+import com.streamarr.transcode.engine.fmp4.ProducedSegment;
 import com.streamarr.transcode.engine.fmp4.architecturefixture.Fmp4BoundaryFixtures;
+import com.streamarr.transcode.engine.fmp4.rpu.architecturefixture.RpuBoundaryFixtures;
+import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
@@ -25,6 +30,20 @@ import org.junit.jupiter.api.Test;
 class Fmp4ArchitectureTest {
 
   private static final String OUTPUT = "com.streamarr.transcode.engine.fmp4..";
+
+  private static final String RPU = "com.streamarr.transcode.engine.fmp4.rpu";
+  private static final DescribedPredicate<JavaClass> LOMBOK =
+      describe(
+          "Lombok annotations",
+          type ->
+              type.getName().equals("lombok.Generated") || type.getName().equals("lombok.NonNull"));
+
+  private static final ArchRule RPU_DEPENDENCIES =
+      classes()
+          .that()
+          .resideInAPackage(RPU + "..")
+          .should()
+          .onlyDependOnClassesThat(resideInAnyPackage(RPU + "..", "java..").or(LOMBOK));
 
   // The engine supplies job decisions, timing values and a source of packet times. It retains
   // ownership of the processes, packet channel, memory budget, timer and segment delivery.
@@ -60,12 +79,7 @@ class Fmp4ArchitectureTest {
           .should()
           .onlyDependOnClassesThat(
               resideInAnyPackage(OUTPUT, "java..")
-                  .or(
-                      describe(
-                          "Lombok annotations",
-                          type ->
-                              type.getName().equals("lombok.Generated")
-                                  || type.getName().equals("lombok.NonNull")))
+                  .or(LOMBOK)
                   .or(
                       describe(
                           "codec formatting, engine values and packet timing input",
@@ -97,7 +111,6 @@ class Fmp4ArchitectureTest {
             "VideoSampleRewrite",
             "CopiedCodec",
             "FragmentedMp4RpuMover",
-            "DolbyVisionRpu",
             "SegmentAssembler",
             "ProducedSegment");
     OUTPUT_DEPENDENCIES.check(output);
@@ -114,14 +127,7 @@ class Fmp4ArchitectureTest {
   @DisplayName(
       "Should reject audio, command and lifecycle dependencies when assembling fragmented MP4")
   void shouldRejectAudioCommandAndLifecycleDependenciesWhenAssemblingFragmentedMp4() {
-    var output = new ClassFileImporter().importClasses(Fmp4BoundaryFixtures.Forbidden.class);
-    var targets = new HashSet<String>();
-    OUTPUT_DEPENDENCIES
-        .evaluate(output)
-        .<Dependency>handleViolations(
-            (violations, _) ->
-                violations.forEach(edge -> targets.add(edge.getTargetClass().getName())));
-    assertThat(targets)
+    assertThat(rejectedTargets(OUTPUT_DEPENDENCIES, Fmp4BoundaryFixtures.Forbidden.class))
         .containsExactlyInAnyOrder(
             Producer.class.getName(),
             ProcessLauncher.class.getName(),
@@ -129,5 +135,55 @@ class Fmp4ArchitectureTest {
             SegmentSink.class.getName(),
             AudioEncodeOptions.class.getName(),
             FfmpegCommandBuilder.class.getName());
+  }
+
+  @Test
+  @DisplayName("Should depend only on Java and RPU syntax when converting Dolby Vision payloads")
+  void shouldDependOnlyOnJavaAndRpuSyntaxWhenConvertingDolbyVisionPayloads() {
+    var conversion = productionRpuClasses();
+    assertThat(conversion)
+        .extracting(JavaClass::getSimpleName)
+        .contains("Profile81Converter", "DolbyVisionRpu", "DefinedRpuMappings");
+    RPU_DEPENDENCIES.check(conversion);
+  }
+
+  @Test
+  @DisplayName("Should expose only the converter and its failure when publishing the RPU API")
+  void shouldExposeOnlyTheConverterAndItsFailureWhenPublishingTheRpuApi() {
+    var conversion = productionRpuClasses();
+    assertThat(conversion)
+        .filteredOn(
+            type -> type.isTopLevelClass() && type.getModifiers().contains(JavaModifier.PUBLIC))
+        .extracting(JavaClass::getSimpleName)
+        .containsExactlyInAnyOrder("Profile81Converter", "DolbyVisionRpuException");
+  }
+
+  @Test
+  @DisplayName("Should allow Java collections when tracking RPU mappings")
+  void shouldAllowJavaCollectionsWhenTrackingRpuMappings() {
+    RPU_DEPENDENCIES.check(
+        new ClassFileImporter().importClasses(RpuBoundaryFixtures.Allowed.class));
+  }
+
+  @Test
+  @DisplayName("Should reject MP4 and engine dependencies when converting RPU payloads")
+  void shouldRejectMp4AndEngineDependenciesWhenConvertingRpuPayloads() {
+    assertThat(rejectedTargets(RPU_DEPENDENCIES, RpuBoundaryFixtures.Forbidden.class))
+        .containsExactlyInAnyOrder(ProducedSegment.class.getName(), Producer.class.getName());
+  }
+
+  private static JavaClasses productionRpuClasses() {
+    return new ClassFileImporter()
+        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+        .importPackages(RPU);
+  }
+
+  private static Set<String> rejectedTargets(ArchRule rule, Class<?> fixture) {
+    var targets = new HashSet<String>();
+    rule.evaluate(new ClassFileImporter().importClasses(fixture))
+        .<Dependency>handleViolations(
+            (violations, _) ->
+                violations.forEach(edge -> targets.add(edge.getTargetClass().getName())));
+    return targets;
   }
 }

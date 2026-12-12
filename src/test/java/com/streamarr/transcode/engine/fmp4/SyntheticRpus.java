@@ -76,15 +76,35 @@ public final class SyntheticRpus {
           + "E0385450300803E03AEE00C028218008008008008004000100A0000003000F0078024180FA000040"
           + "FA0064003BADF1ED80";
 
+  // dovi_tool 2.3.4, mode 2, on two consecutive pictures that define and reuse mapping 5.
+  private static final String CONVERTED_MAPPING_FIVE =
+      "1908090840613650637003FF801FFC00FFFD000003008000006800000400000303400000200000"
+          + "1A2566000035EA2566F9FCEB1C256644CA0000030100000300080000030008000003001C362243"
+          + "01860A5E308E051400000301A63E5AFFFF000003000003000003000060200F80E15140300803E0"
+          + "3AEE00C028218008008008008004000100A0000003000F0078024180FA000040FA0064009446A8"
+          + "2380";
+  private static final String CONVERTED_REUSE_FIVE =
+      "1908090840613650736895980000D7A8959BE7F3AC709599132800000400000300200000030020"
+          + "0000030070D8890C06182978C238145000000698F96BFFFC000003000003000003000180803E03"
+          + "8545300803E03AEE00C028218008008008008004000100A0000003000F0078024180FA000040FA"
+          + "006400796F50EC80";
+
   private SyntheticRpus() {}
+
+  static byte[] convertedMappingFive() {
+    return HexFormat.of().parseHex(CONVERTED_MAPPING_FIVE);
+  }
+
+  static byte[] convertedReuseFive() {
+    return HexFormat.of().parseHex(CONVERTED_REUSE_FIVE);
+  }
 
   /**
    * Profile 8 has no residual. A conversion keeps its curves and writes the profile 8.1 matrices.
    */
   public static byte[] convertedProfile8() {
-    var rpu = profile7().withoutResidual().partitionsMinus1(0, 0);
-    rpu.profile81Matrices = true;
-    return rpu.escaped();
+    // Mode 2 on profile7().withoutResidual() produces the same bytes as the MEL above.
+    return convertedMel();
   }
 
   public static Builder profile7() {
@@ -110,6 +130,7 @@ public final class SyntheticRpus {
   }
 
   /** The NLQ parameters of one component. */
+  @lombok.Builder(toBuilder = true)
   public record Nlq(
       int offset,
       long vdrInMaxInteger,
@@ -121,12 +142,16 @@ public final class SyntheticRpus {
 
     /** libdovi's minimal enhancement layer: no offset, a clamp of exactly 1.0 and no dead zone. */
     public static Nlq minimal() {
-      return new Nlq(0, 1, 0, 0, 0, 0, 0);
+      return Nlq.builder().vdrInMaxInteger(1).build();
     }
 
     /** The parameters of the public FEL sample. */
     static Nlq full() {
-      return new Nlq(FEL_NLQ_OFFSET, 0, FEL_VDR_IN_MAX, 0, FEL_DEADZONE_SLOPE, 0, 0);
+      return Nlq.builder()
+          .offset(FEL_NLQ_OFFSET)
+          .vdrInMax(FEL_VDR_IN_MAX)
+          .slope(FEL_DEADZONE_SLOPE)
+          .build();
     }
   }
 
@@ -219,7 +244,7 @@ public final class SyntheticRpus {
      * 32, which the decoder keeps as static, then that many under level 200, which it keeps as
      * dynamic, reading neither.
      */
-    Builder emptyBlocks(int staticCount, int dynamicCount) {
+    public Builder emptyBlocks(int staticCount, int dynamicCount) {
       cmv29EmptyBlocks = Optional.of(new EmptyBlocks(staticCount, dynamicCount));
       return this;
     }
@@ -228,28 +253,28 @@ public final class SyntheticRpus {
      * A CM v2.9 block list of one dynamic block of that many zero bytes, in place of the usual
      * four.
      */
-    Builder singleBlockOf(int bytes) {
+    public Builder singleBlockOf(int bytes) {
       singleBlockBytes = OptionalInt.of(bytes);
       return this;
     }
 
-    Builder mappingColorSpace(long value) {
+    public Builder mappingColorSpace(long value) {
       mappingColorSpace = value;
       return this;
     }
 
-    Builder mappingChromaFormatIdc(long value) {
+    public Builder mappingChromaFormatIdc(long value) {
       mappingChromaFormatIdc = value;
       return this;
     }
 
-    Builder sceneRefreshFlag(long value) {
+    public Builder sceneRefreshFlag(long value) {
       sceneRefreshFlag = value;
       return this;
     }
 
     /** A CM v4.0 block list of blocks of no bytes, laid out as {@link #emptyBlocks(int, int)}. */
-    Builder emptyCmv40Blocks(int staticCount, int dynamicCount) {
+    public Builder emptyCmv40Blocks(int staticCount, int dynamicCount) {
       cmv40EmptyBlocks = Optional.of(new EmptyBlocks(staticCount, dynamicCount));
       return this;
     }
@@ -262,13 +287,13 @@ public final class SyntheticRpus {
       return this;
     }
 
-    Builder vdrRpuId(long value) {
+    public Builder vdrRpuId(long value) {
       vdrRpuId = value;
       return this;
     }
 
     /** num_x_partitions_minus1 and num_y_partitions_minus1, which follow the NLQ pivots. */
-    Builder partitionsMinus1(long x, long y) {
+    public Builder partitionsMinus1(long x, long y) {
       xPartitionsMinus1 = x;
       yPartitionsMinus1 = y;
       return this;
@@ -284,23 +309,23 @@ public final class SyntheticRpus {
     }
 
     /** The ue(v) that holds el_bit_depth_minus8 in its low 8 bits and ext_mapping_idc above. */
-    Builder enhancementLayerBitDepthField(long value) {
+    public Builder enhancementLayerBitDepthField(long value) {
       enhancementLayerBitDepthField = value;
       return this;
     }
 
     /** vdr_bit_depth_minus8; 4 tells profile 7 from profile 4. */
-    Builder vdrBitDepthMinus8(long value) {
+    public Builder vdrBitDepthMinus8(long value) {
       vdrBitDepthMinus8 = value;
       return this;
     }
 
-    Builder affectedDmMetadataId(long value) {
+    public Builder affectedDmMetadataId(long value) {
       affectedDmMetadataId = value;
       return this;
     }
 
-    Builder currentDmMetadataId(long value) {
+    public Builder currentDmMetadataId(long value) {
       currentDmMetadataId = value;
       return this;
     }
@@ -315,7 +340,7 @@ public final class SyntheticRpus {
     }
 
     /** The signal description's 5-bit bit depth. */
-    Builder signalBitDepth(int value) {
+    public Builder signalBitDepth(int value) {
       signalBitDepth = value;
       return this;
     }
@@ -356,8 +381,8 @@ public final class SyntheticRpus {
       return this;
     }
 
-    Builder nlq(Nlq luma, Nlq cb, Nlq cr) {
-      this.nlq = List.of(luma, cb, cr);
+    public Builder crNlq(Nlq cr) {
+      nlq = List.of(nlq.getFirst(), nlq.get(1), cr);
       return this;
     }
 
@@ -373,18 +398,18 @@ public final class SyntheticRpus {
       return this;
     }
 
-    Builder polynomialChroma() {
+    public Builder polynomialChroma() {
       mmrChroma = false;
       return this;
     }
 
-    Builder withoutDmMetadata() {
+    public Builder withoutDmMetadata() {
       dmMetadata = false;
       return this;
     }
 
     /** reserved_zero_3bits 1: the DM metadata holds only its ids. */
-    Builder compressedDm() {
+    public Builder compressedDm() {
       return dmMetadataCompression(1);
     }
 
@@ -394,13 +419,13 @@ public final class SyntheticRpus {
       return this;
     }
 
-    Builder cmv40() {
+    public Builder cmv40() {
       cmv40 = true;
       return this;
     }
 
     /** An RPU without a mapping of its own, which reuses the mapping of the RPU with the id. */
-    Builder previousRpu(long id) {
+    public Builder previousRpu(long id) {
       previousRpuId = OptionalLong.of(id);
       return this;
     }
@@ -419,7 +444,7 @@ public final class SyntheticRpus {
       return this;
     }
 
-    Builder trailingZeroBytes(int count) {
+    public Builder trailingZeroBytes(int count) {
       trailingZeroBytes = count;
       return this;
     }
@@ -429,7 +454,8 @@ public final class SyntheticRpus {
       return HevcEmulationPrevention.escaped(payload());
     }
 
-    private byte[] payload() {
+    /** The unescaped payload, starting with the RPU prefix. */
+    public byte[] payload() {
       var sink = new BitSink();
       sink.u(RPU_NAL_PREFIX, 8);
       writeHeader(sink);

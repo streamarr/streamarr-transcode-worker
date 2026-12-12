@@ -733,7 +733,7 @@ class SegmentAssemblerBitstreamRewriteTest {
   @DisplayName("Should deliver every sample when the converted RPUs are longer than the source's")
   void shouldDeliverEverySampleWhenTheConvertedRpusAreLongerThanTheSources() throws IOException {
     var growing = growingRpu().nalUnit();
-    var convertedGrowing = convertedNalUnitOf(growingRpu());
+    var convertedGrowing = SyntheticRpus.nalUnit(SyntheticRpus.convertedProfile8());
     assertThat(convertedGrowing).hasSizeGreaterThan(growing.length);
     var reusing = SyntheticRpus.profile7().previousRpu(0).nalUnit();
     var convertedReusing = SyntheticRpus.nalUnit(SyntheticRpus.convertedPreviousRpu());
@@ -806,10 +806,11 @@ class SegmentAssemblerBitstreamRewriteTest {
 
     var delivered = deliveredSamples(profile7ConversionCopy(), HEVC_SEGMENT, fragment);
 
+    var defined = SyntheticRpus.nalUnit(SyntheticRpus.convertedMappingFive());
+    var reused = SyntheticRpus.nalUnit(SyntheticRpus.convertedReuseFive());
     assertThat(delivered.video())
         .containsExactly(
-            hex(sample(aud(), slice(0), convertedNalUnitOf(defining))),
-            hex(sample(aud(), slice(1), convertedNalUnitOf(reusing))));
+            hex(sample(aud(), slice(0), defined)), hex(sample(aud(), slice(1), reused)));
   }
 
   // A decoder that starts at a random access point holds no mapping, and one that never saw the
@@ -869,7 +870,7 @@ class SegmentAssemblerBitstreamRewriteTest {
   void shouldDeliverTheSegmentWhenAConvertedRpuGrowsAFragmentThatSitsJustUnderTheCap()
       throws IOException {
     var source = growingRpu().nalUnit();
-    var converted = convertedNalUnitOf(growingRpu());
+    var converted = SyntheticRpus.nalUnit(SyntheticRpus.convertedProfile8());
     assertThat(converted).hasSizeGreaterThan(source.length);
     var picture = nalUnit(TRAIL_R, new byte[56_000]);
     var fragment =
@@ -898,7 +899,7 @@ class SegmentAssemblerBitstreamRewriteTest {
   void shouldRefuseAFragmentAsOverTheCapWhenItsRewrittenSamplesWouldTakeMoreMediaDataThanTheCap()
       throws IOException {
     var source = growingRpu().nalUnit();
-    var growth = convertedNalUnitOf(growingRpu()).length - source.length;
+    var growth = SyntheticRpus.nalUnit(SyntheticRpus.convertedProfile8()).length - source.length;
     assertThat(growth).isPositive();
     // The sample's media data sits under the cap by one byte less than the RPU grows.
     var withoutPicture = sample(aud(), slice(0), source).length;
@@ -1122,12 +1123,6 @@ class SegmentAssemblerBitstreamRewriteTest {
   // shrinks by more.
   private static SyntheticRpus.Builder growingRpu() {
     return SyntheticRpus.profile7().withoutResidual();
-  }
-
-  // The RPU's NAL unit as the conversion writes it.
-  private static byte[] convertedNalUnitOf(SyntheticRpus.Builder source) {
-    return SyntheticRpus.nalUnit(
-        DolbyVisionRpu.parse(ByteBuffer.wrap(source.escaped())).convertedToProfile81().write());
   }
 
   private static byte[] repeated(byte[] unit, int count) {

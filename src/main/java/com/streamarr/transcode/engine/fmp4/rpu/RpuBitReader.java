@@ -1,4 +1,4 @@
-package com.streamarr.transcode.engine.fmp4;
+package com.streamarr.transcode.engine.fmp4.rpu;
 
 /**
  * Reads the bits of an RPU's bytes, most significant first, as the RPU syntax tables do: fixed
