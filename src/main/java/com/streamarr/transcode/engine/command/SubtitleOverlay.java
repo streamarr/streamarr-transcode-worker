@@ -1,5 +1,7 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.command;
 
+import com.streamarr.transcode.engine.HdrTransfer;
+import com.streamarr.transcode.engine.OutputFrameRate;
 import java.util.List;
 import java.util.Optional;
 import lombok.Builder;

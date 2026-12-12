@@ -1,5 +1,15 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.command;
 
+import com.streamarr.transcode.engine.ChromaSubsampling;
+import com.streamarr.transcode.engine.CodecFamily;
+import com.streamarr.transcode.engine.EncodeFeature;
+import com.streamarr.transcode.engine.PictureFormat;
+import com.streamarr.transcode.engine.PlannedCopyOutput;
+import com.streamarr.transcode.engine.StaticHdrMetadata;
+import com.streamarr.transcode.engine.VideoCodecProfile;
+import com.streamarr.transcode.engine.VideoCodecTier;
+import com.streamarr.transcode.engine.VideoDecision;
+import com.streamarr.transcode.engine.VideoDynamicRange;
 import com.streamarr.transcode.engine.fmp4.EncodeOutputCheck;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -13,7 +23,7 @@ import java.util.Optional;
  * encoder passes when its initialization segment declares 10-bit 4:2:0 and, for an HDR feature, the
  * BT.2020 colour description of its transfer.
  */
-final class EncodeFeatureCheck {
+public final class EncodeFeatureCheck {
 
   private static final String LAVFI_SOURCE = "color=size=320x240:rate=24";
   // The scale that a job's command runs before its format filters.
@@ -65,7 +75,7 @@ final class EncodeFeatureCheck {
   }
 
   /** The test encode of the feature with an encoder of the codec family, HEVC or AV1. */
-  static EncodeFeatureCheck of(EncodeFeature feature, CodecFamily family) {
+  public static EncodeFeatureCheck of(EncodeFeature feature, CodecFamily family) {
     if (family == CodecFamily.H264) {
       throw new IllegalArgumentException("H.264 encodes only 8-bit SDR");
     }
@@ -78,7 +88,7 @@ final class EncodeFeatureCheck {
    * hardware decoder reads the test frame, and the GPU filters of a job's command hand the encoder
    * its frames.
    */
-  static EncodeFeatureCheck ofGpuDolbyVisionReshape(CodecFamily family) {
+  public static EncodeFeatureCheck ofGpuDolbyVisionReshape(CodecFamily family) {
     return new EncodeFeatureCheck(EncodeFeature.DOLBY_VISION_TO_PQ, family, true);
   }
 
@@ -87,7 +97,7 @@ final class EncodeFeatureCheck {
    *
    * @param dolbyVisionFrame the one-frame Dolby Vision profile 5 input of the reshape's test
    */
-  List<String> arguments(String encoder, Path dolbyVisionFrame) {
+  public List<String> arguments(String encoder, Path dolbyVisionFrame) {
     var arguments = new ArrayList<>(List.of("-nostdin", "-v", "quiet"));
     if (onTheGpu) {
       arguments.addAll(FfmpegCommandBuilder.GPU_DECODE_OPTIONS);
@@ -121,7 +131,7 @@ final class EncodeFeatureCheck {
   }
 
   /** Whether FFmpeg's output declares the feature's picture format and colour description. */
-  boolean passes(byte[] output) {
+  public boolean passes(byte[] output) {
     return EncodeOutputCheck.passes(output, TEN_BIT_420, encode.outputDynamicRange());
   }
 

@@ -1,5 +1,6 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import com.streamarr.transcode.engine.fmp4.CopiedOpusPackets;
 import java.time.Duration;
 import java.util.List;

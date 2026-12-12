@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.file.Files;

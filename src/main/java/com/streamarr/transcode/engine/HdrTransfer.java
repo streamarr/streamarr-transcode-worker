@@ -29,12 +29,12 @@ public enum HdrTransfer {
   }
 
   /** The name that FFmpeg's -color_trc and x265's transfer take. */
-  String ffmpegName() {
+  public String ffmpegName() {
     return ffmpegName;
   }
 
   /** The name that SVT-AV1's transfer-characteristics parameter takes. */
-  String svtAv1Name() {
+  public String svtAv1Name() {
     return svtAv1Name;
   }
 

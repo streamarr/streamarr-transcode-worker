@@ -24,7 +24,7 @@ public record Deinterlace(@NonNull FirstField firstField, @NonNull Output output
   // bwdif deinterlaces every frame with the job's field order, never with each frame's own flags:
   // decoders can flag interlaced pictures as progressive, and an unflagged frame would otherwise
   // read as top field first.
-  String filter() {
+  public String filter() {
     var mode =
         switch (output) {
           case ONE_FRAME_PER_FIELD -> "send_field";

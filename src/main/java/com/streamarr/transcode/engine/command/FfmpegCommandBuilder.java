@@ -1,5 +1,29 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.command;
 
+import com.streamarr.transcode.engine.AudioDecision;
+import com.streamarr.transcode.engine.AudioMode;
+import com.streamarr.transcode.engine.AudioRendition;
+import com.streamarr.transcode.engine.BitstreamRewrite;
+import com.streamarr.transcode.engine.BurnedInSubtitle;
+import com.streamarr.transcode.engine.CodecFamily;
+import com.streamarr.transcode.engine.EncodeFeature;
+import com.streamarr.transcode.engine.FfmpegPipeline;
+import com.streamarr.transcode.engine.HdrTransfer;
+import com.streamarr.transcode.engine.MediaTime;
+import com.streamarr.transcode.engine.OutputFrameRate;
+import com.streamarr.transcode.engine.PictureFormat;
+import com.streamarr.transcode.engine.SourceAudio;
+import com.streamarr.transcode.engine.StreamTime;
+import com.streamarr.transcode.engine.SubtitleMode;
+import com.streamarr.transcode.engine.TrackFrames;
+import com.streamarr.transcode.engine.TranscodeDecision;
+import com.streamarr.transcode.engine.TranscodeJob;
+import com.streamarr.transcode.engine.TranscodeMode;
+import com.streamarr.transcode.engine.TranscodeRequest;
+import com.streamarr.transcode.engine.VideoCodecProfile;
+import com.streamarr.transcode.engine.VideoCodecTier;
+import com.streamarr.transcode.engine.VideoDecision;
+import com.streamarr.transcode.engine.VideoDynamicRange;
 import com.streamarr.transcode.engine.audio.AudioEncodeOptions;
 import com.streamarr.transcode.engine.fmp4.CopiedFrames;
 import com.streamarr.transcode.engine.fmp4.CopiedOpusPackets;
@@ -218,7 +242,7 @@ public class FfmpegCommandBuilder {
           "1",
           STANDARD_OUTPUT);
 
-  static final List<String> MP4_MOVFLAGS =
+  public static final List<String> MP4_MOVFLAGS =
       List.of("cmaf", "delay_moov", "skip_trailer", "frag_keyframe", "frag_discont");
 
   // How far past the advertised end the padded audio runs: further than any codec's frame lasts, so
@@ -562,7 +586,7 @@ public class FfmpegCommandBuilder {
    * the attempt's own streams, so its times lie on the attempt's zero-based timeline, whose zero is
    * the earliest start among the streams that a command reads.
    */
-  List<String> buildSeekLandingCommand(
+  public List<String> buildSeekLandingCommand(
       Path source, TranscodeDecision decision, Duration seekPosition) {
     var cmd = new ArrayList<>(List.of(ffmpegPath));
     cmd.addAll(KEYFRAME_SCAN_OPTIONS);
@@ -593,7 +617,7 @@ public class FfmpegCommandBuilder {
    * decoding thread delivers each picture once the pictures that it waits for have decoded, without
    * frame threads' delay.
    */
-  List<String> buildFirstPictureCommand(
+  public List<String> buildFirstPictureCommand(
       Path source, TranscodeDecision decision, Duration seekPosition) {
     var cmd = new ArrayList<>(List.of(ffmpegPath));
     cmd.addAll(FIRST_PICTURE_CHECK_OPTIONS);
@@ -641,7 +665,7 @@ public class FfmpegCommandBuilder {
    * It reads the attempt's own streams, so its times lie on the attempt's zero-based timeline. Like
    * the landing command, it copies the packets before the seek's target that the seek reads.
    */
-  List<String> buildKeyframeScanCommand(
+  public List<String> buildKeyframeScanCommand(
       Path source, TranscodeDecision decision, Duration from, Duration length) {
     var cmd = new ArrayList<>(List.of(ffmpegPath));
     cmd.addAll(KEYFRAME_SCAN_OPTIONS);
@@ -2564,7 +2588,7 @@ public class FfmpegCommandBuilder {
     return BigDecimal.valueOf(microseconds, 6).stripTrailingZeros().toPlainString();
   }
 
-  static boolean isKeyframeVerified(String encoder) {
+  public static boolean isKeyframeVerified(String encoder) {
     return traitsOf(encoder).keyframeVerified();
   }
 
@@ -2584,7 +2608,7 @@ public class FfmpegCommandBuilder {
   }
 
   /** The B-frame and lookahead options that every encode with the encoder passes. */
-  static List<String> frameTypeOptions(String encoder) {
+  public static List<String> frameTypeOptions(String encoder) {
     return traitsOf(encoder).frameTypeOptions();
   }
 
@@ -2593,7 +2617,7 @@ public class FfmpegCommandBuilder {
    * once the encoder passes. A hardware encoder joins for a feature only once its recordings show
    * the keyframes that ADR 0037 asks of a keyframe-verified encoder in that output.
    */
-  static Set<EncodeFeature> testedEncodeFeatures(String encoder) {
+  public static Set<EncodeFeature> testedEncodeFeatures(String encoder) {
     return traitsOf(encoder).testedEncodeFeatures();
   }
 
@@ -2601,12 +2625,12 @@ public class FfmpegCommandBuilder {
    * Whether the worker runs its own test encode of the Dolby Vision reshape on the GPU with the
    * encoder, whose recordings show the keyframes that ADR 0037 asks for in that output.
    */
-  static boolean testsGpuDolbyVisionReshape(String encoder) {
+  public static boolean testsGpuDolbyVisionReshape(String encoder) {
     return traitsOf(encoder).testsGpuDolbyVisionReshape();
   }
 
   /** Whether the command forces the job's codec profile, tier and level on the encoder. */
-  static boolean forcesCodecProfile(String encoder) {
+  public static boolean forcesCodecProfile(String encoder) {
     return traitsOf(encoder).codecProfileForcing() != CodecProfileForcing.NONE;
   }
 

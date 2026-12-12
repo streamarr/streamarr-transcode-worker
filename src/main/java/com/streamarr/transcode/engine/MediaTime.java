@@ -25,7 +25,7 @@ public record MediaTime(long ticks, TimeBase timeBase) implements Comparable<Med
   }
 
   /** This time in whole microseconds; empty when it falls between two microseconds. */
-  OptionalLong wholeMicroseconds() {
+  public OptionalLong wholeMicroseconds() {
     var parts = inUnits(MICROSECONDS_PER_SECOND).divideAndRemainder(denominator());
     if (parts[1].signum() != 0) {
       return OptionalLong.empty();
@@ -47,14 +47,14 @@ public record MediaTime(long ticks, TimeBase timeBase) implements Comparable<Med
    * This non-negative time split into its whole seconds and what lies past them, in ticks of the
    * time base's denominator.
    */
-  WholeSeconds wholeSeconds() {
+  public WholeSeconds wholeSeconds() {
     var parts = seconds().divideAndRemainder(denominator());
     return new WholeSeconds(
         parts[0].longValueExact(), parts[1].longValueExact(), timeBase.denominator());
   }
 
   /** Whole seconds plus {@code remainder / denominator} of a second. */
-  record WholeSeconds(long seconds, long remainder, long denominator) {}
+  public record WholeSeconds(long seconds, long remainder, long denominator) {}
 
   /** This time in ticks of the other time base, rounded down. */
   long floorIn(TimeBase other) {

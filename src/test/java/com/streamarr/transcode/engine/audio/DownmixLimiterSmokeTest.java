@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.within;
 
 import com.streamarr.transcode.engine.AudioDecision;
 import com.streamarr.transcode.engine.AudioMode;
-import com.streamarr.transcode.engine.FfmpegCommandBuilder;
 import com.streamarr.transcode.engine.FfmpegPipeline;
 import com.streamarr.transcode.engine.SourceAudio;
 import com.streamarr.transcode.engine.SpeakerLayout;
@@ -15,6 +14,7 @@ import com.streamarr.transcode.engine.TranscodeJob;
 import com.streamarr.transcode.engine.TranscodeMode;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import com.streamarr.transcode.engine.VideoDecisionFixtures;
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;

@@ -25,7 +25,7 @@ public enum AssumedSourceMatrix {
   }
 
   /** The name that the scale filter's in_color_matrix takes. */
-  String scaleFilterName() {
+  public String scaleFilterName() {
     return scaleFilterName;
   }
 }

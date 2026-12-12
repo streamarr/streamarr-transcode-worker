@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.codec.HevcProfileTierLevel;
 import com.streamarr.transcode.engine.audio.AudioEncodeOptions;
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import com.streamarr.transcode.engine.fmp4.architecturefixture.Fmp4BoundaryFixtures;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;

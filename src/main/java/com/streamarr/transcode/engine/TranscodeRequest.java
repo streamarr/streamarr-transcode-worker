@@ -74,7 +74,7 @@ public record TranscodeRequest(
    * The media segments' intervals: the job's exact segment starts, whose last segment ends at the
    * advertised end when the job carries one, or the plain grid when it carries no exact starts.
    */
-  SegmentIntervals segmentIntervals() {
+  public SegmentIntervals segmentIntervals() {
     var intervals =
         exactSegmentStarts
             .map(starts -> SegmentIntervals.onExactStarts(targetSegmentDuration, starts))

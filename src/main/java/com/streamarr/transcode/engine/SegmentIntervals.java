@@ -157,7 +157,7 @@ public final class SegmentIntervals {
    * The shortest interval between two consecutive listed starts, or one period when that is shorter
    * or the grid is plain.
    */
-  MediaTime shortestInterval() {
+  public MediaTime shortestInterval() {
     var shortest = new MediaTime(1, slotsOf(periodSeconds));
     for (var index = 1; index < starts.length; index++) {
       var interval = new MediaTime(starts[index] - starts[index - 1], startTimeBase);

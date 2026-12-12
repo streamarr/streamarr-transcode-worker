@@ -14,7 +14,7 @@ public record OutputFrameRate(long numerator, long denominator) {
    * The number of frames on this rate's grid from zero whose start lies before the time, which is
    * also the presentation time, in frames, of the first frame at or after it.
    */
-  long framesStartingBefore(Duration time) {
+  public long framesStartingBefore(Duration time) {
     var numerator =
         BigInteger.valueOf(time.getSeconds())
             .multiply(BigInteger.valueOf(1_000_000_000L))
@@ -35,7 +35,7 @@ public record OutputFrameRate(long numerator, long denominator) {
    * The presentation time, rounded down to whole microseconds, of the first frame on this rate's
    * grid from zero that presents at or after the start.
    */
-  long firstFrameAtOrAfterInMicroseconds(MediaTime start) {
+  public long firstFrameAtOrAfterInMicroseconds(MediaTime start) {
     var startNumerator =
         BigInteger.valueOf(start.ticks())
             .multiply(BigInteger.valueOf(start.timeBase().numerator()))
@@ -66,7 +66,7 @@ public record OutputFrameRate(long numerator, long denominator) {
     return quotient[0];
   }
 
-  int wholeFramesIn(MediaTime duration) {
+  public int wholeFramesIn(MediaTime duration) {
     return Math.toIntExact(duration.floorIn(new TimeBase(denominator, numerator)));
   }
 
@@ -74,7 +74,7 @@ public record OutputFrameRate(long numerator, long denominator) {
     return frameNumerator(seconds).divide(BigInteger.valueOf(denominator)).intValueExact();
   }
 
-  int framesCovering(int seconds) {
+  public int framesCovering(int seconds) {
     return frameNumerator(seconds)
         .add(BigInteger.valueOf(denominator - 1))
         .divide(BigInteger.valueOf(denominator))

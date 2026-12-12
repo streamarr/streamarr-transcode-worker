@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.within;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import com.streamarr.transcode.engine.fmp4.SampleEntryBoxes;
 import com.streamarr.transcode.fixtures.DetectedCapabilities;
 import java.io.ByteArrayOutputStream;

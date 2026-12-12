@@ -1,5 +1,8 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.engine.command.EncodeFeatureCheck;
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
+import com.streamarr.transcode.engine.command.SubtitleBurnInCheck;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;

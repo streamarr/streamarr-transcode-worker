@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import com.streamarr.transcode.engine.fmp4.InitializationSegmentFixtures;
 import java.io.IOException;
 import java.nio.file.Files;

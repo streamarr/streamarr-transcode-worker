@@ -1,5 +1,7 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.command;
 
+import com.streamarr.transcode.engine.HdrTransfer;
+import com.streamarr.transcode.engine.OutputFrameRate;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -16,11 +18,8 @@ import java.util.stream.Stream;
  * untouched under its transparent half and beside it, and no colour. A fitted canvas keeps its
  * shape: it takes the picture's height and lies centred, 48 samples wide. The test decodes no
  * subtitle.
- *
- * @param tenBit whether the picture has 10 bits
- * @param hdrTransfer the transfer of a PQ or HLG picture; empty for a BT.709 picture
  */
-record SubtitleBurnInCheck(boolean tenBit, Optional<HdrTransfer> hdrTransfer) {
+public final class SubtitleBurnInCheck {
 
   private static final int WIDTH = 64;
   private static final int HEIGHT = 48;
@@ -57,10 +56,22 @@ record SubtitleBurnInCheck(boolean tenBit, Optional<HdrTransfer> hdrTransfer) {
   private static final int TOLERANCE_8_BIT = 2;
   private static final int TOLERANCE_10_BIT = 8;
 
+  private final boolean tenBit;
+  private final Optional<HdrTransfer> hdrTransfer;
+
+  /**
+   * @param tenBit whether the picture has 10 bits
+   * @param hdrTransfer the transfer of a PQ or HLG picture; empty for a BT.709 picture
+   */
+  private SubtitleBurnInCheck(boolean tenBit, Optional<HdrTransfer> hdrTransfer) {
+    this.tenBit = tenBit;
+    this.hdrTransfer = hdrTransfer;
+  }
+
   private record Sample(int row, int column) {}
 
   /** One test for each kind of picture that a job's command draws a subtitle on. */
-  static List<SubtitleBurnInCheck> ofEveryPicture() {
+  public static List<SubtitleBurnInCheck> ofEveryPicture() {
     return List.of(
         new SubtitleBurnInCheck(false, Optional.empty()),
         new SubtitleBurnInCheck(true, Optional.empty()),
@@ -69,7 +80,7 @@ record SubtitleBurnInCheck(boolean tenBit, Optional<HdrTransfer> hdrTransfer) {
   }
 
   /** FFmpeg's arguments after its path. */
-  List<String> arguments() {
+  public List<String> arguments() {
     var overlay =
         SubtitleOverlay.builder()
             .subtitleInput("1:v")
@@ -98,7 +109,7 @@ record SubtitleBurnInCheck(boolean tenBit, Optional<HdrTransfer> hdrTransfer) {
   }
 
   /** Whether FFmpeg's output is one frame whose samples show the canvas fitted as a subtitle. */
-  boolean passes(byte[] output) {
+  public boolean passes(byte[] output) {
     if (output.length != (LUMA_SAMPLES + 2 * CHROMA_SAMPLES) * bytesPerSample()) {
       return false;
     }

@@ -1,5 +1,7 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.command;
 
+import com.streamarr.transcode.engine.CodecFamily;
+import com.streamarr.transcode.engine.VideoDecision;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.Set;

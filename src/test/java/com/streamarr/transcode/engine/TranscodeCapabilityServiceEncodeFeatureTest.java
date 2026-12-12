@@ -8,6 +8,7 @@ import static com.streamarr.transcode.engine.fmp4.IsoBoxes.box;
 import static com.streamarr.transcode.fixtures.FfmpegMuxerHelpFixtures.FRAGMENTED_MP4_MUXER_HELP;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import com.streamarr.transcode.engine.fmp4.HevcCopies;
 import com.streamarr.transcode.engine.fmp4.IsoBoxes;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;

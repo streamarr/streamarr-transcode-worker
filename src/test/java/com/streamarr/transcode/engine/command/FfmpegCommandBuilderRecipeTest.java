@@ -1,8 +1,23 @@
-package com.streamarr.transcode.engine;
+package com.streamarr.transcode.engine.command;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.streamarr.transcode.engine.AudioDecision;
+import com.streamarr.transcode.engine.AudioMode;
+import com.streamarr.transcode.engine.EncoderPreset;
+import com.streamarr.transcode.engine.FfmpegPipeline;
+import com.streamarr.transcode.engine.FfmpegRecordings;
 import com.streamarr.transcode.engine.FfmpegRecordings.Recording;
+import com.streamarr.transcode.engine.SubtitleDecisions;
+import com.streamarr.transcode.engine.TranscodeDecision;
+import com.streamarr.transcode.engine.TranscodeJob;
+import com.streamarr.transcode.engine.TranscodeMode;
+import com.streamarr.transcode.engine.TranscodeRequest;
+import com.streamarr.transcode.engine.VideoCodecProfile;
+import com.streamarr.transcode.engine.VideoCodecTier;
+import com.streamarr.transcode.engine.VideoDecision;
+import com.streamarr.transcode.engine.VideoDecisionFixtures;
+import com.streamarr.transcode.engine.VideoDynamicRange;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;

@@ -1,6 +1,5 @@
 package com.streamarr.transcode.engine.fmp4.architecturefixture;
 
-import com.streamarr.transcode.engine.FfmpegCommandBuilder;
 import com.streamarr.transcode.engine.ProcessLauncher;
 import com.streamarr.transcode.engine.Producer;
 import com.streamarr.transcode.engine.SegmentMemoryBudget;
@@ -8,6 +7,7 @@ import com.streamarr.transcode.engine.SegmentSink;
 import com.streamarr.transcode.engine.VideoDecision;
 import com.streamarr.transcode.engine.VideoPacketTimings;
 import com.streamarr.transcode.engine.audio.AudioEncodeOptions;
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 
 public final class Fmp4BoundaryFixtures {
 
