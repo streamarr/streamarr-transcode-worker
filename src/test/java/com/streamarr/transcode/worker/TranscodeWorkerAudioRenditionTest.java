@@ -37,6 +37,7 @@ import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.fixtures.Mp4Samples;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.ProbeCommand;
+import com.streamarr.transcode.probe.ProbeCommand.ProbeTool;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.SilentFfprobe;
 import java.math.BigDecimal;
@@ -316,18 +317,7 @@ class TranscodeWorkerAudioRenditionTest {
     var connection = start(launcher, ffprobe, job);
 
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
-    assertThat(probeCommands)
-        .extracting(ProbeCommand::arguments)
-        .satisfiesExactly(
-            startTimes ->
-                assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"),
-            firstPacketOfStream1 ->
-                assertThat(firstPacketOfStream1)
-                    .containsSubsequence("-select_streams", "1", "-read_intervals", "%+#1"),
-            ffprobeOfStream2 -> assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream2, "2"),
-            levelsOfStream2 ->
-                assertThat(levelsOfStream2).containsSubsequence("-map", "0:2", "-frames:a", "1"),
-            ffprobeOfStream4 -> assertReadsTheStreamAndItsFirstFrames(ffprobeOfStream4, "4"));
+    assertReadsThroughStream4();
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSubsequence("-drc_scale:2", "0", "-target_level:2", "-31", "-i")
         .containsSequence("-map", "1:1?", "-map", "1:2?", "-map", "1:4?")
@@ -467,18 +457,7 @@ class TranscodeWorkerAudioRenditionTest {
     var connection = start(launcher, ffprobe, threeStereoEncodesJob());
 
     assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
-    assertThat(probeCommands)
-        .extracting(ProbeCommand::arguments)
-        .satisfiesExactly(
-            startTimes ->
-                assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"),
-            firstPacketOfStream1 ->
-                assertThat(firstPacketOfStream1).containsSubsequence("-select_streams", "1"),
-            ffprobeOfStream2 ->
-                assertThat(ffprobeOfStream2).containsSubsequence("-select_streams", "2"),
-            levelsOfStream2 -> assertThat(levelsOfStream2).containsSubsequence("-map", "0:2"),
-            ffprobeOfStream4 ->
-                assertThat(ffprobeOfStream4).containsSubsequence("-select_streams", "4"));
+    assertReadsThroughStream4();
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -499,6 +478,7 @@ class TranscodeWorkerAudioRenditionTest {
 
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STOPPED);
     blocked.awaitKilled();
+    assertReadsThroughStream4();
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -518,6 +498,7 @@ class TranscodeWorkerAudioRenditionTest {
 
     // The default read timeout is 30 s, so only the session's end can kill ffprobe this soon.
     blocked.awaitKilled();
+    assertReadsThroughStream4();
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -548,6 +529,7 @@ class TranscodeWorkerAudioRenditionTest {
         .untilAsserted(
             () -> assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED));
     blocked.awaitKilled();
+    assertReadsThroughStream4();
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -2140,6 +2122,74 @@ class TranscodeWorkerAudioRenditionTest {
         .containsSubsequence("-select_streams", stream)
         .containsSubsequence("-read_intervals", "%+#8")
         .containsSubsequence("-show_entries", "frame=pts,nb_samples");
+  }
+
+  private void assertReadsThroughStream4() {
+    var source = tempDir.resolve("movie.mkv").toString();
+    assertThat(probeCommands)
+        .containsExactly(
+            new ProbeCommand(
+                ProbeTool.FFPROBE,
+                List.of(
+                    "-v",
+                    "quiet",
+                    "-print_format",
+                    "json",
+                    "-show_entries",
+                    "format=format_name,start_time:stream=index,start_time,start_pts,time_base",
+                    source)),
+            new ProbeCommand(
+                ProbeTool.FFPROBE,
+                List.of(
+                    "-v",
+                    "quiet",
+                    "-print_format",
+                    "json",
+                    "-select_streams",
+                    "1",
+                    "-read_intervals",
+                    "%+#1",
+                    "-show_entries",
+                    "stream=codec_type,time_base:packet=pts",
+                    source)),
+            firstFramesRead(source, "2"),
+            new ProbeCommand(
+                ProbeTool.FFMPEG,
+                List.of(
+                    "-nostdin",
+                    "-hide_banner",
+                    "-v",
+                    "info",
+                    "-i",
+                    source,
+                    "-map",
+                    "0:2",
+                    "-frames:a",
+                    "1",
+                    "-af",
+                    "ashowinfo",
+                    "-f",
+                    "null",
+                    "-")),
+            firstFramesRead(source, "4"));
+  }
+
+  private static ProbeCommand firstFramesRead(String source, String stream) {
+    return new ProbeCommand(
+        ProbeTool.FFPROBE,
+        List.of(
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-read_intervals",
+            "%+#8",
+            "-show_entries",
+            "frame=pts,nb_samples",
+            "-show_streams",
+            "-select_streams",
+            stream,
+            source));
   }
 
   // ffprobe answers for stream 2, and the given process is its read of stream 4.
