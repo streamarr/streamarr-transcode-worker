@@ -823,6 +823,50 @@ public class FfmpegCommandBuilder {
         .map(start -> start.minus(Duration.ofSeconds(request.targetSegmentDuration())));
   }
 
+  // The video copy keeps the chosen video in use during the seek and shows where it landed.
+  // A scan has no default track. Each encode counts from its own first sample.
+  static List<String> flacScanArguments(TranscodeRequest request, Optional<Duration> end) {
+    var cmd =
+        new ArrayList<>(
+            List.of("-nostdin", "-v", "error", "-xerror", COPY_TIMESTAMPS, START_AT_ZERO));
+    var seek = inputSeekPosition(request);
+    end.ifPresent(
+        until -> cmd.addAll(List.of("-t", seekArgument(until.minus(seek).plusSeconds(1)))));
+    addSourceInput(cmd, request);
+    var decision = request.transcodeDecision();
+    addRenditionStreamSelection(cmd, decision, 0);
+    var position = 0;
+    for (var rendition : decision.renditions()) {
+      var first = rendition.firstSample().orElseThrow();
+      var audio =
+          new OutputAudio(
+              rendition.decision(), rendition.sourceAudio(), Optional.of(gridOf(rendition, first)));
+      // A seek before this track must not add preroll silence ahead of the track.
+      var timing =
+          seek.isZero() || first.mediaTime().compareTo(MediaTime.of(seek)) >= 0
+              ? request.toBuilder().startSequenceNumber(0).build()
+              : request;
+      cmd.addAll(namingAudioStream(position++, audioArgs(audio, timing)));
+    }
+
+    cmd.addAll(
+        List.of(
+            "-map",
+            "0:" + decision.videoDecision().streamIndex(),
+            "-c:v",
+            "copy",
+            "-copytb",
+            "1",
+            "-copyinkf:v",
+            "-copypriorss:v",
+            "1",
+            "-avoid_negative_ts",
+            "disabled"));
+    cmd.addAll(NO_SOURCE_METADATA);
+    cmd.addAll(FRAMECRC_ON_STANDARD_OUTPUT);
+    return List.copyOf(cmd);
+  }
+
   // An input that decodes the audio that the job encodes takes that decoder's options.
   private static void addSourceInput(List<String> cmd, TranscodeRequest request) {
     addSeekArgs(cmd, request);

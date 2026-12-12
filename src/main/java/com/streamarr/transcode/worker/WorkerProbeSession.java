@@ -220,7 +220,13 @@ final class WorkerProbeSession implements AutoCloseable {
 
     private ProbeAttemptReport probe() {
       try {
-        return ffprobe.probe(sources.resolve(request.getSource()), request);
+        var source = sources.resolve(request.getSource());
+        if (request.getBitrateScanChunk().getMeasurementVersion() == FlacBitrateScan.VERSION
+            && request.getProbeVersion() == FfprobeExecutor.PROBE_VERSION) {
+          return new FlacBitrateScan(ffprobe.atCpuPriorityOf(request), source, request).measure();
+        }
+
+        return ffprobe.probe(source, request);
       } catch (CancellationException cancellation) {
         throw cancellation;
       } catch (WorkerJobException exception) {

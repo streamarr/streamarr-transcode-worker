@@ -50,7 +50,12 @@ Each worker grants the server a separate capacity for each kind of work, as [ADR
 | Keyframe packet scan capacity | Keyframe packet scans and bitrate scan chunks | 0 while any job attempt runs, and 1 once no job attempt has run for 30 s |
 | Subtitle extraction capacity | Subtitle extraction attempts | `TRANSCODE_WORKER_SUBTITLE_EXTRACTION_CAPACITY`, 1 by default |
 
-A bitrate scan chunk lists the packets of a run of keyframe intervals with ffprobe and reports each video and audio stream's bytes and packets in each interval ([ADR 0054](https://github.com/streamarr/streamarr-adr/blob/main/adr/0054-workers-measure-each-stream-bitrate-and-a-copy-advertises-its-measured-peak.adoc)). The worker advertises the stream measurement version whose chunks it runs, and the server sends chunks only to a worker that lists the server's version.
+The worker advertises two measurement versions for [bitrate scan chunks](https://github.com/streamarr/streamarr-adr/blob/main/adr/0054-workers-measure-each-stream-bitrate-and-a-copy-advertises-its-measured-peak.adoc). The server sends a chunk only to a worker advertising that version.
+
+- Version 2 lists packets with ffprobe and reports each measured video and audio stream's bytes and packets per keyframe interval.
+- Version 3 measures each requested audio track's FLAC encode in one FFmpeg process. The server names the channel layout, depth and source sample rate. A frame counts in the interval where it starts, including all its payload bytes and no container framing. Each track's audio frame grid starts at its own probed start. A failed encode or incomplete read makes the whole FLAC chunk unavailable.
+
+Keep a FLAC chunk within 30 seconds of media and 4,096 keyframe intervals. The worker seeks up to three seconds early and reads an extra second after a boundary to finish crossing frames. The last chunk runs to the end of the file.
 
 Probes never take a playback slot, and job attempts never take a probe capacity. A job attempt that copies the video, with or without an audio encode, takes no playback slot either. The worker runs as many copies as its heap holds at up to 256 MiB of FFmpeg's output each, after the encodes' memory and a 512 MiB reserve, and refuses a copy beyond them with `JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED`, so the server can start it on another worker. A worker whose heap holds no copy refuses every copy that way. An encode beyond the slots is refused as a startup failure. The JVM sizes its heap from the container's memory limit, so a worker with more memory runs more copies. A playback probe can also use a free unit of the background probe capacity, so it never waits behind a scan.
 

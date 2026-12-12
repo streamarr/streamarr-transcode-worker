@@ -5,13 +5,23 @@ import static com.streamarr.transcode.worker.support.BitrateScanChunks.joined;
 import static com.streamarr.transcode.worker.support.BitrateScanChunks.request;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import build.buf.gen.streamarr.transcode.v1.AudioChannelLayout;
+import build.buf.gen.streamarr.transcode.v1.BitrateScanChunk;
 import build.buf.gen.streamarr.transcode.v1.BitrateScanChunkResult;
+import build.buf.gen.streamarr.transcode.v1.BitrateScanChunkStream;
 import build.buf.gen.streamarr.transcode.v1.BitrateScanCopyChangesPackets;
+import build.buf.gen.streamarr.transcode.v1.FlacEncodeOutput;
+import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReport;
 import build.buf.gen.streamarr.transcode.v1.ProbeFailure;
 import com.streamarr.transcode.probe.FfprobeExecutor;
+import com.streamarr.transcode.probe.ProbeCommand;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.IntervalCounts;
+import com.streamarr.transcode.worker.support.BitrateScanChunks.Keyframe;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.Positions;
+import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.WorkerProbeFixtures;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -29,6 +40,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import tools.jackson.databind.ObjectMapper;
 
 @Tag("SmokeTest")
 @Timeout(value = 10, unit = TimeUnit.MINUTES)
@@ -453,6 +465,352 @@ class WorkerBitrateScanSmokeTest {
                         .setStreamIndex(positions.streamIndex()))
                 .build());
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Should count each frame once when a chunk boundary falls inside a FLAC frame")
+  void shouldCountEachFrameOnceWhenAChunkBoundaryFallsInsideAFlacFrame() throws Exception {
+    var file = root.resolve("crossing.mkv");
+    run(
+        List.of(
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:r=25:d=6.28",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=407:r=48000:d=6.271",
+            "-itsoffset",
+            "1.127",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=503:r=44100:d=2.013",
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-c:v",
+            "libx264",
+            "-g",
+            "23",
+            "-sc_threshold",
+            "0",
+            "-c:a:0",
+            "pcm_s16le",
+            "-c:a:1",
+            "pcm_s24le",
+            file.toString()));
+    var grid = positions(file);
+    assertThat(grid.keyframes())
+        .extracting(Keyframe::presentationTime)
+        .containsExactly(0L, 920L, 1840L, 2760L, 3680L, 4600L, 5520L);
+    var main = mono(48000, 16);
+    var late = mono(44100, 24);
+    var reference = Map.of(1, continuous(file, 1, main), 2, continuous(file, 2, late));
+    for (var i = 0; i < grid.keyframes().size(); i++) {
+      var scan =
+          grid.chunk(i, i + 1)
+              .clearMeasuredStreamIndexes()
+              .setMeasurementVersion(3)
+              .putFlacOutputsByStreamIndex(2, late)
+              .putFlacOutputsByStreamIndex(1, main);
+      var report = flacReport(file, scan, FFPROBE);
+      var counts = intervalCounts(report.getStreamMeasurementIntervalsList());
+      assertThat(counts).containsOnlyKeys(1, 2);
+      for (var stream : report.getResult().getBitrateScanChunk().getMeasured().getStreamsList()) {
+        var interval = i;
+        var frames =
+            reference.get(stream.getStreamIndex()).stream()
+                .filter(frame -> frame.interval() == interval)
+                .toList();
+        assertInterval(stream, counts.get(stream.getStreamIndex()), frames);
+      }
+    }
+  }
+
+  private static void assertInterval(
+      BitrateScanChunkStream stream, IntervalCounts counts, List<EncodedFrame> frames) {
+    var bytes = frames.stream().mapToLong(EncodedFrame::bytes).sum();
+    assertThat(counts)
+        .as("track %s", stream.getStreamIndex())
+        .isEqualTo(new IntervalCounts(List.of(bytes), List.of((long) frames.size())));
+    assertThat(stream.hasFirstPresentationTime()).isEqualTo(!frames.isEmpty());
+    assertThat(stream.hasEndTime()).isEqualTo(!frames.isEmpty());
+    if (!frames.isEmpty()) {
+      assertThat(stream.getFirstPresentationTime()).isEqualTo(frames.getFirst().start());
+      assertThat(stream.getEndTime()).isEqualTo(frames.getLast().end());
+    }
+  }
+
+  private static FlacEncodeOutput mono(int rate, int bits) {
+    return FlacEncodeOutput.newBuilder()
+        .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_MONO)
+        .setBitDepth(bits)
+        .setSampleRateHz(rate)
+        .build();
+  }
+
+  private record EncodedFrame(long start, long end, long bytes, int interval) {}
+
+  private List<EncodedFrame> continuous(Path file, int index, FlacEncodeOutput output)
+      throws Exception {
+    var encoded = root.resolve(index + ".flac");
+    var rate = output.getSampleRateHz();
+    run(
+        List.of(
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            file.toString(),
+            "-map",
+            "0:" + index,
+            "-c:a",
+            "flac",
+            "-frame_size:a",
+            String.valueOf(rate / 20),
+            encoded.toString()));
+    var packets =
+        run(
+            List.of(
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_packets",
+                "-show_entries",
+                "packet=pts,duration,size",
+                "-of",
+                "csv=p=0",
+                encoded.toString()));
+    var frames = new ArrayList<EncodedFrame>();
+    for (var line : packets.lines().toList()) {
+      var values = line.split(",");
+      var start = Long.parseLong(values[0]) + (index == 2 ? 49701 : 0);
+      var interval = (int) (start * 1000 / (rate * 920L));
+      frames.add(
+          new EncodedFrame(
+              start, start + Long.parseLong(values[1]), Long.parseLong(values[2]), interval));
+    }
+    return frames;
+  }
+
+  private ProbeAttemptReport flacReport(
+      Path file, BitrateScanChunk.Builder chunk, FfprobeExecutor executor) throws Exception {
+    var runtime = new ScriptedWorkerRuntime();
+    var scan =
+        request(chunk).toBuilder()
+            .setSource(
+                WorkerProbeFixtures.sourceBuilder().setRelativeKey(file.getFileName().toString()))
+            .build();
+    try (var worker =
+        WorkerProbeFixtures.workerBuilder(root).runtime(runtime).ffprobe(executor).build()) {
+      worker.start("localhost", 1);
+      WorkerProbeFixtures.start(runtime.connection(), scan);
+      runtime.probes().drain();
+      var report = runtime.connection().reports().getFirst();
+      assertThat(report.getResult().getBitrateScanChunk().hasMeasured())
+          .as(report.getResult().toString())
+          .isTrue();
+      return report;
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should encode the requested layout, depth and rate when FLAC pads, renames or downmixes")
+  void shouldEncodeTheRequestedLayoutDepthAndRateWhenFlacPadsRenamesOrDownmixes() throws Exception {
+    var file = root.resolve("layouts.mov");
+    run(
+        List.of(
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:r=25:d=1.13",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=sin(320*t)|0|0|0|0|0|0|0:c=7.1(wide):s=96000:d=1.12",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=sin(320*t)|0|0|0:c=4.0:s=44100:d=1.12",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=sin(320*t)|0|0|0|0|0:c=5.1:s=48000:d=1.12",
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-map",
+            "3",
+            "-c:v",
+            "libx264",
+            "-c:a:0",
+            "pcm_f32le",
+            "-c:a:1",
+            "pcm_s16le",
+            "-c:a:2",
+            "pcm_s24le",
+            file.toString()));
+    var grid = positions(file);
+    var chunk =
+        grid.chunk(0, grid.keyframes().size())
+            .clearMeasuredStreamIndexes()
+            .setMeasurementVersion(3)
+            .putFlacOutputsByStreamIndex(
+                1,
+                mono(96000, 24).toBuilder()
+                    .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SEVEN_POINT_ONE)
+                    .build())
+            .putFlacOutputsByStreamIndex(
+                2,
+                mono(44100, 16).toBuilder()
+                    .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_SIX_POINT_ONE)
+                    .build())
+            .putFlacOutputsByStreamIndex(
+                3,
+                mono(48000, 24).toBuilder()
+                    .setChannelLayout(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_FIVE_POINT_ONE_SIDE)
+                    .build());
+    var recording = root.resolve("encoded.nut");
+
+    var report = flacReport(file, chunk, recordingTo(recording));
+
+    var streams =
+        run(
+            List.of(
+                "ffprobe",
+                "-v",
+                "error",
+                "-of",
+                "csv=p=0",
+                "-show_entries",
+                "stream=codec_name,sample_rate,channel_layout,bits_per_raw_sample",
+                recording.toString()));
+    assertThat(streams.lines())
+        .containsExactly("flac,96000,7.1,24", "flac,44100,6.1,16", "flac,48000,5.1(side),24");
+    for (var stream : report.getResult().getBitrateScanChunk().getMeasured().getStreamsList()) {
+      var index = stream.getStreamIndex();
+      assertThat(stream.getFlacOutput()).isEqualTo(chunk.getFlacOutputsByStreamIndexOrThrow(index));
+      var packets =
+          run(
+              List.of(
+                  "ffprobe",
+                  "-v",
+                  "error",
+                  "-select_streams",
+                  "a:" + (index - 1),
+                  "-of",
+                  "csv=p=0",
+                  "-show_entries",
+                  "packet=pts,size",
+                  recording.toString()));
+      var sizes =
+          packets.lines().map(line -> line.split(",")).filter(row -> !row[1].equals("0")).toList();
+      assertThat(sizes).hasSize(23);
+      assertThat(stream.getPacketCount()).isEqualTo(sizes.size());
+      assertThat(stream.getMeasuredBytes())
+          .isEqualTo(sizes.stream().mapToLong(row -> Long.parseLong(row[1])).sum());
+      var step = stream.getFlacOutput().getSampleRateHz() / 20;
+      assertThat(sizes)
+          .extracting(row -> Integer.parseInt(row[0]))
+          .containsExactlyElementsOf(IntStream.range(0, 23).mapToObj(i -> i * step).toList());
+    }
+  }
+
+  // Tee the very same packets to a second muxer. A second encode can use different dither.
+  private static FfprobeExecutor recordingTo(Path file) {
+    return new FfprobeExecutor(
+        new ObjectMapper(),
+        command -> {
+          var args = new ArrayList<String>();
+          if (command.tool() == ProbeCommand.ProbeTool.FFMPEG) {
+            args.add("ffmpeg");
+            args.addAll(command.arguments().subList(0, command.arguments().size() - 2));
+            args.addAll(List.of("tee", "[f=framecrc]pipe:1|[select=a:f=nut]" + file));
+          } else {
+            args.add("ffprobe");
+            args.addAll(command.arguments());
+          }
+          try {
+            return new ProcessBuilder(args).start();
+          } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+          }
+        });
+  }
+
+  @Test
+  @DisplayName("Should measure FLAC when a copy would change packets")
+  void shouldMeasureFlacWhenACopyWouldChangePackets() throws Exception {
+    var file = root.resolve("with-commentary.ts");
+    run(
+        List.of(
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:r=25:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=r=48000:d=2",
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-c:v",
+            "libx264",
+            "-g",
+            "25",
+            "-c:a",
+            "aac",
+            file.toString()));
+    var grid = positions(file);
+    var chunk = grid.chunk(0, grid.keyframes().size());
+    assertThat(
+            FFPROBE
+                .probe(file, request(chunk))
+                .getResult()
+                .getBitrateScanChunk()
+                .hasCopyChangesPackets())
+        .isTrue();
+
+    var scan =
+        chunk
+            .clearMeasuredStreamIndexes()
+            .setMeasurementVersion(3)
+            .putFlacOutputsByStreamIndex(1, mono(48000, 16));
+    var report = flacReport(file, scan, FFPROBE);
+
+    assertThat(report.getResult().getBitrateScanChunk().getMeasured().getStreamsList())
+        .singleElement()
+        .satisfies(
+            stream -> {
+              assertThat(stream.getStreamIndex()).isOne();
+              assertThat(stream.getPacketCount()).isEqualTo(41);
+              assertThat(stream.getFirstPresentationTime()).isZero();
+              assertThat(stream.getEndTime()).isEqualTo(97280);
+            });
   }
 
   private static Positions positions(Path file) {

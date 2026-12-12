@@ -41,7 +41,7 @@ public final class FfprobeExecutor {
   /** The only probe version that this worker answers. */
   public static final int PROBE_VERSION = 10;
 
-  /** The only stream measurement version (ADR 0054) whose bitrate scan chunks this worker runs. */
+  /** The packet measurement version of a bitrate scan (ADR 0054). */
   public static final int MEASUREMENT_VERSION = 2;
 
   /**
@@ -607,6 +607,21 @@ public final class FfprobeExecutor {
     }
 
     return Optional.of(new ProcessOutput(finished.output(), finished.exitCode()));
+  }
+
+  /** Streams the encoded packets of a bitrate scan. The command logs only errors. */
+  public boolean runEncode(List<String> arguments, Consumer<String> packets)
+      throws ExecutionException, InterruptedException {
+    var error = new AtomicBoolean();
+    var status =
+        runPacketScan(
+            arguments,
+            line -> {
+              packets.accept(line);
+              return true;
+            },
+            _ -> error.set(true));
+    return status == 0 && !error.get();
   }
 
   private int runPacketScan(

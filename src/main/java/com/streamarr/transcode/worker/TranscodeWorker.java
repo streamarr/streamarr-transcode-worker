@@ -374,6 +374,7 @@ public final class TranscodeWorker implements AutoCloseable {
     var capabilities = WorkerCapabilities.newBuilder();
     capabilities.addProbeVersions(FfprobeExecutor.PROBE_VERSION);
     capabilities.addMeasurementVersions(FfprobeExecutor.MEASUREMENT_VERSION);
+    capabilities.addMeasurementVersions(FlacBitrateScan.VERSION);
     capabilities.addAllBitstreamRewrites(BitstreamRewrites.declared());
     capabilities.addAllVideoCopyFeatures(PlannedCopies.declaredFeatures());
     capabilities.addAudioFeatures(AudioFeature.AUDIO_FEATURE_RENDITIONS);
