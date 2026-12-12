@@ -1,11 +1,14 @@
 package com.streamarr.transcode.worker.support;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import build.buf.gen.streamarr.transcode.v1.BitrateScanChunk;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReport;
 import build.buf.gen.streamarr.transcode.v1.ProbePriority;
 import build.buf.gen.streamarr.transcode.v1.ProbeRequest;
 import build.buf.gen.streamarr.transcode.v1.StreamMeasurementIntervals;
 import com.streamarr.transcode.probe.FfprobeExecutor;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +24,26 @@ import lombok.Singular;
 public final class BitrateScanChunks {
 
   private BitrateScanChunks() {}
+
+  public static ProbeAttemptReport throughWorker(
+      Path source, ProbeRequest scan, FfprobeExecutor tools) throws Exception {
+    var runtime = new ScriptedWorkerRuntime();
+    var request = scan.toBuilder();
+    request.getSourceBuilder().setRelativeKey(source.getFileName().toString());
+    try (var worker =
+        WorkerProbeFixtures.workerBuilder(source.getParent())
+            .runtime(runtime)
+            .ffprobe(tools)
+            .build()) {
+      worker.start("localhost", 1);
+      WorkerProbeFixtures.start(runtime.connection(), request.build());
+      runtime.probes().drain();
+
+      var reports = runtime.connection().reports();
+      assertThat(reports).hasSize(1);
+      return reports.getFirst();
+    }
+  }
 
   /** One keyframe on the contract's zero-based timeline, in the positions' time base. */
   public record Keyframe(long presentationTime, long decodeTime) {}

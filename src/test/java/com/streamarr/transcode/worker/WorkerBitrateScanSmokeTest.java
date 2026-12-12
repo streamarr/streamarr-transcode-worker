@@ -15,10 +15,10 @@ import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReport;
 import build.buf.gen.streamarr.transcode.v1.ProbeFailure;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.ProbeCommand;
+import com.streamarr.transcode.worker.support.BitrateScanChunks;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.IntervalCounts;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.Keyframe;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.Positions;
-import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.WorkerProbeFixtures;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -660,23 +660,11 @@ class WorkerBitrateScanSmokeTest {
 
   private ProbeAttemptReport flacReport(
       Path file, BitrateScanChunk.Builder chunk, FfprobeExecutor executor) throws Exception {
-    var runtime = new ScriptedWorkerRuntime();
-    var scan =
-        request(chunk).toBuilder()
-            .setSource(
-                WorkerProbeFixtures.sourceBuilder().setRelativeKey(file.getFileName().toString()))
-            .build();
-    try (var worker =
-        WorkerProbeFixtures.workerBuilder(root).runtime(runtime).ffprobe(executor).build()) {
-      worker.start("localhost", 1);
-      WorkerProbeFixtures.start(runtime.connection(), scan);
-      runtime.probes().drain();
-      var report = runtime.connection().reports().getFirst();
-      assertThat(report.getResult().getBitrateScanChunk().hasMeasured())
-          .as(report.getResult().toString())
-          .isTrue();
-      return report;
-    }
+    var report = BitrateScanChunks.throughWorker(file, request(chunk), executor);
+    assertThat(report.getResult().getBitrateScanChunk().hasMeasured())
+        .as(report.getResult().toString())
+        .isTrue();
+    return report;
   }
 
   @Test

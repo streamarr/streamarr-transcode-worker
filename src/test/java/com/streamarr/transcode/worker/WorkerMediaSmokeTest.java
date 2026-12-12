@@ -88,6 +88,7 @@ import com.streamarr.transcode.fixtures.Mp4Samples;
 import com.streamarr.transcode.fixtures.TopLevelBoxes;
 import com.streamarr.transcode.fixtures.TopLevelBoxes.Box;
 import com.streamarr.transcode.probe.FfprobeExecutor;
+import com.streamarr.transcode.worker.support.BitrateScanChunks;
 import com.streamarr.transcode.worker.support.FfprobePackets;
 import com.streamarr.transcode.worker.support.FfprobePackets.Packet;
 import com.streamarr.transcode.worker.support.ReceivedProbeReports;
@@ -15740,18 +15741,7 @@ class WorkerMediaSmokeTest {
   }
 
   private ProbeAttemptReport packetScanThroughWorker(Path source) throws Exception {
-    var runtime = new ScriptedWorkerRuntime();
-    var request = packetScanRequest().toBuilder();
-    request.getSourceBuilder().setRelativeKey(source.getFileName().toString());
-    try (var worker = workerBuilder(root).runtime(runtime).ffprobe(probeExecutor()).build()) {
-      worker.start("localhost", 1);
-      start(runtime.connection(), request.build());
-      runtime.probes().drain();
-
-      var reports = runtime.connection().reports();
-      assertThat(reports).hasSize(1);
-      return reports.getFirst();
-    }
+    return BitrateScanChunks.throughWorker(source, packetScanRequest(), probeExecutor());
   }
 
   private static FfprobeExecutor probeExecutor() {
