@@ -137,8 +137,9 @@ class SegmentAssemblerAv1SequenceHeaderTest {
   }
 
   @Test
-  @DisplayName("Should deliver an AV1 copy's initialization segment at once and unchanged")
-  void shouldDeliverAnAv1CopysInitializationSegmentAtOnceAndUnchanged() {
+  @DisplayName(
+      "Should deliver the initialization segment at once and unchanged when the attempt copies AV1")
+  void shouldDeliverTheInitializationSegmentAtOnceAndUnchangedWhenTheAttemptCopiesAv1() {
     var segment = av1SegmentWithConfigurationObus(WRITTEN_SEQUENCE_HEADER);
     var assembler =
         assemblerFor(VideoDecisionFixtures.copyOf(SYNTHETIC_CODEC_STRING), Optional.empty());
@@ -156,8 +157,8 @@ class SegmentAssemblerAv1SequenceHeaderTest {
   @MethodSource("configurationObusAndTheirRewrite")
   @DisplayName(
       "Should put the in-band sequence header ahead of the av1C's other configOBUs in place of"
-          + " any sequence header FFmpeg wrote")
-  void shouldPutTheInBandSequenceHeaderAheadOfTheOtherConfigObusInPlaceOfTheWrittenOne(
+          + " any sequence header FFmpeg wrote when the attempt encodes AV1")
+  void shouldPutTheInBandSequenceHeaderAheadOfTheOtherConfigObusWhenTheAttemptEncodesAv1(
       String description, String configurationObus, String temporalUnit, String delivered) {
     var closed =
         closedSegmentsOf(
@@ -273,7 +274,8 @@ class SegmentAssemblerAv1SequenceHeaderTest {
   @DisplayName(
       "Should deliver the initialization segment with the first fragment that carries video when"
           + " an audio-only fragment comes first")
-  void shouldDeliverTheInitializationSegmentWithTheFirstFragmentThatCarriesVideo() {
+  void
+      shouldDeliverTheInitializationSegmentWithTheFirstVideoFragmentWhenAnAudioOnlyFragmentComesFirst() {
     var assembler = syntheticEncodeAssembler();
     var output =
         streamOf(

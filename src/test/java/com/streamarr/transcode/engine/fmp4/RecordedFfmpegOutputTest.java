@@ -41,6 +41,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("UnitTest")
+@DisplayName("Recorded FFmpeg Output Tests")
 class RecordedFfmpegOutputTest {
 
   private static final int SAMPLE_IS_NON_SYNC_SAMPLE = 0x0001_0000;

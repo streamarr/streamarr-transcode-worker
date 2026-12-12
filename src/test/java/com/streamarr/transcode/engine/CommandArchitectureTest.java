@@ -6,8 +6,6 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.streamarr.transcode.engine.audio.AudioEncodeOptions;
-import com.streamarr.transcode.engine.command.EncodeFeatureCheck;
-import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import com.streamarr.transcode.engine.command.architecturefixture.CommandBoundaryFixtures;
 import com.streamarr.transcode.engine.fmp4.CopiedFrames;
 import com.streamarr.transcode.engine.fmp4.CopiedOpusPackets;
@@ -126,7 +124,8 @@ class CommandArchitectureTest {
   @Test
   @DisplayName("Should use audio options and copied frame timing when building the FFmpeg pipeline")
   void shouldUseAudioOptionsAndCopiedFrameTimingWhenBuildingTheFfmpegPipeline() {
-    assertThat(COMMAND_CLASSES.get(FfmpegCommandBuilder.class).getMethodCallsFromSelf())
+    assertThat(COMMAND_CLASSES)
+        .flatExtracting(JavaClass::getMethodCallsFromSelf)
         .extracting(call -> call.getTargetOwner().getName())
         .contains(
             AudioEncodeOptions.class.getName(),
@@ -137,7 +136,8 @@ class CommandArchitectureTest {
   @Test
   @DisplayName("Should use the fragmented MP4 output check when assessing a test encode")
   void shouldUseTheFragmentedMp4OutputCheckWhenAssessingATestEncode() {
-    assertThat(COMMAND_CLASSES.get(EncodeFeatureCheck.class).getMethodCallsFromSelf())
+    assertThat(COMMAND_CLASSES)
+        .flatExtracting(JavaClass::getMethodCallsFromSelf)
         .extracting(call -> call.getTargetOwner().getName())
         .contains(EncodeOutputCheck.class.getName());
   }

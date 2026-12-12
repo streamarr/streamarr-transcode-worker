@@ -10,7 +10,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 @Tag("IntegrationTest")
 @DisplayName("Worker Packaging Tests")
@@ -49,18 +49,21 @@ class WorkerPackagingIT {
   }
 
   @ParameterizedTest(name = "{0}")
-  @ValueSource(strings = {"audio/downmix-limiter-phases.txt", "dolby-vision-5-test-frame.mp4"})
+  @CsvSource({
+    "audio/downmix-limiter-phases.txt,"
+        + "b0cc223cf9f095119b7528fa8e50cba4ea535de62b0d46a66ba6a0401117197e",
+    "dolby-vision-5-test-frame.mp4,"
+        + "4a5b8d277184eef7512b5dfb744652d10852cd3f9d2df01e350b557ab4b06a1a"
+  })
   @DisplayName("Should include the original engine resources when packaging the worker")
-  void shouldIncludeTheOriginalEngineResourcesWhenPackagingTheWorker(String resource)
+  void shouldIncludeTheOriginalEngineResourcesWhenPackagingTheWorker(String resource, String sha256)
       throws Exception {
     var path = "com/streamarr/transcode/engine/" + resource;
     try (var jar = applicationJar()) {
       var entry = jar.getEntry("BOOT-INF/classes/" + path);
       assertThat(entry).as(path).isNotNull();
       try (var bytes = jar.getInputStream(entry)) {
-        assertThat(bytes.readAllBytes())
-            .as(path)
-            .isEqualTo(Files.readAllBytes(Path.of("src/main/resources", path)));
+        assertThat(bytes).as(path).hasDigest("SHA-256", sha256);
       }
     }
   }
