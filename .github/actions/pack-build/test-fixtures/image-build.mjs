@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
 const path = process.env.FAKE_BUILD_STATE;
@@ -23,6 +23,11 @@ switch (basename(process.argv[1])) {
     break;
   case 'pack': {
     if (args[0] !== 'build') process.exit(81);
+    state.volumes = args.flatMap((arg, i) => {
+      if (arg !== '--volume') return [];
+      const [source, target, mode] = args[i + 1].split(':');
+      return [{ target, mode, contents: readdirSync(source, { recursive: true }).sort() }];
+    });
     const environment = Object.fromEntries(args.flatMap((argument, index) => {
       if (argument !== '--env') return [];
       const assignment = args[index + 1];
