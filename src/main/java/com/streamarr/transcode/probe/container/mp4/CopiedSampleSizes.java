@@ -1,14 +1,19 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container.mp4;
 
-import static com.streamarr.transcode.probe.Mp4MovieBox.boxes;
-import static com.streamarr.transcode.probe.Mp4MovieBox.child;
-import static com.streamarr.transcode.probe.Mp4MovieBox.skip;
-import static com.streamarr.transcode.probe.Mp4SampleTables.malformed;
-import static com.streamarr.transcode.probe.Mp4SampleTables.runs;
-import static com.streamarr.transcode.probe.Mp4SampleTables.timescale;
-import static com.streamarr.transcode.probe.Mp4SampleTables.track;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.boxes;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.child;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.skip;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.malformed;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.runs;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.timescale;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.track;
 
-import com.streamarr.transcode.probe.Mp4MovieBox.Box;
+import com.streamarr.transcode.probe.container.ContainerFileBytes;
+import com.streamarr.transcode.probe.container.ContainerIndexException;
+import com.streamarr.transcode.probe.container.CopiedPacketRule;
+import com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.Box;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader.TrackStream;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader.VideoRecordCheck;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -21,8 +26,8 @@ import lombok.NonNull;
  *
  * <ul>
  *   <li>H.264 and HEVC video that a copy cannot deliver without the Annex B bitstream filter, which
- *       adds parameter sets and rewrites the NAL unit lengths: {@link CopiedPacketBytes} decides it
- *       from the track's only sample entry and its avcC or hvcC record;
+ *       adds parameter sets and rewrites the NAL unit lengths: the probe decides it from the
+ *       track's only sample entry and its avcC or hvcC record;
  *   <li>AV1, whose padding and temporal delimiter OBUs the mp4 muxer drops, and VP9, which the mp4
  *       muxer passes through its superframe filter;
  *   <li>AAC whose samples are ADTS frames, whose headers the copy's {@code aac_adtstoasc} strips: a
@@ -58,22 +63,18 @@ final class CopiedSampleSizes {
    *
    * @throws ContainerIndexException when the track's boxes are malformed
    */
-  static boolean areKept(SourceMovie source, Mp4StreamMeasurer.TrackStream stream)
-      throws IOException {
+  static boolean areKept(SourceMovie source, TrackStream stream) throws IOException {
     var media =
         child(track(source.movie(), stream.trackId()), "mdia").orElseThrow(() -> malformed("mdia"));
     var sampleTable =
         child(media, "minf")
             .flatMap(info -> child(info, "stbl"))
             .orElseThrow(() -> malformed("stbl"));
-    return switch (CopiedPacketRule.of(stream.codecName())) {
-      case H264_RECORD ->
+    var rule = CopiedPacketRule.of(stream.codecName());
+    return switch (rule) {
+      case H264_RECORD, HEVC_RECORD ->
           sampleEntry(sampleTable)
-              .filter(entry -> keepsPacketBytes(entry, ProbedCodecFamily.H264, "avcC"))
-              .isPresent();
-      case HEVC_RECORD ->
-          sampleEntry(sampleTable)
-              .filter(entry -> keepsPacketBytes(entry, ProbedCodecFamily.HEVC, "hvcC"))
+              .filter(entry -> keepsPacketBytes(entry, rule, source.videoRecords()))
               .isPresent();
       case ALWAYS_CHANGED -> false;
       case AAC_WITHOUT_ADTS ->
@@ -85,7 +86,10 @@ final class CopiedSampleSizes {
   }
 
   /** The movie box of an MP4 or MOV file and the file it came from. */
-  record SourceMovie(@NonNull ByteBuffer movie, @NonNull FileChannel channel) {}
+  record SourceMovie(
+      @NonNull ByteBuffer movie,
+      @NonNull FileChannel channel,
+      @NonNull VideoRecordCheck videoRecords) {}
 
   /** The track's only sample entry; a track with several takes the copy's first for all. */
   private static Optional<Box> sampleEntry(ByteBuffer sampleTable) {
@@ -103,19 +107,12 @@ final class CopiedSampleSizes {
    * probe's copy fact. The entry's avcC or hvcC box holds the record that ffprobe gives as the
    * stream's extradata.
    */
-  private static boolean keepsPacketBytes(Box entry, ProbedCodecFamily family, String recordBox) {
+  private static boolean keepsPacketBytes(
+      Box entry, CopiedPacketRule rule, VideoRecordCheck videoRecords) {
+    var recordBox = rule == CopiedPacketRule.H264_RECORD ? "avcC" : "hvcC";
     return child(children(entry, VISUAL_SAMPLE_ENTRY_BYTES), recordBox)
-        .map(
-            recordBuffer -> {
-              var bytes = new byte[recordBuffer.remaining()];
-              recordBuffer.duplicate().get(bytes);
-              return bytes;
-            })
-        .filter(
-            configurationRecord ->
-                configurationRecord.length > 0
-                    && CopiedPacketBytes.areKept(
-                        family, Optional.of(entry.type()), configurationRecord))
+        .filter(ByteBuffer::hasRemaining)
+        .filter(record -> videoRecords.keepsBytes(rule, entry.type(), record.asReadOnlyBuffer()))
         .isPresent();
   }
 

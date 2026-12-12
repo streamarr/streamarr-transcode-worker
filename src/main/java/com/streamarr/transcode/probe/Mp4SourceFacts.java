@@ -2,14 +2,11 @@ package com.streamarr.transcode.probe;
 
 import static com.streamarr.transcode.probe.FfprobeJson.text;
 
+import com.streamarr.transcode.probe.container.mp4.Mp4File;
 import java.io.IOException;
-import java.nio.BufferUnderflowException;
-import java.nio.channels.FileChannel;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.Optional;
 import java.util.regex.Pattern;
-import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -19,7 +16,6 @@ import tools.jackson.databind.node.ObjectNode;
  * that names no sample entry, such as an MPEG-TS stream type or an AVI FourCC, and Matroska keeps a
  * remuxed MP4 file's major_brand as an ordinary tag.
  */
-@Slf4j
 final class Mp4SourceFacts {
 
   /** The key under which the format's description holds the ftyp box's major brand. */
@@ -45,13 +41,9 @@ final class Mp4SourceFacts {
       return;
     }
 
-    try (var channel = FileChannel.open(source, StandardOpenOption.READ)) {
-      Mp4MovieBox.majorBrand(channel)
-          .filter(MAJOR_BRAND.asMatchPredicate())
-          .ifPresent(brand -> format.put(MAJOR_BRAND_KEY, brand));
-    } catch (ContainerIndexException | BufferUnderflowException failure) {
-      log.warn("The probe found no usable MP4 major brand in {}", source, failure);
-    }
+    Mp4File.majorBrand(source)
+        .filter(MAJOR_BRAND.asMatchPredicate())
+        .ifPresent(brand -> format.put(MAJOR_BRAND_KEY, brand));
   }
 
   static Optional<String> sampleEntry(JsonNode videoStream, String formatName) {

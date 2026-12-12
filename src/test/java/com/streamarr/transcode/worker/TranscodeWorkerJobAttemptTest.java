@@ -38,6 +38,7 @@ import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest.EventC
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.FieldOrder;
 import build.buf.gen.streamarr.transcode.v1.Fraction;
+import build.buf.gen.streamarr.transcode.v1.JobAttemptCompleted;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptFailed;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptFailure;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptProgress;
@@ -115,6 +116,7 @@ class TranscodeWorkerJobAttemptTest {
   private static final List<Long> TEN_SECOND_KEYFRAME_TICKS = List.of(0L, 240_240L, 480_480L);
   // 20 s of video and 23.5 s of audio, with keyframes at 0 s, 6 s, 12 s and 18 s.
   private static final String AUDIO_TAIL_RECORDING = "06-encode-audio-tail.fmp4";
+  private static final String HELD_ENCODE_RECORDING = "01-encode-cfr-seek30.fmp4";
   // The server lists an encode's segment starts in whole seconds.
   private static final Fraction WHOLE_SECONDS =
       Fraction.newBuilder().setNumerator(1).setDenominator(1).build();
@@ -213,8 +215,9 @@ class TranscodeWorkerJobAttemptTest {
   @ParameterizedTest(name = "{0}")
   @CsvSource({"TRANSCODE_MODE_REMUX, copy", "TRANSCODE_MODE_VIDEO_TRANSCODE, libx264"})
   @DisplayName(
-      "Should upload every segment FFmpeg writes as fragmented MP4 when the attempt completes")
-  void shouldUploadEverySegmentFfmpegWritesAsFragmentedMp4WhenTheAttemptCompletes(
+      "Should upload every segment as fragmented MP4 without a hold when a copy or an unheld encode"
+          + " completes")
+  void shouldUploadEverySegmentAsFragmentedMp4WithoutAHoldWhenACopyOrUnheldEncodeCompletes(
       TranscodeMode mode, String videoEncoder) throws Exception {
     var recording = recording(ENCODED_RECORDING);
     var launcher = ScriptedProcessLauncher.writing(ENCODED_RECORDING);
@@ -228,6 +231,7 @@ class TranscodeWorkerJobAttemptTest {
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
       assertThat(launcher.mediaCommand(fromProto(job.getJobAttemptId())))
           .containsSequence("-c:v", videoEncoder)
+          .as("a job that holds no picture pads none")
           .noneMatch(argument -> argument.contains("tpad="));
       assertThat(connection.uploads())
           .extracting(upload -> upload.metadata().getSegmentName())
@@ -2777,19 +2781,53 @@ class TranscodeWorkerJobAttemptTest {
         : LongStream.empty();
   }
 
-  // The video's keyframes stop at 10 s and its pictures at 20 s, before segment 5's start at 30 s.
   @Test
   @DisplayName(
-      "Should start FFmpeg reading from the keyframe 0.5 s before the video's last keyframe when a"
-          + " held encode's video ends before its first segment")
-  void shouldStartFfmpegReadingFromTheKeyframeBeforeTheLastKeyframeWhenTheVideoEndsBeforeIt()
+      "Should read from the last keyframe at least 0.5 s before the video's last keyframe when a"
+          + " held encode's first segment starts after the video's end")
+  void shouldReadFromTheKeyframeAtLeastHalfASecondBeforeTheLastWhenAHeldEncodeStartsAfterTheVideo()
       throws Exception {
+    var attempt = heldEncodeStartingAfterTheVideosEnd();
+
+    assertThat(attempt.command())
+        .as(
+            "the search time 9.5 s, 0.5 s before the last keyframe at 10 s, selects the keyframe at"
+                + " 8 s, which decodes at 7.917 s")
+        .containsSubsequence("-ss", "7.917", "-i");
+    assertThat(attempt.command()).containsSequence("-map", "0:2");
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold the last picture from the seek to the advertised end when a held encode's first"
+          + " segment starts after the video's end")
+  void shouldHoldTheLastPictureFromTheSeekToTheAdvertisedEndWhenAHeldEncodeStartsAfterTheVideosEnd()
+      throws Exception {
+    var attempt = heldEncodeStartingAfterTheVideosEnd();
+
+    assertThat(attempt.command().get(attempt.command().indexOf("-vf") + 1))
+        .as(
+            "at 24000/1001 frames per second the seek at 7.917 s is frame 190 and the advertised"
+                + " end at 66 s is frame 1583")
+        .endsWith("tpad=stop=-1:stop_mode=clone,trim=start_pts=190:end_pts=1583");
+    assertThat(attempt.uploadedSegmentNames())
+        .containsExactlyElementsOf(uploadNames(recording(HELD_ENCODE_RECORDING)));
+    assertThat(attempt.completed().hasSourceEndedEarly()).isFalse();
+    assertThat(attempt.completed().getStreamEndsList())
+        .containsExactlyInAnyOrder(
+            streamEnd(2, Duration.ofSeconds(20)), streamEnd(1, Duration.ofSeconds(66)));
+  }
+
+  private record HeldEncodeAttempt(
+      List<String> command, List<String> uploadedSegmentNames, JobAttemptCompleted completed) {}
+
+  // The video's keyframes stop at 10 s and its pictures at 20 s, before segment 5's start at 30 s.
+  private HeldEncodeAttempt heldEncodeStartingAfterTheVideosEnd() throws Exception {
     var source =
         new ScriptedKeyframeSource(ScriptedKeyframeSource.keyframesEveryTwoSecondsUpTo(10), 20);
-    var output = recording("01-encode-cfr-seek30.fmp4");
     var encode =
         ScriptedProcess.builder()
-            .output(bytesOf(output.file()))
+            .output(bytesOf(recording(HELD_ENCODE_RECORDING).file()))
             .stderr(
                 """
                 Stream mapping:
@@ -2824,22 +2862,10 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(connection, job.build());
 
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
-      var command = launcher.mediaCommand(fromProto(job.getJobAttemptId()));
-      assertThat(command)
-          .as("the encode reads from the decode time of the keyframe at 8 s")
-          .containsSubsequence("-ss", "7.917", "-i")
-          .containsSequence("-map", "0:2");
-      // The hold starts encoding at the seek (7.917 s), before the first requested segment.
-      assertThat(command.get(command.indexOf("-vf") + 1))
-          .endsWith("tpad=stop=-1:stop_mode=clone,trim=start_pts=190:end_pts=1583");
-      assertThat(connection.uploads())
-          .extracting(upload -> upload.metadata().getSegmentName())
-          .containsExactlyElementsOf(uploadNames(output));
-      var completed = lastEvent(connection).getJobAttemptCompleted();
-      assertThat(completed.hasSourceEndedEarly()).isFalse();
-      assertThat(completed.getStreamEndsList())
-          .containsExactlyInAnyOrder(
-              streamEnd(2, Duration.ofSeconds(20)), streamEnd(1, Duration.ofSeconds(66)));
+      return new HeldEncodeAttempt(
+          launcher.mediaCommand(fromProto(job.getJobAttemptId())),
+          connection.uploads().stream().map(upload -> upload.metadata().getSegmentName()).toList(),
+          lastEvent(connection).getJobAttemptCompleted());
     }
   }
 

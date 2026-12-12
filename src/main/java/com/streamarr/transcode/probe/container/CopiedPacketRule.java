@@ -1,14 +1,14 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container;
 
 /**
  * The rule that decides, for a stream's codec, whether a stream copy delivers each of the stream's
  * packets as one sample of the same size (ADR 0054). The sample-table measurer checks each rule
  * against the MP4 boxes and the bitrate scan against ffprobe's descriptions and packet listing.
  */
-enum CopiedPacketRule {
-  /** H.264, kept only when a copy needs no Annex B filter: {@link CopiedPacketBytes} decides it. */
+public enum CopiedPacketRule {
+  /** H.264, kept only when a copy needs no Annex B filter. */
   H264_RECORD,
-  /** HEVC, kept only when a copy needs no Annex B filter: {@link CopiedPacketBytes} decides it. */
+  /** HEVC, kept only when a copy needs no Annex B filter. */
   HEVC_RECORD,
   /**
    * AV1, whose padding and temporal delimiter OBUs the mp4 muxer drops, and VP9, which the mp4
@@ -29,7 +29,7 @@ enum CopiedPacketRule {
   KEPT;
 
   /** The rule for ffprobe's codec name. */
-  static CopiedPacketRule of(String codecName) {
+  public static CopiedPacketRule of(String codecName) {
     return switch (codecName) {
       case "h264" -> H264_RECORD;
       case "hevc" -> HEVC_RECORD;

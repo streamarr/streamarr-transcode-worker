@@ -25,10 +25,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import build.buf.gen.streamarr.transcode.v1.KeyframePacketScanReason;
 import com.streamarr.transcode.probe.EbmlElements.TrackEntry;
-import com.streamarr.transcode.probe.KeyframeIndex.KeyframeTime;
-import com.streamarr.transcode.probe.KeyframeIndex.Listed;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
-import com.streamarr.transcode.probe.KeyframeIndex.Unusable;
+import com.streamarr.transcode.probe.container.KeyframeIndex.KeyframeTime;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Listed;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Unusable;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

@@ -3,12 +3,16 @@ package com.streamarr.transcode.probe;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import build.buf.gen.streamarr.transcode.v1.KeyframePacketScanReason;
-import com.streamarr.transcode.probe.KeyframeIndex.KeyframeTime;
-import com.streamarr.transcode.probe.KeyframeIndex.Listed;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
-import com.streamarr.transcode.probe.KeyframeIndex.Unusable;
 import com.streamarr.transcode.probe.SyntheticMp4.GroupRun;
 import com.streamarr.transcode.probe.SyntheticMp4.SampleToGroup;
+import com.streamarr.transcode.probe.container.KeyframeIndex;
+import com.streamarr.transcode.probe.container.KeyframeIndex.KeyframeTime;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Listed;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Unusable;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader.TrackStream;
+import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -28,11 +32,19 @@ import org.junit.jupiter.params.provider.CsvSource;
 @DisplayName("MP4 Sync Sample Reader Tests")
 class Mp4SyncSampleReaderTest {
 
+  private static final Mp4SyncSampleReader MP4 =
+      new Mp4SyncSampleReader(CopiedPacketBytes::keepsVideoSamples);
+
   private static final long TRACK_ID = SyntheticMp4.TRACK_ID;
   private static final Unusable INCOMPLETE =
       new Unusable(KeyframePacketScanReason.KEYFRAME_PACKET_SCAN_REASON_INCOMPLETE_CONTAINER_INDEX);
 
   @TempDir Path temporaryDirectory;
+
+  private static KeyframeIndex read(Path source, long trackId) throws IOException {
+    var track = TrackStream.builder().trackId(trackId).isRequired(true).build();
+    return MP4.read(source, track, List.of()).keyframes();
+  }
 
   @Test
   @DisplayName("Should list every sample when the track has no sync-sample table")
@@ -40,7 +52,7 @@ class Mp4SyncSampleReaderTest {
     var source =
         write(SyntheticMp4.builder().mediaTimescale(1_000).sampleDurations(3, 100).build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
+    assertThat(read(source, TRACK_ID))
         .isEqualTo(
             new Listed(
                 new TimeBase(1, 1_000),
@@ -67,7 +79,7 @@ class Mp4SyncSampleReaderTest {
                 .build());
 
     // 500 ms of empty edit is 6,144 ticks; the media edit starts 1,024 ticks into the media.
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
+    assertThat(read(source, TRACK_ID))
         .isEqualTo(
             new Listed(
                 new TimeBase(1, 12_288),
@@ -86,7 +98,7 @@ class Mp4SyncSampleReaderTest {
                 .edit(new SyntheticMp4.Edit(2_000, 2_100))
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
+    assertThat(read(source, TRACK_ID))
         .isEqualTo(new Listed(new TimeBase(1, 1_000), List.of(new KeyframeTime(-100, -100))));
   }
 
@@ -102,7 +114,7 @@ class Mp4SyncSampleReaderTest {
                 .edit(new SyntheticMp4.Edit(1_000, 0))
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -117,7 +129,7 @@ class Mp4SyncSampleReaderTest {
                 .build());
 
     // FFmpeg's mov demuxer leaves the last two ctts entries out of its decode-time shift.
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
+    assertThat(read(source, TRACK_ID))
         .isEqualTo(
             new Listed(
                 new TimeBase(1, 1_000),
@@ -141,7 +153,7 @@ class Mp4SyncSampleReaderTest {
                 .build());
 
     // The shift is 500 ticks: the -1,000 offset is in the last two entries, which FFmpeg skips.
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
+    assertThat(read(source, TRACK_ID))
         .isEqualTo(
             new Listed(
                 new TimeBase(1, 1_000),
@@ -164,7 +176,7 @@ class Mp4SyncSampleReaderTest {
                 .compositionRun(new SyntheticMp4.CompositionRun(-1, 500))
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -178,7 +190,7 @@ class Mp4SyncSampleReaderTest {
                 .syncSamples(List.of())
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -192,7 +204,7 @@ class Mp4SyncSampleReaderTest {
                 .sampleDurations(2, 1_000)
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -201,7 +213,7 @@ class Mp4SyncSampleReaderTest {
     var source =
         write(SyntheticMp4.builder().mediaTimescale(1_000).sampleDurations(2, 1_000).build());
 
-    assertThat(Mp4SyncSampleReader.read(source, 7)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, 7)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -215,7 +227,7 @@ class Mp4SyncSampleReaderTest {
                 .fragmented(true)
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
+    assertThat(read(source, TRACK_ID))
         .isEqualTo(
             new Unusable(KeyframePacketScanReason.KEYFRAME_PACKET_SCAN_REASON_NO_CONTAINER_INDEX));
   }
@@ -228,7 +240,7 @@ class Mp4SyncSampleReaderTest {
             temporaryDirectory.resolve("source.mp4"),
             SyntheticMp4.box("ftyp", SyntheticMp4.ascii("isom"), SyntheticMp4.int32(0)));
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -244,7 +256,7 @@ class Mp4SyncSampleReaderTest {
                 .sampleSizes(-1, 100)
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -259,7 +271,7 @@ class Mp4SyncSampleReaderTest {
                 .sampleSizes(2, 100)
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -274,7 +286,7 @@ class Mp4SyncSampleReaderTest {
                 .sampleSizes(3, 0)
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -289,7 +301,7 @@ class Mp4SyncSampleReaderTest {
                 .compactSampleSizes(true)
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
+    assertThat(read(source, TRACK_ID))
         .isEqualTo(
             new Listed(
                 new TimeBase(1, 1_000),
@@ -312,7 +324,7 @@ class Mp4SyncSampleReaderTest {
     var count = indexOf(bytes, "stz2") + 12;
     bytes[count + 3] = 3;
 
-    assertThat(Mp4SyncSampleReader.read(write(bytes), TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(write(bytes), TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -326,7 +338,7 @@ class Mp4SyncSampleReaderTest {
                 .sampleDurations(2, 100)
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
+    assertThat(read(source, TRACK_ID))
         .isEqualTo(
             new Listed(
                 new TimeBase(1, 1_000),
@@ -338,7 +350,7 @@ class Mp4SyncSampleReaderTest {
   void shouldRequirePacketScanWhenMediaTimescaleIsZero() throws Exception {
     var source = write(SyntheticMp4.builder().mediaTimescale(0).sampleDurations(2, 100).build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -351,7 +363,7 @@ class Mp4SyncSampleReaderTest {
                 SyntheticMp4.box("ftyp", SyntheticMp4.ascii("isom"), SyntheticMp4.int32(0)),
                 SyntheticMp4.box("moov", movieHeaderWithoutTimes)));
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -362,7 +374,7 @@ class Mp4SyncSampleReaderTest {
     // A box size of zero means that the box runs to the end of the file.
     putInt32(bytes, indexOf(bytes, "moov") - Integer.BYTES, 0);
 
-    assertThat(Mp4SyncSampleReader.read(write(bytes), TRACK_ID))
+    assertThat(read(write(bytes), TRACK_ID))
         .isEqualTo(
             new Listed(
                 new TimeBase(1, 1_000),
@@ -378,9 +390,7 @@ class Mp4SyncSampleReaderTest {
         SyntheticMp4.builder().mediaTimescale(1_000).sampleDurations(2, 100).build().bytes();
     putInt32(bytes, indexOf(bytes, "moov") - Integer.BYTES, size);
 
-    assertThat(Mp4SyncSampleReader.read(write(bytes), TRACK_ID))
-        .as(description)
-        .isEqualTo(INCOMPLETE);
+    assertThat(read(write(bytes), TRACK_ID)).as(description).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -399,7 +409,7 @@ class Mp4SyncSampleReaderTest {
       file.setLength(file.length() + payloadSize);
     }
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -416,7 +426,7 @@ class Mp4SyncSampleReaderTest {
     // The entry count follows the type, the version and the flags.
     putInt32(bytes, indexOf(bytes, "stss") + 8, 5);
 
-    assertThat(Mp4SyncSampleReader.read(write(bytes), TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(write(bytes), TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -433,7 +443,7 @@ class Mp4SyncSampleReaderTest {
     // The field size follows the type, the version, the flags and three reserved bytes.
     bytes[indexOf(bytes, "stz2") + 11] = 0;
 
-    assertThat(Mp4SyncSampleReader.read(write(bytes), TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(write(bytes), TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -452,7 +462,7 @@ class Mp4SyncSampleReaderTest {
                 .compositionRun(new SyntheticMp4.CompositionRun(1, 0))
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
+    assertThat(read(source, TRACK_ID))
         .isEqualTo(
             new Listed(
                 new TimeBase(1, 1_000),
@@ -474,7 +484,7 @@ class Mp4SyncSampleReaderTest {
                 .edit(new SyntheticMp4.Edit(1_000, -1))
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @ParameterizedTest(name = "rate {0}, media time {1}")
@@ -491,7 +501,7 @@ class Mp4SyncSampleReaderTest {
                 .edit(new SyntheticMp4.Edit(2_000, mediaTime, rate))
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   @Test
@@ -508,7 +518,7 @@ class Mp4SyncSampleReaderTest {
                 .edit(new SyntheticMp4.Edit(2_000, 0))
                 .build());
 
-    assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+    assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
   }
 
   // FFmpeg's mov demuxer reads the sbgp boxes of grouping type 'rap ' (ISO/IEC 14496-12, 10.4) and
@@ -538,7 +548,7 @@ class Mp4SyncSampleReaderTest {
                           .build())
                   .build());
 
-      assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 300, 600));
+      assertThat(read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 300, 600));
     }
 
     @Test
@@ -556,7 +566,7 @@ class Mp4SyncSampleReaderTest {
                           .build())
                   .build());
 
-      assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 300));
+      assertThat(read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 300));
     }
 
     // ISO/IEC 14496-12 defines versions 0 and 1. FFmpeg reads a box of any other version as
@@ -575,7 +585,7 @@ class Mp4SyncSampleReaderTest {
                           .build())
                   .build());
 
-      assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 300));
+      assertThat(read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 300));
     }
 
     @Test
@@ -589,7 +599,7 @@ class Mp4SyncSampleReaderTest {
                       SampleToGroup.builder().groupingType("roll").run(new GroupRun(9, 1)).build())
                   .build());
 
-      assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(keyframesAt(0));
+      assertThat(read(source, TRACK_ID)).isEqualTo(keyframesAt(0));
     }
 
     // FFmpeg replaces the table of an earlier 'rap ' box with each later one, except one that has
@@ -613,7 +623,7 @@ class Mp4SyncSampleReaderTest {
                   .sampleToGroup(randomAccessGroup().build())
                   .build());
 
-      assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 600));
+      assertThat(read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 600));
     }
 
     // FFmpeg moves to the next entry only after it has counted as many samples as the entry
@@ -634,8 +644,7 @@ class Mp4SyncSampleReaderTest {
                           .build())
                   .build());
 
-      assertThat(Mp4SyncSampleReader.read(source, TRACK_ID))
-          .isEqualTo(keyframesAt(0, 600, 700, 800));
+      assertThat(read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 600, 700, 800));
     }
 
     // The index is an unsigned 32-bit number. This one is above 2^31, and also above 65,536, where
@@ -655,7 +664,7 @@ class Mp4SyncSampleReaderTest {
                           .build())
                   .build());
 
-      assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 300));
+      assertThat(read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 300));
     }
 
     @Test
@@ -672,7 +681,7 @@ class Mp4SyncSampleReaderTest {
       // The entry count follows the type, the version, the flags and the grouping type.
       putInt32(bytes, indexOf(bytes, "sbgp") + 12, 2);
 
-      assertThat(Mp4SyncSampleReader.read(write(bytes), TRACK_ID)).isEqualTo(INCOMPLETE);
+      assertThat(read(write(bytes), TRACK_ID)).isEqualTo(INCOMPLETE);
     }
 
     @Test
@@ -689,7 +698,7 @@ class Mp4SyncSampleReaderTest {
                       randomAccessGroup().run(new GroupRun(1, 0)).run(new GroupRun(2, 1)).build())
                   .build());
 
-      assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 100, 200));
+      assertThat(read(source, TRACK_ID)).isEqualTo(keyframesAt(0, 100, 200));
     }
 
     // FFmpeg parses the packets of a video track whose stss is empty, and the parser decides which
@@ -707,7 +716,7 @@ class Mp4SyncSampleReaderTest {
                   .sampleToGroup(randomAccessGroup().run(new GroupRun(9, 1)).build())
                   .build());
 
-      assertThat(Mp4SyncSampleReader.read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
+      assertThat(read(source, TRACK_ID)).isEqualTo(INCOMPLETE);
     }
 
     /**

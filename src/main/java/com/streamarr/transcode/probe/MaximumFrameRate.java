@@ -6,8 +6,8 @@ import build.buf.gen.streamarr.transcode.v1.OutputFrameRateBasis;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptResult;
 import build.buf.gen.streamarr.transcode.v1.ProbeMediaInfo;
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
+import com.streamarr.transcode.probe.container.SustainedFrameInterval;
 import java.math.BigInteger;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Optional;
 import java.util.Set;
@@ -20,9 +20,6 @@ import java.util.Set;
  * stream, the maximum stays unknown.
  */
 final class MaximumFrameRate {
-
-  /** The number of consecutive picture intervals that must each support a measured rate. */
-  static final int WINDOW_INTERVALS = 24;
 
   private static final BigInteger LARGEST_TERM = BigInteger.valueOf(Integer.MAX_VALUE);
 
@@ -74,17 +71,10 @@ final class MaximumFrameRate {
         ExactFraction.of(declared.getNumerator(), declared.getDenominator()));
   }
 
-  /**
-   * The highest rate supported by every interval in a run of 24 consecutive picture intervals. Each
-   * timestamp has one tick of precision. Fewer than 25 pictures supply no measured rate.
-   */
-  static Optional<MeasuredFrameRate> measured(long[] presentationTimes, long timescale) {
-    var sorted = presentationTimes.clone();
-    Arrays.sort(sorted);
-    return fastestSustainedRun(sorted)
-        .map(
-            interval ->
-                new MeasuredFrameRate(interval.rate(timescale), interval.lowestRate(timescale)));
+  static MeasuredFrameRate measured(SustainedFrameInterval sustained) {
+    var interval = new Interval(sustained.ticks());
+    return new MeasuredFrameRate(
+        interval.rate(sustained.timescale()), interval.lowestRate(sustained.timescale()));
   }
 
   /**
@@ -92,31 +82,6 @@ final class MaximumFrameRate {
    * which a declared base rate must reach to stand.
    */
   record MeasuredFrameRate(ExactFraction reported, ExactFraction proven) {}
-
-  private static Optional<Interval> fastestSustainedRun(long[] sorted) {
-    var shortestMaximum = Long.MAX_VALUE;
-    for (var first = 0; first + WINDOW_INTERVALS < sorted.length; first++) {
-      var longest = longestInterval(sorted, first);
-      if (longest > 0) {
-        shortestMaximum = Math.min(shortestMaximum, longest);
-      }
-    }
-
-    if (shortestMaximum == Long.MAX_VALUE) {
-      return Optional.empty();
-    }
-
-    return Optional.of(new Interval(shortestMaximum));
-  }
-
-  private static long longestInterval(long[] sorted, int first) {
-    var longest = 0L;
-    for (var index = first; index < first + WINDOW_INTERVALS; index++) {
-      longest = Math.max(longest, sorted[index + 1] - sorted[index]);
-    }
-
-    return longest;
-  }
 
   private record Interval(long ticks) {
 

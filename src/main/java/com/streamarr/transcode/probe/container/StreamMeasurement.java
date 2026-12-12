@@ -1,7 +1,6 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container;
 
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
-import com.streamarr.transcode.probe.MaximumFrameRate.MeasuredFrameRate;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
 import java.util.Optional;
 import lombok.Builder;
 
@@ -10,7 +9,7 @@ import lombok.Builder;
  * {@code intervalBytes} and {@code intervalPacketCounts} each hold one unsigned 32-bit count for
  * each keyframe interval: the stream's bytes and its packets in that interval.
  */
-final class StreamMeasurement {
+public final class StreamMeasurement {
   private final int streamIndex;
   private final long measuredBytes;
   private final long packetCount;
@@ -18,7 +17,7 @@ final class StreamMeasurement {
   private final long measuredDuration;
   private final int[] intervalBytes;
   private final int[] intervalPacketCounts;
-  private final MeasuredFrameRate maximumFrameRate;
+  private final SustainedFrameInterval fastestInterval;
 
   @Builder
   private StreamMeasurement(
@@ -29,52 +28,52 @@ final class StreamMeasurement {
       long measuredDuration,
       int[] intervalBytes,
       int[] intervalPacketCounts,
-      MeasuredFrameRate maximumFrameRate) {
+      SustainedFrameInterval fastestInterval) {
     this.streamIndex = streamIndex;
     this.measuredBytes = measuredBytes;
     this.packetCount = packetCount;
     this.timeBase = timeBase;
     this.measuredDuration = measuredDuration;
-    this.intervalBytes = intervalBytes;
-    this.intervalPacketCounts = intervalPacketCounts;
-    this.maximumFrameRate = maximumFrameRate;
+    this.intervalBytes = intervalBytes.clone();
+    this.intervalPacketCounts = intervalPacketCounts.clone();
+    this.fastestInterval = fastestInterval;
   }
 
-  int streamIndex() {
+  public int streamIndex() {
     return streamIndex;
   }
 
-  long measuredBytes() {
+  public long measuredBytes() {
     return measuredBytes;
   }
 
-  long packetCount() {
+  public long packetCount() {
     return packetCount;
   }
 
-  TimeBase timeBase() {
+  public TimeBase timeBase() {
     return timeBase;
   }
 
-  long measuredDuration() {
+  public long measuredDuration() {
     return measuredDuration;
   }
 
   /** The unsigned 32-bit byte counts, in interval order. The array is a copy. */
-  int[] intervalBytes() {
+  public int[] intervalBytes() {
     return intervalBytes.clone();
   }
 
   /**
-   * The chosen video track's {@link MaximumFrameRate#measured} rate over the samples that a stream
-   * copy keeps; empty for every other stream and when the times give none.
+   * The chosen video track's fastest sustained interval over the samples that a stream copy keeps;
+   * empty for every other stream and when the times give none.
    */
-  Optional<MeasuredFrameRate> maximumFrameRate() {
-    return Optional.ofNullable(maximumFrameRate);
+  public Optional<SustainedFrameInterval> fastestInterval() {
+    return Optional.ofNullable(fastestInterval);
   }
 
   /** The unsigned 32-bit packet counts, in interval order. The array is a copy. */
-  int[] intervalPacketCounts() {
+  public int[] intervalPacketCounts() {
     return intervalPacketCounts.clone();
   }
 

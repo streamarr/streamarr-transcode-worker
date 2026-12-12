@@ -1,4 +1,4 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container;
 
 import build.buf.gen.streamarr.transcode.v1.KeyframePacketScanReason;
 import java.math.BigDecimal;
@@ -9,7 +9,7 @@ import java.util.OptionalLong;
 import lombok.NonNull;
 
 /** What a container index says about the keyframes of the chosen video stream. */
-sealed interface KeyframeIndex {
+public sealed interface KeyframeIndex {
 
   /**
    * The keyframes the index lists, in decode-time order. Times count ticks of the time base on the
@@ -32,7 +32,7 @@ sealed interface KeyframeIndex {
      * Whether both of this keyframe's times are greater than the earlier keyframe's. A keyframe
      * that is not after the one before it would start a segment of no length or a negative one.
      */
-    boolean isAfter(KeyframeTime earlier) {
+    public boolean isAfter(KeyframeTime earlier) {
       return presentationTime > earlier.presentationTime() && decodeTime > earlier.decodeTime();
     }
   }
@@ -43,7 +43,7 @@ sealed interface KeyframeIndex {
      * The time in the other time base when it is a whole tick of it. The products can exceed a long
      * even when the result fits, as at a time base of 1/1,000,000,000.
      */
-    OptionalLong rescaleExactly(long ticks, TimeBase to) {
+    public OptionalLong rescaleExactly(long ticks, TimeBase to) {
       var quotient = scaledTo(ticks, to).divideAndRemainder(divisorTo(to));
       if (quotient[1].signum() != 0) {
         return OptionalLong.empty();
@@ -56,7 +56,7 @@ sealed interface KeyframeIndex {
      * The first tick of the other time base at or after the time; an {@link ArithmeticException}
      * when that tick is beyond the long range.
      */
-    long rescaleUp(long ticks, TimeBase to) {
+    public long rescaleUp(long ticks, TimeBase to) {
       return new BigDecimal(scaledTo(ticks, to))
           .divide(new BigDecimal(divisorTo(to)), 0, RoundingMode.CEILING)
           .longValueExact();

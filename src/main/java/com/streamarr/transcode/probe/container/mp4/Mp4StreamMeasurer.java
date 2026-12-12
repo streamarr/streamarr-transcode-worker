@@ -1,19 +1,23 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container.mp4;
 
-import static com.streamarr.transcode.probe.Mp4MovieBox.child;
-import static com.streamarr.transcode.probe.Mp4MovieBox.fourCharacterCode;
-import static com.streamarr.transcode.probe.Mp4MovieBox.skip;
-import static com.streamarr.transcode.probe.Mp4SampleTables.decodeShift;
-import static com.streamarr.transcode.probe.Mp4SampleTables.malformed;
-import static com.streamarr.transcode.probe.Mp4SampleTables.runs;
-import static com.streamarr.transcode.probe.Mp4SampleTables.timescale;
-import static com.streamarr.transcode.probe.Mp4SampleTables.track;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.child;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.fourCharacterCode;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.skip;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.decodeShift;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.malformed;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.runs;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.timescale;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.track;
 
-import com.streamarr.transcode.probe.CopiedSampleSizes.SourceMovie;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
-import com.streamarr.transcode.probe.Mp4SampleTables.Edit;
-import com.streamarr.transcode.probe.Mp4SampleTables.Run;
-import com.streamarr.transcode.probe.Mp4SampleTables.RunCursor;
+import com.streamarr.transcode.probe.container.ContainerIndexException;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.StreamMeasurement;
+import com.streamarr.transcode.probe.container.SustainedFrameInterval;
+import com.streamarr.transcode.probe.container.mp4.CopiedSampleSizes.SourceMovie;
+import com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.Edit;
+import com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.Run;
+import com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.RunCursor;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader.TrackStream;
 import java.io.IOException;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
@@ -46,21 +50,6 @@ final class Mp4StreamMeasurer {
   private static final long LARGEST_INTERVAL_BYTES = 0xFFFF_FFFFL;
 
   private Mp4StreamMeasurer() {}
-
-  /**
-   * One video or audio stream that ffprobe listed, with the MP4 track that holds it, the codec that
-   * ffprobe names, empty when it names none, and the audio sample rate, 0 when it names none. A
-   * measurement holds every required stream. A stream that is not required, such as a second video
-   * stream, is left out when it cannot be measured, or when a copy would change its samples' sizes.
-   */
-  @Builder
-  record TrackStream(
-      int streamIndex, long trackId, boolean isRequired, String codecName, long sampleRate) {
-
-    TrackStream {
-      codecName = codecName == null ? "" : codecName;
-    }
-  }
 
   /**
    * Measures the listed streams, or nothing when a required stream cannot be measured exactly.
@@ -277,9 +266,9 @@ final class Mp4StreamMeasurer {
               .measuredDuration(Math.subtractExact(lastEnd, firstPresentation))
               .intervalBytes(counts)
               .intervalPacketCounts(packets)
-              .maximumFrameRate(
+              .fastestInterval(
                   this == chosen
-                      ? MaximumFrameRate.measured(
+                      ? SustainedFrameInterval.fastest(
                               Arrays.copyOfRange(presentationTimes, first, sizes.length), timescale)
                           .orElse(null)
                       : null)

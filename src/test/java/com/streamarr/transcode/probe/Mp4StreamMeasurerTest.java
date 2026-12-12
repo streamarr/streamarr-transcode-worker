@@ -2,10 +2,12 @@ package com.streamarr.transcode.probe;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.streamarr.transcode.probe.KeyframeIndex.Listed;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
-import com.streamarr.transcode.probe.Mp4StreamMeasurer.TrackStream;
 import com.streamarr.transcode.probe.SyntheticMp4.Edit;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Listed;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.StreamMeasurement;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader.TrackStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -19,6 +21,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 @Tag("UnitTest")
 @DisplayName("MP4 Stream Measurer Tests")
 class Mp4StreamMeasurerTest {
+
+  private static final Mp4SyncSampleReader MP4 =
+      new Mp4SyncSampleReader(CopiedPacketBytes::keepsVideoSamples);
 
   private static final TrackStream VIDEO =
       TrackStream.builder().streamIndex(0).trackId(SyntheticMp4.TRACK_ID).isRequired(true).build();
@@ -52,7 +57,7 @@ class Mp4StreamMeasurerTest {
                 .sampleSizes(6, 10)
                 .syncSamples(List.of(3L, 5L)));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     assertThat(index.keyframes()).isInstanceOf(Listed.class);
     assertThat(index.measured()).isEmpty();
@@ -78,7 +83,7 @@ class Mp4StreamMeasurerTest {
                         .sampleSizes(9, 7)
                         .build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).extracting(StreamMeasurement::streamIndex).containsExactly(0, 1);
     var audio = index.measured().get(1);
@@ -104,7 +109,7 @@ class Mp4StreamMeasurerTest {
                 .syncSamples(List.of(3L))
                 .edit(new Edit(550, 50)));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     assertThat(index.keyframes()).isInstanceOf(Listed.class);
     assertThat(index.measured()).isEmpty();
@@ -120,7 +125,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(6, 100)
                 .edit(new Edit(300, 0)));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     assertThat(index.keyframes()).isInstanceOf(Listed.class);
     assertThat(index.measured()).isEmpty();
@@ -137,7 +142,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(4, 500)
                 .secondTrack(audio().sampleDurations(4, 24_000).edit(new Edit(1_900, 0)).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured().get(1).measuredDuration()).isEqualTo(96_000);
   }
@@ -153,7 +158,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(4, 500)
                 .secondTrack(audio().sampleDurations(4, 24_000).edit(new Edit(1_400, 0)).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -169,7 +174,7 @@ class Mp4StreamMeasurerTest {
                 .secondTrack(
                     audio().sampleDurations(8, 24_000).edit(new Edit(4_000, 48_001)).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -184,7 +189,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(4, 500)
                 .secondTrack(audio().handler("text").sampleDurations(4, 24_000).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -203,7 +208,7 @@ class Mp4StreamMeasurerTest {
                 .sampleSizes(2, -1)
                 .syncSamples(List.of(1L)));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     assertThat(index.keyframes()).isInstanceOf(Listed.class);
     assertThat(index.measured()).isEmpty();
@@ -222,7 +227,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(1, 500)
                 .sampleSizes(1, -1));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     assertThat(index.measured().getFirst().measuredBytes()).isEqualTo(0xFFFF_FFFFL);
     assertThat(index.measured().getFirst().intervalBytes()).containsExactly(-1);
@@ -248,7 +253,7 @@ class Mp4StreamMeasurerTest {
                         .compositionOffsets(8, 22_500)
                         .build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, OTHER_VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, OTHER_VIDEO));
 
     // Each sample presents a quarter second after its decode time, so its presentation time would
     // place every second sample in the next interval.
@@ -274,7 +279,7 @@ class Mp4StreamMeasurerTest {
                         .edit(new Edit(1_000, 0))
                         .build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, OTHER_VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, OTHER_VIDEO));
 
     assertThat(index.measured()).extracting(StreamMeasurement::streamIndex).containsExactly(0);
   }
@@ -290,7 +295,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(4, 500)
                 .secondTrack(audio().sampleDurations(96_000, 1).sampleSizes(96_000, 4).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.keyframes()).isInstanceOf(Listed.class);
     assertThat(index.measured()).isEmpty();
@@ -307,7 +312,7 @@ class Mp4StreamMeasurerTest {
                 .secondTrack(
                     audio().sampleDurations(4_194_305, 2).sampleSizes(4_194_305, 4).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -326,7 +331,7 @@ class Mp4StreamMeasurerTest {
                 .compactSampleSizes(true)
                 .compactFieldBits(fieldBits));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     assertThat(index.measured().getFirst().measuredBytes()).isEqualTo(4L * size);
   }
@@ -346,7 +351,7 @@ class Mp4StreamMeasurerTest {
                 .compactSampleSizes(true)
                 .compactFieldBits(32));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     assertThat(index.keyframes()).isInstanceOf(Listed.class);
     assertThat(index.measured()).isEmpty();
@@ -374,7 +379,7 @@ class Mp4StreamMeasurerTest {
                         .edit(new Edit(4_096, 0))
                         .build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.keyframes()).isInstanceOf(Listed.class);
     assertThat(index.measured()).isEmpty();
@@ -390,7 +395,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(4, 500)
                 .secondTrack(audio().sampleDurations(4, 24_000).edit(new Edit(0, 0)).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -406,7 +411,7 @@ class Mp4StreamMeasurerTest {
                 .secondTrack(
                     audio().sampleDurations(4, 24_000).compositionOffsets(4, 1_024).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -430,7 +435,7 @@ class Mp4StreamMeasurerTest {
                         .edit(new Edit(2_000, 30_000))
                         .build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, OTHER_VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, OTHER_VIDEO));
 
     assertThat(index.measured()).extracting(StreamMeasurement::streamIndex).containsExactly(0);
   }
@@ -450,7 +455,7 @@ class Mp4StreamMeasurerTest {
                 .syncSamples(List.of(1L, 3L))
                 .edit(new Edit(400, 250)));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     // FFmpeg drops the first keyframe's two samples and keeps the four from the keyframe at 200.
     var video = index.measured().getFirst();
@@ -479,7 +484,7 @@ class Mp4StreamMeasurerTest {
                         .sampleSizes(5, 7)
                         .build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured().get(1).intervalPacketCounts()).containsExactly(2, 1, 1, 1);
   }
@@ -495,7 +500,7 @@ class Mp4StreamMeasurerTest {
                 .secondTrack(
                     audio().sampleDurations(8, 24_000).edit(new Edit(4_000, 48_000)).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).extracting(StreamMeasurement::packetCount).containsExactly(4L, 8L);
   }
@@ -511,7 +516,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(6, 100)
                 .edit(new Edit(500, 0)));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     assertThat(index.keyframes()).isInstanceOf(Listed.class);
     assertThat(index.measured()).isEmpty();
@@ -529,7 +534,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(4, 500)
                 .secondTrack(audio().sampleDurations(4, 24_000).edit(new Edit(1_500, 0)).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -544,7 +549,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(4, 500)
                 .secondTrack(audio().sampleDurations(4, -1_024).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -559,7 +564,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(4, 500)
                 .secondTrack(audio().sampleDurations(0, 1_024).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -575,7 +580,7 @@ class Mp4StreamMeasurerTest {
                 .sampleDurations(4, 500)
                 .secondTrack(audio().sampleDurations(4, 24_000).sampleSizes(3, 7).build()));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO, AUDIO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO, AUDIO));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -591,7 +596,7 @@ class Mp4StreamMeasurerTest {
                 .sampleSizes(6, 10)
                 .syncSamples(List.of(1L, 7L)));
 
-    var index = Mp4SyncSampleReader.read(source, VIDEO, List.of(VIDEO));
+    var index = MP4.read(source, VIDEO, List.of(VIDEO));
 
     assertThat(index.measured().getFirst().intervalBytes()).containsExactly(60);
   }

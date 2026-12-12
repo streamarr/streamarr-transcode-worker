@@ -7,11 +7,13 @@ import static com.streamarr.transcode.probe.MatroskaFile.string;
 import static com.streamarr.transcode.probe.MatroskaFile.unsigned;
 
 import build.buf.gen.streamarr.transcode.v1.KeyframePacketScanReason;
-import com.streamarr.transcode.probe.KeyframeIndex.KeyframeTime;
-import com.streamarr.transcode.probe.KeyframeIndex.Listed;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
-import com.streamarr.transcode.probe.KeyframeIndex.Unusable;
 import com.streamarr.transcode.probe.MatroskaFile.TopLevel;
+import com.streamarr.transcode.probe.container.ContainerIndexException;
+import com.streamarr.transcode.probe.container.KeyframeIndex;
+import com.streamarr.transcode.probe.container.KeyframeIndex.KeyframeTime;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Listed;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Unusable;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.BufferUnderflowException;

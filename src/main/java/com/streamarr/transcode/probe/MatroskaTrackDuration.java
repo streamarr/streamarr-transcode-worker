@@ -1,5 +1,6 @@
 package com.streamarr.transcode.probe;
 
+import com.streamarr.transcode.probe.container.ContainerIndexException;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.BufferUnderflowException;

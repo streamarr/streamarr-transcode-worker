@@ -8,10 +8,14 @@ import build.buf.gen.streamarr.transcode.v1.KeyframePositionSource;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReport;
 import build.buf.gen.streamarr.transcode.v1.ProbeFailure;
 import build.buf.gen.streamarr.transcode.v1.ProbeKeyframes;
-import com.streamarr.transcode.probe.KeyframeIndex.KeyframeTime;
-import com.streamarr.transcode.probe.KeyframeIndex.Listed;
-import com.streamarr.transcode.probe.KeyframeIndex.Unusable;
-import com.streamarr.transcode.probe.Mp4StreamMeasurer.TrackStream;
+import com.streamarr.transcode.probe.container.ContainerIndex;
+import com.streamarr.transcode.probe.container.KeyframeIndex;
+import com.streamarr.transcode.probe.container.KeyframeIndex.KeyframeTime;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Listed;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Unusable;
+import com.streamarr.transcode.probe.container.StreamMeasurement;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader.TrackStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -32,6 +36,9 @@ import tools.jackson.databind.ObjectMapper;
  */
 @RequiredArgsConstructor
 final class ContainerIndexProbe {
+
+  private static final Mp4SyncSampleReader MP4 =
+      new Mp4SyncSampleReader(CopiedPacketBytes::keepsVideoSamples);
 
   private static final BigInteger MICROSECONDS_PER_SECOND = BigInteger.valueOf(1_000_000);
 
@@ -66,7 +73,7 @@ final class ContainerIndexProbe {
     return switch (probed.formatName()) {
       case ProbedSource.MP4_FORMAT ->
           chosen.trackId().isPresent()
-              ? Mp4SyncSampleReader.read(
+              ? MP4.read(
                   probed.source(),
                   TrackStream.builder()
                       .streamIndex(chosen.streamIndex())

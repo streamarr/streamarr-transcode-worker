@@ -1,12 +1,12 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container.mp4;
 
-import static com.streamarr.transcode.probe.Mp4MovieBox.children;
-import static com.streamarr.transcode.probe.Mp4MovieBox.fourCharacterCode;
-import static com.streamarr.transcode.probe.Mp4MovieBox.skip;
-import static com.streamarr.transcode.probe.Mp4MovieBox.skipFlags;
-import static com.streamarr.transcode.probe.Mp4SampleTables.runEntries;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.children;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.fourCharacterCode;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.skip;
+import static com.streamarr.transcode.probe.container.mp4.Mp4MovieBox.skipFlags;
+import static com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.runEntries;
 
-import com.streamarr.transcode.probe.Mp4SampleTables.Run;
+import com.streamarr.transcode.probe.container.mp4.Mp4SampleTables.Run;
 import java.nio.ByteBuffer;
 import java.util.BitSet;
 import java.util.List;

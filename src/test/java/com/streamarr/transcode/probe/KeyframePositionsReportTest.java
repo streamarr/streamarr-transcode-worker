@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import build.buf.gen.streamarr.transcode.v1.KeyframePositionSource;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptResult;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.UnaryOperator;
