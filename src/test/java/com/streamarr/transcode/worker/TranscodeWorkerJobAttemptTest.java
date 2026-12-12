@@ -502,6 +502,76 @@ class TranscodeWorkerJobAttemptTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {TranscodeMode.TRANSCODE_MODE_UNSPECIFIED_VALUE, Integer.MAX_VALUE})
+  @DisplayName(
+      "Should reject an invalid transcode mode as a specification error when a slot is free")
+  void shouldRejectAnInvalidModeAsASpecificationErrorWhenASlotIsFree(int mode) throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var invalid = jobWithInvalidMode(mode);
+
+    try (var worker = workerWithHeap(launcher, ONE_COPY_HEAP_MIB)) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      startVariant(connection, invalid);
+
+      assertThat(failureOf(connection, invalid))
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+      assertThat(launcher.hasLaunchedAny()).isFalse();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {TranscodeMode.TRANSCODE_MODE_UNSPECIFIED_VALUE, Integer.MAX_VALUE})
+  @DisplayName(
+      "Should report a startup failure before rejecting an invalid transcode mode when slots are full")
+  void shouldReportAStartupFailureBeforeRejectingAnInvalidModeWhenSlotsAreFull(int mode)
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var invalid = jobWithInvalidMode(mode);
+
+    try (var worker = workerWithHeap(launcher, ONE_COPY_HEAP_MIB)) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      startJobs(connection);
+      startVariant(connection, invalid);
+
+      assertThat(failureOf(connection, invalid))
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+      assertThat(launcher.hasLaunched(fromProto(invalid.getJobAttemptId()))).isFalse();
+      assertThat(worker.copyFullness()).isZero();
+    }
+  }
+
+  // An unknown mode does not require a video encoder's preset or frame rate.
+  private static VariantJob jobWithInvalidMode(int mode) {
+    var job = variantJobBuilder();
+    job.getDecisionBuilder().setModeValue(mode);
+    job.getVariantBuilder().clearEncoderPreset();
+    job.getExecutionBuilder().clearOutputFrameRate();
+    return job.build();
+  }
+
+  @Test
+  @DisplayName("Should reject an encode without a preset as invalid even when slots are full")
+  void shouldRejectAnEncodeWithoutAPresetAsInvalidEvenWhenSlotsAreFull() throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var encode = encodeJobBuilder();
+    encode.getVariantBuilder().clearEncoderPreset();
+    var invalid = encode.build();
+
+    try (var worker = workerWithHeap(launcher, ONE_COPY_HEAP_MIB)) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      startJobs(connection);
+      startVariant(connection, invalid);
+
+      assertThat(failureOf(connection, invalid))
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+      assertThat(launcher.hasLaunched(fromProto(invalid.getJobAttemptId()))).isFalse();
+    }
+  }
+
   @Test
   @DisplayName(
       "Should run a job in the slot a stopped attempt freed while its FFmpeg is still quitting")
@@ -625,6 +695,45 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(refusal).isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
       assertThat(launcher.hasLaunched(fromProto(encode.getJobAttemptId()))).isTrue();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold the copy place until an audio transcode exits when both encode slots are full")
+  void shouldHoldTheCopyPlaceUntilAnAudioTranscodeExitsWhenBothEncodeSlotsAreFull()
+      throws Exception {
+    var launcher =
+        new ScriptedProcessLauncher(
+            _ ->
+                ScriptedProcessLauncher.runningProcessBuilder()
+                    .exitTiming(ExitTiming.AT_END_OF_OUTPUT)
+                    .build());
+    var copy = copyThatEncodesItsAudioJobBuilder().build();
+    var beyond = variantJobBuilder().build();
+    var next = variantJobBuilder().build();
+
+    try (var worker = workerWithHeap(launcher, ONE_COPY_HEAP_MIB)) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      var encodes = startJobs(connection);
+      startVariant(connection, copy);
+      var process = processOf(launcher, copy);
+      assertThat(worker.copyFullness()).isEqualTo(1.0);
+
+      startVariant(connection, beyond);
+
+      assertThat(failureOf(connection, beyond))
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED);
+      assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
+      process.resume();
+      assertThat(awaitTerminalEvent(connection, copy)).isEqualTo(EventCase.JOB_ATTEMPT_COMPLETED);
+      assertThat(process.isAlive()).isFalse();
+      assertThat(worker.copyFullness()).isZero();
+      startVariant(connection, next);
+      assertThat(processOf(launcher, next).isAlive()).isTrue();
+      assertThat(encodes)
+          .allSatisfy(job -> assertThat(processOf(launcher, job).isAlive()).isTrue());
     }
   }
 
@@ -3092,6 +3201,45 @@ class TranscodeWorkerJobAttemptTest {
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STOPPED);
       await().atMost(EVENT_LIMIT).until(scan::wasDestroyedForcibly);
       assertThat(launcher.commands(fromProto(job.getJobAttemptId()))).hasSize(1);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse another encode and allow a copy when a keyframe search holds the last slot")
+  void shouldRefuseAnotherEncodeAndAllowACopyWhenAKeyframeSearchHoldsTheLastSlot()
+      throws Exception {
+    var launcher =
+        ScriptedProcessLauncher.forCommands(
+            (command, _) ->
+                isKeyframeScan(command)
+                    ? searchPausedAfterTwoPackets()
+                    : ScriptedProcessLauncher.runningProcessBuilder().build());
+    var searching = heldJobSearchingForItsKeyframe().build();
+    var beyond = encodeJobBuilder().build();
+    var copy = variantJobBuilder().build();
+
+    try (var worker = workerWithHeap(launcher, ONE_COPY_HEAP_MIB)) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      startVariant(connection, encodeJobBuilder().build());
+      startVariant(connection, searching);
+      var scan = launcher.process(awaitLaunch(launcher, searching));
+      scan.pauseReached().get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
+
+      startVariant(connection, beyond);
+      startVariant(connection, copy);
+
+      assertThat(failureOf(connection, beyond))
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+      assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
+      assertThat(processOf(launcher, copy).isAlive()).isTrue();
+      stopVariant(connection, searching);
+      assertThat(awaitTerminalEvent(connection, searching))
+          .isEqualTo(EventCase.JOB_ATTEMPT_STOPPED);
+      var next = encodeJobBuilder().build();
+      startVariant(connection, next);
+      assertThat(processOf(launcher, next).isAlive()).isTrue();
     }
   }
 

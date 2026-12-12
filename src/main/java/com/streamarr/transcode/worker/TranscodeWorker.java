@@ -71,6 +71,7 @@ import com.streamarr.transcode.engine.fmp4.ProducedSegment;
 import com.streamarr.transcode.engine.subtitle.SubtitleExtractor;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.protocol.ProtoUuid;
+import com.streamarr.transcode.worker.AttemptAdmission.VideoWork;
 import io.grpc.Context;
 import io.grpc.ManagedChannel;
 import io.grpc.StatusException;
@@ -116,8 +117,6 @@ public final class TranscodeWorker implements AutoCloseable {
   private static final Duration PROBE_SUMMARY_INTERVAL = Duration.ofMinutes(1);
   private static final Duration PROBE_CAPACITY_REFRESH_INTERVAL = Duration.ofSeconds(1);
   private static final Duration JOB_ATTEMPT_PROGRESS_INTERVAL = Duration.ofSeconds(1);
-  // The heap that the worker keeps for everything besides FFmpeg's output.
-  private static final long HEAP_RESERVE_BYTES = 512L * 1024 * 1024;
 
   private final TranscodeWorkerConfiguration configuration;
   private final FfmpegTranscodeEngine engine;
@@ -129,9 +128,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private final WorkerSubtitleExtractionMapper subtitleMapper;
   private final SubtitleLostLines subtitleLostLines;
   private final WorkerRuntime runtime;
-  private final SegmentMemoryBudget memoryBudget;
-  private final int maximumCopies;
-  private final SegmentMemoryBudget copyMemoryBudget;
+  private final AttemptAdmission admission;
   private final ProbeSummary probeSummary;
   private final ProbeCapacities probeCapacities;
   private final IgnoredCommands ignoredCommands;
@@ -187,13 +184,11 @@ public final class TranscodeWorker implements AutoCloseable {
             .backgroundProbeCapacity(configuration.backgroundProbeCapacity())
             .onChange(this::sendProbeCapacityChange)
             .build();
-    memoryBudget = SegmentMemoryBudget.forSlots(configuration.availableSlots());
-    maximumCopies = copiesWithin(maximumHeapBytes, configuration.availableSlots());
-    copyMemoryBudget = SegmentMemoryBudget.forCopies(maximumCopies);
+    admission = new AttemptAdmission(configuration.availableSlots(), maximumHeapBytes);
     log.info(
         "The worker runs up to {} copies at once: what its {} MiB heap holds after the encodes'"
             + " memory and a reserve",
-        maximumCopies,
+        admission.forWork(VideoWork.COPY).capacity(),
         maximumHeapBytes / (1024 * 1024));
     sources = new WorkerMediaSourceResolver(configuration.sourceNamespaces());
     audioReader = new SourceAudioReader(sources, ffprobe, configuration.audioStreamReadTimeout());
@@ -211,22 +206,17 @@ public final class TranscodeWorker implements AutoCloseable {
         .maximumHeapBytes(Runtime.getRuntime().maxMemory());
   }
 
-  // Copies hold FFmpeg's output in the heap, beside the encodes' memory and the reserve.
-  private static int copiesWithin(long heapBytes, int slots) {
-    var copyBytes = heapBytes - HEAP_RESERVE_BYTES - slots * SegmentMemoryBudget.PRODUCER_BYTES;
-    return Math.clamp(copyBytes / SegmentMemoryBudget.PRODUCER_BYTES, 0, Integer.MAX_VALUE);
-  }
-
   /**
    * The share of the copies that the worker's heap holds that run now, from 0 to 1; 1 when the heap
    * holds none, so an autoscaler reads a worker that cannot copy as full.
    */
   public double copyFullness() {
+    var maximumCopies = admission.forWork(VideoWork.COPY).capacity();
     if (maximumCopies == 0) {
       return 1;
     }
 
-    return (double) placesInUse(true) / maximumCopies;
+    return (double) placesInUse(VideoWork.COPY) / maximumCopies;
   }
 
   /**
@@ -595,7 +585,7 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
-    if (refuseWhenFull(command.getJob())) {
+    if (admit(command.getJob()).isEmpty()) {
       return;
     }
 
@@ -685,7 +675,8 @@ public final class TranscodeWorker implements AutoCloseable {
   private synchronized AttemptStart startAttempt(
       StartVariantCommand command, ChosenAudio chosenAudio, Optional<Duration> readPosition) {
     var job = command.getJob();
-    if (refuseWhenFull(job)) {
+    var budget = admit(job);
+    if (budget.isEmpty()) {
       return new Refused();
     }
 
@@ -725,7 +716,7 @@ public final class TranscodeWorker implements AutoCloseable {
               request,
               encoder,
               (segment, cancellation) -> deliverToServer(job, segment, cancellation),
-              memoryBudgetFor(WorkerVariantJobMapper.copiesVideo(job)));
+              budget.orElseThrow());
     } catch (InvalidJobSpecificationException | UnadvertisedCodecFamilyException e) {
       log.warn("Refusing job attempt {}: {}", fromProto(job.getJobAttemptId()), e.getMessage());
       reportFailure(job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
@@ -754,52 +745,29 @@ public final class TranscodeWorker implements AutoCloseable {
     return new Started();
   }
 
-  // Encodes share the slots' memory and copies their own, so a copy never waits for room that
-  // only an encode can free.
-  private SegmentMemoryBudget memoryBudgetFor(boolean copiesVideo) {
-    if (copiesVideo) {
-      return copyMemoryBudget;
-    }
-
-    return memoryBudget;
-  }
-
-  // Holds this monitor. Encodes take the advertised slots, and copies the places that the heap
-  // holds. Only active attempts and audio reads hold either: the server freed a stopped attempt's
-  // slot when it sent the stop, and the worker's memory budgets charge its producer until it has
-  // released its segments. A refused copy is reported as a full copy cap, and a refused encode as
-  // a startup failure.
-  private boolean refuseWhenFull(VariantJob job) {
-    var copiesVideo = WorkerVariantJobMapper.copiesVideo(job);
-    var kind = "encodes";
-    var capacity = configuration.availableSlots();
-    var refusal = JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED;
-    if (copiesVideo) {
-      kind = "copies";
-      capacity = maximumCopies;
-      refusal = JobAttemptFailure.JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED;
-    }
-
-    if (placesInUse(copiesVideo) < capacity) {
-      return false;
+  // Holds this monitor. Only pending reads and active attempts hold places. The server freed a
+  // stopped attempt's place when it sent the stop, but the budget charges its producer until it
+  // has released its segments.
+  private Optional<SegmentMemoryBudget> admit(VariantJob job) {
+    var work = VideoWork.of(job);
+    var limit = admission.forWork(work);
+    if (placesInUse(work) < limit.capacity()) {
+      return Optional.of(limit.memoryBudget());
     }
 
     log.warn(
         "Refusing job attempt {}: the worker already runs the {} {} that it can",
         fromProto(job.getJobAttemptId()),
-        capacity,
-        kind);
-    reportFailure(job, refusal);
-    return true;
+        limit.capacity(),
+        work.plural());
+    reportFailure(job, limit.refusal());
+    return Optional.empty();
   }
 
-  // The active attempts and audio reads that copy the video, or those that do not.
-  private long placesInUse(boolean copiesVideo) {
+  private long placesInUse(VideoWork work) {
     var attempts = activeAttempts.values().stream().map(ActiveAttempt::job);
     var reads = pendingReads.values().stream().map(PendingRead::job);
-    return Stream.concat(attempts, reads)
-        .filter(job -> WorkerVariantJobMapper.copiesVideo(job) == copiesVideo)
-        .count();
+    return Stream.concat(attempts, reads).filter(job -> VideoWork.of(job) == work).count();
   }
 
   private boolean isRunnableHere(StartVariantCommand command) {
