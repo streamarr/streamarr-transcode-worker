@@ -1,8 +1,7 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container.matroska;
 
 import com.streamarr.transcode.probe.container.ContainerIndexException;
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -13,7 +12,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
-import tools.jackson.databind.JsonNode;
 
 /**
  * A Matroska track's DURATION tag, which counts only when FFmpeg wrote it from the file's packets.
@@ -28,7 +26,7 @@ import tools.jackson.databind.JsonNode;
  * while {@code --sync} can move the packets.
  */
 @Slf4j
-final class MatroskaTrackDuration {
+public final class MatroskaTrackDuration {
 
   private static final long MUXING_APP = 0x4D80L;
   private static final long TAG = 0x7373L;
@@ -41,9 +39,24 @@ final class MatroskaTrackDuration {
 
   private MatroskaTrackDuration() {}
 
-  /** The track's DURATION in seconds, without a language suffix; empty when not positive. */
-  static Optional<BigDecimal> of(JsonNode stream) {
-    return StreamTags.unsuffixedMatroskaDuration(stream).filter(seconds -> seconds.signum() > 0);
+  /** FFmpeg matches DURATION using ASCII case folding, so U+0130 does not match I. */
+  public static boolean isDurationTag(String name) {
+    var other = "DURATION";
+    if (name.length() != other.length()) {
+      return false;
+    }
+
+    for (var i = 0; i < name.length(); i++) {
+      if (asciiUpperCase(name.charAt(i)) != other.charAt(i)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private static char asciiUpperCase(char letter) {
+    return letter >= 'a' && letter <= 'z' ? (char) (letter - 'a' + 'A') : letter;
   }
 
   /**
@@ -52,7 +65,7 @@ final class MatroskaTrackDuration {
    * track, the last one it reads, is not a copied one. False when the source's Info or Tags cannot
    * be read.
    */
-  static boolean areWrittenByFfmpeg(Path source) {
+  public static boolean areWrittenByFfmpeg(Path source) {
     try (var channel = FileChannel.open(source, StandardOpenOption.READ)) {
       var elements = MatroskaFile.TopLevel.infoAndTags(channel);
       return elements
@@ -118,7 +131,7 @@ final class MatroskaTrackDuration {
           }
 
           if (MatroskaFile.string(simpleTag, TAG_NAME)
-              .filter(name -> StreamTags.equalsIgnoringAsciiCase(name, "DURATION"))
+              .filter(MatroskaTrackDuration::isDurationTag)
               .isPresent()) {
             lastDuration.set(simpleTag);
           }

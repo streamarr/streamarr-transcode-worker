@@ -1,4 +1,4 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container.matroska;
 
 import static java.util.Map.entry;
 

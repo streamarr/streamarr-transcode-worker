@@ -1,4 +1,4 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container.matroska;
 
 import com.streamarr.transcode.probe.container.ContainerFileBytes;
 import com.streamarr.transcode.probe.container.ContainerIndexException;

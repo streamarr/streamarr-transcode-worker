@@ -1,19 +1,19 @@
-package com.streamarr.transcode.probe;
+package com.streamarr.transcode.probe.container.matroska;
 
-import static com.streamarr.transcode.probe.MatroskaFile.children;
-import static com.streamarr.transcode.probe.MatroskaFile.floatValue;
-import static com.streamarr.transcode.probe.MatroskaFile.malformed;
-import static com.streamarr.transcode.probe.MatroskaFile.string;
-import static com.streamarr.transcode.probe.MatroskaFile.unsigned;
+import static com.streamarr.transcode.probe.container.matroska.MatroskaFile.children;
+import static com.streamarr.transcode.probe.container.matroska.MatroskaFile.floatValue;
+import static com.streamarr.transcode.probe.container.matroska.MatroskaFile.malformed;
+import static com.streamarr.transcode.probe.container.matroska.MatroskaFile.string;
+import static com.streamarr.transcode.probe.container.matroska.MatroskaFile.unsigned;
 
 import build.buf.gen.streamarr.transcode.v1.KeyframePacketScanReason;
-import com.streamarr.transcode.probe.MatroskaFile.TopLevel;
 import com.streamarr.transcode.probe.container.ContainerIndexException;
 import com.streamarr.transcode.probe.container.KeyframeIndex;
 import com.streamarr.transcode.probe.container.KeyframeIndex.KeyframeTime;
 import com.streamarr.transcode.probe.container.KeyframeIndex.Listed;
 import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
 import com.streamarr.transcode.probe.container.KeyframeIndex.Unusable;
+import com.streamarr.transcode.probe.container.matroska.MatroskaFile.TopLevel;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.BufferUnderflowException;
@@ -31,7 +31,7 @@ import java.util.TreeSet;
  * (libavformat and mkvmerge), and only Cues the demuxer can find: through the SeekHead or before
  * the first Cluster.
  */
-final class MatroskaCueReader {
+public final class MatroskaCueReader {
 
   private static final long TIMESTAMP_SCALE = 0x2AD7B1L;
   private static final long MUXING_APP = 0x4D80L;
@@ -51,7 +51,7 @@ final class MatroskaCueReader {
    * Reads the Cues of the video track at {@code videoTrackOrdinal}: zero for the first TrackEntry
    * whose type is video, one for the second, and so on.
    */
-  static KeyframeIndex read(Path source, int videoTrackOrdinal) throws IOException {
+  public static KeyframeIndex read(Path source, int videoTrackOrdinal) throws IOException {
     try (var channel = FileChannel.open(source, StandardOpenOption.READ)) {
       return read(TopLevel.read(channel), videoTrackOrdinal);
     } catch (ContainerIndexException | BufferUnderflowException | IllegalArgumentException _) {

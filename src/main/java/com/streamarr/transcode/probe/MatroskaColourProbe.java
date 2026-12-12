@@ -1,14 +1,8 @@
 package com.streamarr.transcode.probe;
 
-import com.streamarr.transcode.probe.container.ContainerIndexException;
-import java.io.IOException;
-import java.nio.BufferUnderflowException;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
+import com.streamarr.transcode.probe.container.matroska.MatroskaSourceFacts;
+import com.streamarr.transcode.probe.container.matroska.MatroskaSourceFacts.Colour;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.util.Optional;
-import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -23,7 +17,6 @@ import tools.jackson.databind.node.ObjectNode;
  * cannot find or read the track, it sets {@link #CONTAINER_COLOUR_UNREAD}: the track may hold
  * either value.
  */
-@Slf4j
 final class MatroskaColourProbe {
 
   /** The key under which the chosen video stream's description holds the track's light level. */
@@ -37,11 +30,6 @@ final class MatroskaColourProbe {
 
   private static final String CONTENT_LIGHT_LEVEL = "Content light level metadata";
   private static final String MASTERING_DISPLAY = "Mastering display metadata";
-  private static final long VIDEO = 0xE0L;
-  private static final long COLOUR = 0x55B0L;
-  private static final long MAX_CLL = 0x55BCL;
-  private static final long MAX_FALL = 0x55BDL;
-  private static final long MASTERING_METADATA = 0x55D0L;
 
   private MatroskaColourProbe() {}
 
@@ -62,7 +50,7 @@ final class MatroskaColourProbe {
       return;
     }
 
-    var colour = colour(source, chosen.get().videoOrdinal());
+    var colour = MatroskaSourceFacts.colour(source, chosen.get().videoOrdinal());
     if (colour.isEmpty()) {
       description.put(CONTAINER_COLOUR_UNREAD, true);
       return;
@@ -82,48 +70,5 @@ final class MatroskaColourProbe {
     if (needsMasteringDisplay && colour.filter(Colour::hasMasteringMetadata).isPresent()) {
       description.put(CONTAINER_MASTERING_METADATA, true);
     }
-  }
-
-  /**
-   * The track's Colour, the first that any of its Video elements holds, as FFmpeg takes it; none
-   * when the track holds none, and empty when the probe cannot read it.
-   */
-  private static Optional<Colour> colour(Path source, int videoTrackOrdinal) {
-    try (var channel = FileChannel.open(source, StandardOpenOption.READ)) {
-      return MatroskaFile.TopLevel.tracks(channel)
-          .map(tracks -> MatroskaFile.videoTrack(tracks, videoTrackOrdinal))
-          .map(
-              track ->
-                  MatroskaFile.firstChildOfAny(track, VIDEO, COLOUR)
-                      .map(
-                          colour ->
-                              new Colour(
-                                  lightLevel(colour),
-                                  MatroskaFile.child(colour, MASTERING_METADATA).isPresent()))
-                      .orElse(Colour.NONE));
-    } catch (IOException
-        | ContainerIndexException
-        | BufferUnderflowException
-        | IllegalArgumentException failure) {
-      log.warn("The probe could not read the Matroska Colour element of {}", source, failure);
-      return Optional.empty();
-    }
-  }
-
-  private static Optional<LightLevel> lightLevel(ByteBuffer colour) {
-    var maxContent = MatroskaFile.unsigned(colour, MAX_CLL);
-    var maxAverage = MatroskaFile.unsigned(colour, MAX_FALL);
-    if (maxContent.isEmpty() && maxAverage.isEmpty()) {
-      return Optional.empty();
-    }
-
-    return Optional.of(new LightLevel(maxContent.orElse(0L), maxAverage.orElse(0L)));
-  }
-
-  private record LightLevel(long maxContent, long maxAverage) {}
-
-  private record Colour(Optional<LightLevel> lightLevel, boolean hasMasteringMetadata) {
-
-    static final Colour NONE = new Colour(Optional.empty(), false);
   }
 }

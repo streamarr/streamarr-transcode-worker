@@ -16,6 +16,7 @@ import com.streamarr.transcode.probe.ChunkPackets.StreamCounts;
 import com.streamarr.transcode.probe.CopiedPacketCheck.PacketCopy;
 import com.streamarr.transcode.probe.container.CopiedPacketRule;
 import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.matroska.MatroskaTrackDuration;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
@@ -205,7 +206,8 @@ final class BitrateScanChunkRun {
       }
 
       var duration =
-          MatroskaTrackDuration.of(stream.description())
+          StreamTags.unsuffixedMatroskaDuration(stream.description())
+              .filter(seconds -> seconds.signum() > 0)
               .map(seconds -> ticksUp(seconds, stream.timeBase()))
               .filter(ticks -> ticks.compareTo(BigInteger.valueOf(limit)) < 0);
       if (duration.isEmpty() || !areWrittenByFfmpeg()) {

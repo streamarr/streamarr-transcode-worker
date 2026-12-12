@@ -11,6 +11,10 @@ import com.streamarr.transcode.probe.container.ContainerBoundaryFixtures;
 import com.streamarr.transcode.probe.container.ContainerIndex;
 import com.streamarr.transcode.probe.container.KeyframeIndex;
 import com.streamarr.transcode.probe.container.StreamMeasurement;
+import com.streamarr.transcode.probe.container.matroska.MatroskaCueReader;
+import com.streamarr.transcode.probe.container.matroska.MatroskaSourceFacts;
+import com.streamarr.transcode.probe.container.matroska.MatroskaTrackDuration;
+import com.streamarr.transcode.probe.container.matroska.architecturefixture.MatroskaBoundaryFixtures;
 import com.streamarr.transcode.probe.container.mp4.Mp4File;
 import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader;
 import com.streamarr.transcode.probe.container.mp4.architecturefixture.Mp4BoundaryFixtures;
@@ -31,6 +35,7 @@ class ProbeContainerArchitectureTest {
 
   private static final String COMMON = "com.streamarr.transcode.probe.container";
   private static final String MP4 = COMMON + ".mp4..";
+  private static final String MATROSKA = COMMON + ".matroska..";
   private static final JavaClasses CONTAINERS =
       new ClassFileImporter()
           .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
@@ -93,6 +98,38 @@ class ProbeContainerArchitectureTest {
   void shouldAllowTheSharedIndexWhenMp4ReadersReturnIt() {
     independentReader(MP4)
         .check(new ClassFileImporter().importClasses(Mp4BoundaryFixtures.Allowed.class));
+  }
+
+  @Test
+  @DisplayName("Should reject Matroska cues when MP4 readers depend on them")
+  void shouldRejectMatroskaCuesWhenMp4ReadersDependOnThem() {
+    assertThat(rejectedTargets(MP4, Mp4BoundaryFixtures.MatroskaDependency.class))
+        .containsExactly(MatroskaCueReader.class.getName());
+  }
+
+  @Test
+  @DisplayName("Should keep Matroska reading independent when the probe reads cues and track facts")
+  void shouldKeepMatroskaReadingIndependentWhenTheProbeReadsCuesAndTrackFacts() {
+    var readers = CONTAINERS.that(resideInAPackage(MATROSKA));
+    assertThat(readers.contain(MatroskaCueReader.class)).isTrue();
+    assertThat(readers.contain(MatroskaSourceFacts.class)).isTrue();
+    assertThat(readers.contain(MatroskaTrackDuration.class)).isTrue();
+    independentReader(MATROSKA).check(CONTAINERS);
+  }
+
+  @Test
+  @DisplayName("Should reject MP4 and execution when Matroska readers depend on them")
+  void shouldRejectMp4AndExecutionWhenMatroskaReadersDependOnThem() {
+    assertThat(rejectedTargets(MATROSKA, MatroskaBoundaryFixtures.Forbidden.class))
+        .containsExactlyInAnyOrder(
+            FfprobeExecutor.class.getName(), Mp4SyncSampleReader.class.getName());
+  }
+
+  @Test
+  @DisplayName("Should allow the shared index when Matroska readers return it")
+  void shouldAllowTheSharedIndexWhenMatroskaReadersReturnIt() {
+    independentReader(MATROSKA)
+        .check(new ClassFileImporter().importClasses(MatroskaBoundaryFixtures.Allowed.class));
   }
 
   private static Set<String> rejectedTargets(String origin, Class<?> fixture) {
