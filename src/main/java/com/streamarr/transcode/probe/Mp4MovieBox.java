@@ -28,7 +28,11 @@ final class Mp4MovieBox {
   /** The payload of the file's movie box. */
   static ByteBuffer read(FileChannel channel) throws IOException {
     var movie = scanThroughMovieBox(channel).movie().orElseThrow(() -> malformed(MOVIE_BOX));
-    return payload(channel, movie.position(), movie.header());
+    return payload(channel, movie);
+  }
+
+  static boolean fragmented(ByteBuffer movie) {
+    return child(movie, "mvex").isPresent();
   }
 
   /**
@@ -119,13 +123,14 @@ final class Mp4MovieBox {
     buffer.position(buffer.position() + bytes);
   }
 
-  private static ByteBuffer payload(FileChannel channel, long position, BoxHeader box)
-      throws IOException {
+  private static ByteBuffer payload(FileChannel channel, TopLevelBox movie) throws IOException {
+    var box = movie.header();
     if (box.payloadSize() > MAXIMUM_MOVIE_BOX_BYTES) {
       throw malformed("oversized moov");
     }
 
-    return ContainerFileBytes.read(channel, position + box.headerSize(), (int) box.payloadSize());
+    return ContainerFileBytes.read(
+        channel, movie.position() + box.headerSize(), (int) box.payloadSize());
   }
 
   /** Every child box of the parent, in file order. */

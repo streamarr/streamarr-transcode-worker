@@ -548,15 +548,24 @@ class WorkerBitrateScanSmokeTest {
       "Should decline later FLAC chunks before starting an encoder when Matroska has no cues")
   void shouldDeclineLaterFlacChunksBeforeStartingAnEncoderWhenMatroskaHasNoCues(boolean live)
       throws Exception {
-    var file = root.resolve(live ? "uncued.mkv" : "indexed.mkv");
+    var file = scanSource("mkv", "", "-live " + (live ? 1 : 0));
+    checkScanReads(file, live);
+  }
+
+  private Path scanSource(String format, String extraInput, String options) throws Exception {
+    var file = root.resolve("scan." + format);
     synthesize(
         file,
         """
         -f lavfi -i testsrc2=s=160x90:r=25:d=108.04
         -f lavfi -i sine=f=407:r=48000:d=108.012 -f lavfi -i sine=f=503:r=48000:d=1.2
-        -map 0 -map 1 -map 2 -c:v libx264 -threads:v 1 -g 25 -sc_threshold 0 -c:a pcm_s16le -live %d
+        %s -map 0 -map 1 -map 2 -c:v libx264 -threads:v 1 -g 25 -sc_threshold 0 -c:a %s %s
         """
-            .formatted(live ? 1 : 0));
+            .formatted(extraInput, format.equals("mp4") ? "alac" : "pcm_s16le", options));
+    return file;
+  }
+
+  private void checkScanReads(Path file, boolean live) throws Exception {
     var grid = positions(file);
     for (var first : List.of(0, 30, 60, 90, 108)) {
       var chunk =

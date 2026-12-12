@@ -58,7 +58,7 @@ final class Mp4SyncSampleReader {
       throws IOException {
     try (var channel = FileChannel.open(source, StandardOpenOption.READ)) {
       var movie = Mp4MovieBox.read(channel);
-      if (child(movie, "mvex").isPresent()) {
+      if (Mp4MovieBox.fragmented(movie)) {
         return ContainerIndex.keyframesOnly(
             new Unusable(KeyframePacketScanReason.KEYFRAME_PACKET_SCAN_REASON_NO_CONTAINER_INDEX));
       }
