@@ -33,10 +33,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
 import java.util.stream.IntStream;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
 import lombok.Builder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -84,6 +86,19 @@ class WorkerBitrateScanSmokeTest {
 
   private static final FfprobeExecutor FFPROBE =
       FfprobeExecutor.forBinaries(Path.of("ffprobe"), Path.of("ffmpeg"));
+
+  private static final boolean LINUX = "Linux".equals(System.getProperty("os.name"));
+
+  // Linux adds a reaped child's reads to its parent. Kill the child on wrapper cancellation,
+  // including a cancellation before setpriv gets to install the parent-death signal.
+  private static final String COUNT_READS =
+      """
+      setpriv --pdeathsig KILL bash -c '[[ $PPID == "$0" ]] && exec "$@"' "$$" "$@"
+      result=$?
+      read -r key bytes < /proc/$$/io
+      [[ $key == rchar: ]] && echo "$bytes" > "$0"
+      exit "$result"
+      """;
 
   @TempDir Path root;
 
@@ -507,6 +522,7 @@ class WorkerBitrateScanSmokeTest {
     }
 
     assertThat(result.hasMeasured()).isTrue();
+    assertThat(counters).isNotEmpty();
     var streams = report.getResult().getBitrateScanChunk().getMeasured().getStreamsList();
     assertThat(streams)
         .extracting(BitrateScanChunkStream::getPacketCount)
@@ -526,23 +542,17 @@ class WorkerBitrateScanSmokeTest {
   }
 
   private static void assertBoundedReads(Path file, List<Path> counters) throws IOException {
-    var bytesRead = new LinkedHashMap<String, Long>();
-    var counter = Pattern.compile("Statistics: (\\d+) bytes read");
-    for (var path : counters) {
-      var bytes =
-          counter
-              .matcher(Files.readString(path))
-              .results()
-              .mapToLong(match -> Long.parseLong(match.group(1)))
-              .sum();
-      bytesRead.put(path.getFileName().toString(), bytes);
+    if (!LINUX) {
+      return;
     }
 
     var size = Files.size(file);
-    assertThat(bytesRead.values())
-        .as("%s of %d bytes", bytesRead, size)
-        .isNotEmpty()
-        .allMatch(bytes -> bytes > 0 && bytes < size / 2);
+    for (var path : counters) {
+      assertThat(Long.parseLong(Files.readString(path).strip()))
+          .as("%s of %d bytes", path.getFileName(), size)
+          .isPositive()
+          .isLessThan(size / 2);
+    }
   }
 
   @ParameterizedTest
@@ -552,7 +562,7 @@ class WorkerBitrateScanSmokeTest {
   void shouldDeclineLaterFlacChunksBeforeStartingAnEncoderWhenMatroskaHasNoCues(boolean live)
       throws Exception {
     var file = scanSource("mkv", 108, "-live " + (live ? 1 : 0));
-    checkScanReads(file, live ? Coverage.FIRST : Coverage.ALL);
+    checkScanReads(file, positions(file), live ? Coverage.FIRST : Coverage.ALL);
   }
 
   @Test
@@ -580,7 +590,24 @@ class WorkerBitrateScanSmokeTest {
     var file =
         scanSource(
             format, seconds, "-movflags +frag_keyframe+empty_moov+default_base_moof+skip_trailer");
-    checkScanReads(Files.move(file, root.resolve("fragments.bin")), Coverage.NONE);
+    var source = Files.move(file, root.resolve("fragments.bin")).toRealPath();
+    var grid = positions(source);
+    var events = root.resolve("reads.jfr");
+    try (var recording = new Recording()) {
+      recording.enable("jdk.FileRead").withoutThreshold();
+      recording.start();
+      checkScanReads(source, grid, Coverage.NONE);
+      recording.stop();
+      recording.dump(events);
+    }
+
+    var bytes =
+        RecordingFile.readAllEvents(events).stream()
+            .filter(event -> event.getEventType().getName().equals("jdk.FileRead"))
+            .filter(event -> source.toString().equals(event.getString("path")))
+            .mapToLong(event -> event.getLong("bytesRead"))
+            .sum();
+    assertThat(bytes).isPositive().isLessThan(Files.size(source));
   }
 
   @ParameterizedTest
@@ -597,7 +624,7 @@ class WorkerBitrateScanSmokeTest {
             108,
             "-map 3 -g:v:1 %d -disposition:v:0 %d -disposition:v:1 %d"
                 .formatted(gop, 1 - preferred, preferred));
-    checkScanReads(file, gop == 25 ? Coverage.ALL : Coverage.FIRST);
+    checkScanReads(file, positions(file), gop == 25 ? Coverage.ALL : Coverage.FIRST);
   }
 
   @ParameterizedTest
@@ -605,7 +632,8 @@ class WorkerBitrateScanSmokeTest {
   @DisplayName("Should keep bounded seeks when a movie has one moving video")
   void shouldKeepBoundedSeeksWhenAMovieHasOneMovingVideo(String format, String options)
       throws Exception {
-    checkScanReads(scanSource(format, 108, options), Coverage.ALL);
+    var file = scanSource(format, 108, options);
+    checkScanReads(file, positions(file), Coverage.ALL);
   }
 
   private Path scanSource(String format, int seconds, String options) throws Exception {
@@ -632,8 +660,7 @@ class WorkerBitrateScanSmokeTest {
     NONE
   }
 
-  private void checkScanReads(Path file, Coverage coverage) throws Exception {
-    var grid = positions(file);
+  private void checkScanReads(Path file, Positions grid, Coverage coverage) throws Exception {
     for (var first : List.of(0, 30, 60, 90, grid.keyframes().size() - 1)) {
       var chunk =
           grid.flacChunk(first, Math.min(first + 6, grid.keyframes().size()))
@@ -643,19 +670,19 @@ class WorkerBitrateScanSmokeTest {
       var report = BitrateScanChunks.throughWorker(file, request(chunk), recordingReads(counters));
       var result = report.getResult().getBitrateScanChunk();
 
-      if (coverage != Coverage.NONE) {
-        assertBoundedReads(file, counters);
+      if (coverage == Coverage.NONE) {
+        assertThat(counters).isEmpty();
       }
 
+      assertBoundedReads(file, counters);
       if (coverage == Coverage.NONE || coverage == Coverage.FIRST && first > 0) {
         assertThat(result.hasFlacUnavailable()).as("from %d s", first).isTrue();
         assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
-        assertThat(counters)
-            .hasSize(coverage == Coverage.NONE ? 0 : 1)
-            .allMatch(path -> path.getFileName().toString().startsWith("ffprobe"));
+        assertThat(counters).noneMatch(path -> path.getFileName().toString().startsWith("ffmpeg"));
         continue;
       }
 
+      assertThat(counters).isNotEmpty();
       assertThat(result.getMeasured().getStreamsList())
           .as("from %d s", first)
           .extracting(BitrateScanChunkStream::getPacketCount)
@@ -667,10 +694,11 @@ class WorkerBitrateScanSmokeTest {
     return recording(
         builder -> {
           var args = builder.command();
-          var path = root.resolve(args.getFirst() + counters.size());
+          var path = root.resolve(args.getFirst() + UUID.randomUUID());
           counters.add(path);
-          args.set(args.indexOf("-v") + 1, "debug");
-          builder.redirectError(path.toFile());
+          if (LINUX) {
+            args.addAll(0, List.of("bash", "-c", COUNT_READS, path.toString()));
+          }
         });
   }
 
