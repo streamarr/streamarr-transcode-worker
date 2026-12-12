@@ -3,9 +3,9 @@ package com.streamarr.transcode.probe;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
-import com.streamarr.transcode.probe.KeyframeIndex.KeyframeTime;
-import com.streamarr.transcode.probe.KeyframeIndex.Listed;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.KeyframeIndex.KeyframeTime;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Listed;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

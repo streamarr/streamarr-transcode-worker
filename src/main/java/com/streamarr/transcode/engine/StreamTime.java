@@ -13,7 +13,7 @@ public record StreamTime(long ticks, long timeBaseNumerator, long timeBaseDenomi
     new TimeBase(timeBaseNumerator, timeBaseDenominator);
   }
 
-  MediaTime mediaTime() {
+  public MediaTime mediaTime() {
     return new MediaTime(ticks, new TimeBase(timeBaseNumerator, timeBaseDenominator));
   }
 }

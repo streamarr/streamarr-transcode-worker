@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.within;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
+import com.streamarr.transcode.engine.fmp4.SampleEntryBoxes;
 import com.streamarr.transcode.fixtures.DetectedCapabilities;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -982,7 +984,7 @@ class HdrEncodeSmokeTest {
 
   private static void assertStaticHdrMetadataBoxes(
       RecordingSegmentSink delivered, List<String> masteringDisplay, List<String> lightLevel) {
-    var initialization = new InitializationSegment(delivered.contentOf("init.mp4"));
+    var initialization = delivered.contentOf("init.mp4");
 
     assertThat(SampleEntryBoxes.bodiesOf(initialization, "mdcv")).isEqualTo(masteringDisplay);
     assertThat(SampleEntryBoxes.bodiesOf(initialization, "clli")).isEqualTo(lightLevel);

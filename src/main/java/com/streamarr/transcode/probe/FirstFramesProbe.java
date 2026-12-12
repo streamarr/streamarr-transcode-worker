@@ -1,7 +1,6 @@
 package com.streamarr.transcode.probe;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -69,7 +68,7 @@ final class FirstFramesProbe {
       return OptionalInt.empty();
     }
 
-    var reads = new StreamReads(source, chosen.get().streamIndex());
+    var reads = new SelectedStreamRead(source, chosen.get().streamIndex());
     var frames = List.<JsonNode>of();
     var framesPackets = 0;
     for (var packets = FRAME_COUNT;
@@ -99,7 +98,7 @@ final class FirstFramesProbe {
   }
 
   /** The frames that the stream's first packets decode to; empty when ffprobe fails. */
-  private Optional<List<JsonNode>> read(StreamReads reads, int packets)
+  private Optional<List<JsonNode>> read(SelectedStreamRead reads, int packets)
       throws ExecutionException, InterruptedException {
     var bounded = ffprobe.run(reads.firstPackets(packets, FRAME_ENTRIES), MAXIMUM_OUTPUT_BYTES);
     if (bounded.isEmpty()) {
@@ -123,26 +122,6 @@ final class FirstFramesProbe {
     } catch (JacksonException failure) {
       log.warn("ffprobe's first-frames read of {} printed no JSON", reads.source(), failure);
       return Optional.empty();
-    }
-  }
-
-  /** ffprobe's reads of one stream of a source. */
-  private record StreamReads(Path source, int streamIndex) {
-
-    /** The arguments that print the entries of the stream's first {@code packets} packets. */
-    List<String> firstPackets(int packets, String entries) {
-      var arguments = new ArrayList<>(List.of("-v", "quiet", "-print_format", "json"));
-      arguments.addAll(FfprobeExecutor.READ_LIMITS);
-      arguments.addAll(
-          List.of(
-              "-select_streams",
-              String.valueOf(streamIndex),
-              "-read_intervals",
-              "%+#" + packets,
-              "-show_entries",
-              entries,
-              source.toString()));
-      return arguments;
     }
   }
 }

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 
 import com.streamarr.transcode.engine.PlannedCopyOutput.DolbyVisionOutput;
 import com.streamarr.transcode.engine.PlannedCopyOutput.SampleEntry;
+import com.streamarr.transcode.engine.fmp4.PlannedCopyOutputs;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;

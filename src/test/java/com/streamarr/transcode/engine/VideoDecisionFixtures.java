@@ -6,7 +6,7 @@ import static com.streamarr.transcode.fixtures.RecordingFixtures.ENCODED_RECORDI
 import java.util.Optional;
 
 /** Video decisions that engine tests share. */
-final class VideoDecisionFixtures {
+public final class VideoDecisionFixtures {
 
   private VideoDecisionFixtures() {}
 
@@ -14,7 +14,7 @@ final class VideoDecisionFixtures {
    * An H.264 High encode at level 1.0, which every libx264 recording declares, of a source whose
    * codec family the job leaves unspecified.
    */
-  static VideoDecision.Encode.EncodeBuilder encodeBuilder() {
+  public static VideoDecision.Encode.EncodeBuilder encodeBuilder() {
     return VideoDecision.Encode.builder()
         .sourceCodecFamily(Optional.empty())
         .sourceDynamicRange(VideoDynamicRange.unspecified())
@@ -26,12 +26,12 @@ final class VideoDecisionFixtures {
   }
 
   /** A copy of stream 0, to which a test adds the codec string and what else it needs. */
-  static VideoDecision.Copy.CopyBuilder copyBuilder() {
+  public static VideoDecision.Copy.CopyBuilder copyBuilder() {
     return VideoDecision.Copy.builder().streamIndex(0);
   }
 
   /** The video decision that a job for the recording carries. */
-  static VideoDecision forRecording(FfmpegRecordings.Recording recording) {
+  public static VideoDecision forRecording(FfmpegRecordings.Recording recording) {
     if (recording.encoder().isEmpty()) {
       return copyBuilder()
           .codecString(recording.videoCodecString())
@@ -43,7 +43,7 @@ final class VideoDecisionFixtures {
   }
 
   /** The video decision that the mode implies: the H.264 encode, or a copy of the same string. */
-  static VideoDecision forMode(TranscodeMode mode) {
+  public static VideoDecision forMode(TranscodeMode mode) {
     if (mode.encodesVideo()) {
       return encodeBuilder().build();
     }
@@ -52,7 +52,7 @@ final class VideoDecisionFixtures {
   }
 
   /** A copy of stream 0 whose job does not say that the copy keeps every packet's bytes. */
-  static VideoDecision.Copy copyOf(String codecString) {
+  public static VideoDecision.Copy copyOf(String codecString) {
     return copyBuilder().codecString(codecString).build();
   }
 

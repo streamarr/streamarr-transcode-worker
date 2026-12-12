@@ -24,7 +24,7 @@ public enum CodecFamily {
   }
 
   /** The codec family that the encoder writes; empty for an encoder of no listed family. */
-  static Optional<CodecFamily> ofEncoder(String encoder) {
+  public static Optional<CodecFamily> ofEncoder(String encoder) {
     return Arrays.stream(values())
         .filter(
             family ->

@@ -2,6 +2,7 @@ package com.streamarr.transcode.probe;
 
 import static com.streamarr.transcode.probe.FfprobeJson.text;
 
+import com.streamarr.transcode.probe.container.CopiedPacketRule;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -55,6 +56,17 @@ final class CopiedPacketBytes {
   private static final String NO_CODEC_TAG = "0x0000";
 
   private CopiedPacketBytes() {}
+
+  static boolean keepsVideoSamples(
+      CopiedPacketRule rule, String sampleEntry, ByteBuffer configuration) {
+    var bytes = new byte[configuration.remaining()];
+    configuration.get(bytes);
+    return switch (rule) {
+      case H264_RECORD -> areKept(ProbedCodecFamily.H264, Optional.of(sampleEntry), bytes);
+      case HEVC_RECORD -> areKept(ProbedCodecFamily.HEVC, Optional.of(sampleEntry), bytes);
+      case ALWAYS_CHANGED, AAC_WITHOUT_ADTS, SIX_BLOCK_EAC3, KEPT -> false;
+    };
+  }
 
   /**
    * Whether a copy of the H.264 or HEVC stream keeps every packet's bytes; empty for any other

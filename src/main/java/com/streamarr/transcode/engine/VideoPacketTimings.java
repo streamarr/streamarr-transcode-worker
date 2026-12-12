@@ -1,10 +1,11 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4Exception;
 import java.io.IOException;
 
 /** The timing of each video packet of the copy of the source, in the order the copy holds them. */
 @FunctionalInterface
-interface VideoPacketTimings {
+public interface VideoPacketTimings {
 
   /**
    * The next packet's timing, once the FFmpeg that copies the source has written it.

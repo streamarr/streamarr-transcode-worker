@@ -5,8 +5,10 @@ import static com.streamarr.transcode.probe.SyntheticSampleEntry.HEVC_SPS;
 import static com.streamarr.transcode.probe.SyntheticSampleEntry.HEVC_VPS;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.streamarr.transcode.probe.KeyframeIndex.Listed;
-import com.streamarr.transcode.probe.Mp4StreamMeasurer.TrackStream;
+import com.streamarr.transcode.probe.container.KeyframeIndex.Listed;
+import com.streamarr.transcode.probe.container.StreamMeasurement;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader;
+import com.streamarr.transcode.probe.container.mp4.Mp4SyncSampleReader.TrackStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -24,6 +26,9 @@ import org.junit.jupiter.params.provider.MethodSource;
 @DisplayName("MP4 Stream Measurer Copy Tests")
 class Mp4StreamMeasurerCopyTest {
 
+  private static final Mp4SyncSampleReader MP4 =
+      new Mp4SyncSampleReader(CopiedPacketBytes::keepsVideoSamples);
+
   private static final byte[] RAW_AAC_FRAME = {0x21, 0x10};
   private static final byte[] ADTS_FRAME = {(byte) 0xFF, (byte) 0xF1};
   private static final int USER_DATA_UNREGISTERED = 5;
@@ -40,7 +45,7 @@ class Mp4StreamMeasurerCopyTest {
     var video = video(copied.codecName());
     var source = write(videoTrack(copied.sampleEntry()));
 
-    var index = Mp4SyncSampleReader.read(source, video, List.of(video));
+    var index = MP4.read(source, video, List.of(video));
 
     assertThat(index.measured()).extracting(StreamMeasurement::measuredBytes).containsExactly(40L);
   }
@@ -87,7 +92,7 @@ class Mp4StreamMeasurerCopyTest {
     var video = video(resized.codecName());
     var source = write(videoTrack(resized.sampleEntry()));
 
-    var index = Mp4SyncSampleReader.read(source, video, List.of(video));
+    var index = MP4.read(source, video, List.of(video));
 
     assertThat(index.keyframes()).isInstanceOf(Listed.class);
     assertThat(index.measured()).isEmpty();
@@ -158,7 +163,7 @@ class Mp4StreamMeasurerCopyTest {
     var video = video("h264");
     var source = write(videoTrack(entry).sampleEntry(entry));
 
-    var index = Mp4SyncSampleReader.read(source, video, List.of(video));
+    var index = MP4.read(source, video, List.of(video));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -171,7 +176,7 @@ class Mp4StreamMeasurerCopyTest {
     var video = video("");
     var source = write(videoTrack(null).secondTrack(copied.track()));
 
-    var index = Mp4SyncSampleReader.read(source, video, List.of(video, copied.stream()));
+    var index = MP4.read(source, video, List.of(video, copied.stream()));
 
     assertThat(index.measured()).extracting(StreamMeasurement::streamIndex).containsExactly(0, 1);
   }
@@ -226,7 +231,7 @@ class Mp4StreamMeasurerCopyTest {
     var video = video("");
     var source = write(videoTrack(null).secondTrack(resized.track()));
 
-    var index = Mp4SyncSampleReader.read(source, video, List.of(video, resized.stream()));
+    var index = MP4.read(source, video, List.of(video, resized.stream()));
 
     assertThat(index.measured()).isEmpty();
   }
@@ -277,8 +282,11 @@ class Mp4StreamMeasurerCopyTest {
             "AAC in another sample entry",
             audioTrack(48_000, 1_024).sampleEntry(SyntheticSampleEntry.audio("enca", 0)).build()),
         aac(
-            "AAC in a sound description of an unknown version",
-            audioTrack(48_000, 1_024).sampleEntry(SyntheticSampleEntry.audio("mp4a", 3)).build()),
+            "AAC in an unknown version with esds at the version 0 offset",
+            aacTrack(
+                SyntheticSampleEntry.audio(
+                    "mp4a", 3, SyntheticSampleEntry.esds(0, AUDIO_SPECIFIC_CONFIG)),
+                RAW_AAC_FRAME)),
         AudioCase.builder()
             .condition("E-AC-3 whose samples each hold one block")
             .codecName("eac3")
@@ -315,7 +323,7 @@ class Mp4StreamMeasurerCopyTest {
                         .sampleEntry(SyntheticSampleEntry.avc().type("avc3").build())
                         .build()));
 
-    var index = Mp4SyncSampleReader.read(source, video, List.of(video, other));
+    var index = MP4.read(source, video, List.of(video, other));
 
     assertThat(index.measured()).extracting(StreamMeasurement::streamIndex).containsExactly(0);
   }

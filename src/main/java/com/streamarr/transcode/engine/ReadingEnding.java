@@ -1,7 +1,8 @@
 package com.streamarr.transcode.engine;
 
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
-import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4Exception;
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4Exception.Reason;
 import lombok.NonNull;
 
 /** Why a producer stopped reading FFmpeg's output. */

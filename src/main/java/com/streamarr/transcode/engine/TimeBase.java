@@ -4,9 +4,9 @@ import java.math.BigInteger;
 import java.util.OptionalLong;
 
 /** A time base in which each tick lasts numerator / denominator seconds. */
-record TimeBase(long numerator, long denominator) {
+public record TimeBase(long numerator, long denominator) {
 
-  TimeBase {
+  public TimeBase {
     if (numerator <= 0 || denominator <= 0) {
       throw new IllegalArgumentException(
           "a time base needs a positive numerator and denominator: "
@@ -20,7 +20,7 @@ record TimeBase(long numerator, long denominator) {
    * The value in ticks of the timescale, the ticks per second of an MP4 track; empty when it does
    * not convert exactly into a signed 64-bit count.
    */
-  OptionalLong ticksIn(long timescale, long value) {
+  public OptionalLong ticksIn(long timescale, long value) {
     var parts =
         BigInteger.valueOf(value)
             .multiply(BigInteger.valueOf(numerator))

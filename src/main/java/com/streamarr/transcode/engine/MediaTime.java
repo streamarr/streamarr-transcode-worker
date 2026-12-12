@@ -9,7 +9,7 @@ import java.util.OptionalLong;
  * A time on the attempt's zero-based timeline, held exactly as a whole number of a time base's
  * ticks. Two media times are equal when they name the same instant, whatever their time bases.
  */
-record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime> {
+public record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime> {
 
   private static final BigInteger MICROSECONDS_PER_SECOND = BigInteger.valueOf(1_000_000);
   private static final BigInteger NANOSECONDS_PER_SECOND = BigInteger.valueOf(1_000_000_000);
@@ -25,7 +25,7 @@ record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime>
   }
 
   /** This time in whole microseconds; empty when it falls between two microseconds. */
-  OptionalLong wholeMicroseconds() {
+  public OptionalLong wholeMicroseconds() {
     var parts = inUnits(MICROSECONDS_PER_SECOND).divideAndRemainder(denominator());
     if (parts[1].signum() != 0) {
       return OptionalLong.empty();
@@ -38,7 +38,7 @@ record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime>
    * This time truncated to whole nanoseconds, toward zero; throws ArithmeticException when it does
    * not fit.
    */
-  Duration truncatedToNanoseconds() {
+  public Duration truncatedToNanoseconds() {
     var nanoseconds = inUnits(NANOSECONDS_PER_SECOND).divide(denominator());
     return Duration.ofNanos(nanoseconds.longValueExact());
   }
@@ -47,14 +47,14 @@ record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime>
    * This non-negative time split into its whole seconds and what lies past them, in ticks of the
    * time base's denominator.
    */
-  WholeSeconds wholeSeconds() {
+  public WholeSeconds wholeSeconds() {
     var parts = seconds().divideAndRemainder(denominator());
     return new WholeSeconds(
         parts[0].longValueExact(), parts[1].longValueExact(), timeBase.denominator());
   }
 
   /** Whole seconds plus {@code remainder / denominator} of a second. */
-  record WholeSeconds(long seconds, long remainder, long denominator) {}
+  public record WholeSeconds(long seconds, long remainder, long denominator) {}
 
   /** This time in ticks of the other time base, rounded down. */
   long floorIn(TimeBase other) {
@@ -75,7 +75,7 @@ record MediaTime(long ticks, TimeBase timeBase) implements Comparable<MediaTime>
    * This time in ticks of the other time base, rounded to the nearest, a half tick up; throws
    * ArithmeticException when it does not fit.
    */
-  long roundedIn(TimeBase other) {
+  public long roundedIn(TimeBase other) {
     var tick = denominator().multiply(BigInteger.valueOf(other.numerator()));
     return floorOf(
         seconds()

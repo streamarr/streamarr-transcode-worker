@@ -2,7 +2,8 @@ package com.streamarr.transcode.engine;
 
 import static com.streamarr.transcode.engine.FfmpegRecordings.bytesOf;
 import static com.streamarr.transcode.engine.FfmpegRecordings.recording;
-import static com.streamarr.transcode.engine.InitializationSegmentFixtures.bytesOfInitializationSegment;
+import static com.streamarr.transcode.engine.fmp4.InitializationSegmentFixtures.bytesOfInitializationSegment;
+import static com.streamarr.transcode.engine.fmp4.InitializationSegmentFixtures.completeArrayTypes;
 import static com.streamarr.transcode.fixtures.DeliveredSamples.assertCarriesTheRecordedSamples;
 import static com.streamarr.transcode.fixtures.DeliveredSamples.audioSamplesOfTheDeliveredSegments;
 import static com.streamarr.transcode.fixtures.Races.awaitStart;
@@ -22,6 +23,10 @@ import com.streamarr.transcode.engine.FfmpegRecordings.SegmentSummary;
 import com.streamarr.transcode.engine.SourceEnd.EndedEarly;
 import com.streamarr.transcode.engine.SourceEnd.StreamEnd;
 import com.streamarr.transcode.engine.SourceEnd.StreamWithoutSamples;
+import com.streamarr.transcode.engine.fmp4.HevcCopies;
+import com.streamarr.transcode.engine.fmp4.IsoBoxes;
+import com.streamarr.transcode.engine.fmp4.PlannedCopyOutputs;
+import com.streamarr.transcode.engine.fmp4.SyntheticRpus;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
@@ -35,7 +40,6 @@ import com.streamarr.transcode.fixtures.SteppedClock;
 import com.streamarr.transcode.fixtures.TopLevelBoxes;
 import com.streamarr.transcode.fixtures.TopLevelBoxes.Box;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.lang.Thread.State;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
@@ -43,7 +47,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -105,6 +108,8 @@ class ProducerTest {
       UUID.fromString("0f6a3a9e-4c6b-4f59-9d0e-1c2b3a4d5e6f");
   private static final long SERVER_SEGMENT_CAP_BYTES = 128L * 1024 * 1024;
   private static final int NEARLY_CAPPED_FRAGMENT_PAYLOAD = 40 * 1024 * 1024;
+  // The producer reserves 128 bytes of heap per sample in addition to the fragment's bytes.
+  private static final long HEAP_BYTES_PER_SAMPLE = 128;
   private static final long ONE_SLOT_CAPACITY = 2 * SERVER_SEGMENT_CAP_BYTES;
   private static final int RACE_ITERATIONS = 200;
   // The exit code of a process that SIGKILL ended: 128 plus the signal's number, 9.
@@ -1244,7 +1249,7 @@ class ProducerTest {
           + " replacement attempt decodes from one period early")
   void
       shouldDeliverTheFirstSegmentFromItsBoundaryWithNothingDiscardedWhenAnEncodedReplacementAttemptDecodesFromOnePeriodEarly(
-          String file) throws IOException {
+          String file) {
     var recording = recording(file);
     var process = ScriptedProcess.builder().output(bytesOf(file)).build();
 
@@ -1257,10 +1262,17 @@ class ProducerTest {
     assertThat(sink.acceptedNames())
         .startsWith("init.mp4", "segment5.m4s")
         .doesNotContain("segment4.m4s");
-    var delivered = Mp4Stream.read(Mp4Stream.readerOf(sink.acceptedBytes()));
+    var delivered = Mp4Samples.read(sink.acceptedBytes());
+    var video = delivered.videoTrack();
+    var firstPicture =
+        delivered.fragments().getFirst().samples().stream()
+            .filter(sample -> sample.trackId() == video.trackId())
+            .findFirst()
+            .orElseThrow();
     // 30.030 s: frame 720, the first frame at or after 30 s on the 23.976 fps grid from zero.
-    assertThat(delivered.fragments().getFirst().videoStart())
-        .contains(new VideoStart(720_720, 24_000, true));
+    assertThat(video.timescale()).isEqualTo(24_000);
+    assertThat(firstPicture.presentationTime()).isEqualTo(720_720);
+    assertThat(firstPicture.isSync()).isTrue();
   }
 
   @Test
@@ -2731,7 +2743,7 @@ class ProducerTest {
           + " fragment's samples beside its bytes although the fragment fits the cap")
   void shouldFailTheAttemptWithTheSegmentCapWhenTheProducersBudgetCannotHoldAFragmentsSamples() {
     // Each one-byte sample takes 5 bytes of the fragment besides the heap it takes once built.
-    var samples = Math.toIntExact(ONE_SLOT_CAPACITY / (5 + Fragment.HEAP_BYTES_PER_SAMPLE) + 1);
+    var samples = Math.toIntExact(ONE_SLOT_CAPACITY / (5 + HEAP_BYTES_PER_SAMPLE) + 1);
     var output =
         IsoBoxes.concat(
             IsoBoxes.ftyp(),
@@ -2752,7 +2764,8 @@ class ProducerTest {
   @DisplayName(
       "Should build a fragment's samples only once the worker's budget also holds their heap when"
           + " another attempt's reservations leave room for the fragment's bytes alone")
-  void shouldBuildAFragmentsSamplesOnlyOnceTheWorkersBudgetAlsoHoldsTheirHeap() {
+  void
+      shouldBuildAFragmentsSamplesOnlyOnceTheWorkersBudgetAlsoHoldsTheirHeapWhenOtherReservationsLeaveRoomForItsBytesAlone() {
     var workerBudget = SegmentMemoryBudget.forSlots(1);
     var samples = 1_000;
     var initializationSegment =
@@ -2764,7 +2777,7 @@ class ProducerTest {
         ONE_SLOT_CAPACITY
             - initializationSegment.length
             - manySamples.length
-            - samples * Fragment.HEAP_BYTES_PER_SAMPLE / 2;
+            - samples * HEAP_BYTES_PER_SAMPLE / 2;
     assertThat(workerBudget.tryReserveAtOnce(otherAttempts)).isTrue();
 
     var producer = producerOfOneSecondSegments(process).memoryBudget(workerBudget).start();
@@ -2787,7 +2800,7 @@ class ProducerTest {
     // fill the budget exactly, so nothing is left for segment 0's new moof.
     var cappedFragmentPayload =
         Math.toIntExact(
-            SERVER_SEGMENT_CAP_BYTES - keyframeMoof(0).length - 8 - Fragment.HEAP_BYTES_PER_SAMPLE);
+            SERVER_SEGMENT_CAP_BYTES - keyframeMoof(0).length - 8 - HEAP_BYTES_PER_SAMPLE);
     var output =
         IsoBoxes.concat(
             IsoBoxes.ftyp(),
@@ -3428,20 +3441,20 @@ class ProducerTest {
             "both messages",
             both,
             List.of(
-                PlannedCopyOutputs.MASTERING_DISPLAY_SEI,
-                PlannedCopyOutputs.CONTENT_LIGHT_LEVEL_SEI)),
+                PlannedCopyOutputs.masteringDisplaySei(),
+                PlannedCopyOutputs.contentLightLevelSei())),
         new PlannedStaticMetadata(
             "only the mastering display",
             PlannedCopyOutputs.pqOutputBuilder()
                 .masteringDisplay(Optional.of(PlannedCopyOutputs.MASTERING_DISPLAY))
                 .build(),
-            List.of(PlannedCopyOutputs.MASTERING_DISPLAY_SEI)),
+            List.of(PlannedCopyOutputs.masteringDisplaySei())),
         new PlannedStaticMetadata(
             "only the content light level",
             PlannedCopyOutputs.pqOutputBuilder()
                 .contentLightLevel(Optional.of(PlannedCopyOutputs.CONTENT_LIGHT_LEVEL))
                 .build(),
-            List.of(PlannedCopyOutputs.CONTENT_LIGHT_LEVEL_SEI)),
+            List.of(PlannedCopyOutputs.contentLightLevelSei())),
         new PlannedStaticMetadata(
             "neither message", PlannedCopyOutputs.pqOutputBuilder().build(), List.of()));
   }
@@ -3526,22 +3539,28 @@ class ProducerTest {
       "Should replace the source's record with compatibility 1 and compression 0 when the copy"
           + " normalizes a profile 8 record with compatibility 6")
   void shouldReplaceTheSourcesRecordWhenTheCopyNormalizesAProfile8RecordWithCompatibility6() {
-    var output =
-        IsoBoxes.concat(
-            hevcInitializationSegment(
-                hevcEntryWithRecord("hvc1", "dvvC", PROFILE_8_COMPATIBILITY_6_RECORD)),
-            keyframeFragment(0, 1));
+    assertProfile81CopyKeepsSamples(
+        PROFILE_8_COMPATIBILITY_6_RECORD, Set.of(BitstreamRewrite.NORMALIZE_DOLBY_VISION_RECORD));
+  }
+
+  @Test
+  @DisplayName(
+      "Should deliver the source's record unchanged when the copy plans a Dolby Vision output"
+          + " without normalizing the record")
+  void shouldDeliverTheSourcesRecordUnchangedWhenTheCopyPlansDolbyVisionWithoutNormalizing() {
+    assertProfile81CopyKeepsSamples(PROFILE_8_LEVEL_6_PQ_RECORD, Set.of());
+  }
+
+  private void assertProfile81CopyKeepsSamples(
+      String sourceRecord, Set<BitstreamRewrite> rewrites) {
+    var entry = hevcEntryWithRecord("hvc1", "dvvC", sourceRecord);
+    var sample = HevcCopies.sample(HevcCopies.aud(), HevcCopies.slice(0), HevcCopies.rpu(0));
+    var fragment = HevcCopies.fragmentBuilder().startsWithKeyframe(true).video(0, sample).build();
+    var output = IsoBoxes.concat(hevcInitializationSegment(entry), fragment);
     var process = ScriptedProcess.builder().output(output).build();
     var copy =
-        dolbyVisionCopy(
-                HVC1_RECORD_CODEC_STRING,
-                PlannedCopyOutput.DolbyVisionOutput.builder()
-                    .profile(8)
-                    .level(6)
-                    .baseLayerCompatibilityId(1)
-                    .sampleEntry(PlannedCopyOutput.SampleEntry.HVC1)
-                    .build())
-            .bitstreamRewrites(Set.of(BitstreamRewrite.NORMALIZE_DOLBY_VISION_RECORD))
+        dolbyVisionCopy(HVC1_RECORD_CODEC_STRING, PlannedCopyOutputs.profile81Output())
+            .bitstreamRewrites(rewrites)
             .build();
 
     var producer = producerOfOneSecondSegments(process).videoDecision(copy).start();
@@ -3553,33 +3572,9 @@ class ProducerTest {
         .isEqualTo(
             hevcInitializationSegment(
                 hevcEntryWithRecord("hvc1", "dvvC", PROFILE_8_LEVEL_6_PQ_RECORD)));
-  }
-
-  @Test
-  @DisplayName(
-      "Should deliver the source's record unchanged when the copy plans a Dolby Vision output"
-          + " without normalizing the record")
-  void shouldDeliverTheSourcesRecordUnchangedWhenTheCopyPlansDolbyVisionWithoutNormalizing() {
-    var entry = hevcEntryWithRecord("hvc1", "dvvC", PROFILE_8_LEVEL_6_PQ_RECORD);
-    var output = IsoBoxes.concat(hevcInitializationSegment(entry), keyframeFragment(0, 1));
-    var process = ScriptedProcess.builder().output(output).build();
-    var copy =
-        dolbyVisionCopy(
-                HVC1_RECORD_CODEC_STRING,
-                PlannedCopyOutput.DolbyVisionOutput.builder()
-                    .profile(8)
-                    .level(6)
-                    .baseLayerCompatibilityId(1)
-                    .sampleEntry(PlannedCopyOutput.SampleEntry.HVC1)
-                    .build())
-            .build();
-
-    var producer = producerOfOneSecondSegments(process).videoDecision(copy).start();
-
-    assertThat(producer.outcome())
-        .succeedsWithin(OUTCOME_LIMIT)
-        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
-    assertThat(sink.contentOf("init.mp4")).isEqualTo(hevcInitializationSegment(entry));
+    assertThat(videoSamplesOf(sink, "segment0.m4s"))
+        .extracting(Sample::data)
+        .containsExactly(ByteBuffer.wrap(sample));
   }
 
   // The rewrite can make the initialization segment longer than the bytes that the reader reserved
@@ -3624,8 +3619,7 @@ class ProducerTest {
     // A profile 8 RPU, whose curves the conversion keeps, grows by the emulation prevention bytes
     // that the profile 8.1 colour matrices take.
     var source = SyntheticRpus.profile7().withoutResidual();
-    var converted =
-        DolbyVisionRpu.parse(ByteBuffer.wrap(source.escaped())).convertedToProfile81().write();
+    var converted = SyntheticRpus.convertedProfile8();
     assertThat(converted).hasSizeGreaterThan(source.escaped().length);
     var fragment =
         HevcCopies.fragmentBuilder()
@@ -5637,35 +5631,6 @@ class ProducerTest {
         .toList();
   }
 
-  // The NAL unit types of the hvcC arrays whose array_completeness bit is set.
-  private static Set<Integer> completeArrayTypes(byte[] initializationSegment) {
-    var sampleEntry =
-        CodecConfigurationReader.firstVideoSampleEntryOf(
-                new InitializationSegment(initializationSegment))
-            .orElseThrow();
-    var hvcC =
-        sampleEntry
-            .after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES)
-            .requiredChild("hvcC")
-            .fields();
-    hvcC.skip(CodecConfigurationReader.HVCC_FIELDS_BEFORE_ARRAYS);
-    var arrays = hvcC.u8();
-    var complete = new HashSet<Integer>();
-    for (var array = 0; array < arrays; array++) {
-      var completenessAndType = hvcC.u8();
-      var nalUnits = hvcC.u16();
-      for (var nalUnit = 0; nalUnit < nalUnits; nalUnit++) {
-        hvcC.skip(hvcC.u16());
-      }
-
-      if ((completenessAndType & 0x80) != 0) {
-        complete.add(completenessAndType & 0x3F);
-      }
-    }
-
-    return complete;
-  }
-
   // Whether a sample of 4-byte length-prefixed HEVC NAL units holds a VPS, an SPS or a PPS.
   private static boolean holdsParameterSet(ByteBuffer sample) {
     var data = sample.duplicate();
@@ -5696,7 +5661,7 @@ class ProducerTest {
 
   // What the reader admits for a fragment: its bytes and the heap of its samples.
   private static long heldBytesOf(byte[] fragment, int sampleCount) {
-    return fragment.length + Fragment.heapBytesOf(sampleCount);
+    return fragment.length + sampleCount * HEAP_BYTES_PER_SAMPLE;
   }
 
   private static Movie mediaSegmentOf(RecordingSegmentSink deliveries, String name) {
@@ -6063,7 +6028,7 @@ class ProducerTest {
     // their one sample each, whose second closes segment 0; returns the bytes to release for those
     // attempts.
     long leavingRoomForTheFirstTwoFragmentsIn(SegmentMemoryBudget workerBudget) {
-      var reserved = ONE_SLOT_CAPACITY - 2L * (fragmentBytes() + Fragment.HEAP_BYTES_PER_SAMPLE);
+      var reserved = ONE_SLOT_CAPACITY - 2L * (fragmentBytes() + HEAP_BYTES_PER_SAMPLE);
       assertThat(workerBudget.tryReserveAtOnce(reserved)).isTrue();
       return reserved;
     }

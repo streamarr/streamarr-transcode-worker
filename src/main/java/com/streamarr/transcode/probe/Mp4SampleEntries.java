@@ -1,15 +1,8 @@
 package com.streamarr.transcode.probe;
 
-import static com.streamarr.transcode.probe.Mp4MovieBox.child;
-import static com.streamarr.transcode.probe.Mp4MovieBox.children;
-import static com.streamarr.transcode.probe.Mp4MovieBox.skip;
-
+import com.streamarr.transcode.probe.container.mp4.Mp4File;
 import java.io.IOException;
-import java.nio.BufferUnderflowException;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -67,7 +60,7 @@ final class Mp4SampleEntries {
 
     Optional<Map<Long, Long>> counts;
     try {
-      counts = read(source);
+      counts = Mp4File.sampleEntryCounts(source);
     } catch (IOException failure) {
       log.warn("The probe could not read the MP4 sample entries of {}", source, failure);
       return false;
@@ -80,42 +73,5 @@ final class Mp4SampleEntries {
                     Optional.ofNullable(byTrack.get(trackId))
                         .ifPresent(count -> description.put(SAMPLE_ENTRY_COUNT_FIELD, count))));
     return true;
-  }
-
-  /**
-   * The number of sample entries of each track, by track ID. FFmpeg reads every trak, so an ID that
-   * several traks carry names no single track and gets no count.
-   */
-  private static Optional<Map<Long, Long>> read(Path source) throws IOException {
-    try (var channel = FileChannel.open(source, StandardOpenOption.READ)) {
-      var tracks = children(Mp4MovieBox.read(channel), "trak");
-      var trackIds = tracks.stream().map(Mp4MovieBox::trackId).toList();
-      var counts = new HashMap<Long, Long>();
-      for (var index = 0; index < tracks.size(); index++) {
-        var trackId = trackIds.get(index);
-        if (Collections.frequency(trackIds, trackId) == 1) {
-          sampleDescription(tracks.get(index))
-              .ifPresent(box -> counts.put(trackId, entryCount(box)));
-        }
-      }
-
-      return Optional.of(counts);
-    } catch (ContainerIndexException | BufferUnderflowException failure) {
-      log.warn("The probe could not read the MP4 sample entries of {}", source, failure);
-      return Optional.empty();
-    }
-  }
-
-  private static Optional<ByteBuffer> sampleDescription(ByteBuffer track) {
-    return child(track, "mdia")
-        .flatMap(media -> child(media, "minf"))
-        .flatMap(info -> child(info, "stbl"))
-        .flatMap(table -> child(table, "stsd"));
-  }
-
-  // The entry_count follows the box's version and flags.
-  private static long entryCount(ByteBuffer sampleDescription) {
-    skip(sampleDescription, 4);
-    return Integer.toUnsignedLong(sampleDescription.getInt());
   }
 }

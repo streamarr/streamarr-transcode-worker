@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
+import com.streamarr.transcode.engine.fmp4.HevcCopies;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fixtures.RecordingFixtures;
 import java.io.BufferedReader;

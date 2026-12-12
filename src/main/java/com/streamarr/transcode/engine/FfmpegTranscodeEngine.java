@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
+import com.streamarr.transcode.engine.fmp4.CopiedOpusPackets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -150,7 +152,8 @@ public class FfmpegTranscodeEngine {
                         .startOf(request.startSequenceNumber(), nanosecondsPerSecond)))
             .firstInterval(Duration.ofSeconds(Math.max(1, request.targetSegmentDuration())))
             .storedSeekPosition(request.seekPosition())
-            .holdsTheLastPicture(holdsLastFrame(request))
+            .holdsTheLastPicture(
+                request.transcodeDecision().videoDecision().holdsLastFrameToAdvertisedEnd())
             .build();
     var scan =
         KeyframeScan.builder()
@@ -160,11 +163,6 @@ public class FfmpegTranscodeEngine {
             .bytesRead(bytesRead)
             .build();
     return Optional.of(LastKeyframeSearch.readPosition(target, scan));
-  }
-
-  private static boolean holdsLastFrame(TranscodeRequest request) {
-    return request.transcodeDecision().videoDecision() instanceof VideoDecision.Encode encode
-        && encode.holdsLastFrameToAdvertisedEnd();
   }
 
   private void requireAvailableFfmpeg() {

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.streamarr.transcode.engine.VideoDynamicRange.CompatibleBase;
 import com.streamarr.transcode.engine.VideoDynamicRange.DolbyVisionRpuPlacement;
 import com.streamarr.transcode.engine.VideoDynamicRange.Presence;
+import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;

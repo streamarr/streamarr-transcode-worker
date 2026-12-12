@@ -1,8 +1,9 @@
 package com.streamarr.transcode.probe;
 
 import com.streamarr.transcode.probe.ChunkPackets.SixBlockDuration;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
 import com.streamarr.transcode.probe.KeyframePacketScan.Packet;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.StreamMeasurement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;

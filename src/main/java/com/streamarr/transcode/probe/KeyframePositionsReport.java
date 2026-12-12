@@ -10,8 +10,9 @@ import build.buf.gen.streamarr.transcode.v1.SourceStreamEnd;
 import build.buf.gen.streamarr.transcode.v1.StreamMeasurementSource;
 import build.buf.gen.streamarr.transcode.v1.StreamMeasurements;
 import com.google.protobuf.Duration;
-import com.streamarr.transcode.probe.KeyframeIndex.KeyframeTime;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.KeyframeIndex.KeyframeTime;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.StreamMeasurement;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
@@ -69,7 +70,8 @@ record KeyframePositionsReport(
             measured.stream()
                 .filter(stream -> stream.streamIndex() == streamIndex)
                 .findFirst()
-                .flatMap(StreamMeasurement::maximumFrameRate));
+                .flatMap(StreamMeasurement::fastestInterval)
+                .map(MaximumFrameRate::measured));
     var report = withPositions(zeroBased);
     if (!isReportable(measured, zeroBased.size())) {
       return report.setResult(result).build();

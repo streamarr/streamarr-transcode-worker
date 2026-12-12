@@ -398,9 +398,8 @@ class TranscodeWorkerHdrCopyTest {
   // with the typed failure that moves the server to the copy with Dolby Vision stripped.
   @Test
   @DisplayName(
-      "Should fail the attempt with the typed conversion failure when a picture of a copy that"
-          + " converts profile 7 holds no RPU")
-  void shouldFailTheAttemptWithTheTypedConversionFailureWhenAPictureOfAConvertingCopyHoldsNoRpu()
+      "Should report conversion failure without uploading media when the first picture lacks an RPU")
+  void shouldReportConversionFailureWithoutUploadingMediaWhenTheFirstPictureLacksAnRpu()
       throws Exception {
     var job = copyJobBuilderFor(HEVC_COPY);
     job.getDecisionBuilder()
@@ -426,6 +425,8 @@ class TranscodeWorkerHdrCopyTest {
                   .getJobAttemptFailed()
                   .getFailure())
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_DOLBY_VISION_CONVERSION_FAILED);
+      assertThat(connection.uploads())
+          .noneMatch(upload -> upload.metadata().getSegmentName().endsWith(".m4s"));
     }
   }
 

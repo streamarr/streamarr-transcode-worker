@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.Builder;
 import lombok.NonNull;
 
@@ -13,6 +14,9 @@ public sealed interface VideoDecision {
 
   /** The codec string that every initialization segment of the variant declares for its video. */
   String codecString();
+
+  /** Whether the job repeats the last picture to the advertised end. A copy never does. */
+  boolean holdsLastFrameToAdvertisedEnd();
 
   /** Whether the job lists the bitstream rewrite, which only a stream copy can. */
   default boolean lists(BitstreamRewrite rewrite) {
@@ -80,8 +84,19 @@ public sealed interface VideoDecision {
     }
 
     @Override
+    public boolean holdsLastFrameToAdvertisedEnd() {
+      return false;
+    }
+
+    @Override
     public boolean lists(BitstreamRewrite rewrite) {
       return bitstreamRewrites.contains(rewrite);
+    }
+
+    public Set<BitstreamRewrite> sampleRewrites() {
+      return bitstreamRewrites.stream()
+          .filter(BitstreamRewrite::rewritesSamples)
+          .collect(Collectors.toUnmodifiableSet());
     }
 
     // Lombok builder default — its generated setter assigns it

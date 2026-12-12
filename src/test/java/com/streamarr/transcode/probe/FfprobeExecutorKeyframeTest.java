@@ -841,6 +841,8 @@ class FfprobeExecutorKeyframeTest {
       "Should report the first video stream that is not a picture when audio and a picture precede"
           + " it")
   void shouldReportFirstVideoStreamThatIsNotPictureWhenAudioAndPicturePrecedeIt() {
+    var source = fixture("mp4-bframes-editlist.mp4");
+    var interval = "2.916667%+#1";
     var ffprobe =
         ScriptedFfprobe.builder()
             .streams(
@@ -854,11 +856,19 @@ class FfprobeExecutorKeyframeTest {
                   {"index":2,"codec_type":"video","codec_name":"h264","id":"0x1",
                    "disposition":{"attached_pic":0}}]}
                 """)
-            .packet("2.916667%+#1", MP4_LAST_KEYFRAME)
+            .packet(interval, MP4_LAST_KEYFRAME)
             .build();
 
-    var report = ffprobe.executor().probe(fixture("mp4-bframes-editlist.mp4"), keyframeRequest());
+    var report = ffprobe.executor().probe(source, keyframeRequest());
 
+    assertThat(ffprobe.intervalReads())
+        .anySatisfy(
+            read ->
+                assertThat(read)
+                    .containsSequence("-select_streams", "2")
+                    .containsSequence("-read_intervals", interval)
+                    .containsSequence("-show_entries", "packet=pts,dts,flags")
+                    .endsWith(source.toString()));
     assertThat(report.getResult().getMedia().getKeyframes().getPositions())
         .extracting(KeyframePositions::getStreamIndex, KeyframePositions::getKeyframeCount)
         .containsExactly(2, 4);
@@ -2010,6 +2020,18 @@ class FfprobeExecutorKeyframeTest {
     }
 
     @Test
+    @DisplayName("Should report 45 fps when the nearest listed rate exceeds the one-tick tolerance")
+    void shouldReport45FpsWhenTheNearestListedRateExceedsTheOneTickTolerance(
+        @TempDir Path directory) throws Exception {
+      // 900 / 20 = 45 fps. Even at 19 ticks the rate is only 47.37 fps, below 48000/1001.
+      var times = new SampleTimes(900, repeated(20, 24).boxed().toList());
+
+      var video = probedVideo(directory, UNAGREED_RATES, times);
+
+      assertThat(video.getMaximumFrameRate()).isEqualTo(fraction(45, 1));
+    }
+
+    @Test
     @DisplayName(
         "Should report no measured maximum when an undeclared stream has fewer than 25 pictures")
     void shouldReportNoMeasuredMaximumWhenAnUndeclaredStreamHasFewerThan25Pictures(
@@ -2487,6 +2509,39 @@ class FfprobeExecutorKeyframeTest {
   }
 
   @Test
+  @DisplayName("Should report scanned keyframes when a fragmented MP4 needs a packet scan")
+  void shouldReportScannedKeyframesWhenAFragmentedMp4NeedsAPacketScan() {
+    var source = fixture("mp4-fragmented.mp4");
+    var ffprobe =
+        ScriptedFfprobe.builder()
+            .streams(
+                """
+                {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","start_time":"0.000000"},
+                 "streams":[{"index":0,"codec_type":"video","codec_name":"h264","id":"0x1",
+                             "time_base":"1/12288","has_b_frames":2}]}
+                """)
+            .packetScan(
+                """
+                #tb 0: 1/12288
+                0, 0, 1024, 512, 100, 0x00000000
+                0, 512, 2560, 512, 50, 0x00000000, F=0x0
+                0, 12288, 13312, 512, 100, 0x00000000
+                """)
+            .build();
+
+    var indexed = ffprobe.executor().probe(source, keyframeRequest());
+    assertThat(indexed.getResult().getMedia().getKeyframes().getPacketScanRequired())
+        .isEqualTo(KeyframePacketScanReason.KEYFRAME_PACKET_SCAN_REASON_NO_CONTAINER_INDEX);
+    assertThat(ffprobe.packetScanArguments()).isEmpty();
+
+    var scanned = ffprobe.executor().probe(source, packetScanRequest());
+    assertThat(scanned.getResult().getMedia().getKeyframes().getPositions().getSource())
+        .isEqualTo(KeyframePositionSource.KEYFRAME_POSITION_SOURCE_PACKET_SCAN);
+    assertThat(scanned.getKeyframePresentationTimeDeltasList()).containsExactly(1024L, 12_288L);
+    assertThat(scanned.getKeyframeDecodeTimeDeltasList()).containsExactly(0L, 12_288L);
+  }
+
+  @Test
   @DisplayName("Should report no measurement when the MP4 is fragmented")
   void shouldReportNoMeasurementWhenMp4IsFragmented() {
     var ffprobe = ScriptedFfprobe.builder().streams(MP4_STREAMS).build();
@@ -2564,12 +2619,13 @@ class FfprobeExecutorKeyframeTest {
       String packetScanDiagnostics,
       int packetScanExitCode,
       boolean cancelAfterStreams,
+      List<List<String>> intervalReads,
       List<String> packetScanArguments,
       List<String> streamProbeArguments) {
 
-    // The arguments of the packet scan and of the ffprobe run that describes the streams, which
-    // this fake collects.
+    // Record the interval reads, packet scan and stream description independently.
     ScriptedFfprobe {
+      intervalReads = new ArrayList<>();
       packetScanArguments = new ArrayList<>();
       streamProbeArguments = new ArrayList<>();
     }
@@ -2582,6 +2638,7 @@ class FfprobeExecutorKeyframeTest {
       var arguments = command.arguments();
       var interval = arguments.indexOf("-read_intervals");
       if (interval >= 0) {
+        intervalReads.add(arguments);
         return new CompletedProcess(
             packets.getOrDefault(
                 arguments.get(interval + 1), anyPacket == null ? NO_PACKETS : anyPacket),

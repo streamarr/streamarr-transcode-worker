@@ -1,5 +1,6 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.engine.fmp4.ProducedSegment;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * the producer cancels it, or until it releases it regardless, refuse one, or throw an error from
  * one.
  */
-final class RecordingSegmentSink implements SegmentSink {
+public final class RecordingSegmentSink implements SegmentSink {
 
   private static final long HOLD_LIMIT_SECONDS = 10;
 
@@ -176,7 +177,7 @@ final class RecordingSegmentSink implements SegmentSink {
     return List.copyOf(mediaTimings);
   }
 
-  List<String> acceptedNames() {
+  public List<String> acceptedNames() {
     return accepted.stream().map(Accepted::name).toList();
   }
 
@@ -186,7 +187,7 @@ final class RecordingSegmentSink implements SegmentSink {
   }
 
   /** The bytes of the accepted segment at this path, as {@link #acceptedPaths()} lists it. */
-  byte[] contentOf(String path) {
+  public byte[] contentOf(String path) {
     return Optional.ofNullable(acceptedContent.get(path))
         .orElseThrow(() -> new AssertionError("the sink accepted no " + path));
   }
@@ -201,7 +202,7 @@ final class RecordingSegmentSink implements SegmentSink {
   }
 
   /** Every accepted segment's bytes, concatenated in delivery order. */
-  byte[] acceptedBytes() {
+  public byte[] acceptedBytes() {
     synchronized (acceptedBytes) {
       return acceptedBytes.toByteArray();
     }

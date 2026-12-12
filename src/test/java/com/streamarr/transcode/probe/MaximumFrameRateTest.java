@@ -8,6 +8,8 @@ import build.buf.gen.streamarr.transcode.v1.ProbeAttemptResult;
 import build.buf.gen.streamarr.transcode.v1.ProbeMediaInfo;
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
 import com.streamarr.transcode.probe.MaximumFrameRate.MeasuredFrameRate;
+import com.streamarr.transcode.probe.container.SustainedFrameInterval;
+import java.util.Optional;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
@@ -22,16 +24,20 @@ import org.junit.jupiter.params.provider.ValueSource;
 @DisplayName("Maximum Frame Rate Tests")
 class MaximumFrameRateTest {
 
+  private static Optional<MeasuredFrameRate> measured(long[] times, long timescale) {
+    return SustainedFrameInterval.fastest(times, timescale).map(MaximumFrameRate::measured);
+  }
+
   @Test
   @DisplayName("Should measure nothing when the stream has fewer than 25 pictures")
   void shouldMeasureNothingWhenTheStreamHasFewerThan25Pictures() {
-    assertThat(MaximumFrameRate.measured(LongStream.range(0, 24).toArray(), 1_000)).isEmpty();
+    assertThat(measured(LongStream.range(0, 24).toArray(), 1_000)).isEmpty();
   }
 
   @Test
   @DisplayName("Should measure nothing when every frame presents at once")
   void shouldMeasureNothingWhenEveryFramePresentsAtOnce() {
-    assertThat(MaximumFrameRate.measured(new long[25], 1_000)).isEmpty();
+    assertThat(measured(new long[25], 1_000)).isEmpty();
   }
 
   @ParameterizedTest
@@ -45,7 +51,7 @@ class MaximumFrameRateTest {
       times[interval + 1] = times[interval] + (fast ? 20 : 40);
     }
 
-    var measured = MaximumFrameRate.measured(times, 1_000);
+    var measured = measured(times, 1_000);
 
     assertThat(measured.map(MeasuredFrameRate::reported)).contains(ExactFraction.of(expectedRate));
   }
@@ -59,7 +65,7 @@ class MaximumFrameRateTest {
       times[frame] = times[frame - 1] + (frame % 3 == 0 ? 9 : 8);
     }
 
-    var measured = MaximumFrameRate.measured(times, 1_000);
+    var measured = measured(times, 1_000);
 
     assertThat(measured.map(MeasuredFrameRate::reported)).contains(ExactFraction.of(1_000, 9));
   }
@@ -67,7 +73,7 @@ class MaximumFrameRateTest {
   @Test
   @DisplayName("Should report 60 fps when 24 consecutive intervals each last one tick of 1/60 s")
   void shouldReport60FpsWhen24ConsecutiveIntervalsEachLastOneTickOf160S() {
-    var measured = MaximumFrameRate.measured(LongStream.range(0, 25).toArray(), 60);
+    var measured = measured(LongStream.range(0, 25).toArray(), 60);
 
     assertThat(measured.map(MeasuredFrameRate::reported)).contains(ExactFraction.of(60, 1));
   }
@@ -80,7 +86,7 @@ class MaximumFrameRateTest {
       times[frame] = times[frame - 1] + (frame > 16 && frame <= 24 ? 20 : 40);
     }
 
-    var measured = MaximumFrameRate.measured(times, 1_000);
+    var measured = measured(times, 1_000);
 
     assertThat(measured.map(MeasuredFrameRate::reported)).contains(ExactFraction.of(25, 1));
   }
@@ -94,7 +100,7 @@ class MaximumFrameRateTest {
     times[3] = 40;
     var original = times.clone();
 
-    var measured = MaximumFrameRate.measured(times, 1_000);
+    var measured = measured(times, 1_000);
 
     assertThat(times).containsExactly(original);
 
@@ -105,7 +111,7 @@ class MaximumFrameRateTest {
   @DisplayName("Should report no maximum when a term of the measured rate exceeds 32 bits")
   void shouldReportNoMaximumWhenATermOfTheMeasuredRateExceeds32Bits() {
     // 25 pictures one tick apart in a timescale of 2^32 - 1 ticks a second.
-    var measured = MaximumFrameRate.measured(LongStream.range(0, 25).toArray(), 4_294_967_295L);
+    var measured = measured(LongStream.range(0, 25).toArray(), 4_294_967_295L);
 
     var result = MaximumFrameRate.withMeasuredRate(probedVideo(), measured);
 
@@ -115,9 +121,7 @@ class MaximumFrameRateTest {
   @Test
   @DisplayName("Should report the measured rate when the chosen stream has no declared maximum")
   void shouldReportTheMeasuredRateWhenTheChosenStreamHasNoDeclaredMaximum() {
-    var measured =
-        MaximumFrameRate.measured(
-            LongStream.range(0, 25).map(frame -> frame * 1_500).toArray(), 90_000);
+    var measured = measured(LongStream.range(0, 25).map(frame -> frame * 1_500).toArray(), 90_000);
 
     var result = MaximumFrameRate.withMeasuredRate(probedVideo(), measured);
 
@@ -133,7 +137,7 @@ class MaximumFrameRateTest {
     var interval = rate.denominator().longValueExact();
     var times = LongStream.range(0, 1_001).map(frame -> frame * interval).toArray();
 
-    var measured = MaximumFrameRate.measured(times, timescale);
+    var measured = measured(times, timescale);
 
     assertThat(measured.map(MeasuredFrameRate::reported)).contains(rate);
   }
@@ -151,7 +155,7 @@ class MaximumFrameRateTest {
       times[interval + 1] = times[interval] + (interval < duplicates ? 0 : 40);
     }
 
-    assertThat(MaximumFrameRate.measured(times, 1_000).map(MeasuredFrameRate::reported))
+    assertThat(measured(times, 1_000).map(MeasuredFrameRate::reported))
         .contains(ExactFraction.of(25));
   }
 

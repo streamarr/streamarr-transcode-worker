@@ -1,6 +1,7 @@
 package com.streamarr.transcode.engine;
 
-import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4Exception;
+import com.streamarr.transcode.engine.fmp4.FragmentedMp4Exception.Reason;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.StandardProtocolFamily;

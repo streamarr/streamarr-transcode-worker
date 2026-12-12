@@ -1,7 +1,7 @@
 package com.streamarr.transcode.probe;
 
 import com.google.protobuf.Duration;
-import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
+import com.streamarr.transcode.probe.container.KeyframeIndex.TimeBase;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;

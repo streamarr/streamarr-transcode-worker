@@ -3,8 +3,7 @@ package com.streamarr.transcode.probe;
 import static com.streamarr.transcode.probe.FfprobeJson.number;
 import static com.streamarr.transcode.probe.FfprobeJson.text;
 
-import java.util.ArrayList;
-import java.util.List;
+import com.streamarr.transcode.probe.container.CopiedPacketRule;
 import java.util.concurrent.ExecutionException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -62,7 +61,9 @@ final class CopiedPacketCheck {
    */
   private PacketCopy firstAacPacketCopy(ProbedSource probed, int streamIndex)
       throws ExecutionException, InterruptedException {
-    var arguments = firstPacketRead(probed, streamIndex, List.of("packet=data", "-show_data"));
+    var arguments =
+        new SelectedStreamRead(probed.source(), streamIndex)
+            .firstPackets(1, "packet=data", "-show_data");
     var output = boundedFfprobe.run(arguments, FIRST_PACKET_OUTPUT_BYTES);
     if (output.isEmpty()) {
       return PacketCopy.UNREADABLE;
@@ -81,17 +82,5 @@ final class CopiedPacketCheck {
     var data = Extradata.dumped(packets.get(0).path("data").asString("")).orElse(new byte[0]);
     var isAdts = data.length > 2 && (data[0] & 0xFF) == 0xFF && (data[1] & 0xF0) == 0xF0;
     return keepsPacketsWhen(!isAdts);
-  }
-
-  /** The arguments of a read of the stream's first packet that shows the entries. */
-  static List<String> firstPacketRead(ProbedSource probed, int streamIndex, List<String> entries) {
-    var arguments = new ArrayList<>(List.of("-v", "quiet", "-print_format", "json"));
-    arguments.addAll(FfprobeExecutor.READ_LIMITS);
-    arguments.addAll(
-        List.of("-select_streams", String.valueOf(streamIndex), "-read_intervals", "%+#1"));
-    arguments.add("-show_entries");
-    arguments.addAll(entries);
-    arguments.add(probed.source().toString());
-    return arguments;
   }
 }
