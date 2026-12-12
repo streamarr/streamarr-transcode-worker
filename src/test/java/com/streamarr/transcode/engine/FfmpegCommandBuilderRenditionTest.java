@@ -2,6 +2,7 @@ package com.streamarr.transcode.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -1296,6 +1297,28 @@ class FfmpegCommandBuilderRenditionTest {
     assertThat(framecrc)
         .containsSubsequence("-c:a:0", "pcm_f32le", "-c:a:119", "pcm_f32le")
         .doesNotContain("-c:a:120");
+  }
+
+  @Test
+  @DisplayName("Should use playback's dither when a FLAC scan quantizes floating-point samples")
+  void shouldUsePlaybacksDitherWhenAFlacScanQuantizesFloatingPointSamples() {
+    var audio =
+        encode("flac", "stereo")
+            .outputBitDepth(OptionalInt.of(16))
+            .outputSampleRate(OptionalInt.of(48000))
+            .build();
+    var track =
+        startingAt(rendition(1, audio, source("aac", "stereo")), new StreamTime(0, 1, 1000));
+    var request =
+        request(decisionOf(TranscodeMode.AUDIO_TRANSCODE, track))
+            .exactSegmentStarts(Optional.of(new ExactSegmentStarts(List.of(0L, 6L), 1, 1)))
+            .build();
+
+    var playback = valueOf(variantOutput(command(request)), "-filter:a:0");
+    var scan = valueOf(new FlacScan(request, 1, BigDecimal.ZERO).arguments(), "-filter:a:0");
+
+    assertThat(playback).contains("dither_method=triangular");
+    assertThat(scan).isEqualTo(playback);
   }
 
   private List<String> command(TranscodeMode mode, AudioRendition... renditions) {

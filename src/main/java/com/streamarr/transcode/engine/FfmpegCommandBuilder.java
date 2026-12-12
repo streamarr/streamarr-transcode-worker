@@ -825,14 +825,14 @@ public class FfmpegCommandBuilder {
 
   // The video copy keeps the chosen video in use during the seek and shows where it landed.
   // A scan has no default track. Each encode counts from its own first sample.
-  static List<String> flacScanArguments(TranscodeRequest request, Optional<Duration> end) {
+  static List<String> flacScanArguments(
+      TranscodeRequest request, Duration until, List<String> input) {
     var cmd =
         new ArrayList<>(
             List.of("-nostdin", "-v", "error", "-xerror", COPY_TIMESTAMPS, START_AT_ZERO));
     var seek = inputSeekPosition(request);
-    end.ifPresent(
-        until -> cmd.addAll(List.of("-t", seekArgument(until.minus(seek).plusSeconds(1)))));
-    addSourceInput(cmd, request);
+    cmd.addAll(List.of("-t", seekArgument(until.minus(seek))));
+    addSourceInput(cmd, request, input);
     var decision = request.transcodeDecision();
     addRenditionStreamSelection(cmd, decision, 0);
     var position = 0;

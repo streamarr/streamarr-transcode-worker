@@ -94,7 +94,10 @@ record FlacBitrateScan(
     }
 
     var scan =
-        new FlacScan(encode(boundaries, audio.build()), chunk.getPresentationTimeDeltasCount());
+        new FlacScan(
+            encode(boundaries, audio.build()),
+            chunk.getPresentationTimeDeltasCount(),
+            starts.inputStart().seconds());
     if (!tools.runEncode(scan.arguments(), scan::take) || !scan.complete()) {
       return unavailable(BitrateScanFlacUnavailable.newBuilder());
     }
@@ -154,8 +157,8 @@ record FlacBitrateScan(
       }
 
       var read =
-          tools.readChosenAudioWithItsSampleRate(
-              source, String.valueOf(index), starts.inputStart());
+          tools.readScanAudio(
+              FlacScan.firstFramesInput(source, starts.inputStart().seconds()), index);
       if (read.facts().getIndex() != index || read.facts().getSampleRateHz() != rate) {
         return Optional.empty();
       }

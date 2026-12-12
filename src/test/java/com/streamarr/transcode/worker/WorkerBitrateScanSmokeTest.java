@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import tools.jackson.databind.ObjectMapper;
 
@@ -465,6 +467,87 @@ class WorkerBitrateScanSmokeTest {
                         .setStreamIndex(positions.streamIndex()))
                 .build());
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0,6", "30,60"})
+  @DisplayName("Should bound every input read when a track ends early and another starts late")
+  void shouldBoundEveryInputReadWhenATrackEndsEarlyAndAnotherStartsLate(int first, int end)
+      throws Exception {
+    var file = root.resolve("a track's timing.mkv");
+    synthesize(
+        file,
+        """
+        -f lavfi -i testsrc2=s=160x90:r=25:d=108.04
+        -itsoffset 0.007 -f lavfi -i sine=f=407:r=48000:d=108
+        -f lavfi -i sine=f=503:r=48000:d=1.2
+        -itsoffset 95 -f lavfi -i sine=f=602:r=48000:d=7
+        -map 0 -map 1 -map 2 -map 3 -c:v libx264 -threads:v 1 -g 25 -sc_threshold 0 -c:a pcm_s16le
+        """);
+    var chunk =
+        positions(file).chunk(first, end).clearMeasuredStreamIndexes().setMeasurementVersion(3);
+    for (var track = 1; track <= 3; track++) {
+      chunk.putFlacOutputsByStreamIndex(track, mono(48000, 16));
+    }
+
+    var counters = new ArrayList<Path>();
+    var report = flacReport(file, chunk, recordingReads(counters));
+
+    assertBoundedReads(file, counters);
+    var streams = report.getResult().getBitrateScanChunk().getMeasured().getStreamsList();
+    assertThat(streams)
+        .extracting(BitrateScanChunkStream::getPacketCount)
+        .containsExactly(20L * (end - first), first == 0 ? 24L : 0L, 0L);
+    var active = streams.getFirst();
+    assertThat(active.getFirstPresentationTime()).isEqualTo(first * 48000L + 336);
+    assertThat(active.getEndTime()).isEqualTo(end * 48000L + 336);
+    assertThat(streams.getLast().getMeasuredBytes()).isZero();
+    if (first > 0) {
+      assertThat(streams.get(1).getMeasuredBytes()).isZero();
+      return;
+    }
+
+    var reference = continuous(file, 1, mono(48000, 16));
+    assertThat(active.getMeasuredBytes())
+        .isEqualTo(reference.stream().limit(120).mapToLong(EncodedFrame::bytes).sum());
+  }
+
+  private static void assertBoundedReads(Path file, List<Path> counters) throws IOException {
+    var bytesRead = new LinkedHashMap<String, Long>();
+    var counter = Pattern.compile("Statistics: (\\d+) bytes read");
+    for (var path : counters) {
+      var bytes =
+          counter
+              .matcher(Files.readString(path))
+              .results()
+              .mapToLong(match -> Long.parseLong(match.group(1)))
+              .sum();
+      bytesRead.put(path.getFileName().toString(), bytes);
+    }
+
+    var size = Files.size(file);
+    assertThat(bytesRead.values())
+        .as("%s of %d bytes", bytesRead, size)
+        .isNotEmpty()
+        .allMatch(bytes -> bytes > 0 && bytes < size / 2);
+  }
+
+  private FfprobeExecutor recordingReads(List<Path> counters) {
+    return new FfprobeExecutor(
+        new ObjectMapper(),
+        command -> {
+          var tool = command.tool() == ProbeCommand.ProbeTool.FFMPEG ? "ffmpeg" : "ffprobe";
+          var path = root.resolve(tool + counters.size());
+          counters.add(path);
+          var args = new ArrayList<>(command.arguments());
+          args.set(args.indexOf("-v") + 1, "debug");
+          args.addFirst(tool);
+          try {
+            return new ProcessBuilder(args).redirectError(path.toFile()).start();
+          } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+          }
+        });
   }
 
   @Test

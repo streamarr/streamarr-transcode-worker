@@ -1,6 +1,10 @@
 package com.streamarr.transcode.engine;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -10,6 +14,7 @@ import lombok.NonNull;
 /** Counts FLAC frames of one bitrate scan chunk on the keyframes' exact presentation timeline. */
 public final class FlacScan {
   private static final Duration MAX_DURATION = Duration.ofSeconds(30);
+  private static final Duration FRAME_LOOKAHEAD = Duration.ofSeconds(1);
   private static final Pattern HEADER =
       Pattern.compile("#(tb|codec_id|channel_layout_name|media_type) (\\d+): (.+)");
   private final List<Track> tracks;
@@ -25,7 +30,7 @@ public final class FlacScan {
   private boolean reachedStart;
   private boolean reachedEnd;
 
-  public FlacScan(@NonNull TranscodeRequest request, int count) {
+  public FlacScan(@NonNull TranscodeRequest request, int count, @NonNull BigDecimal inputStart) {
     intervals = request.segmentIntervals();
     first = request.startSequenceNumber();
     start = intervals.startTimeOf(first);
@@ -37,12 +42,54 @@ public final class FlacScan {
       throw new IllegalArgumentException("FLAC chunk exceeds the duration bound");
     }
 
+    var until = end.orElse(limit).truncatedToNanoseconds().plus(FRAME_LOOKAHEAD);
     arguments =
-        FfmpegCommandBuilder.flacScanArguments(request, end.map(MediaTime::truncatedToNanoseconds));
+        FfmpegCommandBuilder.flacScanArguments(
+            request, until, input(request.sourcePath(), inputStart, until));
     tracks =
         request.transcodeDecision().renditions().stream()
             .map(track -> new Track(track, count))
             .toList();
+  }
+
+  /** The beginning of the same input, bounded even when a selected stream has no packets. */
+  public static List<String> firstFramesInput(
+      @NonNull Path source, @NonNull BigDecimal inputStart) {
+    return input(source, inputStart, FRAME_LOOKAHEAD);
+  }
+
+  // -t closes each stream separately. Concat's outpoint sends EOF to all decoders on the
+  // first DTS past the video boundary plus FFmpeg's 10 s interleave buffer and frame lookahead.
+  // An explicit duration lets the demuxer seek without reading the file up to the chunk.
+  private static List<String> input(Path source, BigDecimal inputStart, Duration until) {
+    var path = source.toAbsolutePath().toString();
+    if (path.contains("\n") || path.contains("\r")) {
+      throw new IllegalArgumentException("A concat file name must occupy one line");
+    }
+
+    var duration = BigDecimal.valueOf(until.plusSeconds(10).toNanos(), 9);
+    var script =
+        """
+        file 'file:%s'
+        duration %s
+        outpoint %s
+        """
+            .formatted(
+                path.replace("'", "'\\''"),
+                duration.toPlainString(),
+                inputStart.add(duration).toPlainString());
+    var data = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_8));
+    return List.of(
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-auto_convert",
+        "0",
+        "-protocol_whitelist",
+        "data,file",
+        "-i",
+        "data:text/plain;base64," + data);
   }
 
   public List<String> arguments() {
@@ -153,8 +200,11 @@ public final class FlacScan {
       var from = start.ceilIn(samples);
       var skipped = Math.max(0L, Math.ceilDiv(Math.subtractExact(from, origin), frameSize));
       firstFrame = Math.addExact(origin, Math.multiplyExact(skipped, frameSize));
+      // A stream with no packets in the read can still have a probed start of zero.
       startsInChunk =
-          origin >= from && (end.isEmpty() || origin < end.orElseThrow().ceilIn(samples));
+          track.sourceAudio().flatMap(SourceAudio::frames).isPresent()
+              && origin >= from
+              && (end.isEmpty() || origin < end.orElseThrow().ceilIn(samples));
       var channels = track.decision().channels();
       var depth = track.decision().outputBitDepth().orElseThrow();
       // FFmpeg's flac_get_max_frame_size includes the header, subframe headers and CRC.
@@ -184,6 +234,7 @@ public final class FlacScan {
       // The pinned encoder flushes one empty packet carrying the final STREAMINFO.
       if (duration == 0
           && size == 0
+          && pts == next.orElse(0)
           && fields.length == 7
           && fields[6].strip().matches("S=1, New Extradata, +34, 0x[0-9a-fA-F]{8}")) {
         finished = true;

@@ -16,12 +16,14 @@ import build.buf.gen.streamarr.transcode.v1.BitrateScanChunkStream;
 import build.buf.gen.streamarr.transcode.v1.FlacEncodeOutput;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReport;
 import build.buf.gen.streamarr.transcode.v1.ProbeFailure;
+import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.ProbeCommand;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.IntervalCounts;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.Keyframe;
 import com.streamarr.transcode.worker.support.BitrateScanChunks.Positions;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.ObjectMapper;
 
 @Tag("UnitTest")
@@ -57,6 +60,8 @@ class WorkerFlacBitrateScanTest {
   private static final String SOURCE =
       """
       {"format":{"start_time":"2.000"},
+       "frames":[{"pts":0,"nb_samples":1024},{"pts":21,"nb_samples":1024},
+                 {"pts":43,"nb_samples":1024}],
        "streams":[{"index":1,"codec_type":"video","time_base":"1/1000","start_pts":2000},
          {"index":0,"codec_type":"audio","codec_name":"flac","channels":2,
           "channel_layout":"stereo","sample_rate":"48000","bits_per_raw_sample":"24",
@@ -181,12 +186,23 @@ class WorkerFlacBitrateScanTest {
   private static Stream<Process> incompleteEncodes() {
     return Stream.of(
         processBuilder().stdout(LISTING).exitCode(1).build(),
+        ScriptedProcess.builder()
+            .output(LISTING.getBytes(StandardCharsets.UTF_8))
+            .stderr("Error during demuxing: Input/output error\n")
+            .exitCode(0)
+            .build(),
         processBuilder()
             .stdout(LISTING.replace("New Extradata, 34, 0x12345678", "New Extradata"))
             .build(),
         processBuilder().stdout(LISTING.replace("2, 100, 100, 40, 500, 0x12345678\n", "")).build(),
         processBuilder()
             .stdout(LISTING.replace("1, 4410, 4410, 2205, 140, 0x12345678\n", ""))
+            .build(),
+        processBuilder()
+            .stdout(
+                LISTING
+                    .replace("1, 4410, 4410, 2205, 140, 0x12345678\n", "")
+                    .replace("1, 6615, 6615", "1, 0, 0"))
             .build(),
         processBuilder().stdout(LISTING.replace("0, 0, 0, 2400, 905, 0x12345678\n", "")).build(),
         processBuilder().stdout(LISTING.replace("2: video", "2: audio")).build(),
@@ -281,7 +297,9 @@ class WorkerFlacBitrateScanTest {
     return Stream.of(
         chunk().clearPresentationTimeDeltas(),
         chunk().clearDecodeTimeDeltas(),
-        chunk().addAllPresentationTimeDeltas(Collections.nCopies(4094, 1L)),
+        chunk()
+            .addAllPresentationTimeDeltas(Collections.nCopies(4094, 1L))
+            .addAllDecodeTimeDeltas(Collections.nCopies(4094, 1L)),
         chunk().clearFlacOutputsByStreamIndex(),
         chunk().addMeasuredStreamIndexes(0),
         chunk().setChosenVideoStreamIndex(3),
@@ -305,8 +323,19 @@ class WorkerFlacBitrateScanTest {
         chunk().setPresentationTimeDeltas(1, 0),
         chunk().putFlacOutputsByStreamIndex(7, MAIN),
         chunk().setPresentationTimeDeltas(1, Long.MAX_VALUE),
-        chunk().setEndPresentationTime(200).setEndDecodeTime(200),
-        chunk().setEndPresentationTime(30001).setEndDecodeTime(30001));
+        chunk().setEndPresentationTime(200).setEndDecodeTime(200));
+  }
+
+  @Test
+  @DisplayName("Should withhold counts when the chunk spans more than thirty seconds")
+  void shouldWithholdCountsWhenTheChunkSpansMoreThanThirtySeconds() throws Exception {
+    var scan = chunk().setEndPresentationTime(30001).setEndDecodeTime(30001);
+    var video = LISTING.replace("2, 100, 100,", "2, 30001, 30001,");
+
+    var report = measure(scan, processBuilder().stdout(video).build());
+
+    assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
+    assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
   }
 
   @Test
@@ -316,6 +345,19 @@ class WorkerFlacBitrateScanTest {
     var listing =
         LISTING.replace("2, 0, 0,", "2, 3100, 3100,").replace("2, 100, 100,", "2, 3200, 3200,");
     var report = measure(scan, processBuilder().stdout(listing).build());
+    assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
+    assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"\n", "\r"})
+  @DisplayName("Should withhold counts when a source path could add another input line")
+  void shouldWithholdCountsWhenASourcePathCouldAddAnotherInputLine(String separator)
+      throws Exception {
+    root = Files.createDirectory(root.resolve("a'" + separator + "file 'b"));
+
+    var report = measure(chunk(), processBuilder().stdout(LISTING).build());
+
     assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
   }

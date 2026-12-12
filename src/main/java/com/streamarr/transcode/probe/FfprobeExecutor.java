@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -264,6 +265,14 @@ public final class FfprobeExecutor {
       JsonNode ffprobeOutput, InputStart inputStart) {
     return new ChosenAudioStream(
         audioStreamOf(ffprobeOutput), FirstAudioFrames.read(ffprobeOutput, inputStart));
+  }
+
+  /** A scan's bounded concat input presents the source's first frames relative to its start. */
+  public ChosenAudioStream readScanAudio(@NonNull List<String> input, int index)
+      throws ExecutionException, InterruptedException {
+    return chosenAudioStreamOf(
+        readAudioStream(input, String.valueOf(index), FIRST_FRAMES),
+        new InputStart(BigDecimal.ZERO));
   }
 
   private JsonNode readAudioStream(Path source, String streamSpecifier, List<String> options)
