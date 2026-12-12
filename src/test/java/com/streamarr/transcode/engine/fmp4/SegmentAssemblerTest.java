@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
+import lombok.Builder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -96,8 +97,18 @@ class SegmentAssemblerTest {
                 IsoBoxes.concat(
                     IsoBoxes.ftyp(),
                     IsoBoxes.videoAndAudioMoov(),
-                    keyframeWithAudio(0, 0, 24_000, 24_000),
-                    keyframeWithAudio(24_000, 48_000, 24_000, 24_000),
+                    KeyframeWithAudio.builder()
+                        .videoTime(0)
+                        .audioTime(0)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
+                    KeyframeWithAudio.builder()
+                        .videoTime(24_000)
+                        .audioTime(48_000)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
                     audioOnly(96_000, 24_000, 24_000),
                     audioOnly(144_000, 24_000, 24_000))));
     var assembler = assemblerOfOneSecondSegments().build();
@@ -367,8 +378,18 @@ class SegmentAssemblerTest {
             IsoBoxes.concat(
                 IsoBoxes.ftyp(),
                 IsoBoxes.videoAndAudioMoov(),
-                keyframeWithAudio(0, 0, 24_000),
-                keyframeWithAudio(VIDEO_TICKS_PER_SECOND * 3 / 2, 24_000, 24_000))));
+                KeyframeWithAudio.builder()
+                    .videoTime(0)
+                    .audioTime(0)
+                    .audioDurations(List.of(24_000))
+                    .build()
+                    .bytes(),
+                KeyframeWithAudio.builder()
+                    .videoTime(VIDEO_TICKS_PER_SECOND * 3 / 2)
+                    .audioTime(24_000)
+                    .audioDurations(List.of(24_000))
+                    .build()
+                    .bytes())));
   }
 
   private static SegmentAssembler.SegmentAssemblerBuilder encodeFromSegment1() {
@@ -389,7 +410,12 @@ class SegmentAssemblerTest {
                 IsoBoxes.concat(
                     IsoBoxes.ftyp(),
                     IsoBoxes.videoAndAudioMoov(),
-                    keyframeWithAudio(0, 0, 24_000, 24_000),
+                    KeyframeWithAudio.builder()
+                        .videoTime(0)
+                        .audioTime(0)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
                     IsoBoxes.concat(
                         IsoBoxes.moof(
                             IsoBoxes.videoTraf()
@@ -402,7 +428,12 @@ class SegmentAssemblerTest {
                                 .sampleDurations(List.of(24_000, 24_000))
                                 .build()),
                         IsoBoxes.mdat(3)),
-                    keyframeWithAudio(48_000, 96_000, 24_000, 24_000))));
+                    KeyframeWithAudio.builder()
+                        .videoTime(48_000)
+                        .audioTime(96_000)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes())));
     // 1 s slots: slot 1 holds no keyframe, so segment 0 runs from 0 s to 2 s.
     var assembler =
         assemblerOfOneSecondSegments()
@@ -437,7 +468,12 @@ class SegmentAssemblerTest {
                 IsoBoxes.concat(
                     IsoBoxes.ftyp(),
                     IsoBoxes.videoAndAudioMoov(),
-                    keyframeWithAudio(0, 0, 24_000, 24_000),
+                    KeyframeWithAudio.builder()
+                        .videoTime(0)
+                        .audioTime(0)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
                     IsoBoxes.concat(
                         IsoBoxes.moof(
                             IsoBoxes.videoTraf()
@@ -450,8 +486,18 @@ class SegmentAssemblerTest {
                                 .sampleDurations(List.of(24_000, 24_000))
                                 .build()),
                         IsoBoxes.mdat(3)),
-                    keyframeWithAudio(48_000, 96_000, 24_000, 24_000),
-                    keyframeWithAudio(72_000, 144_000, 24_000, 24_000),
+                    KeyframeWithAudio.builder()
+                        .videoTime(48_000)
+                        .audioTime(96_000)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
+                    KeyframeWithAudio.builder()
+                        .videoTime(72_000)
+                        .audioTime(144_000)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
                     audioOnly(192_000, 24_000, 24_000))));
     // 1 s slots: slot 1 holds no keyframe, so segment 0 runs from 0 s to 2 s, and the last listed
     // segment, 2, runs from 3 s to the advertised end at 4 s.
@@ -487,9 +533,24 @@ class SegmentAssemblerTest {
                 IsoBoxes.concat(
                     IsoBoxes.ftyp(),
                     IsoBoxes.videoAndAudioMoov(),
-                    keyframeWithAudio(0, 0, 24_000, 24_000),
-                    keyframeWithAudio(24_000, 48_000, 24_000, 24_000),
-                    keyframeWithAudio(48_000, 96_000, 24_000, 24_000))));
+                    KeyframeWithAudio.builder()
+                        .videoTime(0)
+                        .audioTime(0)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
+                    KeyframeWithAudio.builder()
+                        .videoTime(24_000)
+                        .audioTime(48_000)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
+                    KeyframeWithAudio.builder()
+                        .videoTime(48_000)
+                        .audioTime(96_000)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes())));
     // 1 s slots, one listed segment that ends at the advertised end at 2 s; the source's keyframe
     // at 2 s starts no segment that the playlist advertises.
     var assembler =
@@ -528,8 +589,18 @@ class SegmentAssemblerTest {
                 IsoBoxes.concat(
                     IsoBoxes.ftyp(),
                     IsoBoxes.videoAndAudioMoov(),
-                    keyframeWithAudio(0, 0, 24_000, 24_000),
-                    keyframeWithAudio(24_000, 48_000, 12_000, 12_000, 12_000, 12_000))));
+                    KeyframeWithAudio.builder()
+                        .videoTime(0)
+                        .audioTime(0)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
+                    KeyframeWithAudio.builder()
+                        .videoTime(24_000)
+                        .audioTime(48_000)
+                        .audioDurations(List.of(12_000, 12_000, 12_000, 12_000))
+                        .build()
+                        .bytes())));
     var assembler =
         assemblerOfOneSecondSegments()
             .paddedAudioEnd(Optional.of(Duration.ofMillis(1_500)))
@@ -560,7 +631,12 @@ class SegmentAssemblerTest {
                 IsoBoxes.concat(
                     IsoBoxes.ftyp(),
                     IsoBoxes.videoAndAudioMoov(),
-                    keyframeWithAudio(0, 0, 24_000, 24_000),
+                    KeyframeWithAudio.builder()
+                        .videoTime(0)
+                        .audioTime(0)
+                        .audioDurations(List.of(24_000, 24_000))
+                        .build()
+                        .bytes(),
                     IsoBoxes.concat(tail.toArray(byte[][]::new)))));
     var assembler = assemblerOfOneSecondSegments().maximumSegmentBytes(segmentCap).build();
 
@@ -649,7 +725,12 @@ class SegmentAssemblerTest {
                 IsoBoxes.concat(
                     IsoBoxes.ftyp(),
                     IsoBoxes.videoAndAudioMoov(),
-                    keyframeWithAudio(0, 0, 24_000),
+                    KeyframeWithAudio.builder()
+                        .videoTime(0)
+                        .audioTime(0)
+                        .audioDurations(List.of(24_000))
+                        .build()
+                        .bytes(),
                     halfSecondKeyframe(24_000),
                     audioOnlyOfSampleSize(24_000, LATE_AUDIO_SAMPLE_BYTES),
                     halfSecondKeyframe(48_000),
@@ -687,21 +768,24 @@ class SegmentAssemblerTest {
     return bytes.toByteArray();
   }
 
-  // A fragment of one second of video from a keyframe and the audio samples it carries.
-  private static byte[] keyframeWithAudio(
-      long videoTime, long audioTime, Integer... audioDurations) {
-    return IsoBoxes.concat(
-        IsoBoxes.moof(
-            IsoBoxes.videoTraf()
-                .baseMediaDecodeTime(videoTime)
-                .sampleDurations(List.of(Math.toIntExact(VIDEO_TICKS_PER_SECOND)))
-                .firstSampleFlags(IsoBoxes.SYNC_SAMPLE_FLAGS)
-                .build(),
-            IsoBoxes.audioTraf()
-                .baseMediaDecodeTime(audioTime)
-                .sampleDurations(List.of(audioDurations))
-                .build()),
-        IsoBoxes.mdat(1 + audioDurations.length));
+  /** A fragment of one second of video from a keyframe and the audio samples it carries. */
+  @Builder
+  private record KeyframeWithAudio(long videoTime, long audioTime, List<Integer> audioDurations) {
+
+    byte[] bytes() {
+      return IsoBoxes.concat(
+          IsoBoxes.moof(
+              IsoBoxes.videoTraf()
+                  .baseMediaDecodeTime(videoTime)
+                  .sampleDurations(List.of(Math.toIntExact(VIDEO_TICKS_PER_SECOND)))
+                  .firstSampleFlags(IsoBoxes.SYNC_SAMPLE_FLAGS)
+                  .build(),
+              IsoBoxes.audioTraf()
+                  .baseMediaDecodeTime(audioTime)
+                  .sampleDurations(audioDurations)
+                  .build()),
+          IsoBoxes.mdat(1 + audioDurations.size()));
+    }
   }
 
   private static byte[] halfSecondKeyframe(long videoTime) {
