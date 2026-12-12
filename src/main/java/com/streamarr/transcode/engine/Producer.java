@@ -349,24 +349,8 @@ public final class Producer {
   // Audio counts as well as video: when the video ends first, FFmpeg writes the rest of the audio
   // in fragments without video, and the output still advances.
   private void advanceOutputEnd(Mp4Unit unit) {
-    if (!(unit instanceof Fragment fragment)) {
-      return;
-    }
-
-    var tracks = fragment.tracks();
-    tracks.video().ifPresent(video -> advanceOutputEnd(fragment.videoSamples(), video.timescale()));
-    for (var index = 0; index < tracks.soundTracks().size(); index++) {
-      advanceOutputEnd(
-          fragment.soundTrackSamples().get(index).samples(),
-          tracks.soundTracks().get(index).timescale());
-    }
-  }
-
-  private void advanceOutputEnd(List<Sample> samples, long timescale) {
-    samples.stream()
-        .mapToLong(sample -> sample.presentationTime() + sample.duration())
-        .max()
-        .ifPresent(end -> outputEnd.accumulateAndGet(durationOf(end, timescale), Producer::later));
+    unit.forEachTrackEnd(
+        (end, timescale) -> outputEnd.accumulateAndGet(durationOf(end, timescale), Producer::later));
   }
 
   // A 32-bit timescale keeps the remainder's nanoseconds within a signed 64-bit value.
@@ -1214,7 +1198,7 @@ public final class Producer {
       return reservation;
     }
 
-    var segment = closedSegment.write(productionTimer);
+    var segment = closedSegment.write(productionTimer::lap);
     var deliveryHeldBytes = closedSegment.heldBytes() + closedSegment.additionalBytes();
     Delivery delivery;
     synchronized (lock) {

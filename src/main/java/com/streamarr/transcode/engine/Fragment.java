@@ -1,5 +1,8 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.engine.FragmentedMp4Exception.Reason;
+import java.math.BigInteger;
+
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -73,5 +76,34 @@ record Fragment(
   /** The shortest duration among the fragment's video samples, in the video track's timescale. */
   OptionalLong shortestVideoSampleDuration() {
     return videoSamples.stream().mapToLong(Sample::duration).min();
+  }
+
+  // SVT-AV1 can emit packets out of decode order; FFmpeg then rewrites their timestamps into
+  // samples of a tick or so, which fail to decode even when FFmpeg exits cleanly (upstream #2385).
+  Fragment requireNoShortVideoSample(OutputFrameRate frameRate) {
+    var timescale = videoStart().map(VideoStart::timescale);
+    var shortest = shortestVideoSampleDuration();
+    if (timescale.isEmpty() || shortest.isEmpty()) {
+      return this;
+    }
+
+    var twiceSample =
+        BigInteger.valueOf(shortest.getAsLong())
+            .multiply(BigInteger.TWO)
+            .multiply(BigInteger.valueOf(frameRate.numerator()));
+    var frame =
+        BigInteger.valueOf(timescale.orElseThrow()).multiply(BigInteger.valueOf(frameRate.denominator()));
+    if (twiceSample.compareTo(frame) >= 0) {
+      return this;
+    }
+
+    throw new FragmentedMp4Exception(
+        Reason.SHORT_VIDEO_SAMPLE,
+        "a video sample of "
+            + shortest.getAsLong()
+            + " ticks lasts less than half a frame at "
+            + frameRate.ffmpegArgument()
+            + " frames per second and a timescale of "
+            + timescale.orElseThrow());
   }
 }

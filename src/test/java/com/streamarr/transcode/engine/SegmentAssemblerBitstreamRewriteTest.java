@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import java.time.Duration;
+
 import static com.streamarr.transcode.engine.HevcCopies.PREFIX_SEI;
 import static com.streamarr.transcode.engine.HevcCopies.SUFFIX_SEI;
 import static com.streamarr.transcode.engine.HevcCopies.TRAIL_R;
@@ -466,7 +468,7 @@ class SegmentAssemblerBitstreamRewriteTest {
     assertThat(closed)
         .singleElement()
         .isInstanceOfSatisfying(
-            ClosedSegment.Initialization.class,
+            ClosedInitialization.class,
             delivered ->
                 assertThat(delivered.segment().bytes())
                     .isEqualTo(av1SegmentWithConfigurationObus(keptObus).bytes()));
@@ -514,7 +516,7 @@ class SegmentAssemblerBitstreamRewriteTest {
     assertThat(closed)
         .singleElement()
         .isInstanceOfSatisfying(
-            ClosedSegment.Initialization.class,
+            ClosedInitialization.class,
             delivered -> assertThat(delivered.segment().bytes()).isEqualTo(segment.bytes()));
   }
 
@@ -1234,7 +1236,7 @@ class SegmentAssemblerBitstreamRewriteTest {
 
   private static byte[] bytesOf(ClosedSegment segment) {
     var bytes = new ByteArrayOutputStream();
-    for (ByteBuffer part : segment.write(new ProductionTimer(MonotonicClock.system())).content()) {
+    for (ByteBuffer part : segment.write(() -> Duration.ZERO).content()) {
       var copy = new byte[part.remaining()];
       part.get(copy);
       bytes.writeBytes(copy);

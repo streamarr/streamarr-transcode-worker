@@ -125,7 +125,7 @@ class SegmentAssemblerAv1SequenceHeaderTest {
     assertThat(heldBytes).isEqualTo(readBytes);
     assertThat(firstClosing.closedSegments().getFirst())
         .isInstanceOfSatisfying(
-            ClosedSegment.Initialization.class,
+            ClosedInitialization.class,
             initialization -> assertThat(initialization.heldBytes()).isEqualTo(readBytes));
     assertThat(assembler.heldBytes()).isEqualTo(stream.fragments().getFirst().heldBytes());
   }
@@ -142,7 +142,7 @@ class SegmentAssemblerAv1SequenceHeaderTest {
     assertThat(closed)
         .singleElement()
         .isInstanceOfSatisfying(
-            ClosedSegment.Initialization.class,
+            ClosedInitialization.class,
             initialization -> assertThat(initialization.segment()).isEqualTo(segment));
   }
 
@@ -160,7 +160,7 @@ class SegmentAssemblerAv1SequenceHeaderTest {
 
     assertThat(closed.getFirst())
         .isInstanceOfSatisfying(
-            ClosedSegment.Initialization.class,
+            ClosedInitialization.class,
             initialization ->
                 assertThat(hex(configurationObusOf(initialization.segment())))
                     .isEqualToIgnoringCase(delivered));
@@ -280,7 +280,7 @@ class SegmentAssemblerAv1SequenceHeaderTest {
     var withVideo = assembler.accept(output.fragments().get(1)).closedSegments();
 
     assertThat(audioOnly).isEmpty();
-    assertThat(withVideo).first().isInstanceOf(ClosedSegment.Initialization.class);
+    assertThat(withVideo).first().isInstanceOf(ClosedInitialization.class);
   }
 
   @Test
@@ -409,8 +409,8 @@ class SegmentAssemblerAv1SequenceHeaderTest {
       }
     }
 
-    assertThat(closed).first().isInstanceOf(ClosedSegment.Initialization.class);
-    return ((ClosedSegment.Initialization) closed.getFirst()).segment();
+    assertThat(closed).first().isInstanceOf(ClosedInitialization.class);
+    return ((ClosedInitialization) closed.getFirst()).segment();
   }
 
   private static Mp4Stream read(String file) {

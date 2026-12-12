@@ -1,10 +1,7 @@
 package com.streamarr.transcode.engine;
 
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -124,33 +121,7 @@ final class EncodeFeatureCheck {
 
   /** Whether FFmpeg's output declares the feature's picture format and colour description. */
   boolean passes(byte[] output) {
-    var initialization = initializationOf(output);
-    if (initialization.isEmpty()) {
-      return false;
-    }
-
-    try {
-      var sampleEntry =
-          CodecConfigurationReader.firstVideoSampleEntryOf(initialization.get()).orElse(null);
-      if (sampleEntry == null
-          || !CodecConfigurationReader.videoOf(sampleEntry)
-              .pictureFormat()
-              .equals(Optional.of(TEN_BIT_420))) {
-        return false;
-      }
-
-      return HdrTransfer.of(encode.outputDynamicRange())
-          .map(
-              transfer ->
-                  CodecConfigurationReader.colourDescriptionOf(sampleEntry)
-                      .equals(
-                          Optional.of(
-                              new CodecConfigurationReader.ColourDescription(
-                                  9, transfer.transferCharacteristics(), 9))))
-          .orElse(true);
-    } catch (FragmentedMp4Exception _) {
-      return false;
-    }
+    return EncodeOutputCheck.passes(output, TEN_BIT_420, encode.outputDynamicRange());
   }
 
   // The reshape's source is Dolby Vision without a compatible base; every other test encodes a
@@ -178,26 +149,5 @@ final class EncodeFeatureCheck {
         };
     return new VideoDynamicRange(
         base, VideoDynamicRange.Presence.ABSENT, new VideoDynamicRange.DolbyVision.Absent());
-  }
-
-  // The top-level boxes up to and including the moov; empty when the output holds no moov.
-  private static Optional<InitializationSegment> initializationOf(byte[] output) {
-    var boxes = ByteBuffer.wrap(output);
-    while (boxes.remaining() >= 8) {
-      var start = boxes.position();
-      var size = Integer.toUnsignedLong(boxes.getInt());
-      var type = new byte[4];
-      boxes.get(type);
-      if (size < 8 || size > output.length - start) {
-        return Optional.empty();
-      }
-
-      boxes.position(start + (int) size);
-      if (new String(type, StandardCharsets.US_ASCII).equals("moov")) {
-        return Optional.of(new InitializationSegment(Arrays.copyOf(output, boxes.position())));
-      }
-    }
-
-    return Optional.empty();
   }
 }

@@ -178,11 +178,11 @@ final class SegmentAssembler {
     return Closing.of(initialization.closedWith(checked));
   }
 
-  private ClosedSegment.Initialization delivered(long readBytes, InitializationSegment delivered) {
+  private ClosedInitialization delivered(long readBytes, InitializationSegment delivered) {
     requireWithinTheCap(delivered);
     VideoOutputCheck.requireMatch(videoDecision, delivered);
     sampleRewrite = VideoSampleRewrite.of(videoDecision, delivered, maximumSegmentBytes);
-    return new ClosedSegment.Initialization(delivered, readBytes);
+    return new ClosedInitialization(delivered, readBytes);
   }
 
   /**
@@ -348,7 +348,7 @@ final class SegmentAssembler {
 
   private Fragment checkedForShortSamples(Fragment fragment) {
     return encodedFrameRate
-        .map(frameRate -> frameRate.requireNoShortVideoSample(fragment))
+        .map(fragment::requireNoShortVideoSample)
         .orElse(fragment);
   }
 
@@ -459,7 +459,7 @@ final class SegmentAssembler {
   private record ReadInitialization(RenditionSplit split, long readBytes) {
 
     // The variant's segment as delivered, then each rendition's.
-    List<ClosedSegment> closedWith(ClosedSegment.Initialization variant) {
+    List<ClosedSegment> closedWith(ClosedInitialization variant) {
       return Stream.<ClosedSegment>concat(Stream.of(variant), split.renditions().stream()).toList();
     }
   }

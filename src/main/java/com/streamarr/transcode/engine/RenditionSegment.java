@@ -1,5 +1,8 @@
 package com.streamarr.transcode.engine;
 
+import java.time.Duration;
+import java.util.function.Supplier;
+
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,7 +51,7 @@ final class RenditionSegment implements ClosedSegment {
   }
 
   @Override
-  public ProducedSegment write(ProductionTimer timer) {
+  public ProducedSegment write(Supplier<Duration> lap) {
     var parts = new ArrayList<ByteBuffer>();
     parts.add(ByteBuffer.wrap(MovieFragmentWriter.header(sequenceNumber + 1L, tracks)));
     parts.addAll(CarriedSample.bytesOf(samples));

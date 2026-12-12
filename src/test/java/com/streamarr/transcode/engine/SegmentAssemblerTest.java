@@ -669,7 +669,7 @@ class SegmentAssemblerTest {
 
   private static byte[] bytesOf(ClosedSegment segment) {
     var bytes = new ByteArrayOutputStream();
-    for (ByteBuffer part : segment.write(new ProductionTimer(MonotonicClock.system())).content()) {
+    for (ByteBuffer part : segment.write(() -> Duration.ZERO).content()) {
       var copy = new byte[part.remaining()];
       part.get(copy);
       bytes.writeBytes(copy);

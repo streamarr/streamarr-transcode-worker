@@ -1,5 +1,7 @@
 package com.streamarr.transcode.engine;
 
+import java.util.function.Supplier;
+
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -64,13 +66,13 @@ final class RebuiltSegment implements ClosedSegment {
   }
 
   @Override
-  public ProducedSegment write(ProductionTimer timer) {
+  public ProducedSegment write(Supplier<Duration> lap) {
     var parts = new ArrayList<ByteBuffer>();
     parts.add(ByteBuffer.wrap(MovieFragmentWriter.header(sequenceNumber + 1L, tracks)));
     parts.addAll(CarriedSample.bytesOf(videoSamples));
     parts.addAll(CarriedSample.bytesOf(audioSamples));
     return ProducedSegment.Media.of(
-        sequenceNumber, parts, new ProductionTiming(mediaDuration(), timer.lap()));
+        sequenceNumber, parts, new ProductionTiming(mediaDuration(), lap.get()));
   }
 
   // The video samples run from the keyframe that opens the segment to the keyframe that opens the

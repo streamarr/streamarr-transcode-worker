@@ -14,7 +14,7 @@ import lombok.NonNull;
  */
 record RenditionSplit(
     @NonNull InitializationSegment variant,
-    @NonNull List<ClosedSegment.RenditionInitialization> renditions) {
+    @NonNull List<RenditionInitialization> renditions) {
 
   private static final String VIDEO_HANDLER = "vide";
   private static final String SOUND_HANDLER = "soun";
@@ -65,7 +65,7 @@ record RenditionSplit(
                     Optional.ofNullable(droppedPrimingSamples.get(rendition.renditionStreamIndex()))
                         .map(
                             dropped ->
-                                new ClosedSegment.RenditionInitialization(
+                                new RenditionInitialization(
                                     rendition.renditionStreamIndex(),
                                     InitializationSegmentSplit.withOpusPreSkipLoweredBy(
                                         rendition.segment(), dropped)))
@@ -73,12 +73,12 @@ record RenditionSplit(
             .toList());
   }
 
-  private static List<ClosedSegment.RenditionInitialization> renditionsOf(
+  private static List<RenditionInitialization> renditionsOf(
       List<InitializationSegment> split, List<Integer> renditionStreamIndexes) {
     return IntStream.range(0, renditionStreamIndexes.size())
         .mapToObj(
             index ->
-                new ClosedSegment.RenditionInitialization(
+                new RenditionInitialization(
                     renditionStreamIndexes.get(index), split.get(index + 1)))
         .toList();
   }
