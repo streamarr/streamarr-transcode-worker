@@ -2020,6 +2020,18 @@ class FfprobeExecutorKeyframeTest {
     }
 
     @Test
+    @DisplayName("Should report 45 fps when the nearest listed rate exceeds the one-tick tolerance")
+    void shouldReport45FpsWhenTheNearestListedRateExceedsTheOneTickTolerance(
+        @TempDir Path directory) throws Exception {
+      // 900 / 20 = 45 fps. Even at 19 ticks the rate is only 47.37 fps, below 48000/1001.
+      var times = new SampleTimes(900, repeated(20, 24).boxed().toList());
+
+      var video = probedVideo(directory, UNAGREED_RATES, times);
+
+      assertThat(video.getMaximumFrameRate()).isEqualTo(fraction(45, 1));
+    }
+
+    @Test
     @DisplayName(
         "Should report no measured maximum when an undeclared stream has fewer than 25 pictures")
     void shouldReportNoMeasuredMaximumWhenAnUndeclaredStreamHasFewerThan25Pictures(
