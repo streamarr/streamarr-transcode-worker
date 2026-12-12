@@ -26,9 +26,10 @@ import com.streamarr.transcode.engine.VideoDecision;
 import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.probe.ProbeReports;
 import com.streamarr.transcode.probe.SourceStarts;
+import java.io.IOException;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -53,10 +54,11 @@ record FlacBitrateScan(
 
     try {
       return measure(chunk);
-    } catch (InterruptedException _) {
+    } catch (InterruptedException | ClosedByInterruptException _) {
       Thread.currentThread().interrupt();
       throw new CancellationException("FLAC scan interrupted");
     } catch (ExecutionException
+        | IOException
         | ArithmeticException
         | IllegalArgumentException
         | FfprobeExecutor.ChosenAudioException _) {
@@ -76,12 +78,10 @@ record FlacBitrateScan(
   }
 
   private ProbeAttemptReport measure(BitrateScanChunk chunk)
-      throws ExecutionException, InterruptedException {
+      throws ExecutionException, InterruptedException, IOException {
     var boundaries = boundaries(chunk);
     var outputs = new TreeMap<>(chunk.getFlacOutputsByStreamIndexMap());
-    var used = new HashSet<>(outputs.keySet());
-    used.add(chunk.getChosenVideoStreamIndex());
-    var starts = tools.readSourceStarts(source, used);
+    var starts = tools.readScanStarts(source, chunk, PREROLL_SECONDS);
     var audio = AudioRenditions.builder().defaultTrackStreamIndex(outputs.firstKey());
     for (var entry : outputs.entrySet()) {
       var index = entry.getKey();

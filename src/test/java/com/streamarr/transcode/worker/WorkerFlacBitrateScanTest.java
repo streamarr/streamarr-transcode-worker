@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.ObjectMapper;
@@ -366,9 +367,49 @@ class WorkerFlacBitrateScanTest {
     var scan = chunk().setFirstChunk(false).setPresentationTimeDeltas(0, 3050);
     var listing =
         LISTING.replace("2, 0, 0,", "2, 3100, 3100,").replace("2, 100, 100,", "2, 3200, 3200,");
-    var report = measure(scan, processBuilder().stdout(listing).build());
+    var report = seek("mkv-libavformat.mkv", scan, listing);
     assertThat(report.getResult().getBitrateScanChunk().hasFlacUnavailable()).isTrue();
     assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "mkv-libavformat.mkv,3050,true",
+    "mp4-bframes-editlist.mp4,3050,true",
+    "mkv-pipe.mkv,3050,false",
+    "mp4-fragmented.mp4,3050,false",
+    "avi.avi,3050,false",
+    "mkv-libavformat.mkv,45000,false"
+  })
+  @DisplayName("Should measure a later chunk only when the video index covers the seek")
+  void shouldMeasureALaterChunkOnlyWhenTheVideoIndexCoversTheSeek(
+      String fixture, int first, boolean covered) throws Exception {
+    var scan = chunk().setFirstChunk(false).setPresentationTimeDeltas(0, first);
+    var listing = LISTING.replace("2, 100, 100,", "2, 0, " + (first + 150) + ",");
+
+    var report = seek(fixture, scan, listing);
+
+    var result = report.getResult().getBitrateScanChunk();
+    assertThat(result.hasMeasured()).isEqualTo(covered);
+    assertThat(result.hasFlacUnavailable()).isNotEqualTo(covered);
+  }
+
+  private static ProbeAttemptReport seek(
+      String fixture, BitrateScanChunk.Builder scan, String listing) throws Exception {
+    var format =
+        switch (fixture.substring(fixture.lastIndexOf('.') + 1)) {
+          case "mkv" -> "matroska,webm";
+          case "mp4" -> "mov,mp4,m4a,3gp,3g2,mj2";
+          default -> "avi";
+        };
+    var source =
+        SOURCE
+            .replace("\"format\":{", "\"format\":{\"format_name\":\"" + format + "\",")
+            .replace("\"index\":1", "\"index\":1,\"id\":\"0x1\"");
+    return BitrateScanChunks.throughWorker(
+        Path.of("src/test/resources/keyframes", fixture).toAbsolutePath(),
+        request(scan),
+        tools(processBuilder().stdout(listing).build(), source));
   }
 
   @ParameterizedTest

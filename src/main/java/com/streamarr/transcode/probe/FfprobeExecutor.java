@@ -2,11 +2,13 @@ package com.streamarr.transcode.probe;
 
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 
+import build.buf.gen.streamarr.transcode.v1.BitrateScanChunk;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReport;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptResult;
 import build.buf.gen.streamarr.transcode.v1.ProbeFailure;
 import build.buf.gen.streamarr.transcode.v1.ProbeRequest;
 import build.buf.gen.streamarr.transcode.v1.ProbeStreamInfo;
+import com.streamarr.transcode.probe.KeyframeIndex.TimeBase;
 import com.streamarr.transcode.probe.ProbeCommand.ProbeTool;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -18,6 +20,7 @@ import java.nio.channels.ClosedByInterruptException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -71,6 +74,7 @@ public final class FfprobeExecutor {
   private static final String READ_INTERVALS = "-read_intervals";
   private static final String TIMELINE =
       "format=format_name,start_time:stream=index,start_time,start_pts,time_base";
+  private static final TimeBase MICROSECONDS = new TimeBase(1, 1_000_000);
 
   // The run decodes the stream's first packets beside reading the stream's facts.
   private static final List<String> FIRST_FRAMES =
@@ -318,6 +322,62 @@ public final class FfprobeExecutor {
   public SourceStarts readSourceStarts(@NonNull Path source, @NonNull Set<Integer> usedStreams)
       throws ExecutionException, InterruptedException {
     return SourceStarts.read(readTimeline(source, TIMELINE), usedStreams);
+  }
+
+  /** A later FLAC read needs a seekable video index before FFmpeg can open the input. */
+  public SourceStarts readScanStarts(
+      @NonNull Path source, @NonNull BitrateScanChunk chunk, int prerollSeconds)
+      throws ExecutionException, InterruptedException, IOException {
+    var streams = new HashSet<>(chunk.getFlacOutputsByStreamIndexMap().keySet());
+    streams.add(chunk.getChosenVideoStreamIndex());
+    var base = new TimeBase(chunk.getTimeBaseNumerator(), chunk.getTimeBaseDenominator());
+    var first = chunk.getFirstChunk() ? 0 : chunk.getPresentationTimeDeltas(0);
+    var seek = base.rescaleUp(first, MICROSECONDS) - prerollSeconds * 1_000_000L;
+    if (seek <= 0) {
+      return readSourceStarts(source, streams);
+    }
+
+    var timeline =
+        readTimeline(source, TIMELINE + ",codec_type,id:stream_disposition=attached_pic");
+    var starts = SourceStarts.read(timeline, streams);
+    var video =
+        ChosenVideoStream.find(timeline.path("streams"))
+            .filter(stream -> stream.streamIndex() == chunk.getChosenVideoStreamIndex())
+            .orElseThrow(() -> new ChosenAudioException("Missing video for FLAC seek"));
+    var index =
+        switch (timeline.path("format").path("format_name").asString("")) {
+          case ProbedSource.MATROSKA_FORMAT -> MatroskaCueReader.read(source, video.videoOrdinal());
+          case ProbedSource.MP4_FORMAT ->
+              Mp4SyncSampleReader.read(
+                  source,
+                  video
+                      .trackId()
+                      .orElseThrow(() -> new ChosenAudioException("Missing MP4 video track ID")));
+          default -> throw new ChosenAudioException("No trusted index for FLAC seek");
+        };
+    if (!(index instanceof KeyframeIndex.Listed listed)
+        || !coversSeek(listed, starts.inputStart().ticks(MICROSECONDS), seek)) {
+      throw new ChosenAudioException("No nearby indexed video keyframe for FLAC seek");
+    }
+
+    return starts;
+  }
+
+  // Beyond the last cue the demuxer may extend the index by reading packets. Allow a GOP
+  // of at most one chunk before the target, including FFmpeg's 3/23 s rollback for B-frames.
+  private static boolean coversSeek(KeyframeIndex.Listed index, long origin, long seek) {
+    var target = Math.addExact(origin, seek);
+    var last = index.keyframes().getLast().presentationTime();
+    if (index.timeBase().rescaleUp(last, MICROSECONDS) < target) {
+      return false;
+    }
+
+    var earliest = Math.subtractExact(target, 30_000_000);
+    var latest = Math.addExact(origin, Math.max(0, seek - 131_000));
+    return index.keyframes().reversed().stream()
+        .mapToLong(frame -> index.timeBase().rescaleUp(frame.presentationTime(), MICROSECONDS))
+        .takeWhile(time -> time >= earliest)
+        .anyMatch(time -> time <= latest);
   }
 
   private JsonNode readTimeline(Path source, String entries)

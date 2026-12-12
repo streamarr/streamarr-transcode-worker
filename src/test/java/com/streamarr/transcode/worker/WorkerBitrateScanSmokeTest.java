@@ -42,6 +42,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.ObjectMapper;
 
 @Tag("SmokeTest")
@@ -539,6 +540,48 @@ class WorkerBitrateScanSmokeTest {
         .as("%s of %d bytes", bytesRead, size)
         .isNotEmpty()
         .allMatch(bytes -> bytes > 0 && bytes < size / 2);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @DisplayName(
+      "Should decline later FLAC chunks before starting an encoder when Matroska has no cues")
+  void shouldDeclineLaterFlacChunksBeforeStartingAnEncoderWhenMatroskaHasNoCues(boolean live)
+      throws Exception {
+    var file = root.resolve(live ? "uncued.mkv" : "indexed.mkv");
+    synthesize(
+        file,
+        """
+        -f lavfi -i testsrc2=s=160x90:r=25:d=108.04
+        -f lavfi -i sine=f=407:r=48000:d=108.012 -f lavfi -i sine=f=503:r=48000:d=1.2
+        -map 0 -map 1 -map 2 -c:v libx264 -threads:v 1 -g 25 -sc_threshold 0 -c:a pcm_s16le -live %d
+        """
+            .formatted(live ? 1 : 0));
+    var grid = positions(file);
+    for (var first : List.of(0, 30, 60, 90, 108)) {
+      var chunk =
+          grid.chunk(first, Math.min(first + 6, grid.keyframes().size()))
+              .clearMeasuredStreamIndexes()
+              .setMeasurementVersion(3)
+              .putFlacOutputsByStreamIndex(1, mono(48000, 16))
+              .putFlacOutputsByStreamIndex(2, mono(48000, 16));
+      var counters = new ArrayList<Path>();
+      var report = BitrateScanChunks.throughWorker(file, request(chunk), recordingReads(counters));
+      var result = report.getResult().getBitrateScanChunk();
+
+      assertBoundedReads(file, counters);
+      if (live && first > 0) {
+        assertThat(result.hasFlacUnavailable()).as("from %d s", first).isTrue();
+        assertThat(report.getStreamMeasurementIntervalsList()).isEmpty();
+        assertThat(counters).noneMatch(path -> path.getFileName().toString().startsWith("ffmpeg"));
+        continue;
+      }
+
+      assertThat(result.getMeasured().getStreamsList())
+          .as("from %d s", first)
+          .extracting(BitrateScanChunkStream::getPacketCount)
+          .containsExactly(first == 108 ? 1L : 120L, first == 0 ? 24L : 0L);
+    }
   }
 
   private FfprobeExecutor recordingReads(List<Path> counters) {
