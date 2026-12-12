@@ -1,7 +1,6 @@
 package com.streamarr.transcode.probe;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
@@ -56,19 +55,16 @@ final class CaptionDataProbe {
   /** The keyframes that the stream's first packets decode to; empty when ffprobe fails. */
   private Optional<List<JsonNode>> read(Path source, int streamIndex)
       throws ExecutionException, InterruptedException {
-    var arguments = new ArrayList<>(List.of("-v", "quiet", "-print_format", "json"));
-    arguments.addAll(FfprobeExecutor.READ_LIMITS);
-    arguments.addAll(
-        List.of(
-            "-select_streams",
-            String.valueOf(streamIndex),
-            "-skip_frame",
-            "nokey",
-            "-read_intervals",
-            "%+#" + PACKETS,
-            "-show_entries",
-            FRAME_ENTRIES,
-            source.toString()));
+    var arguments =
+        new SelectedStreamRead(source, streamIndex)
+            .jsonWithinReadLimits(
+                List.of(
+                    "-skip_frame",
+                    "nokey",
+                    "-read_intervals",
+                    "%+#" + PACKETS,
+                    "-show_entries",
+                    FRAME_ENTRIES));
     var bounded = ffprobe.run(arguments, MAXIMUM_OUTPUT_BYTES);
     if (bounded.isEmpty()) {
       log.warn("ffprobe's keyframe read of {} printed more than the probe holds", source);

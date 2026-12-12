@@ -233,7 +233,7 @@ final class BitrateScanChunkRun {
         throws ExecutionException, InterruptedException {
       var output =
           boundedFfprobe.run(
-              CopiedPacketCheck.firstPacketRead(probed, streamIndex, List.of("packet=pts")),
+              new SelectedStreamRead(probed.source(), streamIndex).firstPackets(1, "packet=pts"),
               FIRST_PACKET_TIME_OUTPUT_BYTES);
       if (output.isEmpty() || output.get().exitCode() != 0) {
         return OptionalLong.empty();

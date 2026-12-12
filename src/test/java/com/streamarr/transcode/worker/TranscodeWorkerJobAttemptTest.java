@@ -210,14 +210,15 @@ class TranscodeWorkerJobAttemptTest {
     }
   }
 
-  @Test
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({"TRANSCODE_MODE_REMUX, copy", "TRANSCODE_MODE_VIDEO_TRANSCODE, libx264"})
   @DisplayName(
       "Should upload every segment FFmpeg writes as fragmented MP4 when the attempt completes")
-  void shouldUploadEverySegmentFfmpegWritesAsFragmentedMp4WhenTheAttemptCompletes()
-      throws Exception {
+  void shouldUploadEverySegmentFfmpegWritesAsFragmentedMp4WhenTheAttemptCompletes(
+      TranscodeMode mode, String videoEncoder) throws Exception {
     var recording = recording(ENCODED_RECORDING);
     var launcher = ScriptedProcessLauncher.writing(ENCODED_RECORDING);
-    var job = variantJobBuilder().build();
+    var job = variantJobBuilder(mode).build();
 
     try (var worker = worker(launcher)) {
       worker.start("localhost", 1);
@@ -225,7 +226,9 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(connection, job);
 
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
-      assertThat(launcher.hasLaunched(fromProto(job.getJobAttemptId()))).isTrue();
+      assertThat(launcher.mediaCommand(fromProto(job.getJobAttemptId())))
+          .containsSequence("-c:v", videoEncoder)
+          .noneMatch(argument -> argument.contains("tpad="));
       assertThat(connection.uploads())
           .extracting(upload -> upload.metadata().getSegmentName())
           .containsExactlyElementsOf(uploadNames(recording));
@@ -245,6 +248,41 @@ class TranscodeWorkerJobAttemptTest {
               });
       assertCarriesTheRecordedSamples(uploadedBytes(connection), recording);
     }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidFirstMediaData")
+  @DisplayName("Should fail without uploading a media segment when the first mdat is invalid")
+  void shouldFailWithoutUploadingAMediaSegmentWhenTheFirstMdatIsInvalid(
+      String damage, byte[] output) throws Exception {
+    var launcher =
+        new ScriptedProcessLauncher(_ -> ScriptedProcess.builder().output(output).build());
+    try (var worker = worker(launcher)) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      startVariant(connection, variantJobBuilder().build());
+
+      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED);
+      assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_TRANSCODE_FAILED);
+      assertThat(connection.uploads())
+          .extracting(upload -> upload.metadata().getSegmentName())
+          .containsExactly("init.mp4");
+    }
+  }
+
+  static Stream<Arguments> invalidFirstMediaData() {
+    var recording = bytesOf(ENCODED_RECORDING);
+    var mdat =
+        TopLevelBoxes.of(recording).stream()
+            .filter(box -> box.type().equals("mdat"))
+            .findFirst()
+            .orElseThrow();
+    var unsized = Arrays.copyOf(recording, mdat.end());
+    ByteBuffer.wrap(unsized).putInt(mdat.start(), 0);
+    return Stream.of(
+        Arguments.of("size zero with all sample bytes present", unsized),
+        Arguments.of("one byte missing", Arrays.copyOf(recording, mdat.end() - 1)));
   }
 
   @ParameterizedTest(name = "{0}, {1}")
@@ -2739,7 +2777,7 @@ class TranscodeWorkerJobAttemptTest {
         : LongStream.empty();
   }
 
-  // The video's keyframes stop at 10 s and its pictures at 20 s, before segment 4's start at 24 s.
+  // The video's keyframes stop at 10 s and its pictures at 20 s, before segment 5's start at 30 s.
   @Test
   @DisplayName(
       "Should start FFmpeg reading from the keyframe 0.5 s before the video's last keyframe when a"
@@ -2748,23 +2786,60 @@ class TranscodeWorkerJobAttemptTest {
       throws Exception {
     var source =
         new ScriptedKeyframeSource(ScriptedKeyframeSource.keyframesEveryTwoSecondsUpTo(10), 20);
+    var output = recording("01-encode-cfr-seek30.fmp4");
+    var encode =
+        ScriptedProcess.builder()
+            .output(bytesOf(output.file()))
+            .stderr(
+                """
+                Stream mapping:
+                  Stream #0:2 -> #1:0 (copy)
+                  Stream #0:1 -> #1:1 (copy)
+                #tb 0: 1/1000
+                #tb 1: 1/1000
+                0, 19960, 19960, 40, 1000, 0x0a1b2c3d, F=0x0
+                1, 65980, 65980, 20, 300, 0x0a1b2c3d
+                """)
+            .build();
     var launcher =
         ScriptedProcessLauncher.forCommands(
-            (command, _) ->
-                isKeyframeScan(command)
-                    ? source.scan(command)
-                    : ScriptedProcessLauncher.runningProcessBuilder().build());
-    var job = heldJobSearchingForItsKeyframe().build();
+            (command, _) -> isKeyframeScan(command) ? source.scan(command) : encode);
+    var job = variantJobBuilder(TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE);
+    job.getDecisionBuilder()
+        .getVideoBuilder()
+        .setStreamIndex(2)
+        .setHoldLastFrameToAdvertisedEnd(true);
+    job.getDecisionBuilder().getAudioBuilder().setStreamIndex(1);
+    job.getExecutionBuilder()
+        .setStartSequenceNumber(5)
+        .setOutputFrameRate(Fraction.newBuilder().setNumerator(24_000).setDenominator(1001))
+        .getReadFromLastKeyframePresentingAtOrBeforeBuilder()
+        .setSeconds(29)
+        .setNanos(500_000_000);
+    job.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(66);
 
     try (var worker = worker(launcher)) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
-      startVariant(connection, job);
+      startVariant(connection, job.build());
 
-      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED);
-      assertThat(launcher.commands(fromProto(job.getJobAttemptId())).getLast())
+      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+      var command = launcher.mediaCommand(fromProto(job.getJobAttemptId()));
+      assertThat(command)
           .as("the encode reads from the decode time of the keyframe at 8 s")
-          .containsSubsequence("-ss", "7.917", "-i");
+          .containsSubsequence("-ss", "7.917", "-i")
+          .containsSequence("-map", "0:2");
+      // The hold starts encoding at the seek (7.917 s), before the first requested segment.
+      assertThat(command.get(command.indexOf("-vf") + 1))
+          .endsWith("tpad=stop=-1:stop_mode=clone,trim=start_pts=190:end_pts=1583");
+      assertThat(connection.uploads())
+          .extracting(upload -> upload.metadata().getSegmentName())
+          .containsExactlyElementsOf(uploadNames(output));
+      var completed = lastEvent(connection).getJobAttemptCompleted();
+      assertThat(completed.hasSourceEndedEarly()).isFalse();
+      assertThat(completed.getStreamEndsList())
+          .containsExactlyInAnyOrder(
+              streamEnd(2, Duration.ofSeconds(20)), streamEnd(1, Duration.ofSeconds(66)));
     }
   }
 

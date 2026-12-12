@@ -1,8 +1,6 @@
 package com.streamarr.transcode.probe;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.ExecutionException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -60,18 +58,9 @@ final class FirstPacketsProbe {
       return;
     }
 
-    var arguments = new ArrayList<>(List.of("-v", "quiet", "-print_format", "json"));
-    arguments.addAll(FfprobeExecutor.READ_LIMITS);
-    arguments.addAll(
-        List.of(
-            "-select_streams",
-            String.valueOf(chosen.get().streamIndex()),
-            "-read_intervals",
-            "%+#" + count,
-            "-show_entries",
-            "packet=pts,data:packet_side_data=side_data_type",
-            "-show_data",
-            source.toString()));
+    var arguments =
+        new SelectedStreamRead(source, chosen.get().streamIndex())
+            .firstPackets(count, "packet=pts,data:packet_side_data=side_data_type", "-show_data");
     var bounded = ffprobe.run(arguments, MAXIMUM_OUTPUT_BYTES);
     if (bounded.isEmpty()) {
       log.warn("ffprobe's first-packets read of {} printed more than the probe holds", source);

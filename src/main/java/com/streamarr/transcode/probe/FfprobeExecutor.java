@@ -61,11 +61,9 @@ public final class FfprobeExecutor {
   static final List<String> READ_LIMITS =
       Stream.concat(STREAM_READ_LIMITS.stream(), MPEG_TS_READ_LIMITS.stream()).toList();
 
-  private static final List<String> QUIET_JSON_OUTPUT =
-      List.of("-v", "quiet", "-print_format", "json");
+  static final List<String> QUIET_JSON_OUTPUT = List.of("-v", "quiet", "-print_format", "json");
 
   private static final String SHOW_STREAMS = "-show_streams";
-  private static final String SELECT_STREAMS = "-select_streams";
   private static final String SHOW_ENTRIES = "-show_entries";
   private static final String READ_INTERVALS = "-read_intervals";
 
@@ -244,9 +242,7 @@ public final class FfprobeExecutor {
   public CopiedAudioStream readCopiedAudioAndItsFirstPackets(
       @NonNull Path source, @NonNull String streamSpecifier)
       throws ExecutionException, InterruptedException {
-    var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
-    arguments.addAll(FIRST_PACKETS);
-    arguments.addAll(List.of(SHOW_STREAMS, SELECT_STREAMS, streamSpecifier, source.toString()));
+    var arguments = audioStreamArguments(source, streamSpecifier, FIRST_PACKETS);
     var output =
         runWithinOutputBudget(arguments, CopiedAudioStream.MAXIMUM_OUTPUT_BYTES)
             .orElseThrow(
@@ -266,12 +262,17 @@ public final class FfprobeExecutor {
         audioStreamOf(ffprobeOutput), FirstAudioFrames.read(ffprobeOutput, inputStart));
   }
 
+  private static List<String> audioStreamArguments(
+      Path source, String streamSpecifier, List<String> options) {
+    var prefix = new ArrayList<>(QUIET_JSON_OUTPUT);
+    prefix.addAll(options);
+    prefix.add(SHOW_STREAMS);
+    return new SelectedStreamRead(source, streamSpecifier).arguments(prefix, List.of());
+  }
+
   private JsonNode readAudioStream(Path source, String streamSpecifier, List<String> options)
       throws ExecutionException, InterruptedException {
-    var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
-    arguments.addAll(options);
-    arguments.addAll(List.of(SHOW_STREAMS, SELECT_STREAMS, streamSpecifier, source.toString()));
-    var output = run(arguments);
+    var output = run(audioStreamArguments(source, streamSpecifier, options));
     if (output.exitCode() != 0) {
       throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
     }
@@ -322,16 +323,14 @@ public final class FfprobeExecutor {
   public Optional<FirstSampleTime> readFirstSampleTime(
       @NonNull Path source, @NonNull String streamSpecifier, @NonNull InputStart inputStart)
       throws ExecutionException, InterruptedException {
-    var arguments = new ArrayList<>(QUIET_JSON_OUTPUT);
-    arguments.addAll(
-        List.of(
-            SELECT_STREAMS,
-            streamSpecifier,
-            READ_INTERVALS,
-            "%+#1",
-            SHOW_ENTRIES,
-            "stream=codec_type,time_base:packet=pts",
-            source.toString()));
+    var arguments =
+        new SelectedStreamRead(source, streamSpecifier)
+            .json(
+                List.of(
+                    READ_INTERVALS,
+                    "%+#1",
+                    SHOW_ENTRIES,
+                    "stream=codec_type,time_base:packet=pts"));
     var output = run(arguments);
     if (output.exitCode() != 0) {
       throw new ChosenAudioException("ffprobe exited with code " + output.exitCode());
@@ -542,18 +541,16 @@ public final class FfprobeExecutor {
   private List<String> packetTimings(Path source, int streamIndex)
       throws ExecutionException, InterruptedException {
     var arguments =
-        List.of(
-            "-v",
-            ERRORS_ONLY,
-            SELECT_STREAMS,
-            String.valueOf(streamIndex),
-            READ_INTERVALS,
-            "%+30",
-            SHOW_ENTRIES,
-            "packet=pts,dts,size,flags",
-            "-of",
-            "csv=p=0",
-            source.toString());
+        new SelectedStreamRead(source, streamIndex)
+            .arguments(
+                List.of("-v", ERRORS_ONLY),
+                List.of(
+                    READ_INTERVALS,
+                    "%+30",
+                    SHOW_ENTRIES,
+                    "packet=pts,dts,size,flags",
+                    "-of",
+                    "csv=p=0"));
     var process = processFactory.apply(new ProbeCommand(ProbeTool.FFPROBE, arguments));
     var lines = new ArrayList<String>();
     var stopped = new AtomicBoolean();

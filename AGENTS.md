@@ -140,15 +140,16 @@ read is a check-then-act race. Check and act inside one synchronized section, as
 - Use text blocks (`"""`) for multi-line strings in tests (ffprobe JSON fixtures, scripted executables)
 
 ## Architecture Rules
-- Four packages under `com.streamarr.transcode`: `engine` (FFmpeg command building, the producer that reads FFmpeg's fragmented MP4 output, capability detection, subtitle extraction in `engine.subtitle`), `probe` (ffprobe execution and result mapping), `protocol` (contract helpers such as `ProtoUuid` and `WorkerIdentityMetadata`), and `worker` (session, job mapping, settings, Spring Boot application, Actuator health)
-- `worker` depends on `engine`, `probe`, and `protocol`; those three depend on nothing in this repository — not on `worker` and not on each other
+- Under `com.streamarr.transcode`, `worker` owns the session, job mapping, settings, Spring Boot application and Actuator health. It calls `engine` (FFmpeg commands, fragmented MP4 production, capability detection and subtitle extraction in `engine.subtitle`), `probe` (ffprobe execution and result mapping) and `protocol` (contract helpers). None calls back into `worker`.
+- `engine` and `probe` depend on `codec` for HEVC codec strings. Keep byte extraction, validation and tag selection in each reader. The worker-local `codec` package uses only plain Java values.
+- Keep `engine`, `probe` and `protocol` independent of each other. The probe uses generated report types. Within `probe`, only `FfprobeExecutor` may call `ProtoUuid.fromProto` for the probe attempt ID until attempt setup supplies the UUID.
 - `engine` must NEVER import Spring, gRPC, or the generated contract SDK (`build.buf.gen.streamarr.transcode.v1`). `WorkerVariantJobMapper` translates a contract `VariantJob` into the engine's own `TranscodeRequest`; contract types stop there
 - Spring stays in `worker` (`TranscodeWorkerApplication`, `WorkerActuatorConfiguration`, and `SessionAcceptanceTimeoutFailureAnalyzer`, which Spring Boot loads from `META-INF/spring.factories` to report a startup failure). Everything else is plain Java constructed by those beans
 - gRPC (`io.grpc`) stays in `worker` and `protocol`. Transport construction goes through the `WorkerRuntime` seam so tests can substitute `ScriptedWorkerRuntime` without a socket
 - Media sources arrive as a namespace id and relative key. `WorkerMediaSourceResolver` resolves them under the configured source root and rejects anything that escapes it, including through symlinks. Never pass a server-supplied path to a process unresolved
 - Settings are read once at startup by `TranscodeWorkerSettings.fromEnvironment`, which fails fast on a missing or malformed value. FFmpeg and ffprobe are validated before the worker registers, so a worker never advertises a capability it cannot run
 - The Actuator port serves orchestrator health checks only. The server never dials it, and readiness (`workerSession`) requires an accepted session — a fully occupied worker remains ready
-- `ArchitectureTest` (ArchUnit) enforces the Spring rule; the other rules are upheld by review until it covers them
+- `ArchitectureTest` (ArchUnit) checks Spring usage, engine and probe dependencies, codec independence and both callers of the HEVC formatter.
 
 ## Domain Language
 - The shared glossary is [`CONTEXT.md`](https://github.com/streamarr/streamarr-adr/blob/main/CONTEXT.md) in the canonical

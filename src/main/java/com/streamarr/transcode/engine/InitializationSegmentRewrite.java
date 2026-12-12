@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 /**
  * Rewrites the initialization segment that FFmpeg writes into the one the producer delivers. It
@@ -132,10 +131,7 @@ final class InitializationSegmentRewrite {
       return Optional.empty();
     }
 
-    var sampleRewrites =
-        copy.bitstreamRewrites().stream()
-            .filter(BitstreamRewrite::rewritesSamples)
-            .collect(Collectors.toUnmodifiableSet());
+    var sampleRewrites = copy.sampleRewrites();
     if (sampleRewrites.isEmpty()) {
       return Optional.empty();
     }

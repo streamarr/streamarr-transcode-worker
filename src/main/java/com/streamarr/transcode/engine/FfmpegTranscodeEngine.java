@@ -150,7 +150,8 @@ public class FfmpegTranscodeEngine {
                         .startOf(request.startSequenceNumber(), nanosecondsPerSecond)))
             .firstInterval(Duration.ofSeconds(Math.max(1, request.targetSegmentDuration())))
             .storedSeekPosition(request.seekPosition())
-            .holdsTheLastPicture(holdsLastFrame(request))
+            .holdsTheLastPicture(
+                request.transcodeDecision().videoDecision().holdsLastFrameToAdvertisedEnd())
             .build();
     var scan =
         KeyframeScan.builder()
@@ -160,11 +161,6 @@ public class FfmpegTranscodeEngine {
             .bytesRead(bytesRead)
             .build();
     return Optional.of(LastKeyframeSearch.readPosition(target, scan));
-  }
-
-  private static boolean holdsLastFrame(TranscodeRequest request) {
-    return request.transcodeDecision().videoDecision() instanceof VideoDecision.Encode encode
-        && encode.holdsLastFrameToAdvertisedEnd();
   }
 
   private void requireAvailableFfmpeg() {

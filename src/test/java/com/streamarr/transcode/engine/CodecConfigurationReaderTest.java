@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvFileSource;
 import org.junit.jupiter.params.provider.CsvSource;
 
 /**
@@ -204,19 +205,12 @@ class CodecConfigurationReaderTest {
             new Video(codecString, Optional.of(new PictureFormat(bitDepth, chromaSubsampling))));
   }
 
-  @ParameterizedTest(name = "{2}")
-  @CsvSource({
-    "41, 900000000000, hvc1.A1.4.L93.90",
-    "A2, B00000000001, hvc1.B2.4.H93.B0.0.0.0.0.1",
-    "E2, 000000000000, hvc1.C2.4.H93"
-  })
-  @DisplayName("Should name the profile space, tier and constraint bytes that hvcC declares")
-  void shouldNameTheProfileSpaceTierAndConstraintBytesThatHvccDeclares(
-      String spaceTierAndProfile, String constraints, String codecString) {
-    var hvcC =
-        box(
-            "hvcC",
-            hex("01" + spaceTierAndProfile + "20000000" + constraints + "5D" + "F000FCFEFAF8"));
+  @ParameterizedTest(name = "{1}")
+  @CsvFileSource(resources = "/codec/hevc.csv")
+  @DisplayName("Should name the profile space, tier and constraint bytes when hvcC declares them")
+  void shouldNameTheProfileSpaceTierAndConstraintBytesWhenHvccDeclaresThem(
+      String generalProfile, String codecString) {
+    var hvcC = box("hvcC", hex("01" + generalProfile + "F000FCFEFAF8"));
 
     assertThat(
             CodecConfigurationReader.tracksOf(
@@ -266,10 +260,13 @@ class CodecConfigurationReaderTest {
     "MP3, 0, 00, 6B, '', mp4a.6B",
     "AAC without a decoder specific info, 0, 00, 40, '', mp4a.40",
     "version 1 of the sound description, 1, 00, 40, 1010, mp4a.40.2",
-    "version 2 of the sound description, 2, 00, 40, 1010, mp4a.40.2"
+    "version 2 of the sound description, 2, 00, 40, 1010, mp4a.40.2",
+    "an unknown version with esds at the version 0 offset, 3, 00, 40, 1190, mp4a.40.2"
   })
-  @DisplayName("Should build the mp4a codec string from the esds descriptors")
-  void shouldBuildTheMp4aCodecStringFromTheEsdsDescriptors(
+  @DisplayName(
+      "Should build the mp4a codec string from the esds descriptors when the sound description"
+          + " holds them")
+  void shouldBuildTheMp4aCodecStringFromTheEsdsDescriptorsWhenTheSoundDescriptionHoldsThem(
       String description,
       int soundDescriptionVersion,
       String esFlags,
@@ -313,6 +310,22 @@ class CodecConfigurationReaderTest {
     var segment = withAudioSampleEntry(box("mp4a", fields, extra, esds));
 
     assertThat(CodecConfigurationReader.tracksOf(segment)).containsExactly(new Audio(codecString));
+  }
+
+  @Test
+  @DisplayName("Should reject the initialization segment when only a wave box holds the esds")
+  void shouldRejectTheInitializationSegmentWhenOnlyAWaveBoxHoldsTheEsds() {
+    // Source inspection accepts this QuickTime layout. Output requires a direct esds child.
+    var fields = concat(new byte[8], hex("0001"), new byte[18], new byte[16]);
+    var esds = fullBox("esds", 0, hex("031900010004114015000000000000000000000005021190060102"));
+    var segment = withAudioSampleEntry(box("mp4a", fields, box("wave", esds)));
+
+    assertThat(CodecConfigurationReader.tracksOf(withAudioSampleEntry(box("mp4a", fields, esds))))
+        .containsExactly(new Audio("mp4a.40.2"));
+    assertThatThrownBy(() -> CodecConfigurationReader.tracksOf(segment))
+        .isInstanceOfSatisfying(
+            FragmentedMp4Exception.class,
+            exception -> assertThat(exception.getReason()).isEqualTo(Reason.MALFORMED_BOX));
   }
 
   @Test

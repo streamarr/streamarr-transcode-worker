@@ -87,14 +87,9 @@ public record TranscodeRequest(
     var padsARendition =
         decision.renditions().stream()
             .anyMatch(rendition -> rendition.decision().padsWithSilenceToAdvertisedEnd());
-    return holdsLastFrame(decision)
+    return decision.videoDecision().holdsLastFrameToAdvertisedEnd()
         || padsARendition
         || (audio != null && audio.padsWithSilenceToAdvertisedEnd());
-  }
-
-  private static boolean holdsLastFrame(TranscodeDecision decision) {
-    return decision.videoDecision() instanceof VideoDecision.Encode encode
-        && encode.holdsLastFrameToAdvertisedEnd();
   }
 
   private static boolean burnsInASubtitle(TranscodeDecision decision) {

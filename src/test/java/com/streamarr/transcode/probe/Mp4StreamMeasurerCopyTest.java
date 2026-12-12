@@ -277,8 +277,11 @@ class Mp4StreamMeasurerCopyTest {
             "AAC in another sample entry",
             audioTrack(48_000, 1_024).sampleEntry(SyntheticSampleEntry.audio("enca", 0)).build()),
         aac(
-            "AAC in a sound description of an unknown version",
-            audioTrack(48_000, 1_024).sampleEntry(SyntheticSampleEntry.audio("mp4a", 3)).build()),
+            "AAC in an unknown version with esds at the version 0 offset",
+            aacTrack(
+                SyntheticSampleEntry.audio(
+                    "mp4a", 3, SyntheticSampleEntry.esds(0, AUDIO_SPECIFIC_CONFIG)),
+                RAW_AAC_FRAME)),
         AudioCase.builder()
             .condition("E-AC-3 whose samples each hold one block")
             .codecName("eac3")

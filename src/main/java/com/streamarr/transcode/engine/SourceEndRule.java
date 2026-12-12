@@ -123,9 +123,7 @@ record SourceEndRule(
   }
 
   private boolean holdsTheLastFrameOf(int streamIndex) {
-    return streamIndex == video.streamIndex()
-        && video instanceof VideoDecision.Encode encode
-        && encode.holdsLastFrameToAdvertisedEnd();
+    return streamIndex == video.streamIndex() && video.holdsLastFrameToAdvertisedEnd();
   }
 
   // A job may leave its audio stream unnamed, so every chosen stream besides the video counts as
@@ -140,7 +138,7 @@ record SourceEndRule(
 
   private Optional<Long> lastSegmentWithSourceMedia(
       List<ObservedSourceStream> streams, OptionalInt lastDeliveredMediaSegment) {
-    if (video instanceof VideoDecision.Encode encode && encode.holdsLastFrameToAdvertisedEnd()) {
+    if (video.holdsLastFrameToAdvertisedEnd()) {
       return streams.stream().map(this::segmentOfLastSourceInstant).max(Comparator.naturalOrder());
     }
 

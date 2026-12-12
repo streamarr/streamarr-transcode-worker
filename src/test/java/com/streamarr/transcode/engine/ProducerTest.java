@@ -3526,22 +3526,28 @@ class ProducerTest {
       "Should replace the source's record with compatibility 1 and compression 0 when the copy"
           + " normalizes a profile 8 record with compatibility 6")
   void shouldReplaceTheSourcesRecordWhenTheCopyNormalizesAProfile8RecordWithCompatibility6() {
-    var output =
-        IsoBoxes.concat(
-            hevcInitializationSegment(
-                hevcEntryWithRecord("hvc1", "dvvC", PROFILE_8_COMPATIBILITY_6_RECORD)),
-            keyframeFragment(0, 1));
+    assertProfile81CopyKeepsSamples(
+        PROFILE_8_COMPATIBILITY_6_RECORD, Set.of(BitstreamRewrite.NORMALIZE_DOLBY_VISION_RECORD));
+  }
+
+  @Test
+  @DisplayName(
+      "Should deliver the source's record unchanged when the copy plans a Dolby Vision output"
+          + " without normalizing the record")
+  void shouldDeliverTheSourcesRecordUnchangedWhenTheCopyPlansDolbyVisionWithoutNormalizing() {
+    assertProfile81CopyKeepsSamples(PROFILE_8_LEVEL_6_PQ_RECORD, Set.of());
+  }
+
+  private void assertProfile81CopyKeepsSamples(
+      String sourceRecord, Set<BitstreamRewrite> rewrites) {
+    var entry = hevcEntryWithRecord("hvc1", "dvvC", sourceRecord);
+    var sample = HevcCopies.sample(HevcCopies.aud(), HevcCopies.slice(0), HevcCopies.rpu(0));
+    var fragment = HevcCopies.fragmentBuilder().startsWithKeyframe(true).video(0, sample).build();
+    var output = IsoBoxes.concat(hevcInitializationSegment(entry), fragment);
     var process = ScriptedProcess.builder().output(output).build();
     var copy =
-        dolbyVisionCopy(
-                HVC1_RECORD_CODEC_STRING,
-                PlannedCopyOutput.DolbyVisionOutput.builder()
-                    .profile(8)
-                    .level(6)
-                    .baseLayerCompatibilityId(1)
-                    .sampleEntry(PlannedCopyOutput.SampleEntry.HVC1)
-                    .build())
-            .bitstreamRewrites(Set.of(BitstreamRewrite.NORMALIZE_DOLBY_VISION_RECORD))
+        dolbyVisionCopy(HVC1_RECORD_CODEC_STRING, PlannedCopyOutputs.profile81Output())
+            .bitstreamRewrites(rewrites)
             .build();
 
     var producer = producerOfOneSecondSegments(process).videoDecision(copy).start();
@@ -3553,33 +3559,9 @@ class ProducerTest {
         .isEqualTo(
             hevcInitializationSegment(
                 hevcEntryWithRecord("hvc1", "dvvC", PROFILE_8_LEVEL_6_PQ_RECORD)));
-  }
-
-  @Test
-  @DisplayName(
-      "Should deliver the source's record unchanged when the copy plans a Dolby Vision output"
-          + " without normalizing the record")
-  void shouldDeliverTheSourcesRecordUnchangedWhenTheCopyPlansDolbyVisionWithoutNormalizing() {
-    var entry = hevcEntryWithRecord("hvc1", "dvvC", PROFILE_8_LEVEL_6_PQ_RECORD);
-    var output = IsoBoxes.concat(hevcInitializationSegment(entry), keyframeFragment(0, 1));
-    var process = ScriptedProcess.builder().output(output).build();
-    var copy =
-        dolbyVisionCopy(
-                HVC1_RECORD_CODEC_STRING,
-                PlannedCopyOutput.DolbyVisionOutput.builder()
-                    .profile(8)
-                    .level(6)
-                    .baseLayerCompatibilityId(1)
-                    .sampleEntry(PlannedCopyOutput.SampleEntry.HVC1)
-                    .build())
-            .build();
-
-    var producer = producerOfOneSecondSegments(process).videoDecision(copy).start();
-
-    assertThat(producer.outcome())
-        .succeedsWithin(OUTCOME_LIMIT)
-        .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
-    assertThat(sink.contentOf("init.mp4")).isEqualTo(hevcInitializationSegment(entry));
+    assertThat(videoSamplesOf(sink, "segment0.m4s"))
+        .extracting(Sample::data)
+        .containsExactly(ByteBuffer.wrap(sample));
   }
 
   // The rewrite can make the initialization segment longer than the bytes that the reader reserved

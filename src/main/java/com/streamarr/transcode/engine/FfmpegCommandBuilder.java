@@ -2206,8 +2206,7 @@ public class FfmpegCommandBuilder {
   }
 
   private static boolean holdsLastFrame(TranscodeRequest request) {
-    return request.transcodeDecision().videoDecision() instanceof VideoDecision.Encode encode
-        && encode.holdsLastFrameToAdvertisedEnd();
+    return request.transcodeDecision().videoDecision().holdsLastFrameToAdvertisedEnd();
   }
 
   private static String deinterlaceFilter(TranscodeJob job) {

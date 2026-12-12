@@ -1,5 +1,7 @@
 package com.streamarr.transcode.probe;
 
+import com.streamarr.transcode.codec.HevcProfileTierLevel;
+import java.util.Arrays;
 import java.util.Locale;
 import lombok.NonNull;
 
@@ -49,16 +51,10 @@ final class CodecStrings {
       compatibility = (compatibility << 8) | Byte.toUnsignedInt(generalProfile[index]);
     }
 
-    return String.format(
-        Locale.ROOT,
-        "%s.%s%d.%X.%s%d%s",
-        sampleEntry,
-        profileSpace(spaceTierAndProfile >> 6),
-        spaceTierAndProfile & 0x1F,
-        Integer.reverse(compatibility),
-        tierLetter((spaceTierAndProfile & 0x20) != 0, "L"),
-        Byte.toUnsignedInt(generalProfile[HEVC_PROFILE_BYTES - 1]),
-        constraintSuffix(generalProfile));
+    var level = Byte.toUnsignedInt(generalProfile[HEVC_PROFILE_BYTES - 1]);
+    var constraints = Arrays.copyOfRange(generalProfile, 5, 5 + HEVC_CONSTRAINT_BYTES);
+    return new HevcProfileTierLevel(spaceTierAndProfile, compatibility, level)
+        .codecString(sampleEntry, constraints);
   }
 
   /**
@@ -71,7 +67,7 @@ final class CodecStrings {
         "av01.%d.%02d%s.%02d",
         profileAndLevel >> 5,
         profileAndLevel & 0x1F,
-        tierLetter((flags & 0x80) != 0, "M"),
+        (flags & 0x80) != 0 ? "H" : "M",
         av1BitDepth(profileAndLevel, flags));
   }
 
@@ -88,39 +84,5 @@ final class CodecStrings {
     }
 
     return 10;
-  }
-
-  private static String profileSpace(int space) {
-    return switch (space) {
-      case 1 -> "A";
-      case 2 -> "B";
-      case 3 -> "C";
-      default -> "";
-    };
-  }
-
-  // Each constraint byte as hexadecimal, without the trailing zero bytes.
-  private static String constraintSuffix(byte[] generalProfile) {
-    var first = 5;
-    var last = first + HEVC_CONSTRAINT_BYTES;
-    while (last > first && generalProfile[last - 1] == 0) {
-      last--;
-    }
-
-    var suffix = new StringBuilder();
-    for (var index = first; index < last; index++) {
-      suffix.append(String.format(Locale.ROOT, ".%X", Byte.toUnsignedInt(generalProfile[index])));
-    }
-
-    return suffix.toString();
-  }
-
-  // HEVC writes its Main tier as L, and AV1 as M; both write the High tier as H.
-  private static String tierLetter(boolean highTier, String mainTierLetter) {
-    if (highTier) {
-      return "H";
-    }
-
-    return mainTierLetter;
   }
 }

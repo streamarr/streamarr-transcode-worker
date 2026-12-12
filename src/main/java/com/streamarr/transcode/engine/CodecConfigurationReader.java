@@ -1,5 +1,6 @@
 package com.streamarr.transcode.engine;
 
+import com.streamarr.transcode.codec.HevcProfileTierLevel;
 import com.streamarr.transcode.engine.TrackCodec.Audio;
 import com.streamarr.transcode.engine.TrackCodec.Video;
 import java.util.HashSet;
@@ -295,16 +296,8 @@ final class CodecConfigurationReader {
     var chroma = chromaOf(hvcC.u8() & 0x03);
     var bitDepth = (hvcC.u8() & 0x07) + 8;
     var codecString =
-        String.format(
-            Locale.ROOT,
-            "%s.%s%d.%X.%s%d%s",
-            sampleEntry,
-            profileSpace(spaceTierAndProfile >> 6),
-            spaceTierAndProfile & 0x1F,
-            Integer.reverse(compatibility),
-            tierLetter((spaceTierAndProfile & 0x20) != 0, "L"),
-            level,
-            constraintSuffix(constraints));
+        new HevcProfileTierLevel(spaceTierAndProfile, compatibility, level)
+            .codecString(sampleEntry, constraints);
     return new Video(codecString, Optional.of(new PictureFormat(bitDepth, chroma)));
   }
 
@@ -323,30 +316,6 @@ final class CodecConfigurationReader {
         String.format(
             Locale.ROOT, "dvh1.%02d.%02d", configuration.profile(), configuration.level());
     return new Video(codecString, hevc.pictureFormat());
-  }
-
-  private static String profileSpace(int space) {
-    return switch (space) {
-      case 1 -> "A";
-      case 2 -> "B";
-      case 3 -> "C";
-      default -> "";
-    };
-  }
-
-  // Each constraint byte as hexadecimal, without the trailing zero bytes.
-  private static String constraintSuffix(byte[] constraints) {
-    var last = constraints.length;
-    while (last > 0 && constraints[last - 1] == 0) {
-      last--;
-    }
-
-    var suffix = new StringBuilder();
-    for (var index = 0; index < last; index++) {
-      suffix.append(String.format(Locale.ROOT, ".%X", Byte.toUnsignedInt(constraints[index])));
-    }
-
-    return suffix.toString();
   }
 
   private static Video av1(BoxFields av1C) {
@@ -371,7 +340,7 @@ final class CodecConfigurationReader {
             "av01.%d.%02d%s.%02d",
             profile,
             profileAndLevel & 0x1F,
-            tierLetter((flags & 0x80) != 0, "M"),
+            (flags & 0x80) != 0 ? "H" : "M",
             bitDepth);
     return new Video(codecString, Optional.of(new PictureFormat(bitDepth, av1ChromaOf(flags))));
   }
@@ -392,15 +361,6 @@ final class CodecConfigurationReader {
     }
 
     return ChromaSubsampling.CHROMA_444;
-  }
-
-  // HEVC writes its Main tier as L, and AV1 as M; both write the High tier as H.
-  private static String tierLetter(boolean highTier, String mainTierLetter) {
-    if (highTier) {
-      return "H";
-    }
-
-    return mainTierLetter;
   }
 
   private static ChromaSubsampling chromaOf(int chromaFormat) {

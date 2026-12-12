@@ -8,7 +8,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * Applies the sample rewrites that a copy lists to the video samples of each fragment. Each rewrite
@@ -54,10 +53,7 @@ final class VideoSampleRewrite {
       return Optional.empty();
     }
 
-    var sampleRewrites =
-        copy.bitstreamRewrites().stream()
-            .filter(BitstreamRewrite::rewritesSamples)
-            .collect(Collectors.toUnmodifiableSet());
+    var sampleRewrites = copy.sampleRewrites();
     if (sampleRewrites.isEmpty()) {
       return Optional.empty();
     }

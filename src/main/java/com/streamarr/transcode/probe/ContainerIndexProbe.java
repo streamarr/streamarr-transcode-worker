@@ -156,20 +156,15 @@ final class ContainerIndexProbe {
   private boolean isLastKeyframeReadable(Path source, ChosenVideoStream chosen, Listed listed)
       throws ExecutionException, InterruptedException {
     var last = listed.keyframes().getLast();
-    var output =
-        ffprobe.run(
-            List.of(
-                "-v",
-                "quiet",
-                "-print_format",
-                "json",
-                "-select_streams",
-                Integer.toString(chosen.streamIndex()),
-                "-show_entries",
-                "packet=pts,dts,flags",
-                "-read_intervals",
-                readInterval(last, listed.timeBase()),
-                source.toString()));
+    var arguments =
+        new SelectedStreamRead(source, chosen.streamIndex())
+            .json(
+                List.of(
+                    "-show_entries",
+                    "packet=pts,dts,flags",
+                    "-read_intervals",
+                    readInterval(last, listed.timeBase())));
+    var output = ffprobe.run(arguments);
     if (output.exitCode() != 0) {
       return false;
     }
