@@ -296,9 +296,13 @@ class SegmentUploaderTest {
     }
 
     @Override
-    public void request(int count) {}
+    public void request(int count) {
+      // Half-close delivers the scripted response synchronously regardless of demand.
+    }
 
     @Override
-    public void cancel(String message, Throwable cause) {}
+    public void cancel(String message, Throwable cause) {
+      // The fake has no live transport or pending asynchronous work to cancel.
+    }
   }
 }
