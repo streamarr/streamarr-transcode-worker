@@ -2,9 +2,9 @@ package com.streamarr.transcode.worker;
 
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
+import static com.streamarr.transcode.worker.ProtoDuration.protoDuration;
 
 import build.buf.gen.streamarr.transcode.v1.AudioFeature;
-import build.buf.gen.streamarr.transcode.v1.AudioRenditionSegment;
 import build.buf.gen.streamarr.transcode.v1.CancelProbeCommand;
 import build.buf.gen.streamarr.transcode.v1.CancelSubtitleExtractionCommand;
 import build.buf.gen.streamarr.transcode.v1.ContainerFormat;
@@ -26,7 +26,6 @@ import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptRequest;
 import build.buf.gen.streamarr.transcode.v1.ReportProbeAttemptResponse;
 import build.buf.gen.streamarr.transcode.v1.ReportSubtitleExtractionAttemptRequest;
 import build.buf.gen.streamarr.transcode.v1.ReportSubtitleExtractionAttemptResponse;
-import build.buf.gen.streamarr.transcode.v1.SegmentContentType;
 import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.SourceEndedEarly;
 import build.buf.gen.streamarr.transcode.v1.SourceStreamEnd;
@@ -49,14 +48,11 @@ import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
 import build.buf.gen.streamarr.transcode.v1.WorkerRegistration;
 import build.buf.gen.streamarr.transcode.v1.WorkerSessionAccepted;
 import build.buf.gen.streamarr.transcode.v1.YieldToSeekCommand;
-import com.google.protobuf.ByteString;
-import com.google.protobuf.UnsafeByteOperations;
 import com.streamarr.transcode.engine.AttemptOutcome;
 import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
 import com.streamarr.transcode.engine.AttemptOutcome.StreamsWithoutSamples;
-import com.streamarr.transcode.engine.DeliveryCancellation;
 import com.streamarr.transcode.engine.EncoderBackend;
 import com.streamarr.transcode.engine.FfmpegTranscodeEngine;
 import com.streamarr.transcode.engine.HardwareEncoderFault;
@@ -64,6 +60,7 @@ import com.streamarr.transcode.engine.MonotonicClock;
 import com.streamarr.transcode.engine.Producer;
 import com.streamarr.transcode.engine.ProducerFailure;
 import com.streamarr.transcode.engine.SegmentMemoryBudget;
+import com.streamarr.transcode.engine.SegmentSink;
 import com.streamarr.transcode.engine.SourceEnd;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import com.streamarr.transcode.engine.UnadvertisedCodecFamilyException;
@@ -74,7 +71,6 @@ import com.streamarr.transcode.protocol.ProtoUuid;
 import com.streamarr.transcode.worker.AttemptAdmission.VideoWork;
 import io.grpc.Context;
 import io.grpc.ManagedChannel;
-import io.grpc.StatusException;
 import io.grpc.stub.BlockingClientCall;
 import io.grpc.stub.StreamObserver;
 import java.io.IOException;
@@ -87,7 +83,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -112,8 +107,6 @@ import lombok.extern.slf4j.Slf4j;
 public final class TranscodeWorker implements AutoCloseable {
 
   private static final int CONNECTION_TIMEOUT_SECONDS = 5;
-  // The most bytes of a segment that one upload message carries.
-  private static final int UPLOAD_MESSAGE_BYTES = 64 * 1024;
   private static final Duration PROBE_SUMMARY_INTERVAL = Duration.ofMinutes(1);
   private static final Duration PROBE_CAPACITY_REFRESH_INTERVAL = Duration.ofSeconds(1);
   private static final Duration JOB_ATTEMPT_PROGRESS_INTERVAL = Duration.ofSeconds(1);
@@ -711,12 +704,7 @@ public final class TranscodeWorker implements AutoCloseable {
                           .build())
               .orElse(mapped);
       encoder = engine.encoderBackendOf(request);
-      producer =
-          engine.startProducer(
-              request,
-              encoder,
-              (segment, cancellation) -> deliverToServer(job, segment, cancellation),
-              budget.orElseThrow());
+      producer = engine.startProducer(request, encoder, deliverToServer(job), budget.orElseThrow());
     } catch (InvalidJobSpecificationException | UnadvertisedCodecFamilyException e) {
       log.warn("Refusing job attempt {}: {}", fromProto(job.getJobAttemptId()), e.getMessage());
       reportFailure(job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
@@ -809,108 +797,16 @@ public final class TranscodeWorker implements AutoCloseable {
         failure);
   }
 
-  // The attempt's producer delivers each segment here and waits until the server accepts it.
-  private void deliverToServer(
-      VariantJob job, ProducedSegment segment, DeliveryCancellation cancellation) {
-    if (segment instanceof ProducedSegment.Media media) {
-      probeCapacities.mediaSegmentProduced(fromProto(job.getJobAttemptId()), media.timing());
-    }
-
-    try {
-      uploadSegment(job, segment, cancellation);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new WorkerJobException("Interrupted while uploading " + segment, e);
-    } catch (StatusException | TimeoutException e) {
-      throw new WorkerJobException("Upload of " + segment + " failed", e);
-    }
-  }
-
-  // Every call of the segment opens in one context, so a stop ends the open call and keeps any
-  // later call from reaching the server. Closing the context ends a call that an interrupt or a
-  // failure of the worker's own left open.
-  private void uploadSegment(
-      VariantJob job, ProducedSegment segment, DeliveryCancellation cancellation)
-      throws InterruptedException, StatusException, TimeoutException {
-    var turn = uploadLimit.get().turn();
-    try (var stop = Context.ROOT.withCancellation()) {
-      cancellation.onCancel(
-          () -> {
-            turn.cancel();
-            stop.cancel(new CancellationException("The job attempt stopped"));
-          });
-      // A segment that waits for its turn stays the producer's delivery in flight, so its bytes
-      // stay charged to the memory budgets. The upload deadline bounds that wait apart from the
-      // deadline of the call.
-      try (var _ = turn.await(configuration.uploadDeadline())) {
-        var refusal = sendSegmentUnlessRefusedAtTheLimit(job, segment, stop);
-        while (refusal.isPresent()) {
-          awaitAgainInItsPlace(turn, refusal.get());
-          refusal = sendSegmentUnlessRefusedAtTheLimit(job, segment, stop);
-        }
-      }
-    }
-  }
-
-  // Returns the server's refusal when it refused the call because the worker holds its limit.
-  private Optional<StatusException> sendSegmentUnlessRefusedAtTheLimit(
-      VariantJob job, ProducedSegment segment, Context stop)
-      throws InterruptedException, StatusException {
-    try {
-      sendSegment(job, segment, stop);
-      return Optional.empty();
-    } catch (StatusException e) {
-      if (!SegmentUploadLimit.isRefusalAtTheLimit(e)) {
-        throw e;
+  private SegmentSink deliverToServer(VariantJob job) {
+    var uploader =
+        new SegmentUploader(configuration.uploadDeadline(), uploadLimit::get, this::openUpload);
+    return (segment, cancellation) -> {
+      if (segment instanceof ProducedSegment.Media media) {
+        probeCapacities.mediaSegmentProduced(fromProto(job.getJobAttemptId()), media.timing());
       }
 
-      return Optional.of(e);
-    }
-  }
-
-  private void awaitAgainInItsPlace(SegmentUploadLimit.Turn turn, StatusException refusal)
-      throws InterruptedException, StatusException, TimeoutException {
-    // A server that states no limit has none to refuse a call at.
-    if (!turn.tryAwaitAgainInItsPlace()) {
-      throw refusal;
-    }
-  }
-
-  // A write after the server has closed the call sends nothing, and the answer then decides.
-  private void sendSegment(VariantJob job, ProducedSegment segment, Context stop)
-      throws InterruptedException, StatusException {
-    var metadata =
-        SegmentUploadMetadata.newBuilder()
-            .setStreamSessionId(job.getStreamSessionId())
-            .setJobId(job.getJobId())
-            .setJobAttemptId(job.getJobAttemptId())
-            .setVariantLabel(job.getVariant().getVariantLabel())
-            .setSegmentName(segment.name())
-            .setContentLengthBytes(segment.byteLength());
-    // A rendition's segment names its rendition by the source stream index of its track, in place
-    // of the variant's content type.
-    segment
-        .renditionStreamIndex()
-        .ifPresentOrElse(
-            streamIndex ->
-                metadata.setAudioRenditionSegment(
-                    AudioRenditionSegment.newBuilder().setStreamIndex(streamIndex)),
-            () -> metadata.setContentType(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4));
-    if (segment instanceof ProducedSegment.Media media) {
-      metadata
-          .setMediaDuration(protoDuration(media.timing().mediaDuration()))
-          .setProductionTime(protoDuration(media.timing().productionTime()));
-    }
-
-    var upload = openUpload(metadata, stop);
-    upload.write(UploadSegmentRequest.newBuilder().setMetadata(metadata).build());
-    sendContent(upload, segment);
-    var accepted = CallAnswers.answerOf(upload);
-    if (accepted
-        .filter(answer -> answer.getAcceptedLengthBytes() == segment.byteLength())
-        .isEmpty()) {
-      throw new WorkerJobException("Server did not accept the whole segment");
-    }
+      uploader.upload(job, segment, cancellation);
+    };
   }
 
   // Opens the upload call, with the worker session and the worker named in the metadata, while
@@ -923,49 +819,6 @@ public final class TranscodeWorker implements AutoCloseable {
 
     metadata.setWorkerSessionId(workerSession.getWorkerSessionId()).setWorker(identity());
     return openWithTheUploadDeadline(stop, TranscodeWorkerServiceBlockingV2Stub::uploadSegment);
-  }
-
-  // The contract's Duration shares its simple name with java.time.Duration.
-  @SuppressWarnings("checkstyle:fullyQualifiedName")
-  private static com.google.protobuf.Duration protoDuration(Duration duration) {
-    return com.google.protobuf.Duration.newBuilder()
-        .setSeconds(duration.getSeconds())
-        .setNanos(duration.getNano())
-        .build();
-  }
-
-  private static void sendContent(
-      BlockingClientCall<UploadSegmentRequest, UploadSegmentResponse> upload,
-      ProducedSegment segment)
-      throws InterruptedException, StatusException {
-    var pending = ByteString.EMPTY;
-    for (var part : segment.content()) {
-      // The producer never changes a segment's bytes after delivering it, so wrapping them copies
-      // nothing.
-      pending =
-          sendWholeDataMessages(upload, pending.concat(UnsafeByteOperations.unsafeWrap(part)));
-    }
-
-    if (!pending.isEmpty()) {
-      upload.write(dataMessage(pending));
-    }
-  }
-
-  // Sends every full-sized data message and returns the remainder.
-  private static ByteString sendWholeDataMessages(
-      BlockingClientCall<UploadSegmentRequest, UploadSegmentResponse> upload, ByteString content)
-      throws InterruptedException, StatusException {
-    var remaining = content;
-    while (remaining.size() >= UPLOAD_MESSAGE_BYTES) {
-      upload.write(dataMessage(remaining.substring(0, UPLOAD_MESSAGE_BYTES)));
-      remaining = remaining.substring(UPLOAD_MESSAGE_BYTES);
-    }
-
-    return remaining;
-  }
-
-  private static UploadSegmentRequest dataMessage(ByteString data) {
-    return UploadSegmentRequest.newBuilder().setData(data).build();
   }
 
   // Reports how far each active attempt's output has reached since its previous report, so the
