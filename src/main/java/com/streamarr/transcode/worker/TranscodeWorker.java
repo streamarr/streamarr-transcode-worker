@@ -797,9 +797,15 @@ public final class TranscodeWorker implements AutoCloseable {
         failure);
   }
 
+  // Capture the session before starting the producer. A delivery can outlive the session while
+  // FFmpeg is stopping, even if the next session has already started the same job attempt id.
   private SegmentSink deliverToServer(VariantJob job) {
+    var session = requests;
     var uploader =
-        new SegmentUploader(configuration.uploadDeadline(), uploadLimit::get, this::openUpload);
+        new SegmentUploader(
+            configuration.uploadDeadline(),
+            uploadLimit::get,
+            (metadata, stop) -> openUpload(session, metadata, stop));
     return (segment, cancellation) -> {
       if (segment instanceof ProducedSegment.Media media) {
         probeCapacities.mediaSegmentProduced(fromProto(job.getJobAttemptId()), media.timing());
@@ -812,8 +818,10 @@ public final class TranscodeWorker implements AutoCloseable {
   // Opens the upload call, with the worker session and the worker named in the metadata, while
   // the metadata's attempt is still active in this session.
   private synchronized BlockingClientCall<UploadSegmentRequest, UploadSegmentResponse> openUpload(
-      SegmentUploadMetadata.Builder metadata, Context stop) {
-    if (!activeAttempts.containsKey(fromProto(metadata.getJobAttemptId()))) {
+      StreamObserver<EstablishWorkerSessionRequest> session,
+      SegmentUploadMetadata.Builder metadata,
+      Context stop) {
+    if (requests != session || !activeAttempts.containsKey(fromProto(metadata.getJobAttemptId()))) {
       throw new WorkerJobException("Job attempt is no longer active");
     }
 

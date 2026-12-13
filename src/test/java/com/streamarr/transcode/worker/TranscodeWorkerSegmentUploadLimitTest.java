@@ -1,5 +1,6 @@
 package com.streamarr.transcode.worker;
 
+import static com.streamarr.transcode.engine.FfmpegRecordings.bytesOf;
 import static com.streamarr.transcode.engine.FfmpegRecordings.recording;
 import static com.streamarr.transcode.fixtures.RecordingFixtures.ENCODED_RECORDING;
 import static com.streamarr.transcode.fixtures.RecordingFixtures.uploadNames;
@@ -20,6 +21,8 @@ import build.buf.gen.streamarr.transcode.v1.SegmentUploadMetadata;
 import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import com.streamarr.transcode.engine.MonotonicClock;
+import com.streamarr.transcode.fakes.ScriptedProcess;
+import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.fixtures.SteppedClock;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
@@ -29,6 +32,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import lombok.Builder;
@@ -767,6 +772,86 @@ class TranscodeWorkerSegmentUploadLimitTest {
       promptly().until(() -> worker.queuedSegmentUploads() == 0);
       assertThat(connection.uploads())
           .allSatisfy(upload -> assertThat(upload.wasRefused()).isTrue());
+    }
+  }
+
+  @Test
+  @DisplayName("Should upload only for the new session when it reuses a job attempt id")
+  void shouldUploadOnlyForTheNewSessionWhenItReusesAJobAttemptId() throws Exception {
+    var runtime = ScriptedWorkerRuntime.withSegmentUploadLimit(1);
+    var job = variantJobBuilder().build();
+
+    try (var worker =
+        worker(WorkerSetup.builder().runtime(runtime).launcher(writingTheRecording()).build())) {
+      worker.start("localhost", 1);
+      var first = runtime.connection();
+      first.withholdAcknowledgements();
+      startVariant(first, job);
+      promptly().until(() -> first.uploadsAwaitingAcknowledgement() == 1);
+      first.fail("the server went away");
+      worker.close();
+
+      worker.start("localhost", 1);
+      var next = runtime.connection();
+      next.refuseNextUploadAtTheWorkersLimit();
+      startVariant(next, job);
+      promptly().until(() -> terminalEventOf(next, job).isPresent());
+
+      assertThat(first.uploads().getFirst().endsCancelled()).isTrue();
+      assertThat(next.workerSessionId()).isNotEqualTo(first.workerSessionId());
+      assertThat(terminalEventOf(next, job)).contains(EventCase.JOB_ATTEMPT_COMPLETED);
+      assertThat(refusedUploadCount(next)).isOne();
+      assertThat(acceptedSegmentNamesOf(next, job))
+          .containsExactlyElementsOf(uploadNames(recording(ENCODED_RECORDING)));
+      assertThat(next.uploads())
+          .extracting(upload -> upload.metadata().getWorkerSessionId())
+          .containsOnly(next.workerSessionId());
+    }
+  }
+
+  @Test
+  @DisplayName("Should never retry an old upload when a new session reuses the job attempt id")
+  void shouldNeverRetryAnOldUploadWhenANewSessionReusesTheJobAttemptId() throws Exception {
+    var runtime = ScriptedWorkerRuntime.withSegmentUploadLimit(1);
+    var job = variantJobBuilder().build();
+    // Hold the quit command ahead of delivery cancellation until the old call has been refused.
+    var old =
+        ScriptedProcess.builder()
+            .output(bytesOf(ENCODED_RECORDING))
+            .stdinCapacity(0)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var processes =
+        List.of(old, ScriptedProcessLauncher.runningProcessBuilder().build()).iterator();
+    var launcher = new ScriptedProcessLauncher(_ -> processes.next());
+
+    try (var tasks = Executors.newVirtualThreadPerTaskExecutor();
+        var worker = worker(WorkerSetup.builder().runtime(runtime).launcher(launcher).build())) {
+      try {
+        worker.start("localhost", 1);
+        var first = runtime.connection();
+        first.withholdAcknowledgements();
+        startVariant(first, job);
+        promptly().until(() -> first.uploadsAwaitingAcknowledgement() == 1);
+        var upload = first.uploads().getFirst();
+        var delivery = new CompletableFuture<Thread>();
+        upload.whenTheWorkerLearnsTheCallEnded(() -> delivery.complete(Thread.currentThread()));
+        var closing = tasks.submit(() -> first.fail("the server went away"));
+        old.inputBlocked().get();
+        worker.close();
+
+        worker.start("localhost", 1);
+        var next = runtime.connection();
+        startVariant(next, job);
+        upload.refuseAtTheWorkersLimit();
+        delivery.get().join();
+
+        assertThat(next.uploads()).isEmpty();
+        old.exit();
+        closing.get();
+      } finally {
+        old.exit();
+      }
     }
   }
 
