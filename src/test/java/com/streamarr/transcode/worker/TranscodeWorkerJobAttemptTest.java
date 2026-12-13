@@ -733,6 +733,7 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(connection, next);
       assertThat(processOf(launcher, next).isAlive()).isTrue();
       assertThat(encodes)
+          .hasSize(2)
           .allSatisfy(job -> assertThat(processOf(launcher, job).isAlive()).isTrue());
     }
   }
