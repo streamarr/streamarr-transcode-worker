@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -85,8 +86,38 @@ class RenovateConfigurationTest {
             });
   }
 
+  @Test
+  @DisplayName("Should propose each shared workflow commit when streamarr-workflows main moves")
+  void shouldProposeEachSharedWorkflowCommitWhenStreamarrWorkflowsMainMoves() throws IOException {
+    assertThat(sharedWorkflowReferences())
+        .isNotEmpty()
+        .allSatisfy(
+            reference ->
+                assertThat(reference)
+                    .as("a full commit pin that Renovate follows to the head of main")
+                    .matches("(- )?uses: streamarr/streamarr-workflows/\\S+@[a-f0-9]{40} # main"));
+  }
+
   private static JsonNode renovate() throws IOException {
     return new ObjectMapper().readTree(Files.readString(Path.of("renovate.json")));
+  }
+
+  private static List<String> sharedWorkflowReferences() throws IOException {
+    var references = new ArrayList<String>();
+    try (var files = Files.walk(Path.of(".github"))) {
+      for (var file : files.filter(RenovateConfigurationTest::isWorkflowDefinition).toList()) {
+        Files.readAllLines(file).stream()
+            .map(String::strip)
+            .filter(line -> line.contains("streamarr/streamarr-workflows/"))
+            .forEach(references::add);
+      }
+    }
+    return references;
+  }
+
+  private static boolean isWorkflowDefinition(Path file) {
+    var name = file.getFileName().toString();
+    return name.endsWith(".yml") || name.endsWith(".yaml");
   }
 
   private static List<String> texts(JsonNode values) {
