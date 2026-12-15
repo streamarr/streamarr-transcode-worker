@@ -64,6 +64,13 @@
   ],
   "packageRules": [
     {
+      "description": "Release protobuf-java updates: gRPC and the worker protocol SDK run on the version this pom.xml property overrides, but the annotation gives Renovate no dependency type, so it would commit them as chore",
+      "matchPackageNames": [
+        "com.google.protobuf:protobuf-java"
+      ],
+      "semanticCommitType": "fix"
+    },
+    {
       "description": "Keep FFmpeg runtime updates isolated for lock synchronization",
       "matchDepNames": [
         "streamarr/streamarr-ffmpeg"
