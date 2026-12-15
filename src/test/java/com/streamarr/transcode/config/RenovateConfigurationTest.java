@@ -10,9 +10,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.xpath.XPathConstants;
+import javax.xml.xpath.XPathExpressionException;
+import javax.xml.xpath.XPathFactory;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -23,6 +32,12 @@ class RenovateConfigurationTest {
   private static final String TOOLING_NODE_RELEASE = "buildpacks/ffmpeg/.nvmrc";
   private static final String NVENC_RECORDER = "src/test/fmp4-recorder/record-nvenc.sh";
   private static final String IMAGE_BUILD = ".github/actions/pack-build/build-worker-image.sh";
+  private static final String JAVA_RELEASE = "java.version";
+  private static final Pattern ANNOTATION =
+      Pattern.compile("\\s?renovate: depName=[\\w.-]+:[\\w.-]+\\s*");
+  // The nearest sibling before a property that is not indentation, when it is a comment.
+  private static final String ADJACENT_COMMENT =
+      "preceding-sibling::node()[not(self::text()) or normalize-space()][1][self::comment()]";
 
   @Test
   @DisplayName("Should follow the shared Streamarr policy when Renovate proposes updates")
@@ -98,6 +113,36 @@ class RenovateConfigurationTest {
                     .matches("(- )?uses: streamarr/streamarr-workflows/\\S+@[a-f0-9]{40} # main"));
   }
 
+  @Test
+  @DisplayName("Should track every Maven version property when Renovate reads the POM")
+  void shouldTrackEveryMavenVersionPropertyWhenRenovateReadsThePom() throws Exception {
+    var pom = pom();
+    var references = elements(pom, "//version").stream().map(Node::getTextContent).toList();
+    var projectProperties =
+        elements(pom, "/project/properties/*").stream().map(Node::getNodeName).toList();
+    var versionProperties =
+        elements(pom, "//properties/*").stream()
+            .filter(property -> property.getNodeName().endsWith(".version"))
+            .filter(property -> !property.getNodeName().equals(JAVA_RELEASE))
+            .toList();
+
+    // Renovate's Maven manager resolves only the project's own properties, and only those that a
+    // version in the POM references; the preset's annotation manager reads every other one.
+    assertThat(versionProperties)
+        .isNotEmpty()
+        .allSatisfy(
+            property -> {
+              var name = property.getNodeName();
+              var resolved =
+                  projectProperties.contains(name) && references.contains("${" + name + "}");
+              assertThat(annotated(property))
+                  .as(
+                      "a Renovate annotation on %s, which the Maven manager resolves: %s",
+                      name, resolved)
+                  .isNotEqualTo(resolved);
+            });
+  }
+
   private static JsonNode renovate() throws IOException {
     return new ObjectMapper().readTree(Files.readString(Path.of("renovate.json")));
   }
@@ -118,6 +163,28 @@ class RenovateConfigurationTest {
   private static boolean isWorkflowDefinition(Path file) {
     var name = file.getFileName().toString();
     return name.endsWith(".yml") || name.endsWith(".yaml");
+  }
+
+  private static Document pom() throws Exception {
+    var factory = DocumentBuilderFactory.newInstance();
+    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+    return factory.newDocumentBuilder().parse(Path.of("pom.xml").toFile());
+  }
+
+  private static List<Node> elements(Node context, String expression)
+      throws XPathExpressionException {
+    var found =
+        (NodeList)
+            XPathFactory.newInstance()
+                .newXPath()
+                .evaluate(expression, context, XPathConstants.NODESET);
+    return IntStream.range(0, found.getLength()).mapToObj(found::item).toList();
+  }
+
+  private static boolean annotated(Node property) throws XPathExpressionException {
+    return elements(property, ADJACENT_COMMENT).stream()
+        .anyMatch(comment -> ANNOTATION.matcher(comment.getTextContent()).matches());
   }
 
   private static List<String> texts(JsonNode values) {
