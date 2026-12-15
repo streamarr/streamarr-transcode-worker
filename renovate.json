@@ -1,9 +1,41 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "semanticCommits": "enabled",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "schedule:earlyMondays"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "vulnerabilityAlerts": {
+    "labels": [
+      "dependencies",
+      "security"
+    ],
+    "schedule": [
+      "at any time"
+    ]
+  },
   "gitIgnoredAuthors": [
     "streamarr-release[bot]@users.noreply.github.com",
     "327604351+streamarr-release[bot]@users.noreply.github.com"
   ],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**"
+  ],
+  "nvm": {
+    "enabled": false
+  },
   "customManagers": [
     {
       "customType": "regex",
@@ -17,9 +49,51 @@
       "depNameTemplate": "streamarr/streamarr-ffmpeg",
       "datasourceTemplate": "github-releases",
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)-streamarr\\.(?<revision>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Move the FFmpeg tooling's Node release and the NVENC recorder's analysis image together from Docker Hub's node tags: the recorder runs only under the release the tooling names, and the nvm manager could propose a release before its image exists",
+      "managerFilePatterns": [
+        "/^buildpacks/ffmpeg/\\.nvmrc$/",
+        "/^src/test/fmp4-recorder/record-nvenc\\.sh$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\n?$",
+        "NODE_IMAGE='node:(?<currentValue>\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})'"
+      ],
+      "depNameTemplate": "node",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Update the Pack builder that builds the worker image",
+      "managerFilePatterns": [
+        "/^\\.github/actions/pack-build/build-worker-image\\.sh$/"
+      ],
+      "matchStrings": [
+        "--builder (?<depName>paketobuildpacks/ubuntu-noble-builder):(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
     }
   ],
   "packageRules": [
+    {
+      "description": "Group patch updates and automerge when CI passes",
+      "matchUpdateTypes": [
+        "patch",
+        "digest"
+      ],
+      "groupName": "patch dependencies",
+      "automerge": true
+    },
+    {
+      "description": "Group minor updates into a single PR",
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "groupName": "minor dependencies"
+    },
     {
       "description": "Keep FFmpeg runtime updates isolated for lock synchronization",
       "matchDepNames": [
@@ -39,7 +113,5 @@
       "dependencyDashboardApproval": true
     }
   ],
-  "enabledManagers": [
-    "custom.regex"
-  ]
+  "prConcurrentLimit": 10
 }
