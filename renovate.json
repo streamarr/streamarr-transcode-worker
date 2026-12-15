@@ -1,23 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "semanticCommits": "enabled",
   "extends": [
-    "config:recommended",
-    "helpers:pinGitHubActionDigests",
-    "schedule:earlyMondays"
+    "github>streamarr/streamarr-workflows:renovate-preset"
   ],
-  "labels": [
-    "dependencies"
-  ],
-  "vulnerabilityAlerts": {
-    "labels": [
-      "dependencies",
-      "security"
-    ],
-    "schedule": [
-      "at any time"
-    ]
-  },
   "gitIgnoredAuthors": [
     "streamarr-release[bot]@users.noreply.github.com",
     "327604351+streamarr-release[bot]@users.noreply.github.com"
@@ -79,22 +64,6 @@
   ],
   "packageRules": [
     {
-      "description": "Group patch updates and automerge when CI passes",
-      "matchUpdateTypes": [
-        "patch",
-        "digest"
-      ],
-      "groupName": "patch dependencies",
-      "automerge": true
-    },
-    {
-      "description": "Group minor updates into a single PR",
-      "matchUpdateTypes": [
-        "minor"
-      ],
-      "groupName": "minor dependencies"
-    },
-    {
       "description": "Keep FFmpeg runtime updates isolated for lock synchronization",
       "matchDepNames": [
         "streamarr/streamarr-ffmpeg"
@@ -112,6 +81,5 @@
       ],
       "dependencyDashboardApproval": true
     }
-  ],
-  "prConcurrentLimit": 10
+  ]
 }

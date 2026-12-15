@@ -12,8 +12,6 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -26,40 +24,13 @@ class RenovateConfigurationTest {
   private static final String IMAGE_BUILD = ".github/actions/pack-build/build-worker-image.sh";
 
   @Test
-  @DisplayName("Should track every dependency manager when Renovate proposes updates")
-  void shouldTrackEveryDependencyManagerWhenRenovateProposesUpdates() throws IOException {
+  @DisplayName("Should follow the shared Streamarr policy when Renovate proposes updates")
+  void shouldFollowTheSharedStreamarrPolicyWhenRenovateProposesUpdates() throws IOException {
     var renovate = renovate();
 
-    assertThat(renovate.has("enabledManagers")).as("a manager allowlist").isFalse();
     assertThat(texts(renovate.path("extends")))
-        .contains("config:recommended", "helpers:pinGitHubActionDigests", "schedule:earlyMondays");
-  }
-
-  @ParameterizedTest
-  @CsvSource({
-    "patch,patch dependencies,true",
-    "digest,patch dependencies,true",
-    "minor,minor dependencies,false"
-  })
-  @DisplayName("Should group updates by type when dependencies move")
-  void shouldGroupUpdatesByTypeWhenDependenciesMove(
-      String updateType, String groupName, boolean automerge) throws IOException {
-    var rules =
-        renovate()
-            .path("packageRules")
-            .valueStream()
-            .filter(candidate -> !candidate.has("matchDepNames"))
-            .filter(candidate -> !candidate.has("matchPackageNames"))
-            .filter(candidate -> texts(candidate.path("matchUpdateTypes")).contains(updateType))
-            .toList();
-
-    assertThat(rules)
-        .singleElement()
-        .satisfies(
-            rule -> {
-              assertThat(rule.path("groupName").asString()).isEqualTo(groupName);
-              assertThat(rule.path("automerge").asBoolean(false)).isEqualTo(automerge);
-            });
+        .containsExactly("github>streamarr/streamarr-workflows:renovate-preset");
+    assertThat(renovate.has("enabledManagers")).as("a manager allowlist").isFalse();
   }
 
   @Test
