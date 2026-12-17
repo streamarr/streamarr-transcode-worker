@@ -16,7 +16,7 @@ jobs:
       github.event.issue.pull_request
       && github.event.comment.body == '/deploy-preview'
       && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       pull-requests: read
@@ -54,7 +54,7 @@ jobs:
   build_preview:
     needs: authorize_preview
     # Pack cannot read base layers from Docker's containerd image store, which ubuntu-26.04 uses.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -95,7 +95,7 @@ jobs:
 
   publish_preview:
     needs: [authorize_preview, build_preview]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       pull-requests: write
