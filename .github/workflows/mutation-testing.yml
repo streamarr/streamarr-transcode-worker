@@ -49,7 +49,7 @@ jobs:
             test-compile org.pitest:pitest-maven:mutationCoverage
       - name: Keep the HTML report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-report-${{ matrix.shard }}
           path: target/pit-reports
@@ -76,7 +76,7 @@ jobs:
       # Without merge-multiple, the only artifact of a run where one shard kept a report would land
       # straight in the path, outside the directory of its name that the summary reads it from.
       - name: Receive every shard's report
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: mutation-report-*
           merge-multiple: true
@@ -102,7 +102,7 @@ jobs:
           node src/test/mutation-report/summarize.mjs "${reports[@]}" --commit "$COMMIT" --ref "$REF" \
             --write "$RUNNER_TEMP/summary/summary.json" "${previous[@]}" >>"$GITHUB_STEP_SUMMARY"
       - name: Keep the summary for the next night
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-summary
           path: ${{ runner.temp }}/summary/summary.json
