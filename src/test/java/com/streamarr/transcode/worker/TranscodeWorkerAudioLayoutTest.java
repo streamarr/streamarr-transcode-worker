@@ -108,13 +108,7 @@ class TranscodeWorkerAudioLayoutTest {
 
     assertThat(eventsOf(connection))
         .containsExactly(EstablishWorkerSessionRequest.EventCase.JOB_ATTEMPT_STARTED);
-    assertThat(probeCommands)
-        .singleElement()
-        .satisfies(
-            command ->
-                assertThat(command.arguments())
-                    .containsSubsequence(
-                        "-select_streams", "a:0", tempDir.resolve("movie.mkv").toString()));
+    assertThat(probeCommands).containsExactly(streamRead("a:0"));
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSubsequence("-drc_scale:a:0", "0", "-i")
         .containsSubsequence(
@@ -164,6 +158,7 @@ class TranscodeWorkerAudioLayoutTest {
     var connection = start(launcher, ffprobeAnswering(ffprobeOutput), job.build());
 
     assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+    assertThat(probeCommands).containsExactly(streamRead("2"));
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -192,6 +187,7 @@ class TranscodeWorkerAudioLayoutTest {
             layoutJob(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO, 2));
 
     assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+    assertThat(probeCommands).containsExactly(streamRead("a:0"));
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -312,6 +308,7 @@ class TranscodeWorkerAudioLayoutTest {
         start(launcher, failing, layoutJob(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO, 2));
 
     assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+    assertThat(probeCommands).containsExactly(streamRead("a:0"));
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -333,6 +330,7 @@ class TranscodeWorkerAudioLayoutTest {
     assertThat(eventsOf(connection))
         .containsExactly(EstablishWorkerSessionRequest.EventCase.JOB_ATTEMPT_STOPPED);
     ffprobe.awaitKilled();
+    assertThat(ffprobe.launches()).isOne();
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -393,6 +391,7 @@ class TranscodeWorkerAudioLayoutTest {
 
     // The default read timeout is 30 s, so only the session's end can kill ffprobe this soon.
     ffprobe.awaitKilled();
+    assertThat(ffprobe.launches()).isOne();
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -421,6 +420,7 @@ class TranscodeWorkerAudioLayoutTest {
         .untilAsserted(
             () -> assertFailedAs(connection, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED));
     ffprobe.awaitKilled();
+    assertThat(ffprobe.launches()).isOne();
     assertThat(launcher.hasLaunchedAny()).isFalse();
   }
 
@@ -660,6 +660,20 @@ class TranscodeWorkerAudioLayoutTest {
     var ffprobe = new SilentFfprobe();
     silentFfprobes.add(ffprobe);
     return ffprobe;
+  }
+
+  private ProbeCommand streamRead(String specifier) {
+    return new ProbeCommand(
+        ProbeTool.FFPROBE,
+        List.of(
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_streams",
+            "-select_streams",
+            specifier,
+            tempDir.resolve("movie.mkv").toString()));
   }
 
   private FfprobeExecutor ffprobeAnswering(String output) {
