@@ -15,6 +15,7 @@
     <properties>
         <java.version>25</java.version>
         <lombok.version>1.18.48</lombok.version>
+        <!-- renovate: depName=org.apache.maven.plugins:maven-compiler-plugin -->
         <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
         <jimfs.version>1.3.2</jimfs.version>
         <awaitility.version>4.3.0</awaitility.version>
@@ -33,6 +34,7 @@
         <grpc.version>1.84.0</grpc.version>
         <buf.sdk.version>1.84.0.2.20261209172310.7aa82ac8a37a</buf.sdk.version>
         <concurrency-limits.version>0.5.4</concurrency-limits.version>
+        <!-- renovate: depName=com.google.protobuf:protobuf-java -->
         <protobuf-java.version>4.36.1</protobuf-java.version>
         <sonar.projectKey>streamarr_streamarr-transcode-worker</sonar.projectKey>
         <sonar.organization>streamarr</sonar.organization>
@@ -357,7 +359,9 @@
                  ./mvnw -Pmutation-testing test-compile org.pitest:pitest-maven:mutationCoverage -->
             <id>mutation-testing</id>
             <properties>
+                <!-- renovate: depName=org.pitest:pitest-maven -->
                 <pitest-maven.version>1.30.2</pitest-maven.version>
+                <!-- renovate: depName=org.pitest:pitest-junit5-plugin -->
                 <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
                 <pitest.threads>4</pitest.threads>
             </properties>

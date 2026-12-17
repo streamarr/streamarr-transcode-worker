@@ -195,8 +195,7 @@ class FfmpegAutomationWorkflowTest {
             "Mint lock bot token",
             "Commit synchronized lock");
     assertThat(steps.subList(0, tokenIndex).toString()).doesNotContain("secrets.");
-    assertThat((String) token.get("uses"))
-        .isEqualTo("actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1");
+    assertThat((String) token.get("uses")).matches("actions/create-github-app-token@[a-f0-9]{40}");
     assertThat(map(token.get("with")))
         .containsEntry("client-id", "${{ secrets.ORG_STREAMARR_RELEASE_CLIENT_ID }}")
         .containsEntry("private-key", "${{ secrets.ORG_STREAMARR_RELEASE_PRIVATE_KEY }}")

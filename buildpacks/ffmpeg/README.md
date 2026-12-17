@@ -1,6 +1,6 @@
 # FFmpeg runtime lock
 
-`release` is the only Renovate-owned input. `ffmpeg.lock` is generated from that exact
+`release` is the lock's only Renovate-owned input. `ffmpeg.lock` is generated from that exact
 [Streamarr FFmpeg release](https://github.com/streamarr/streamarr-ffmpeg/releases) and pins the
 full package version, fork source commit, Linux amd64/arm64 portable GPL assets, and SHA-256
 digests. Builds consume only this lock: no floating `latest`, distro FFmpeg, or daily autobuilds.

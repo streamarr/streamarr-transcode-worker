@@ -50,9 +50,9 @@ an NVIDIA GPU host: the GPU reshape, and the CPU reshape of a job that also dein
 ## Recording
 
 The recordings need an NVIDIA GPU host: Linux, an NVIDIA GPU, its driver, the NVIDIA Container
-Toolkit and Docker. The analysis runs in a digest-pinned `node:24.20.0` image, so the host needs no
-Node; the preflight checks that the image holds the release in `buildpacks/ffmpeg/.nvmrc`. From the
-repository root:
+Toolkit and Docker. The analysis runs in a digest-pinned Node image, so the host needs no Node; the
+preflight checks that the image holds the release in `buildpacks/ffmpeg/.nvmrc`, and Renovate moves
+the two together. From the repository root:
 
 ```
 src/test/fmp4-recorder/record-nvenc.sh
