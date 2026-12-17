@@ -346,11 +346,10 @@ class WorkerProbeFrameRateTest {
 
       assertThat(runtime.connection().results())
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.hasMedia()).isTrue();
-                assertThat(result.getMedia().hasFrameRateRule()).isTrue();
-              });
+          .satisfies(result -> {
+            assertThat(result.hasMedia()).isTrue();
+            assertThat(result.getMedia().hasFrameRateRule()).isTrue();
+          });
       return runtime.connection().results().getFirst().getMedia().getFrameRateRule();
     }
   }
@@ -457,13 +456,13 @@ class WorkerProbeFrameRateTest {
       var attachedPicture =
           coverArt
               ? """
-                  {"index":0,"codec_type":"video","disposition":{"attached_pic":1}},
-                  """
+              {"index":0,"codec_type":"video","disposition":{"attached_pic":1}},
+              """
               : "";
       return """
-          {"streams":[%s{"index":%d,"codec_type":"video","r_frame_rate":"%s",
-            "avg_frame_rate":"%s","field_order":"%s","time_base":"%s","tags":{%s}}]}
-          """
+      {"streams":[%s{"index":%d,"codec_type":"video","r_frame_rate":"%s",
+        "avg_frame_rate":"%s","field_order":"%s","time_base":"%s","tags":{%s}}]}
+      """
           .formatted(
               attachedPicture, streamIndex, baseRate, averageRate, fieldOrder, timeBase, tags);
     }

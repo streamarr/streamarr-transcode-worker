@@ -215,15 +215,10 @@ class ImageControlPlaneIT {
                 "start-job",
                 "job-awaiting-acknowledgement",
                 "stop-job")
-            .flatMap(
-                command ->
-                    Stream.of(false, true)
-                        .map(
-                            clean ->
-                                SessionOutcome.builder()
-                                    .command(command)
-                                    .cleanCompletion(clean)
-                                    .build()));
+            .flatMap(command ->
+                Stream.of(false, true)
+                    .map(clean ->
+                        SessionOutcome.builder().command(command).cleanCompletion(clean).build()));
     return Stream.concat(
         afterRegistration,
         Stream.of(SessionOutcome.builder().command("registration").cleanCompletion(true).build()));

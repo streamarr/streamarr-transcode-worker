@@ -135,13 +135,11 @@ class DownmixLimiterSmokeTest {
 
   static Stream<Arguments> seed97Cases() {
     return RATES.stream()
-        .flatMap(
-            rate ->
-                Stream.of(Job.STEREO, Job.MONO)
-                    .flatMap(
-                        job ->
-                            Arrays.stream(Placement.values())
-                                .map(placement -> Arguments.of(placing(job, placement, rate)))));
+        .flatMap(rate ->
+            Stream.of(Job.STEREO, Job.MONO)
+                .flatMap(job ->
+                    Arrays.stream(Placement.values())
+                        .map(placement -> Arguments.of(placing(job, placement, rate)))));
   }
 
   private static Placing placing(Job job, Placement placement, int sampleRate) {
@@ -164,13 +162,11 @@ class DownmixLimiterSmokeTest {
 
   static Stream<Arguments> lossyCases() {
     return Stream.of(44_100, 48_000)
-        .flatMap(
-            rate ->
-                Arrays.stream(Job.values())
-                    .flatMap(
-                        job ->
-                            Stream.of(Placement.MIDDLE, Placement.END)
-                                .map(placement -> Arguments.of(placing(job, placement, rate)))));
+        .flatMap(rate ->
+            Arrays.stream(Job.values())
+                .flatMap(job ->
+                    Stream.of(Placement.MIDDLE, Placement.END)
+                        .map(placement -> Arguments.of(placing(job, placement, rate)))));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -222,13 +218,10 @@ class DownmixLimiterSmokeTest {
     // In the middle of its file only. The limiter reads a burst at the file's start or end as it
     // reads one in the middle, which the bounded burst's placements and the test of the file's
     // last samples hold.
-    return bursts.flatMap(
-        burst ->
-            RATES.stream()
-                .map(
-                    rate ->
-                        Arguments.of(
-                            burst.getKey(), placing(burst.getValue(), Placement.MIDDLE, rate))));
+    return bursts.flatMap(burst ->
+        RATES.stream()
+            .map(rate ->
+                Arguments.of(burst.getKey(), placing(burst.getValue(), Placement.MIDDLE, rate))));
   }
 
   @ParameterizedTest(name = "{0}, {1}")
@@ -248,13 +241,10 @@ class DownmixLimiterSmokeTest {
   static Stream<Arguments> noiseCases() {
     var lengths = Stream.of(1, 16, 93, 100, 127, 128, 129, 196, 239, 1_000, 10_000);
     var shortFiles =
-        lengths.flatMap(
-            frames ->
-                Stream.of(22_050, 48_000)
-                    .flatMap(
-                        rate ->
-                            Stream.of(Job.STEREO, Job.MONO)
-                                .map(job -> Arguments.of(frames, rate, job))));
+        lengths.flatMap(frames ->
+            Stream.of(22_050, 48_000)
+                .flatMap(rate ->
+                    Stream.of(Job.STEREO, Job.MONO).map(job -> Arguments.of(frames, rate, job))));
     var longFiles =
         Stream.of(44_100, 48_000, 96_000).map(rate -> Arguments.of(2 * rate, rate, Job.STEREO));
     return Stream.concat(shortFiles, longFiles);
@@ -566,9 +556,8 @@ class DownmixLimiterSmokeTest {
       var text = new String(stream.readAllBytes(), StandardCharsets.US_ASCII);
       return text.lines()
           .filter(line -> !line.startsWith("#") && !line.isBlank())
-          .map(
-              line ->
-                  Arrays.stream(line.trim().split(" ")).mapToDouble(Double::parseDouble).toArray())
+          .map(line ->
+              Arrays.stream(line.trim().split(" ")).mapToDouble(Double::parseDouble).toArray())
           .toArray(double[][]::new);
     }
   }

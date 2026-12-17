@@ -98,11 +98,10 @@ class NvencRecorderCommandsTest {
         .extracting(PlannedRecording::name)
         .isEqualTo(
             Stream.of("h264_nvenc", "hevc_nvenc")
-                .flatMap(
-                    encoder ->
-                        Stream.of("1080p", "720p", "480p", "360p")
-                            .flatMap(
-                                rung -> variants.stream().map(v -> encoder + "-" + rung + "-" + v)))
+                .flatMap(encoder ->
+                    Stream.of("1080p", "720p", "480p", "360p")
+                        .flatMap(
+                            rung -> variants.stream().map(v -> encoder + "-" + rung + "-" + v)))
                 .toList());
   }
 
@@ -126,13 +125,10 @@ class NvencRecorderCommandsTest {
         .extracting(PlannedRecording::name)
         .isEqualTo(
             Stream.of("h264_nvenc", "hevc_nvenc")
-                .flatMap(
-                    encoder ->
-                        otherPresets.stream()
-                            .flatMap(
-                                preset ->
-                                    variants.stream()
-                                        .map(v -> encoder + "-1080p-" + preset + "-" + v)))
+                .flatMap(encoder ->
+                    otherPresets.stream()
+                        .flatMap(preset ->
+                            variants.stream().map(v -> encoder + "-1080p-" + preset + "-" + v)))
                 .toList());
   }
 
@@ -152,20 +148,17 @@ class NvencRecorderCommandsTest {
         .extracting(PlannedRecording::name)
         .isEqualTo(
             Stream.of("1080p", "720p", "480p", "360p")
-                .flatMap(
-                    rung ->
-                        Stream.of("sdr10", "pq", "hlg", "dolby-vision")
-                            .flatMap(
-                                range ->
-                                    variants.stream()
-                                        .map(v -> "hevc_nvenc-" + rung + "-" + range + "-" + v)))
+                .flatMap(rung ->
+                    Stream.of("sdr10", "pq", "hlg", "dolby-vision")
+                        .flatMap(range ->
+                            variants.stream()
+                                .map(v -> "hevc_nvenc-" + rung + "-" + range + "-" + v)))
                 .toList());
     assertThat(tenBit)
-        .allSatisfy(
-            recording -> {
-              assertThat(recording.job()).containsEntry("bitDepth", "10");
-              assertThat(recording.job().get("expectedCodecString")).startsWith("hvc1.2.4.L");
-            });
+        .allSatisfy(recording -> {
+          assertThat(recording.job()).containsEntry("bitDepth", "10");
+          assertThat(recording.job().get("expectedCodecString")).startsWith("hvc1.2.4.L");
+        });
   }
 
   @Test
@@ -334,10 +327,8 @@ class NvencRecorderCommandsTest {
           .skip(1)
           .takeWhile(line -> line.startsWith("# "))
           .map(line -> line.substring(2))
-          .forEach(
-              line ->
-                  job.put(
-                      line.substring(0, line.indexOf('=')), line.substring(line.indexOf('=') + 1)));
+          .forEach(line ->
+              job.put(line.substring(0, line.indexOf('=')), line.substring(line.indexOf('=') + 1)));
       var arguments = lines.stream().filter(line -> !line.startsWith("# ")).toList();
       return new PlannedRecording(lines.getFirst().substring(2), job, arguments);
     }

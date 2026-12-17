@@ -503,19 +503,17 @@ class WorkerMediaSmokeTest {
 
       assertThat(runtime.connection().results())
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
-                assertThat(result.getMedia().getStreamsList())
-                    .filteredOn(stream -> "video".equals(stream.getCodecType()))
-                    .singleElement()
-                    .satisfies(
-                        video -> {
-                          assertThat(video.getCodec()).isEqualTo("h264");
-                          assertThat(video.getWidth()).isEqualTo(320);
-                          assertThat(video.getHeight()).isEqualTo(180);
-                        });
-              });
+          .satisfies(result -> {
+            assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
+            assertThat(result.getMedia().getStreamsList())
+                .filteredOn(stream -> "video".equals(stream.getCodecType()))
+                .singleElement()
+                .satisfies(video -> {
+                  assertThat(video.getCodec()).isEqualTo("h264");
+                  assertThat(video.getWidth()).isEqualTo(320);
+                  assertThat(video.getHeight()).isEqualTo(180);
+                });
+          });
     }
   }
 
@@ -532,11 +530,10 @@ class WorkerMediaSmokeTest {
 
       assertThat(runtime.connection().results())
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
-                assertThat(result.getFailure()).isEqualTo(ProbeFailure.PROBE_FAILURE_INVALID_MEDIA);
-              });
+          .satisfies(result -> {
+            assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
+            assertThat(result.getFailure()).isEqualTo(ProbeFailure.PROBE_FAILURE_INVALID_MEDIA);
+          });
     }
   }
 
@@ -1613,10 +1610,9 @@ class WorkerMediaSmokeTest {
     var thrown = new CompletableFuture<Throwable>();
     var probe =
         Thread.ofVirtual()
-            .start(
-                () ->
-                    thrown.complete(
-                        catchThrowable(() -> probeExecutor().probe(source, packetScanRequest()))));
+            .start(() ->
+                thrown.complete(
+                    catchThrowable(() -> probeExecutor().probe(source, packetScanRequest()))));
 
     try {
       var scan = scanReady.get(30, TimeUnit.SECONDS);
@@ -1652,13 +1648,12 @@ class WorkerMediaSmokeTest {
     var media = playable(uploads.contentOf(uploads.names()));
     assertDecodes(media);
     assertThat(video(media))
-        .satisfies(
-            video -> {
-              assertThat(video.getCodec()).isEqualTo("h264");
-              var expectedHeight = mode == TranscodeMode.TRANSCODE_MODE_REMUX ? 180 : 90;
-              assertThat(video.getHeight()).isEqualTo(expectedHeight);
-              assertThat(video.getWidth()).isEqualTo(expectedHeight * 16 / 9);
-            });
+        .satisfies(video -> {
+          assertThat(video.getCodec()).isEqualTo("h264");
+          var expectedHeight = mode == TranscodeMode.TRANSCODE_MODE_REMUX ? 180 : 90;
+          assertThat(video.getHeight()).isEqualTo(expectedHeight);
+          assertThat(video.getWidth()).isEqualTo(expectedHeight * 16 / 9);
+        });
   }
 
   @Test
@@ -1717,12 +1712,11 @@ class WorkerMediaSmokeTest {
     var media = playable(uploads.contentOf(uploads.names()));
     assertDecodes(media);
     assertThat(video(media))
-        .satisfies(
-            video -> {
-              assertThat(video.getCodec()).isEqualTo("h264");
-              assertThat(video.getWidth()).isEqualTo(320);
-              assertThat(video.getHeight()).isEqualTo(180);
-            });
+        .satisfies(video -> {
+          assertThat(video.getCodec()).isEqualTo("h264");
+          assertThat(video.getWidth()).isEqualTo(320);
+          assertThat(video.getHeight()).isEqualTo(180);
+        });
   }
 
   @ParameterizedTest(name = "{0}")
@@ -1760,11 +1754,10 @@ class WorkerMediaSmokeTest {
     assertThat(streams(media))
         .filteredOn(stream -> "audio".equals(stream.getCodecType()))
         .singleElement()
-        .satisfies(
-            audio -> {
-              assertThat(audio.getCodec()).isEqualTo(audioCodec);
-              assertThat(audio.getSampleRateHz()).isEqualTo(44_100);
-            });
+        .satisfies(audio -> {
+          assertThat(audio.getCodec()).isEqualTo(audioCodec);
+          assertThat(audio.getSampleRateHz()).isEqualTo(44_100);
+        });
   }
 
   // The source's audio tracks are AAC at 48 kHz, tagged eng, and AC-3 at 44.1 kHz, tagged jpn.
@@ -1883,15 +1876,14 @@ class WorkerMediaSmokeTest {
       var initialization = fromTheCopy.segments().get(name);
       assertThat(fromTheCopy.names()).as("the uploads of the copy").containsOnlyOnce(name);
       assertThat(brandsOf(initialization)).as("the brands of %s", name).doesNotContain("av01");
-      fromTheOthers.forEach(
-          (variant, uploads) -> {
-            assertThat(uploads.names())
-                .as("the uploads of the attempt that writes %s", variant)
-                .containsOnlyOnce(name);
-            assertThat(uploads.segments())
-                .as("%s of the attempt that writes %s", name, variant)
-                .containsEntry(name, initialization);
-          });
+      fromTheOthers.forEach((variant, uploads) -> {
+        assertThat(uploads.names())
+            .as("the uploads of the attempt that writes %s", variant)
+            .containsOnlyOnce(name);
+        assertThat(uploads.segments())
+            .as("%s of the attempt that writes %s", name, variant)
+            .containsEntry(name, initialization);
+      });
     }
   }
 
@@ -2415,9 +2407,8 @@ class WorkerMediaSmokeTest {
     var source = sourceWithAacTracksLasting(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
     var renditions = AudioRenditions.newBuilder().setDefaultTrackStreamIndex(1);
     IntStream.rangeClosed(1, 11)
-        .forEach(
-            streamIndex ->
-                renditions.putRenditionsByStreamIndex(streamIndex, copiedRendition("aac")));
+        .forEach(streamIndex ->
+            renditions.putRenditionsByStreamIndex(streamIndex, copiedRendition("aac")));
     var job = renditionJob(TranscodeMode.TRANSCODE_MODE_REMUX, source, renditions);
 
     var completion = executeToCompletion(engine(softwareCapabilities()), root, job);
@@ -4596,20 +4587,18 @@ class WorkerMediaSmokeTest {
     var media = playable(uploads.contentOf(uploads.names()));
     assertDecodes(media);
     assertThat(video(media))
-        .satisfies(
-            video -> {
-              assertThat(video.getCodec()).isEqualTo("av1");
-              assertThat(video.getWidth()).isEqualTo(320);
-              assertThat(video.getHeight()).isEqualTo(180);
-            });
+        .satisfies(video -> {
+          assertThat(video.getCodec()).isEqualTo("av1");
+          assertThat(video.getWidth()).isEqualTo(320);
+          assertThat(video.getHeight()).isEqualTo(180);
+        });
     assertThat(streams(media))
         .filteredOn(stream -> "audio".equals(stream.getCodecType()))
         .singleElement()
-        .satisfies(
-            audio -> {
-              assertThat(audio.getCodec()).isEqualTo("aac");
-              assertThat(audio.getChannels()).isEqualTo(1);
-            });
+        .satisfies(audio -> {
+          assertThat(audio.getCodec()).isEqualTo("aac");
+          assertThat(audio.getChannels()).isEqualTo(1);
+        });
   }
 
   @Test
@@ -4826,10 +4815,8 @@ class WorkerMediaSmokeTest {
     assertThat(samples.length % pictureSize).as("whole decoded pictures").isZero();
     return IntStream.range(0, samples.length / pictureSize)
         .boxed()
-        .flatMap(
-            picture ->
-                IntStream.range(0, RANGE_ONLY_HEIGHT / 2)
-                    .mapToObj(row -> new ChromaRow(picture, row)))
+        .flatMap(picture ->
+            IntStream.range(0, RANGE_ONLY_HEIGHT / 2).mapToObj(row -> new ChromaRow(picture, row)))
         .filter(row -> row.isGreenIn(samples))
         .toList();
   }
@@ -4845,10 +4832,9 @@ class WorkerMediaSmokeTest {
           picture * (lumaPlaneSize + 2 * CHROMA_PLANE_SIZE) + lumaPlaneSize + row * CHROMA_WIDTH;
       var v = u + CHROMA_PLANE_SIZE;
       return IntStream.range(0, CHROMA_WIDTH)
-          .allMatch(
-              x ->
-                  (samples[u + x] & 0xFF) < GREEN_CHROMA_CEILING
-                      && (samples[v + x] & 0xFF) < GREEN_CHROMA_CEILING);
+          .allMatch(x ->
+              (samples[u + x] & 0xFF) < GREEN_CHROMA_CEILING
+                  && (samples[v + x] & 0xFF) < GREEN_CHROMA_CEILING);
     }
   }
 
@@ -4877,10 +4863,9 @@ class WorkerMediaSmokeTest {
         .allSatisfy(sideData -> assertThat(sideData).contains("Ambient viewing environment"));
     if (sourceBase == CompatibleBase.COMPATIBLE_BASE_PQ) {
       assertThat(frameSideDataPerFrame(source))
-          .anySatisfy(
-              sideData ->
-                  assertThat(sideData)
-                      .contains("Mastering display metadata", "Content light level metadata"));
+          .anySatisfy(sideData ->
+              assertThat(sideData)
+                  .contains("Mastering display metadata", "Content light level metadata"));
     }
 
     var fromStart = tenBitSdrSourceJob(source, codecFamily);
@@ -4913,13 +4898,12 @@ class WorkerMediaSmokeTest {
             "Mastering display metadata",
             "Content light level metadata");
     assertThat(frameSideDataPerFrame(media))
-        .allSatisfy(
-            sideData ->
-                assertThat(sideData)
-                    .doesNotContain(
-                        "Ambient viewing environment",
-                        "Mastering display metadata",
-                        "Content light level metadata"));
+        .allSatisfy(sideData ->
+            assertThat(sideData)
+                .doesNotContain(
+                    "Ambient viewing environment",
+                    "Mastering display metadata",
+                    "Content light level metadata"));
     for (var box : List.of("amve", "mdcv", "clli", "dvcC", "dvvC")) {
       assertThat(
               indexOf(uploads.segments().get("init.mp4"), box.getBytes(StandardCharsets.US_ASCII)))
@@ -5193,11 +5177,10 @@ class WorkerMediaSmokeTest {
 
   static Stream<Arguments> rpuLayoutsAudioCodecsAndStarts() {
     return Stream.of(RpuLayout.AHEAD_OF_THE_NEXT_PICTURE, RpuLayout.AHEAD_OF_EVERY_PICTURE)
-        .flatMap(
-            layout ->
-                Stream.of("aac", "ac3", "eac3", "flac", "alac", "libopus")
-                    .flatMap(
-                        codec -> Stream.of(0, 2).map(start -> Arguments.of(layout, codec, start))));
+        .flatMap(layout ->
+            Stream.of("aac", "ac3", "eac3", "flac", "alac", "libopus")
+                .flatMap(
+                    codec -> Stream.of(0, 2).map(start -> Arguments.of(layout, codec, start))));
   }
 
   // The packets of the upload and its initialization segment.
@@ -5531,11 +5514,10 @@ class WorkerMediaSmokeTest {
 
   static Stream<Arguments> sourceContainersEncodingModesAndStarts() {
     return sourceContainersModesAndStarts()
-        .filter(
-            arguments ->
-                ((TranscodeMode) arguments.get()[1]) == TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE
-                    || ((TranscodeMode) arguments.get()[1])
-                        == TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE);
+        .filter(arguments ->
+            ((TranscodeMode) arguments.get()[1]) == TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE
+                || ((TranscodeMode) arguments.get()[1])
+                    == TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE);
   }
 
   private enum RpuLayout {
@@ -5959,11 +5941,10 @@ class WorkerMediaSmokeTest {
         .hasSize(SAMPLE_ENTRY_SOURCE_SECONDS * SAMPLE_ENTRY_SOURCE_FRAME_RATE)
         .filteredOn(Mp4Samples.Sample::isSync)
         .hasSize(SAMPLE_ENTRY_SOURCE_SECONDS)
-        .allSatisfy(
-            keyframe ->
-                assertThat(inBandParameterSetsOf(keyframe))
-                    .as("the parameter sets of a delivered keyframe sample")
-                    .containsAll(source.parameterSets()));
+        .allSatisfy(keyframe ->
+            assertThat(inBandParameterSetsOf(keyframe))
+                .as("the parameter sets of a delivered keyframe sample")
+                .containsAll(source.parameterSets()));
   }
 
   // hevc_mp4toannexb inserts the source's record in front of each keyframe, not the record that the
@@ -5993,11 +5974,10 @@ class WorkerMediaSmokeTest {
     assertThat(videoSamples(uploads.contentOf(uploads.names())))
         .filteredOn(Mp4Samples.Sample::isSync)
         .hasSize(SAMPLE_ENTRY_SOURCE_SECONDS)
-        .allSatisfy(
-            keyframe ->
-                assertThat(hexOf(parameterSetsInOrder(lengthPrefixedNalUnitsOf(keyframe.data()))))
-                    .as("the parameter sets of a delivered keyframe sample, as delivered")
-                    .startsWith(sourceRecord.toArray(String[]::new)));
+        .allSatisfy(keyframe ->
+            assertThat(hexOf(parameterSetsInOrder(lengthPrefixedNalUnitsOf(keyframe.data()))))
+                .as("the parameter sets of a delivered keyframe sample, as delivered")
+                .startsWith(sourceRecord.toArray(String[]::new)));
   }
 
   /** A written source and its parameter sets in the order of their types, in upper-case hex. */
@@ -6244,11 +6224,10 @@ class WorkerMediaSmokeTest {
   private static List<String> videoSampleBytesOf(byte[] media) {
     return videoSamples(media).stream()
         .map(sample -> lengthPrefixedNalUnitsOf(sample.data()))
-        .map(
-            units ->
-                units.stream()
-                    .map(unit -> HexFormat.of().withUpperCase().formatHex(unit))
-                    .collect(Collectors.joining(" ")))
+        .map(units ->
+            units.stream()
+                .map(unit -> HexFormat.of().withUpperCase().formatHex(unit))
+                .collect(Collectors.joining(" ")))
         .toList();
   }
 
@@ -6652,16 +6631,15 @@ class WorkerMediaSmokeTest {
     nalUnits.stream()
         .filter(nalUnit -> hevcNalUnitType(nalUnit) == HEVC_PREFIX_SEI)
         .map(nalUnit -> ByteBuffer.wrap(rawPayloadOf(nalUnit)))
-        .forEach(
-            payloads -> {
-              // The last byte holds the stop bit that ends the trailing bits.
-              while (payloads.remaining() > 1) {
-                var type = seiVariableLengthValue(payloads);
-                var payload = new byte[seiVariableLengthValue(payloads)];
-                payloads.get(payload);
-                messages.put(type, payload);
-              }
-            });
+        .forEach(payloads -> {
+          // The last byte holds the stop bit that ends the trailing bits.
+          while (payloads.remaining() > 1) {
+            var type = seiVariableLengthValue(payloads);
+            var payload = new byte[seiVariableLengthValue(payloads)];
+            payloads.get(payload);
+            messages.put(type, payload);
+          }
+        });
     return messages;
   }
 
@@ -7073,17 +7051,16 @@ class WorkerMediaSmokeTest {
     var uploadNames = uploadNames(SCENE_CUT_SOURCE_SEGMENT_COUNT);
     assertThat(uploads.names()).containsExactlyElementsOf(uploadNames);
     assertThat(uploadNames.subList(1, uploadNames.size()))
-        .allSatisfy(
-            segment -> {
-              var pictures = hevcPictureTypes(uploads.contentOf(List.of("init.mp4", segment)));
-              assertThat(pictures)
-                  .as("the HEVC picture types of %s in decode order", segment)
-                  .first()
-                  .isIn(HEVC_IDR_W_RADL, HEVC_IDR_N_LP);
-              assertThat(pictures.subList(1, pictures.size()))
-                  .as("the HEVC picture types inside %s", segment)
-                  .noneMatch(WorkerMediaSmokeTest::isHevcRandomAccessPicture);
-            });
+        .allSatisfy(segment -> {
+          var pictures = hevcPictureTypes(uploads.contentOf(List.of("init.mp4", segment)));
+          assertThat(pictures)
+              .as("the HEVC picture types of %s in decode order", segment)
+              .first()
+              .isIn(HEVC_IDR_W_RADL, HEVC_IDR_N_LP);
+          assertThat(pictures.subList(1, pictures.size()))
+              .as("the HEVC picture types inside %s", segment)
+              .noneMatch(WorkerMediaSmokeTest::isHevcRandomAccessPicture);
+        });
   }
 
   @Test
@@ -7488,10 +7465,9 @@ class WorkerMediaSmokeTest {
     var stripeWidth = NUMBERED_PICTURE_WIDTH / NUMBER_STRIPES;
     var stripes =
         IntStream.range(0, NUMBER_STRIPES)
-            .mapToObj(
-                bit ->
-                    "drawbox=x=%d:y=0:w=%d:h=%d:color=white:t=fill:enable='bitand(n,%d)'"
-                        .formatted(bit * stripeWidth, stripeWidth, NUMBER_STRIPE_HEIGHT, 1 << bit))
+            .mapToObj(bit ->
+                "drawbox=x=%d:y=0:w=%d:h=%d:color=white:t=fill:enable='bitand(n,%d)'"
+                    .formatted(bit * stripeWidth, stripeWidth, NUMBER_STRIPE_HEIGHT, 1 << bit))
             .collect(Collectors.joining(","));
     var pictures =
         "testsrc2=size=%dx%d:rate=%d,format=yuv420p,drawbox=x=0:y=0:w=%d:h=%d:color=black:t=fill,%s"
@@ -7556,11 +7532,10 @@ class WorkerMediaSmokeTest {
         .containsEntry("init.mp4", initializationSegmentOf(run.ffmpegOutput()));
     assertThat(run.mediaSegmentNames())
         .isNotEmpty()
-        .allSatisfy(
-            name ->
-                assertThat(TopLevelBoxes.of(run.uploads().segments().get(name)))
-                    .extracting(Box::type)
-                    .containsExactly("moof", "mdat"));
+        .allSatisfy(name ->
+            assertThat(TopLevelBoxes.of(run.uploads().segments().get(name)))
+                .extracting(Box::type)
+                .containsExactly("moof", "mdat"));
     var ffmpegMovie = Mp4Samples.read(run.ffmpegOutput());
     var ffmpegSamplesByTrackAndDecodeTime =
         everySampleOf(ffmpegMovie).stream()
@@ -7569,10 +7544,9 @@ class WorkerMediaSmokeTest {
     var uploadedMovie = Mp4Samples.read(run.uploadedOutput());
     assertThat(everySampleOf(uploadedMovie))
         .isNotEmpty()
-        .allSatisfy(
-            sample ->
-                assertThat(sample)
-                    .isEqualTo(ffmpegSamplesByTrackAndDecodeTime.get(trackAndDecodeTime(sample))));
+        .allSatisfy(sample ->
+            assertThat(sample)
+                .isEqualTo(ffmpegSamplesByTrackAndDecodeTime.get(trackAndDecodeTime(sample))));
     var uploadedVideo = uploadedMovie.samplesOf(uploadedMovie.videoTrack());
     var ffmpegVideo = ffmpegMovie.samplesOf(ffmpegMovie.videoTrack());
     assertThat(uploadedVideo.getFirst().isSync()).isTrue();
@@ -8634,13 +8608,11 @@ class WorkerMediaSmokeTest {
             new SignalledLevels("ac3", 0.594604, 0.5),
             new SignalledLevels("eac3", 0.594604, 0.5),
             new SignalledLevels("eac3", 0.5, MINUS_3_DB_LEVEL))
-        .flatMap(
-            levels ->
-                Stream.of("stereo", "mono")
-                    .flatMap(
-                        layout ->
-                            Stream.of(0, REPLACEMENT_START_SEQUENCE_NUMBER)
-                                .map(start -> Arguments.of(levels, layout, start))));
+        .flatMap(levels ->
+            Stream.of("stereo", "mono")
+                .flatMap(layout ->
+                    Stream.of(0, REPLACEMENT_START_SEQUENCE_NUMBER)
+                        .map(start -> Arguments.of(levels, layout, start))));
   }
 
   private static final double MINUS_3_DB_LEVEL = 0.707107;
@@ -8713,14 +8685,12 @@ class WorkerMediaSmokeTest {
   private static Map<String, Double> toneGains(double[] output, double[][] sourceChannels) {
     var sourceSpeakers = SpeakerLayout.named("5.1(side)").speakers();
     var gains = new HashMap<String, Double>();
-    LEVEL_TONES.forEach(
-        (speaker, frequency) ->
-            gains.put(
-                speaker,
-                toneAmplitude(output, frequency)
-                    / toneAmplitude(
-                        sourceChannels[sourceSpeakers.indexOf(Speaker.valueOf(speaker))],
-                        frequency)));
+    LEVEL_TONES.forEach((speaker, frequency) ->
+        gains.put(
+            speaker,
+            toneAmplitude(output, frequency)
+                / toneAmplitude(
+                    sourceChannels[sourceSpeakers.indexOf(Speaker.valueOf(speaker))], frequency)));
     return gains;
   }
 
@@ -9250,17 +9220,14 @@ class WorkerMediaSmokeTest {
     var aac = Stream.of("3.0", "4.0").map(layout -> keptLayout(layout, "aac").build());
     var dolbyDigital =
         Stream.of("ac3", "eac3")
-            .flatMap(
-                codec ->
-                    Stream.concat(
-                        Stream.of("2.1", "3.0", "4.0")
-                            .map(layout -> keptLayout(layout, codec).build()),
-                        Arrays.stream(ToneSet.values())
-                            .flatMap(
-                                tones ->
-                                    Stream.of(
-                                        quadAsQuadSide(codec).tones(tones).build(),
-                                        keptLayout("quad(side)", codec).tones(tones).build()))));
+            .flatMap(codec ->
+                Stream.concat(
+                    Stream.of("2.1", "3.0", "4.0").map(layout -> keptLayout(layout, codec).build()),
+                    Arrays.stream(ToneSet.values())
+                        .flatMap(tones ->
+                            Stream.of(
+                                quadAsQuadSide(codec).tones(tones).build(),
+                                keptLayout("quad(side)", codec).tones(tones).build()))));
     return Stream.concat(aac, dolbyDigital);
   }
 
@@ -9271,16 +9238,14 @@ class WorkerMediaSmokeTest {
         Stream.of("2.1", "3.0(back)", "3.1").map(layout -> steppedToStereo(layout, "aac").build());
     var aacQuads =
         Arrays.stream(ToneSet.values())
-            .flatMap(
-                tones ->
-                    Stream.of("quad", "quad(side)")
-                        .map(layout -> steppedToStereo(layout, "aac").tones(tones).build()));
+            .flatMap(tones ->
+                Stream.of("quad", "quad(side)")
+                    .map(layout -> steppedToStereo(layout, "aac").tones(tones).build()));
     var dolbyDigital =
         Stream.of("ac3", "eac3")
-            .flatMap(
-                codec ->
-                    Stream.of("3.0(back)", "3.1")
-                        .map(layout -> steppedToStereo(layout, codec).build()));
+            .flatMap(codec ->
+                Stream.of("3.0(back)", "3.1")
+                    .map(layout -> steppedToStereo(layout, codec).build()));
     return Stream.of(aac, aacQuads, dolbyDigital).flatMap(encodes -> encodes);
   }
 
@@ -9887,10 +9852,9 @@ class WorkerMediaSmokeTest {
     var movie = Mp4Samples.read(uploaded);
     assertThat(movie.samplesOf(movie.videoTrack()))
         .hasSize(288)
-        .allSatisfy(
-            sample ->
-                assertThat(sample.presentationTime() * 1_000_000_000L)
-                    .isLessThan(endTime.toNanos() * movie.videoTrack().timescale()));
+        .allSatisfy(sample ->
+            assertThat(sample.presentationTime() * 1_000_000_000L)
+                .isLessThan(endTime.toNanos() * movie.videoTrack().timescale()));
     assertThat(audioPacketHashes(playable(uploaded))).isEqualTo(audioPacketHashes(source));
     assertDecodes(playable(uploaded));
 
@@ -10262,9 +10226,8 @@ class WorkerMediaSmokeTest {
     var ends =
         completion.report().getStreamEndsList().stream()
             .filter(end -> end.getStreamIndex() == streamIndex)
-            .map(
-                end ->
-                    Duration.ofSeconds(end.getEndTime().getSeconds(), end.getEndTime().getNanos()))
+            .map(end ->
+                Duration.ofSeconds(end.getEndTime().getSeconds(), end.getEndTime().getNanos()))
             .toList();
     assertThat(ends).as("the ends reported for source stream %d", streamIndex).hasSize(1);
     return ends.getFirst();
@@ -10491,12 +10454,10 @@ class WorkerMediaSmokeTest {
               .count();
       var alike =
           IntStream.range(from, until)
-              .filter(
-                  time ->
-                      delivered.get(time)
-                          && other.delivered.get(time)
-                          && Math.abs((long) byTime[time] - other.byTime[time])
-                              <= ATTEMPT_TOLERANCE)
+              .filter(time ->
+                  delivered.get(time)
+                      && other.delivered.get(time)
+                      && Math.abs((long) byTime[time] - other.byTime[time]) <= ATTEMPT_TOLERANCE)
               .count();
       return new AttemptSamples(alike, absent, until - from - absent - alike);
     }
@@ -11738,9 +11699,8 @@ class WorkerMediaSmokeTest {
         .containsExactlyInAnyOrder(0, 1);
     var latestEnd =
         report.getStreamEndsList().stream()
-            .map(
-                end ->
-                    Duration.ofSeconds(end.getEndTime().getSeconds(), end.getEndTime().getNanos()))
+            .map(end ->
+                Duration.ofSeconds(end.getEndTime().getSeconds(), end.getEndTime().getNanos()))
             .max(Comparator.naturalOrder())
             .orElseThrow();
     assertThat(latestEnd)
@@ -11962,13 +11922,12 @@ class WorkerMediaSmokeTest {
                     "300 s of 5.1 AC-3",
                     () -> videoEndsEarlyInItsAudioSource(FIVE_MINUTE_AUDIO_SECONDS)),
                 FIVE_MINUTE_AUDIO_SEGMENT_COUNT))
-        .flatMap(
-            source ->
-                Stream.of(
-                        0,
-                        VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT,
-                        VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT + 1)
-                    .map(start -> Arguments.of(source.get()[0], source.get()[1], start)));
+        .flatMap(source ->
+            Stream.of(
+                    0,
+                    VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT,
+                    VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT + 1)
+                .map(start -> Arguments.of(source.get()[0], source.get()[1], start)));
   }
 
   // One start only: an attempt from any start encodes the audio to its end and holds the last
@@ -12095,10 +12054,9 @@ class WorkerMediaSmokeTest {
     assertThat(silenceOnlyUploads.names())
         .containsExactlyElementsOf(
             uploadNames(AUDIO_ENDS_LONG_BEFORE_VIDEO_SEGMENT_COUNT).stream()
-                .filter(
-                    name ->
-                        !name.startsWith("segment")
-                            || numberOf(name) >= AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER)
+                .filter(name ->
+                    !name.startsWith("segment")
+                        || numberOf(name) >= AFTER_THE_AUDIOS_END_SEQUENCE_NUMBER)
                 .toList());
   }
 
@@ -12146,12 +12104,11 @@ class WorkerMediaSmokeTest {
 
   static Stream<Arguments> paddedCodecsAndModes() {
     return Stream.of("aac", "ac3", "eac3")
-        .flatMap(
-            codec ->
-                Stream.of(
-                        TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE,
-                        TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE)
-                    .map(mode -> Arguments.of(codec, mode)));
+        .flatMap(codec ->
+            Stream.of(
+                    TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE,
+                    TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE)
+                .map(mode -> Arguments.of(codec, mode)));
   }
 
   @Test
@@ -12238,10 +12195,9 @@ class WorkerMediaSmokeTest {
 
   static Stream<Arguments> sourceContainersModesAndStarts() {
     return sourceContainersAndModes()
-        .flatMap(
-            arguments ->
-                Stream.of(0, REPLACEMENT_START_SEQUENCE_NUMBER)
-                    .map(start -> Arguments.of(arguments.get()[0], arguments.get()[1], start)));
+        .flatMap(arguments ->
+            Stream.of(0, REPLACEMENT_START_SEQUENCE_NUMBER)
+                .map(start -> Arguments.of(arguments.get()[0], arguments.get()[1], start)));
   }
 
   private SeekableSourceRun runSeekableSourceJob(
@@ -12259,14 +12215,13 @@ class WorkerMediaSmokeTest {
 
   static Stream<Arguments> sourceContainersAndModes() {
     return Stream.of("mp4", "mkv", "ts")
-        .flatMap(
-            container ->
-                Stream.of(
-                        TranscodeMode.TRANSCODE_MODE_REMUX,
-                        TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE,
-                        TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE,
-                        TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE)
-                    .map(mode -> Arguments.of(container, mode)));
+        .flatMap(container ->
+            Stream.of(
+                    TranscodeMode.TRANSCODE_MODE_REMUX,
+                    TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE,
+                    TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE,
+                    TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE)
+                .map(mode -> Arguments.of(container, mode)));
   }
 
   private static VariantJob.Builder seekableSourceJob(Path source, TranscodeMode mode) {
@@ -12376,10 +12331,9 @@ class WorkerMediaSmokeTest {
           .isBetween(listed.start(), listed.start() + reorderingDelay);
       assertThat(video)
           .as("segment %d's frames all start inside its listed interval", number)
-          .allMatch(
-              sample ->
-                  sample.presentationTime() >= listed.start()
-                      && sample.presentationTime() - reorderingDelay < listed.interval().end());
+          .allMatch(sample ->
+              sample.presentationTime() >= listed.start()
+                  && sample.presentationTime() - reorderingDelay < listed.interval().end());
     }
 
     var merged = Mp4Samples.read(uploads.contentOf(List.of("init.mp4", segmentName(2))));
@@ -13656,16 +13610,15 @@ class WorkerMediaSmokeTest {
     return lines.stream()
         .filter(line -> line.startsWith("0,"))
         .map(line -> line.split(",\\s*"))
-        .map(
-            fields ->
-                new DecodedPicture(
-                    Duration.ofNanos(
-                        new BigDecimal(fields[1])
-                            .multiply(new BigDecimal(timeBase[0]))
-                            .movePointRight(9)
-                            .divide(new BigDecimal(timeBase[1]), 0, RoundingMode.HALF_EVEN)
-                            .longValueExact()),
-                    fields[5]))
+        .map(fields ->
+            new DecodedPicture(
+                Duration.ofNanos(
+                    new BigDecimal(fields[1])
+                        .multiply(new BigDecimal(timeBase[0]))
+                        .movePointRight(9)
+                        .divide(new BigDecimal(timeBase[1]), 0, RoundingMode.HALF_EVEN)
+                        .longValueExact()),
+                fields[5]))
         .toList();
   }
 

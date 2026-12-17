@@ -195,12 +195,11 @@ class SourceAudioReaderTest {
     try (var blocked = new SilentFfprobe()) {
       var reader = new SourceAudioReader(sources(), blocked.executor(), Duration.ofSeconds(30));
       var read =
-          new FutureTask<>(
-              () -> {
-                var audio = reader.readChosenAudio(stereoJob().build());
-                assertThat(Thread.currentThread().isInterrupted()).isTrue();
-                return audio;
-              });
+          new FutureTask<>(() -> {
+            var audio = reader.readChosenAudio(stereoJob().build());
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            return audio;
+          });
       var caller = Thread.ofVirtual().start(read);
       blocked.awaitLaunched();
 

@@ -40,11 +40,9 @@ public final class DeliveredSamples {
     var recordedSamples = byTrackAndDecodeTime(recorded);
     assertThat(allSamplesOf(deliveredMovie))
         .isNotEmpty()
-        .allSatisfy(
-            sample ->
-                assertThat(sample)
-                    .isEqualTo(
-                        recordedSamples.get(List.of(sample.trackId(), sample.decodeTime()))));
+        .allSatisfy(sample ->
+            assertThat(sample)
+                .isEqualTo(recordedSamples.get(List.of(sample.trackId(), sample.decodeTime()))));
     assertThat(deliveredMovie.samplesOf(deliveredMovie.videoTrack()))
         .containsExactlyElementsOf(videoSamplesOfTheDeliveredSegments(recording, recorded));
   }
@@ -66,9 +64,8 @@ public final class DeliveredSamples {
     var late =
         recording.lateAudioSamples().stream().map(LateAudioSample::presentationTime).toList();
     return recorded.samplesOf(audio).stream()
-        .filter(
-            sample ->
-                intervals.stream().anyMatch(interval -> interval.holds(sample.presentationTime())))
+        .filter(sample ->
+            intervals.stream().anyMatch(interval -> interval.holds(sample.presentationTime())))
         .filter(sample -> !late.contains(sample.presentationTime()))
         .toList();
   }

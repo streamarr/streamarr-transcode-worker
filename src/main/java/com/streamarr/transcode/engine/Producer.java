@@ -355,9 +355,8 @@ public final class Producer {
   // Audio counts as well as video: when the video ends first, FFmpeg writes the rest of the audio
   // in fragments without video, and the output still advances.
   private void advanceOutputEnd(Mp4Unit unit) {
-    unit.forEachTrackEnd(
-        (end, timescale) ->
-            outputEnd.accumulateAndGet(durationOf(end, timescale), Producer::later));
+    unit.forEachTrackEnd((end, timescale) ->
+        outputEnd.accumulateAndGet(durationOf(end, timescale), Producer::later));
   }
 
   // A 32-bit timescale keeps the remainder's nanoseconds within a signed 64-bit value.
@@ -821,12 +820,10 @@ public final class Producer {
         && failure
             .errorOutput()
             .lines()
-            .anyMatch(
-                line ->
-                    line.startsWith("[mp4 @ ")
-                        && (line.contains("] Cannot write moov atom before AC3 packets.")
-                            || line.contains(
-                                "] Cannot write moov atom before EAC3 packets parsed.")));
+            .anyMatch(line ->
+                line.startsWith("[mp4 @ ")
+                    && (line.contains("] Cannot write moov atom before AC3 packets.")
+                        || line.contains("] Cannot write moov atom before EAC3 packets parsed.")));
   }
 
   // Earlier muxers wrote an unsized moov when an AC-3 or E-AC-3 sample entry lacked a packet,

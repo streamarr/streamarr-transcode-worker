@@ -38,11 +38,10 @@ sealed interface CopiedTimeline permits GridTimeline, CopiedTimeline.ByHeaderPos
       var position =
           frame
               .headerPosition()
-              .orElseThrow(
-                  () ->
-                      new FragmentedMp4Exception(
-                          Reason.MALFORMED_BOX,
-                          "a variable-block FLAC frame's header gives no sample number"));
+              .orElseThrow(() ->
+                  new FragmentedMp4Exception(
+                      Reason.MALFORMED_BOX,
+                      "a variable-block FLAC frame's header gives no sample number"));
       return Optional.of(new Placement(origin + position, frame.duration()));
     }
   }

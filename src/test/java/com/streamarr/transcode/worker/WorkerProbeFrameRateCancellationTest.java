@@ -147,14 +147,12 @@ class WorkerProbeFrameRateCancellationTest {
     var completed = new CompletableFuture<ProbeCompletion>();
     var probing =
         Thread.ofVirtual()
-            .start(
-                () -> {
-                  var thrown =
-                      catchThrowable(
-                          () -> executor(scan).probe(root.resolve("movie.mkv"), request));
-                  completed.complete(
-                      new ProbeCompletion(thrown, Thread.currentThread().isInterrupted()));
-                });
+            .start(() -> {
+              var thrown =
+                  catchThrowable(() -> executor(scan).probe(root.resolve("movie.mkv"), request));
+              completed.complete(
+                  new ProbeCompletion(thrown, Thread.currentThread().isInterrupted()));
+            });
     try {
       awaitSignal(scan.reading, completed);
 
@@ -241,11 +239,10 @@ class WorkerProbeFrameRateCancellationTest {
     var completed = new CompletableFuture<ProbeAttemptReport>();
     var probing =
         Thread.ofVirtual()
-            .start(
-                () ->
-                    completed.complete(
-                        new FfprobeExecutor(new ObjectMapper(), _ -> process)
-                            .probe(root.resolve("movie.mkv"), request)));
+            .start(() ->
+                completed.complete(
+                    new FfprobeExecutor(new ObjectMapper(), _ -> process)
+                        .probe(root.resolve("movie.mkv"), request)));
     try {
       awaitSignal(process.reading, completed);
 

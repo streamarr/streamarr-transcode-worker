@@ -78,18 +78,17 @@ class TranscodeWorkerProbeReportTest {
           .satisfies(report -> assertThat(report.getResult().hasMedia()).isTrue());
       assertThat(connection.reportCalls())
           .singleElement()
-          .satisfies(
-              call -> {
-                assertThat(call.metadata())
-                    .isEqualTo(
-                        ProbeAttemptReportMetadata.newBuilder()
-                            .setWorkerSessionId(connection.workerSessionId())
-                            .setWorker(connection.registration().getWorker())
-                            .setProbeAttemptId(request.getProbeAttemptId())
-                            .setReportLengthBytes(call.report().getSerializedSize())
-                            .build());
-                assertThat(call.content()).hasSize(call.report().getSerializedSize());
-              });
+          .satisfies(call -> {
+            assertThat(call.metadata())
+                .isEqualTo(
+                    ProbeAttemptReportMetadata.newBuilder()
+                        .setWorkerSessionId(connection.workerSessionId())
+                        .setWorker(connection.registration().getWorker())
+                        .setProbeAttemptId(request.getProbeAttemptId())
+                        .setReportLengthBytes(call.report().getSerializedSize())
+                        .build());
+            assertThat(call.content()).hasSize(call.report().getSerializedSize());
+          });
       assertThat(probeReportEventsOnTheSession(connection)).isEmpty();
     }
   }
@@ -273,11 +272,10 @@ class TranscodeWorkerProbeReportTest {
 
       assertThat(connection.reportCalls())
           .singleElement()
-          .satisfies(
-              call -> {
-                assertThat(call.endsCancelled()).isTrue();
-                assertThat(call.messages()).isEmpty();
-              });
+          .satisfies(call -> {
+            assertThat(call.endsCancelled()).isTrue();
+            assertThat(call.messages()).isEmpty();
+          });
 
       // A report of one small result takes its first message and one of data.
       connection.grantReportMessage();
@@ -315,11 +313,10 @@ class TranscodeWorkerProbeReportTest {
 
       assertThat(connection.reportCalls())
           .singleElement()
-          .satisfies(
-              call -> {
-                assertThat(call.wasSentWhole()).isTrue();
-                assertThat(call.endsCancelled()).isTrue();
-              });
+          .satisfies(call -> {
+            assertThat(call.wasSentWhole()).isTrue();
+            assertThat(call.endsCancelled()).isTrue();
+          });
 
       connection.releaseReportAnswers();
       start(connection, later);
@@ -361,11 +358,10 @@ class TranscodeWorkerProbeReportTest {
 
       assertThat(connection.reportCalls())
           .singleElement()
-          .satisfies(
-              call -> {
-                assertThat(call.messages()).isNotEmpty();
-                assertThat(call.endsCancelled()).isTrue();
-              });
+          .satisfies(call -> {
+            assertThat(call.messages()).isNotEmpty();
+            assertThat(call.endsCancelled()).isTrue();
+          });
       assertThat(connection.reports()).isEmpty();
       assertThat(connection.attemptsEndedWithoutReport())
           .containsExactly(request.getProbeAttemptId());
@@ -443,13 +439,11 @@ class TranscodeWorkerProbeReportTest {
 
       assertThat(connection.reportCalls())
           .singleElement()
-          .satisfies(
-              call ->
-                  assertThat(call.deadline())
-                      .hasValueSatisfying(
-                          deadline ->
-                              assertThat(deadline.timeRemaining(TimeUnit.SECONDS))
-                                  .isBetween(4 * 60L, 5 * 60L)));
+          .satisfies(call ->
+              assertThat(call.deadline())
+                  .hasValueSatisfying(deadline ->
+                      assertThat(deadline.timeRemaining(TimeUnit.SECONDS))
+                          .isBetween(4 * 60L, 5 * 60L)));
     }
   }
 

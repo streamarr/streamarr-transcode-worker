@@ -411,11 +411,10 @@ class SourceStreamObservationTest {
 
     assertThat(observation.streams())
         .singleElement()
-        .satisfies(
-            stream -> {
-              assertThat(stream.sourceIndex()).isEqualTo(2);
-              assertThat(stream.end()).isEqualTo(MediaTime.of(Duration.ofMillis(854)));
-            });
+        .satisfies(stream -> {
+          assertThat(stream.sourceIndex()).isEqualTo(2);
+          assertThat(stream.end()).isEqualTo(MediaTime.of(Duration.ofMillis(854)));
+        });
   }
 
   @Test
@@ -561,11 +560,10 @@ class SourceStreamObservationTest {
 
     assertThat(observation.streams())
         .singleElement()
-        .satisfies(
-            stream -> {
-              assertThat(stream.sourceIndex()).isEqualTo(1);
-              assertThat(stream.end()).isEqualTo(new MediaTime(854, SAMPLES_AT_48_KHZ));
-            });
+        .satisfies(stream -> {
+          assertThat(stream.sourceIndex()).isEqualTo(1);
+          assertThat(stream.end()).isEqualTo(new MediaTime(854, SAMPLES_AT_48_KHZ));
+        });
   }
 
   // Raw H.264 and HEVC streams carry decode times alone.

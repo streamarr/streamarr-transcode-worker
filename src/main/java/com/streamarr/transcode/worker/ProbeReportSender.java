@@ -89,11 +89,10 @@ final class ProbeReportSender implements AutoCloseable {
     var canceled = new CancellationException("The server canceled the probe attempt");
     open.keySet().stream()
         .filter(call -> call.probeAttemptId().equals(probeAttemptId))
-        .forEach(
-            call -> {
-              canceledByServer.add(call);
-              call.cancel(canceled);
-            });
+        .forEach(call -> {
+          canceledByServer.add(call);
+          call.cancel(canceled);
+        });
   }
 
   // Holds this monitor. The reports of playback probes go first and may take every free call.

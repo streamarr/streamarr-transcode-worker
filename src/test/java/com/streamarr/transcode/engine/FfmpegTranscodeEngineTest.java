@@ -231,10 +231,9 @@ class FfmpegTranscodeEngineTest {
     var request = createRequest(TranscodeMode.FULL_TRANSCODE, "h264");
 
     var thrown =
-        catchThrowable(
-            () ->
-                executor.startProducer(
-                    request, new RecordingSegmentSink(), SegmentMemoryBudget.forSlots(1)));
+        catchThrowable(() ->
+            executor.startProducer(
+                request, new RecordingSegmentSink(), SegmentMemoryBudget.forSlots(1)));
 
     assertThat(thrown)
         .isInstanceOf(TranscodeException.class)
@@ -255,13 +254,12 @@ class FfmpegTranscodeEngineTest {
     var request = createRequest(TranscodeMode.REMUX, "h264");
 
     var thrown =
-        catchThrowable(
-            () ->
-                executor.startProducer(
-                    request,
-                    Optional.empty(),
-                    new RecordingSegmentSink(),
-                    SegmentMemoryBudget.forSlots(1)));
+        catchThrowable(() ->
+            executor.startProducer(
+                request,
+                Optional.empty(),
+                new RecordingSegmentSink(),
+                SegmentMemoryBudget.forSlots(1)));
 
     assertThat(thrown)
         .isInstanceOf(TranscodeException.class)
@@ -657,10 +655,9 @@ class FfmpegTranscodeEngineTest {
     var request = createRequest(TranscodeMode.FULL_TRANSCODE, "vp9");
 
     var thrown =
-        catchThrowable(
-            () ->
-                executor.startProducer(
-                    request, new RecordingSegmentSink(), SegmentMemoryBudget.forSlots(1)));
+        catchThrowable(() ->
+            executor.startProducer(
+                request, new RecordingSegmentSink(), SegmentMemoryBudget.forSlots(1)));
 
     assertThat(thrown)
         .isInstanceOf(UnadvertisedCodecFamilyException.class)
@@ -741,10 +738,9 @@ class FfmpegTranscodeEngineTest {
     var request = createRequest(TranscodeMode.FULL_TRANSCODE, "av1");
 
     var thrown =
-        catchThrowable(
-            () ->
-                executor.startProducer(
-                    request, new RecordingSegmentSink(), SegmentMemoryBudget.forSlots(1)));
+        catchThrowable(() ->
+            executor.startProducer(
+                request, new RecordingSegmentSink(), SegmentMemoryBudget.forSlots(1)));
 
     assertThat(launcher.hasLaunchedAny()).isFalse();
     assertThat(thrown)

@@ -73,15 +73,14 @@ class FfprobeExecutorLoggingTest {
     assertExecutionFailure(result, request);
     assertThat(eventsFor(attemptId))
         .singleElement()
-        .satisfies(
-            event -> {
-              assertThat(event.getLevel()).isEqualTo(Level.WARN);
-              assertThat(event.getFormattedMessage()).contains(SOURCE.toString());
-              assertThat(event.getThrowableProxy()).isNotNull();
-              assertThat(event.getThrowableProxy().getCause()).isNotNull();
-              assertThat(event.getThrowableProxy().getCause().getMessage())
-                  .isEqualTo("binary unavailable");
-            });
+        .satisfies(event -> {
+          assertThat(event.getLevel()).isEqualTo(Level.WARN);
+          assertThat(event.getFormattedMessage()).contains(SOURCE.toString());
+          assertThat(event.getThrowableProxy()).isNotNull();
+          assertThat(event.getThrowableProxy().getCause()).isNotNull();
+          assertThat(event.getThrowableProxy().getCause().getMessage())
+              .isEqualTo("binary unavailable");
+        });
   }
 
   @Test
@@ -93,8 +92,8 @@ class FfprobeExecutorLoggingTest {
         ControlledProbeProcess.builder()
             .stdout(
                 """
-            {"error":{"code":-12345,"string":"local probe diagnostic"}}
-            """)
+                {"error":{"code":-12345,"string":"local probe diagnostic"}}
+                """)
             .exitCode(17)
             .build();
     var executor = new FfprobeExecutor(new ObjectMapper(), _ -> process);
@@ -104,16 +103,15 @@ class FfprobeExecutorLoggingTest {
     assertExecutionFailure(result, request);
     assertThat(eventsFor(attemptId))
         .singleElement()
-        .satisfies(
-            event -> {
-              assertThat(event.getLevel()).isEqualTo(Level.WARN);
-              assertThat(event.getFormattedMessage())
-                  .contains(
-                      SOURCE.toString(),
-                      "exited with code 17",
-                      "error -12345",
-                      "local probe diagnostic");
-            });
+        .satisfies(event -> {
+          assertThat(event.getLevel()).isEqualTo(Level.WARN);
+          assertThat(event.getFormattedMessage())
+              .contains(
+                  SOURCE.toString(),
+                  "exited with code 17",
+                  "error -12345",
+                  "local probe diagnostic");
+        });
   }
 
   @ParameterizedTest
@@ -130,12 +128,11 @@ class FfprobeExecutorLoggingTest {
     assertExecutionFailure(result, request);
     assertThat(eventsFor(attemptId))
         .singleElement()
-        .satisfies(
-            event -> {
-              assertThat(event.getLevel()).isEqualTo(Level.WARN);
-              assertThat(event.getFormattedMessage()).contains(SOURCE.toString(), "exit code 19");
-              assertThat(event.getThrowableProxy()).isNotNull();
-            });
+        .satisfies(event -> {
+          assertThat(event.getLevel()).isEqualTo(Level.WARN);
+          assertThat(event.getFormattedMessage()).contains(SOURCE.toString(), "exit code 19");
+          assertThat(event.getThrowableProxy()).isNotNull();
+        });
   }
 
   @Test

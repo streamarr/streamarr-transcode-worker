@@ -44,15 +44,13 @@ public final class MatroskaSourceFacts {
     try (var channel = FileChannel.open(source, StandardOpenOption.READ)) {
       return MatroskaFile.TopLevel.tracks(channel)
           .map(tracks -> MatroskaFile.videoTrack(tracks, videoTrackOrdinal))
-          .map(
-              track ->
-                  MatroskaFile.firstChildOfAny(track, VIDEO, COLOUR)
-                      .map(
-                          colour ->
-                              new Colour(
-                                  lightLevel(colour),
-                                  MatroskaFile.child(colour, MASTERING_METADATA).isPresent()))
-                      .orElse(Colour.NONE));
+          .map(track ->
+              MatroskaFile.firstChildOfAny(track, VIDEO, COLOUR)
+                  .map(colour ->
+                      new Colour(
+                          lightLevel(colour),
+                          MatroskaFile.child(colour, MASTERING_METADATA).isPresent()))
+                  .orElse(Colour.NONE));
     } catch (IOException
         | ContainerIndexException
         | BufferUnderflowException

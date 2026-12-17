@@ -529,14 +529,13 @@ class TranscodeWorkerHoldBackTest {
     startVariant(connection, fartherAhead);
     startVariant(connection, behind);
     promptly()
-        .until(
-            () ->
-                eventsOf(connection)
-                    .equals(
-                        List.of(
-                            EventCase.JOB_ATTEMPT_STARTED,
-                            EventCase.JOB_ATTEMPT_STARTED,
-                            EventCase.JOB_ATTEMPT_STARTED)));
+        .until(() ->
+            eventsOf(connection)
+                .equals(
+                    List.of(
+                        EventCase.JOB_ATTEMPT_STARTED,
+                        EventCase.JOB_ATTEMPT_STARTED,
+                        EventCase.JOB_ATTEMPT_STARTED)));
     return connection;
   }
 
@@ -558,13 +557,12 @@ class TranscodeWorkerHoldBackTest {
   private static EstablishWorkerSessionResponse holdBackCommand(
       WorkerIdentity target, Map<VariantJob, Duration> releaseAfter) {
     var hold = HoldBackJobAttempts.newBuilder();
-    releaseAfter.forEach(
-        (job, after) ->
-            hold.addJobAttemptsBuilder()
-                .setJobAttemptId(job.getJobAttemptId())
-                .getReleaseAfterBuilder()
-                .setSeconds(after.getSeconds())
-                .setNanos(after.getNano()));
+    releaseAfter.forEach((job, after) ->
+        hold.addJobAttemptsBuilder()
+            .setJobAttemptId(job.getJobAttemptId())
+            .getReleaseAfterBuilder()
+            .setSeconds(after.getSeconds())
+            .setNanos(after.getNano()));
     return EstablishWorkerSessionResponse.newBuilder()
         .setHoldBack(HoldBackCommand.newBuilder().setTarget(target).setHold(hold))
         .build();
@@ -635,11 +633,10 @@ class TranscodeWorkerHoldBackTest {
   private static List<EventCase> eventsOf(ScriptedWorkerRuntime.Connection connection) {
     return connection.events().stream()
         .map(EstablishWorkerSessionRequest::getEventCase)
-        .filter(
-            eventCase ->
-                eventCase != EventCase.REGISTRATION
-                    && eventCase != EventCase.PROBE_CAPACITY_CHANGED
-                    && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
+        .filter(eventCase ->
+            eventCase != EventCase.REGISTRATION
+                && eventCase != EventCase.PROBE_CAPACITY_CHANGED
+                && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
         .toList();
   }
 

@@ -54,11 +54,10 @@ final class IgnoredCommands {
 
   /** Registers one counter per reason, so that each series exists before its first command. */
   void bindTo(@NonNull MeterRegistry registry) {
-    counts.forEach(
-        (reason, count) ->
-            FunctionCounter.builder("streamarr.worker.ignored_commands", count, AtomicLong::get)
-                .description("Seek yields and hold-backs that the worker ignored as a whole")
-                .tags("command", reason.command.tag, "reason", reason.tag)
-                .register(registry));
+    counts.forEach((reason, count) ->
+        FunctionCounter.builder("streamarr.worker.ignored_commands", count, AtomicLong::get)
+            .description("Seek yields and hold-backs that the worker ignored as a whole")
+            .tags("command", reason.command.tag, "reason", reason.tag)
+            .register(registry));
   }
 }

@@ -271,9 +271,8 @@ final class KeyframePacketScan {
     packets
         .streamEnd(0)
         .latestPacketEnd()
-        .ifPresent(
-            ticks ->
-                ends.add(endOf(scanned.getFirst(), BigInteger.valueOf(ticks), BigDecimal.ZERO)));
+        .ifPresent(ticks ->
+            ends.add(endOf(scanned.getFirst(), BigInteger.valueOf(ticks), BigDecimal.ZERO)));
     for (var output = 1; output < scanned.size(); output++) {
       var audio = scanned.get(output);
       packets

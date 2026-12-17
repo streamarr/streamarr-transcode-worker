@@ -157,12 +157,11 @@ class ProducerRenditionTest {
     var variantPaths = sink.acceptedPaths().stream().filter(path -> !path.contains("/")).toList();
     assertThat(variantPaths)
         .containsExactlyElementsOf(videoAloneSink.acceptedPaths())
-        .allSatisfy(
-            path ->
-                assertThat(sink.contentOf(path))
-                    .as(path)
-                    .inHexadecimal()
-                    .isEqualTo(videoAloneSink.contentOf(path)));
+        .allSatisfy(path ->
+            assertThat(sink.contentOf(path))
+                .as(path)
+                .inHexadecimal()
+                .isEqualTo(videoAloneSink.contentOf(path)));
   }
 
   @Test
@@ -438,15 +437,14 @@ class ProducerRenditionTest {
                 .toList());
     var source = Mp4Samples.read(output);
     assertThat(segmentNumbers)
-        .allSatisfy(
-            number -> {
-              var segment = renditionSegment(rendition.streamIndex(), number);
-              assertThat(segment.fragments())
-                  .extracting(MovieFragment::sequenceNumber)
-                  .containsExactly(number + 1L);
-              assertThat(segment.samplesOf(segment.audioTrack()))
-                  .containsExactlyElementsOf(sourceSamplesOf(source, rendition, number));
-            });
+        .allSatisfy(number -> {
+          var segment = renditionSegment(rendition.streamIndex(), number);
+          assertThat(segment.fragments())
+              .extracting(MovieFragment::sequenceNumber)
+              .containsExactly(number + 1L);
+          assertThat(segment.samplesOf(segment.audioTrack()))
+              .containsExactlyElementsOf(sourceSamplesOf(source, rendition, number));
+        });
   }
 
   // streamarr/streamarr-server#503: a rendition's segment closes on its own track's samples only.
@@ -470,11 +468,10 @@ class ProducerRenditionTest {
     var source = Mp4Samples.read(arrival.output());
     var sourceSamples =
         RENDITIONS.stream()
-            .map(
-                rendition ->
-                    LATER_SEGMENTS.stream()
-                        .map(number -> sourceSamplesOf(source, rendition, number))
-                        .toList())
+            .map(rendition ->
+                LATER_SEGMENTS.stream()
+                    .map(number -> sourceSamplesOf(source, rendition, number))
+                    .toList())
             .toList();
     assertThat(RENDITIONS.stream().map(this::samplesOfTheLaterSegments).toList())
         .as("the samples, bytes included, of segments joined from several copies")
@@ -841,13 +838,12 @@ class ProducerRenditionTest {
       shouldPlaceEachCopiedRenditionOnItsOwnGridAndLeaveAnEncodedOneWhenTheyStartAtDifferentTimes() {
     var fragments =
         IntStream.range(0, SECONDS)
-            .mapToObj(
-                second ->
-                    fragmentOf(
-                        keyframeAt(second),
-                        roundedAacTraf(2, 0, second),
-                        roundedAacTraf(3, COMMENTARY_START, second),
-                        roundedAacTraf(4, 0, second)));
+            .mapToObj(second ->
+                fragmentOf(
+                    keyframeAt(second),
+                    roundedAacTraf(2, 0, second),
+                    roundedAacTraf(3, COMMENTARY_START, second),
+                    roundedAacTraf(4, 0, second)));
     var output = outputOf(List.of(sound(2), sound(3), sound(4)), fragments.toArray(byte[][]::new));
     var process = ScriptedProcess.builder().output(output).build();
 
@@ -883,12 +879,11 @@ class ProducerRenditionTest {
     assertThat(List.of(timingsOf(STEREO, 0), timingsOf(STEREO, 1)))
         .isEqualTo(
             IntStream.range(0, 2)
-                .mapToObj(
-                    second ->
-                        LongStream.range(0, FLAC_FRAMES_PER_SEGMENT)
-                            .map(index -> second * FLAC_FRAMES_PER_SEGMENT + index)
-                            .mapToObj(frame -> new Timing(frame * FLAC_FRAME, FLAC_FRAME))
-                            .toList())
+                .mapToObj(second ->
+                    LongStream.range(0, FLAC_FRAMES_PER_SEGMENT)
+                        .map(index -> second * FLAC_FRAMES_PER_SEGMENT + index)
+                        .mapToObj(frame -> new Timing(frame * FLAC_FRAME, FLAC_FRAME))
+                        .toList())
                 .toList());
   }
 
@@ -1280,17 +1275,16 @@ class ProducerRenditionTest {
     var end = start + rendition.timescale();
     return source.samplesOf(source.tracks().get((long) rendition.trackId())).stream()
         .filter(sample -> sample.presentationTime() >= start && sample.presentationTime() < end)
-        .map(
-            sample ->
-                Mp4Samples.Sample.builder()
-                    .trackId(1)
-                    .decodeTime(sample.decodeTime())
-                    .presentationTime(sample.presentationTime())
-                    .duration(sample.duration())
-                    .size(sample.size())
-                    .flags(sample.flags())
-                    .data(sample.data())
-                    .build())
+        .map(sample ->
+            Mp4Samples.Sample.builder()
+                .trackId(1)
+                .decodeTime(sample.decodeTime())
+                .presentationTime(sample.presentationTime())
+                .duration(sample.duration())
+                .size(sample.size())
+                .flags(sample.flags())
+                .data(sample.data())
+                .build())
         .toList();
   }
 
@@ -1384,11 +1378,10 @@ class ProducerRenditionTest {
   private static List<Timing> roundedAacTimings(long start, int second) {
     return LongStream.range(0, AAC_FRAMES_PER_SEGMENT)
         .map(index -> second * AAC_FRAMES_PER_SEGMENT + index)
-        .mapToObj(
-            frame ->
-                new Timing(
-                    roundedAacTime(start, frame),
-                    roundedAacTime(start, frame + 1) - roundedAacTime(start, frame)))
+        .mapToObj(frame ->
+            new Timing(
+                roundedAacTime(start, frame),
+                roundedAacTime(start, frame + 1) - roundedAacTime(start, frame)))
         .toList();
   }
 

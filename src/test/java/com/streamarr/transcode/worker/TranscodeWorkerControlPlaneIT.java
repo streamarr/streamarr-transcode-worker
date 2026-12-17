@@ -344,10 +344,8 @@ class TranscodeWorkerControlPlaneIT {
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
       assertThat(launcher.hasLaunched(fromProto(secondEncode.getJobAttemptId()))).isFalse();
       assertThat(List.of(copy, copyWithAudioEncode, encode))
-          .allSatisfy(
-              job ->
-                  assertThat(launcher.process(fromProto(job.getJobAttemptId())).isAlive())
-                      .isTrue());
+          .allSatisfy(job ->
+              assertThat(launcher.process(fromProto(job.getJobAttemptId())).isAlive()).isTrue());
     }
   }
 
@@ -562,10 +560,8 @@ class TranscodeWorkerControlPlaneIT {
           .containsExactlyElementsOf(uploadNames(recording))
           .startsWith("init.mp4", "segment5.m4s");
       assertThat(service.uploads)
-          .allSatisfy(
-              upload ->
-                  assertThat(upload.metadata().getJobAttemptId())
-                      .isEqualTo(resumed.getJobAttemptId()));
+          .allSatisfy(upload ->
+              assertThat(upload.metadata().getJobAttemptId()).isEqualTo(resumed.getJobAttemptId()));
     }
   }
 
@@ -635,12 +631,11 @@ class TranscodeWorkerControlPlaneIT {
     var service = new ControllableWorkerService();
     var recording = recording(ENCODED_RECORDING);
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(bytesOf(ENCODED_RECORDING))
-                    .exitTiming(ExitTiming.AT_LAUNCH)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .exitTiming(ExitTiming.AT_LAUNCH)
+                .build());
     var job = variantJob();
     try (var server = new ControlPlaneServer(service);
         var worker = worker(preparedMediaRoot(), launcher)) {
@@ -689,14 +684,13 @@ class TranscodeWorkerControlPlaneIT {
     var service = new ControllableWorkerService();
     var firstLaunch = new AtomicBoolean(true);
     var launcher =
-        new ScriptedProcessLauncher(
-            _ -> {
-              if (firstLaunch.getAndSet(false)) {
-                throw new IOException("FFmpeg failed to start");
-              }
+        new ScriptedProcessLauncher(_ -> {
+          if (firstLaunch.getAndSet(false)) {
+            throw new IOException("FFmpeg failed to start");
+          }
 
-              return ScriptedProcessLauncher.runningProcessBuilder().build();
-            });
+          return ScriptedProcessLauncher.runningProcessBuilder().build();
+        });
     var failed = variantJob();
     var next = variantJob();
     try (var server = new ControlPlaneServer(service);
@@ -769,12 +763,11 @@ class TranscodeWorkerControlPlaneIT {
     var service = new ControllableWorkerService();
     service.stopAcknowledgingUploads();
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(bytesOf(ENCODED_RECORDING))
-                    .exitTiming(ExitTiming.AT_QUIT)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .exitTiming(ExitTiming.AT_QUIT)
+                .build());
     var job = variantJob();
     try (var server = new ControlPlaneServer(service);
         var worker = worker(preparedMediaRoot(), launcher)) {
@@ -795,11 +788,10 @@ class TranscodeWorkerControlPlaneIT {
   void shouldAskFfmpegToQuitWhenTheControlPlaneDisconnectsWhileItStarts() throws Exception {
     var service = new ControllableWorkerService();
     var launcher =
-        new ScriptedProcessLauncher(
-            _ -> {
-              service.failSession();
-              return ScriptedProcessLauncher.runningProcessBuilder().build();
-            });
+        new ScriptedProcessLauncher(_ -> {
+          service.failSession();
+          return ScriptedProcessLauncher.runningProcessBuilder().build();
+        });
     var job = variantJob();
     try (var server = new ControlPlaneServer(service);
         var worker = worker(preparedMediaRoot(), launcher)) {
@@ -865,13 +857,11 @@ class TranscodeWorkerControlPlaneIT {
           .extracting(upload -> upload.metadata().getSegmentName())
           .containsExactlyElementsOf(uploadNames(recording));
       assertThat(service.uploads)
-          .allSatisfy(
-              upload -> {
-                assertThat(upload.metadata().getContentType())
-                    .isEqualTo(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4);
-                assertThat(upload.metadata().getContentLengthBytes())
-                    .isEqualTo(upload.bytes().length);
-              });
+          .allSatisfy(upload -> {
+            assertThat(upload.metadata().getContentType())
+                .isEqualTo(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4);
+            assertThat(upload.metadata().getContentLengthBytes()).isEqualTo(upload.bytes().length);
+          });
       var uploaded = new ByteArrayOutputStream();
       service.uploads.forEach(upload -> uploaded.writeBytes(upload.bytes()));
       assertCarriesTheRecordedSamples(uploaded.toByteArray(), recording);

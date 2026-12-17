@@ -380,10 +380,8 @@ class TranscodeWorkerAudioLayoutTest {
     var ffprobe = silentFfprobe();
     var connection = connect(launcher, ffprobe.executor(), workerConfigurationBuilder());
     var start =
-        deliverOnItsOwnThread(
-            () ->
-                startVariant(
-                    connection, layoutJob(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO, 2)));
+        deliverOnItsOwnThread(() ->
+            startVariant(connection, layoutJob(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO, 2)));
     ffprobe.awaitLaunched();
     start.get(5, TimeUnit.SECONDS);
 
@@ -409,10 +407,8 @@ class TranscodeWorkerAudioLayoutTest {
             workerConfigurationBuilder().audioStreamReadTimeout(Duration.ofMillis(200)));
 
     var start =
-        deliverOnItsOwnThread(
-            () ->
-                startVariant(
-                    connection, layoutJob(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO, 2)));
+        deliverOnItsOwnThread(() ->
+            startVariant(connection, layoutJob(AudioChannelLayout.AUDIO_CHANNEL_LAYOUT_STEREO, 2)));
     start.get(5, TimeUnit.SECONDS);
 
     await()
@@ -441,12 +437,11 @@ class TranscodeWorkerAudioLayoutTest {
     assertThat(probeCommands.getLast().arguments())
         .containsSubsequence("-frames:a", "1", "-af", "ashowinfo");
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
-        .anySatisfy(
-            argument ->
-                assertThat(argument)
-                    .startsWith(
-                        "aformat=sample_fmts=fltp,pan=stereo"
-                            + "|FL=FL+0.5946040*FC+0.5000000*SL|FR=FR+0.5946040*FC+0.5000000*SR[mix];"));
+        .anySatisfy(argument ->
+            assertThat(argument)
+                .startsWith(
+                    "aformat=sample_fmts=fltp,pan=stereo"
+                        + "|FL=FL+0.5946040*FC+0.5000000*SL|FR=FR+0.5946040*FC+0.5000000*SR[mix];"));
   }
 
   @Test
@@ -644,11 +639,10 @@ class TranscodeWorkerAudioLayoutTest {
   private CompletableFuture<Void> deliverOnItsOwnThread(Runnable command) {
     var delivered = new CompletableFuture<Void>();
     Thread.ofVirtual()
-        .start(
-            () -> {
-              command.run();
-              delivered.complete(null);
-            });
+        .start(() -> {
+          command.run();
+          delivered.complete(null);
+        });
     return delivered;
   }
 
@@ -729,10 +723,9 @@ class TranscodeWorkerAudioLayoutTest {
       ScriptedWorkerRuntime.Connection connection) {
     return connection.events().stream()
         .map(EstablishWorkerSessionRequest::getEventCase)
-        .filter(
-            eventCase ->
-                eventCase != EstablishWorkerSessionRequest.EventCase.REGISTRATION
-                    && eventCase != EstablishWorkerSessionRequest.EventCase.PROBE_CAPACITY_CHANGED)
+        .filter(eventCase ->
+            eventCase != EstablishWorkerSessionRequest.EventCase.REGISTRATION
+                && eventCase != EstablishWorkerSessionRequest.EventCase.PROBE_CAPACITY_CHANGED)
         .toList();
   }
 }

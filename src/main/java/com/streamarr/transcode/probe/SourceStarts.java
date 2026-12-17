@@ -27,10 +27,9 @@ public record SourceStarts(
     ffprobeOutput
         .path("streams")
         .valueStream()
-        .forEach(
-            stream ->
-                FirstSampleTime.probedStart(stream, inputStart)
-                    .ifPresent(start -> probedStarts.put(stream.path("index").asInt(-1), start)));
+        .forEach(stream ->
+            FirstSampleTime.probedStart(stream, inputStart)
+                .ifPresent(start -> probedStarts.put(stream.path("index").asInt(-1), start)));
     return new SourceStarts(inputStart, probedStarts);
   }
 

@@ -88,9 +88,8 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   void shouldListNoEncodeFeatureWhoseTestEncodeFailsOrWritesAnotherOutput(
       String failure, EncodeFeature failedFeature, TestEncodeOutput failedOutput) {
     var service =
-        serviceWhoseTestEncodesWrite(
-            test ->
-                test.feature() == failedFeature ? failedOutput : TestEncodeOutput.faithful(test));
+        serviceWhoseTestEncodesWrite(test ->
+            test.feature() == failedFeature ? failedOutput : TestEncodeOutput.faithful(test));
 
     service.detectCapabilities();
 
@@ -240,25 +239,23 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
     var inputBytes = new ArrayList<byte[]>();
     var inputPermissions = new ArrayList<Set<PosixFilePermission>>();
     var service =
-        serviceWhoseTestEncodesWrite(
-            test -> {
-              if (test.feature() == EncodeFeature.DOLBY_VISION_TO_PQ) {
-                inputsOfTheReshapeTests.add(test.input().orElseThrow());
-                inputBytes.add(readAllBytes(test.input().orElseThrow()));
-                inputPermissions.add(posixPermissions(test.input().orElseThrow()));
-              }
+        serviceWhoseTestEncodesWrite(test -> {
+          if (test.feature() == EncodeFeature.DOLBY_VISION_TO_PQ) {
+            inputsOfTheReshapeTests.add(test.input().orElseThrow());
+            inputBytes.add(readAllBytes(test.input().orElseThrow()));
+            inputPermissions.add(posixPermissions(test.input().orElseThrow()));
+          }
 
-              return TestEncodeOutput.faithful(test);
-            });
+          return TestEncodeOutput.faithful(test);
+        });
 
     service.detectCapabilities();
 
     assertThat(inputBytes).hasSize(2).allSatisfy(bytes -> assertThat(bytes).isEqualTo(testFrame));
     assertThat(inputPermissions)
         .hasSize(2)
-        .allSatisfy(
-            permissions ->
-                assertThat(permissions).isEqualTo(PosixFilePermissions.fromString("rw-------")));
+        .allSatisfy(permissions ->
+            assertThat(permissions).isEqualTo(PosixFilePermissions.fromString("rw-------")));
     assertThat(inputsOfTheReshapeTests).allSatisfy(input -> assertThat(input).doesNotExist());
   }
 
@@ -269,19 +266,18 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
       throws IOException {
     var blockedSamples = new HashSet<Path>();
     var service =
-        serviceWhoseTestEncodesWrite(
-            test -> {
-              if (test.feature() != DOLBY_VISION_TO_PQ) {
-                return TestEncodeOutput.faithful(test);
-              }
+        serviceWhoseTestEncodesWrite(test -> {
+          if (test.feature() != DOLBY_VISION_TO_PQ) {
+            return TestEncodeOutput.faithful(test);
+          }
 
-              var input = test.input().orElseThrow();
-              if (blockedSamples.add(input)) {
-                preventSampleCleanup(input);
-              }
+          var input = test.input().orElseThrow();
+          if (blockedSamples.add(input)) {
+            preventSampleCleanup(input);
+          }
 
-              return new TestEncodeOutput(new byte[0], FAILED_EXIT_CODE);
-            });
+          return new TestEncodeOutput(new byte[0], FAILED_EXIT_CODE);
+        });
 
     try {
       service.detectCapabilities();
@@ -386,11 +382,10 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
             .toList();
     assertThat(testsWithNvenc)
         .hasSize(EncodeFeature.values().length)
-        .allSatisfy(
-            command ->
-                assertThat(command)
-                    .containsSubsequence("-profile:v", "main10", "-level:v", "3.0")
-                    .containsSequence("-bf", "3", "-rc-lookahead", "20"));
+        .allSatisfy(command ->
+            assertThat(command)
+                .containsSubsequence("-profile:v", "main10", "-level:v", "3.0")
+                .containsSequence("-bf", "3", "-rc-lookahead", "20"));
     assertThat(testsWithNvenc)
         .extracting(command -> command.get(command.indexOf("-vf") + 1))
         .containsExactlyInAnyOrder(
@@ -701,12 +696,10 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
           + " GPU reshape test encodes runs longer than its deadline at startup")
   void shouldReshapeOnTheGpuAtTheFirstRetestWhenEachGpuReshapeTestOutlastsTheStartupDeadline() {
     var service =
-        serviceWithHevcNvencWhoseFeatureTestsRun(
-            test ->
-                test.isGpuReshapeOf("hevc_nvenc")
-                    ? new LongFfmpegRun(
-                        TestEncodeOutput.faithful(test).bytes(), Duration.ofSeconds(30))
-                    : TestEncodeOutput.faithful(test).process());
+        serviceWithHevcNvencWhoseFeatureTestsRun(test ->
+            test.isGpuReshapeOf("hevc_nvenc")
+                ? new LongFfmpegRun(TestEncodeOutput.faithful(test).bytes(), Duration.ofSeconds(30))
+                : TestEncodeOutput.faithful(test).process());
     service.detectCapabilities();
     var atStartup = service.reshapesDolbyVisionOnTheGpu("hevc_nvenc");
 
@@ -860,16 +853,15 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   void shouldListNoEncodeFeatureAndStopTheTestEncodeWhenItOutlastsItsDeadline() {
     var hungTests = new ArrayList<HungFfmpegRun>();
     var service =
-        serviceWhoseFeatureTestsRun(
-            test -> {
-              if (test.feature() != EncodeFeature.PQ) {
-                return TestEncodeOutput.faithful(test).process();
-              }
+        serviceWhoseFeatureTestsRun(test -> {
+          if (test.feature() != EncodeFeature.PQ) {
+            return TestEncodeOutput.faithful(test).process();
+          }
 
-              var hung = HungFfmpegRun.thatNeverExits();
-              hungTests.add(hung);
-              return hung;
-            });
+          var hung = HungFfmpegRun.thatNeverExits();
+          hungTests.add(hung);
+          return hung;
+        });
 
     service.detectCapabilities();
 
@@ -886,11 +878,10 @@ class TranscodeCapabilityServiceEncodeFeatureTest {
   void shouldStartNoFurtherTestEncodeAndRestoreTheInterruptWhenDetectionIsInterrupted() {
     var startedTests = new ArrayList<FeatureTest>();
     var service =
-        serviceWhoseFeatureTestsRun(
-            test -> {
-              startedTests.add(test);
-              return HungFfmpegRun.whoseWaitIsInterrupted();
-            });
+        serviceWhoseFeatureTestsRun(test -> {
+          startedTests.add(test);
+          return HungFfmpegRun.whoseWaitIsInterrupted();
+        });
 
     try {
       service.detectCapabilities();

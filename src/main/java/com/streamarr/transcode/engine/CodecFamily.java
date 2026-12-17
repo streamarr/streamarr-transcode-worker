@@ -26,10 +26,8 @@ public enum CodecFamily {
   /** The codec family that the encoder writes; empty for an encoder of no listed family. */
   public static Optional<CodecFamily> ofEncoder(String encoder) {
     return Arrays.stream(values())
-        .filter(
-            family ->
-                family.softwareEncoder.equals(encoder)
-                    || family.isHardwareEncoderOfThisFamily(encoder))
+        .filter(family ->
+            family.softwareEncoder.equals(encoder) || family.isHardwareEncoderOfThisFamily(encoder))
         .findFirst();
   }
 

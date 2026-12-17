@@ -49,12 +49,11 @@ final class HoldBacks implements AutoCloseable {
       @NonNull Map<UUID, ReleaseDelay> releaseAfter,
       @NonNull Function<UUID, Optional<Producer>> runningProducers) {
     releaseEachBut(releaseAfter.keySet());
-    releaseAfter.forEach(
-        (attemptId, after) -> {
-          if (!releasedAtTheirTime.contains(attemptId)) {
-            hold(attemptId, after, runningProducers);
-          }
-        });
+    releaseAfter.forEach((attemptId, after) -> {
+      if (!releasedAtTheirTime.contains(attemptId)) {
+        hold(attemptId, after, runningProducers);
+      }
+    });
   }
 
   /** Resumes every held attempt. */

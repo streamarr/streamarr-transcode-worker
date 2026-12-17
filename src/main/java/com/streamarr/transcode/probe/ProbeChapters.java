@@ -49,10 +49,8 @@ final class ProbeChapters {
 
   private static int encodedBytes(List<ProbeChapter> chapters) {
     return chapters.stream()
-        .mapToInt(
-            chapter ->
-                CodedOutputStream.computeMessageSize(
-                    ProbeContainerInfo.CHAPTERS_FIELD_NUMBER, chapter))
+        .mapToInt(chapter ->
+            CodedOutputStream.computeMessageSize(ProbeContainerInfo.CHAPTERS_FIELD_NUMBER, chapter))
         .sum();
   }
 }

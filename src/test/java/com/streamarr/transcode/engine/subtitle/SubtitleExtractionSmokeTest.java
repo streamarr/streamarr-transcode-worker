@@ -177,13 +177,11 @@ class SubtitleExtractionSmokeTest {
     var extraction = extract(library, fileTrack(littleEndian), fileTrack(bigEndian));
 
     assertThat(extraction.tracks())
-        .allSatisfy(
-            result ->
-                assertThat(result)
-                    .isInstanceOfSatisfying(
-                        ExtractedSubtitleTrack.class,
-                        extracted ->
-                            assertThat(extracted.webVttDocument()).isEqualTo(oneCue(text))))
+        .allSatisfy(result ->
+            assertThat(result)
+                .isInstanceOfSatisfying(
+                    ExtractedSubtitleTrack.class,
+                    extracted -> assertThat(extracted.webVttDocument()).isEqualTo(oneCue(text))))
         .hasSize(2);
   }
 
@@ -435,14 +433,13 @@ class SubtitleExtractionSmokeTest {
         extract(root.resolve("missing.mkv"), track(WINDOWS_1252_SUBRIP), track(WEBVTT));
 
     assertThat(extraction.tracks())
-        .allSatisfy(
-            result ->
-                assertThat(result)
-                    .isInstanceOfSatisfying(
-                        FailedSubtitleTrack.class,
-                        failed ->
-                            assertThat(failed.reason())
-                                .isEqualTo(SubtitleTrackFailureReason.SOURCE_UNAVAILABLE)))
+        .allSatisfy(result ->
+            assertThat(result)
+                .isInstanceOfSatisfying(
+                    FailedSubtitleTrack.class,
+                    failed ->
+                        assertThat(failed.reason())
+                            .isEqualTo(SubtitleTrackFailureReason.SOURCE_UNAVAILABLE)))
         .hasSize(2);
   }
 
@@ -580,11 +577,11 @@ class SubtitleExtractionSmokeTest {
 
   private static String oneCue(String text) {
     return """
-        WEBVTT
+    WEBVTT
 
-        00:01.000 --> 00:02.000
-        %s
-        """
+    00:01.000 --> 00:02.000
+    %s
+    """
         .formatted(text);
   }
 

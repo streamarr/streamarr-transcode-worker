@@ -61,12 +61,11 @@ class MutationTestingWorkflowTest {
         .containsOnly(entry("contents", "read"), entry("actions", "read"));
     assertThat(Stream.concat(steps(job(SHARD_JOB)).stream(), steps(job(REPORT_JOB)).stream()))
         .isNotEmpty()
-        .allSatisfy(
-            step -> {
-              if (step.get("uses") instanceof String action) {
-                assertThat(action).matches(PINNED_ACTION);
-              }
-            });
+        .allSatisfy(step -> {
+          if (step.get("uses") instanceof String action) {
+            assertThat(action).matches(PINNED_ACTION);
+          }
+        });
     assertThat(workflow.toString()).doesNotContain("secrets.");
   }
 

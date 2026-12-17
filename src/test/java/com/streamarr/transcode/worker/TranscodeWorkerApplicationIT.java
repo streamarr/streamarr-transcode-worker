@@ -575,11 +575,10 @@ class TranscodeWorkerApplicationIT {
       // Opening a FIFO blocks in native code that ignores interrupts, so only a daemon waits there.
       Thread.ofPlatform()
           .daemon()
-          .start(
-              () -> {
-                readToEnd(started);
-                startup.interrupt();
-              });
+          .start(() -> {
+            readToEnd(started);
+            startup.interrupt();
+          });
       System.exit(startupExitStatus(args));
     }
 

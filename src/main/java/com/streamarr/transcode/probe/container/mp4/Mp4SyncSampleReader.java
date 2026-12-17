@@ -139,10 +139,8 @@ public final class Mp4SyncSampleReader {
   private static long sampleCount(ByteBuffer sampleTable) {
     return child(sampleTable, "stsz")
         .map(Mp4SyncSampleReader::sizeTableCount)
-        .orElseGet(
-            () ->
-                compactSizeTableCount(
-                    child(sampleTable, "stz2").orElseThrow(() -> malformed("stsz"))));
+        .orElseGet(() ->
+            compactSizeTableCount(child(sampleTable, "stz2").orElseThrow(() -> malformed("stsz"))));
   }
 
   private static long sizeTableCount(ByteBuffer box) {

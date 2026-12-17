@@ -137,10 +137,8 @@ class ProbeContainerArchitectureTest {
     var targets = new HashSet<String>();
     independentReader(origin)
         .evaluate(new ClassFileImporter().importClasses(fixture))
-        .<Dependency>handleViolations(
-            (dependencies, _) ->
-                dependencies.forEach(
-                    dependency -> targets.add(dependency.getTargetClass().getName())));
+        .<Dependency>handleViolations((dependencies, _) ->
+            dependencies.forEach(dependency -> targets.add(dependency.getTargetClass().getName())));
     return targets;
   }
 }

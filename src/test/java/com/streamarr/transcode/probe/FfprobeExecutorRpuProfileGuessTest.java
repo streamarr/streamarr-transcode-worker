@@ -76,10 +76,11 @@ class FfprobeExecutorRpuProfileGuessTest {
   /** The side data of a frame that carries the RPU with the header, as ffprobe prints it. */
   private static String rpuSideData(DolbyVisionRpuHeader header) {
     return """
-        {"side_data_type":"Dolby Vision RPU Data"},
-        {"side_data_type":"Dolby Vision Metadata","vdr_rpu_profile":%d,
-         "bl_video_full_range_flag":%d,"vdr_bit_depth":%d,"el_spatial_resampling_filter_flag":%d,
-         "disable_residual_flag":%d}"""
+    {"side_data_type":"Dolby Vision RPU Data"},
+    {"side_data_type":"Dolby Vision Metadata","vdr_rpu_profile":%d,
+     "bl_video_full_range_flag":%d,"vdr_bit_depth":%d,"el_spatial_resampling_filter_flag":%d,
+     "disable_residual_flag":%d}\
+    """
         .formatted(
             header.getVdrRpuProfile(),
             header.getBaseLayerFullRange() ? 1 : 0,

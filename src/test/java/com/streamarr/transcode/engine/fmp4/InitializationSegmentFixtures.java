@@ -56,11 +56,10 @@ public final class InitializationSegmentFixtures {
     IntStream.rangeClosed(0, segment.length - DOPS_TYPE.length)
         .filter(
             at -> Arrays.equals(segment, at, at + DOPS_TYPE.length, DOPS_TYPE, 0, DOPS_TYPE.length))
-        .forEach(
-            at -> {
-              bytes[at + PRE_SKIP_AFTER_DOPS_TYPE] = (byte) (preSkip >>> Byte.SIZE);
-              bytes[at + PRE_SKIP_AFTER_DOPS_TYPE + 1] = (byte) preSkip;
-            });
+        .forEach(at -> {
+          bytes[at + PRE_SKIP_AFTER_DOPS_TYPE] = (byte) (preSkip >>> Byte.SIZE);
+          bytes[at + PRE_SKIP_AFTER_DOPS_TYPE + 1] = (byte) preSkip;
+        });
     return bytes;
   }
 
@@ -70,13 +69,12 @@ public final class InitializationSegmentFixtures {
 
   static List<Integer> opusPreSkipsOf(InitializationSegment segment) {
     return sampleEntriesOf(segment).stream()
-        .map(
-            entry ->
-                CodecConfigurationReader.audioChildrenOf(entry)
-                    .requiredChild("dOps")
-                    .fields()
-                    .skip(DOPS_FIELDS_BEFORE_PRE_SKIP)
-                    .u16())
+        .map(entry ->
+            CodecConfigurationReader.audioChildrenOf(entry)
+                .requiredChild("dOps")
+                .fields()
+                .skip(DOPS_FIELDS_BEFORE_PRE_SKIP)
+                .u16())
         .toList();
   }
 

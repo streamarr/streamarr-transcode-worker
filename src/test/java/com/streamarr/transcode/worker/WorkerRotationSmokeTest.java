@@ -73,11 +73,10 @@ class WorkerRotationSmokeTest {
       startVariant(connection, encode(source, video));
       await()
           .atMost(Duration.ofSeconds(30))
-          .until(
-              () ->
-                  connection.events().stream()
-                      .anyMatch(
-                          event -> event.hasJobAttemptCompleted() || event.hasJobAttemptFailed()));
+          .until(() ->
+              connection.events().stream()
+                  .anyMatch(
+                      event -> event.hasJobAttemptCompleted() || event.hasJobAttemptFailed()));
       assertThat(connection.events())
           .noneMatch(EstablishWorkerSessionRequest::hasJobAttemptFailed)
           .anyMatch(EstablishWorkerSessionRequest::hasJobAttemptCompleted);

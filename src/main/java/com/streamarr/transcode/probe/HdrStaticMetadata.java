@@ -52,13 +52,11 @@ final class HdrStaticMetadata {
   static void add(JsonNode stream, Optional<MetadataWalk> walk, ProbeStreamInfo.Builder builder) {
     declared(stream, MASTERING_DISPLAY)
         .map(HdrStaticMetadata::masteringDisplayOf)
-        .or(
-            () ->
-                walk.flatMap(
-                    walked ->
-                        walked
-                            .firstPayload(HdrMessage.MASTERING_DISPLAY)
-                            .map(payload -> masteringDisplayOf(walked, payload))))
+        .or(() ->
+            walk.flatMap(walked ->
+                walked
+                    .firstPayload(HdrMessage.MASTERING_DISPLAY)
+                    .map(payload -> masteringDisplayOf(walked, payload))))
         .ifPresentOrElse(
             value ->
                 value.ifPresentOrElse(
@@ -71,10 +69,9 @@ final class HdrStaticMetadata {
         .or(() -> Optional.ofNullable(stream.get(MatroskaColourProbe.CONTAINER_LIGHT_LEVEL)))
         .or(() -> firstFrameSideData(stream, CONTENT_LIGHT_LEVEL))
         .map(HdrStaticMetadata::contentLightLevelOf)
-        .or(
-            () ->
-                walk.flatMap(walked -> walked.firstPayload(HdrMessage.CONTENT_LIGHT_LEVEL))
-                    .map(HdrStaticMetadata::contentLightLevelOf))
+        .or(() ->
+            walk.flatMap(walked -> walked.firstPayload(HdrMessage.CONTENT_LIGHT_LEVEL))
+                .map(HdrStaticMetadata::contentLightLevelOf))
         .ifPresentOrElse(
             value ->
                 value.ifPresentOrElse(

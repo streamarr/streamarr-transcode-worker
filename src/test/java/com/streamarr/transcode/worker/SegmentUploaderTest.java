@@ -123,12 +123,11 @@ class SegmentUploaderTest {
   void shouldRetryInTheSamePlaceWhenAnotherSegmentAlreadyWaitsAtTheLimit() throws Exception {
     var sent = new CompletableFuture<Void>();
     var refused =
-        new Upload(
-            listener -> {
-              sent.complete(null);
-              await().until(() -> limit.queued() == 1);
-              refuseAtTheLimit(listener);
-            });
+        new Upload(listener -> {
+          sent.complete(null);
+          await().until(() -> limit.queued() == 1);
+          refuseAtTheLimit(listener);
+        });
     var retry = accepting(3);
     var waiting = accepting(4);
     var calls = new ConcurrentLinkedQueue<>(List.of(refused, retry, waiting));
@@ -162,11 +161,10 @@ class SegmentUploaderTest {
     var queue = new SegmentUploadLimit(1, clock);
     var refused = new Upload(SegmentUploaderTest::refuseAtTheLimit);
     var retry =
-        new Upload(
-            listener -> {
-              clock.advance(DEADLINE.minusSeconds(1));
-              refuseAtTheLimit(listener);
-            });
+        new Upload(listener -> {
+          clock.advance(DEADLINE.minusSeconds(1));
+          refuseAtTheLimit(listener);
+        });
     var calls = List.of(refused, retry).iterator();
     var uploader = new SegmentUploader(DEADLINE, () -> queue, (_, _) -> calls.next().open());
 
@@ -258,12 +256,10 @@ class SegmentUploaderTest {
   }
 
   private static Upload accepting(long length) {
-    return new Upload(
-        listener -> {
-          listener.onMessage(
-              UploadSegmentResponse.newBuilder().setAcceptedLengthBytes(length).build());
-          listener.onClose(Status.OK, new Metadata());
-        });
+    return new Upload(listener -> {
+      listener.onMessage(UploadSegmentResponse.newBuilder().setAcceptedLengthBytes(length).build());
+      listener.onClose(Status.OK, new Metadata());
+    });
   }
 
   @RequiredArgsConstructor

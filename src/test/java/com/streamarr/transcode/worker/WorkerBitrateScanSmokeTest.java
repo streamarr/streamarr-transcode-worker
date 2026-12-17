@@ -371,13 +371,11 @@ class WorkerBitrateScanSmokeTest {
   private static Map<Integer, IntervalCounts> intervals(
       Map<Integer, IntervalCounts> counts, int from, int to) {
     var intervals = new LinkedHashMap<Integer, IntervalCounts>();
-    counts.forEach(
-        (stream, streamCounts) ->
-            intervals.put(
-                stream,
-                new IntervalCounts(
-                    streamCounts.bytes().subList(from, to),
-                    streamCounts.packets().subList(from, to))));
+    counts.forEach((stream, streamCounts) ->
+        intervals.put(
+            stream,
+            new IntervalCounts(
+                streamCounts.bytes().subList(from, to), streamCounts.packets().subList(from, to))));
     return intervals;
   }
 
@@ -549,13 +547,12 @@ class WorkerBitrateScanSmokeTest {
       }
 
       var result = new LinkedHashMap<Integer, IntervalCounts>();
-      counted.forEach(
-          (stream, counts) ->
-              result.put(
-                  stream,
-                  new IntervalCounts(
-                      Arrays.stream(counts[0]).boxed().toList(),
-                      Arrays.stream(counts[1]).boxed().toList())));
+      counted.forEach((stream, counts) ->
+          result.put(
+              stream,
+              new IntervalCounts(
+                  Arrays.stream(counts[0]).boxed().toList(),
+                  Arrays.stream(counts[1]).boxed().toList())));
       return result;
     }
 

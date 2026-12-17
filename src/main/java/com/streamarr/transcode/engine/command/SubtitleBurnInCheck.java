@@ -167,12 +167,11 @@ public final class SubtitleBurnInCheck {
     }
 
     return hdrTransfer
-        .map(
-            transfer ->
-                switch (transfer) {
-                  case PQ -> PQ_REFERENCE_WHITE;
-                  case HLG -> HLG_REFERENCE_WHITE;
-                })
+        .map(transfer ->
+            switch (transfer) {
+              case PQ -> PQ_REFERENCE_WHITE;
+              case HLG -> HLG_REFERENCE_WHITE;
+            })
         .orElse(WHITE_10_BIT);
   }
 

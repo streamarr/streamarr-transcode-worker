@@ -36,10 +36,9 @@ class PackImageStoreWorkflowTest {
         steps.stream().filter(step -> SWITCH_STEP.equals(step.get("name"))).findFirst();
     var setupPack =
         steps.stream()
-            .filter(
-                step ->
-                    String.valueOf(step.get("uses"))
-                        .startsWith("buildpacks/github-actions/setup-pack@"))
+            .filter(step ->
+                String.valueOf(step.get("uses"))
+                    .startsWith("buildpacks/github-actions/setup-pack@"))
             .findFirst()
             .orElseThrow();
 

@@ -40,11 +40,10 @@ class WorkerPackagingIT {
       assertThat(entries)
           .filteredOn(name -> name.startsWith("BOOT-INF/lib/"))
           .isNotEmpty()
-          .noneMatch(
-              name ->
-                  name.matches(
-                      "BOOT-INF/lib/(server-|spring-security-|spring-data-|hibernate-|flyway-|jooq-|"
-                          + "graphql-|dgs-|cedar-).*"));
+          .noneMatch(name ->
+              name.matches(
+                  "BOOT-INF/lib/(server-|spring-security-|spring-data-|hibernate-|flyway-|jooq-|"
+                      + "graphql-|dgs-|cedar-).*"));
     }
   }
 

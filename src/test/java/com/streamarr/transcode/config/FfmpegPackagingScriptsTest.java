@@ -527,9 +527,8 @@ class FfmpegPackagingScriptsTest {
                 "\n",
                 futureLock
                     .lines()
-                    .filter(
-                        line ->
-                            line.matches("(release|source_revision|amd64_sha256|arm64_sha256)=.*"))
+                    .filter(line ->
+                        line.matches("(release|source_revision|amd64_sha256|arm64_sha256)=.*"))
                     .toList())
             + "\ninventory_sha256="
             + "0".repeat(64)
@@ -1044,10 +1043,9 @@ class FfmpegPackagingScriptsTest {
     var root = Path.of("buildpacks/ffmpeg");
     try (var paths = Files.walk(root)) {
       var materials =
-          paths.filter(
-              source ->
-                  source.startsWith(root.resolve("notices"))
-                      || source.startsWith(root.resolve("generated")));
+          paths.filter(source ->
+              source.startsWith(root.resolve("notices"))
+                  || source.startsWith(root.resolve("generated")));
       for (var source : materials.filter(Files::isRegularFile).toList()) {
         var destination = buildpackRoot.resolve(root.relativize(source));
         Files.createDirectories(destination.getParent());

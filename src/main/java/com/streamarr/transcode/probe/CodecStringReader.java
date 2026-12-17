@@ -59,11 +59,9 @@ final class CodecStringReader {
     }
 
     return DecoderConfiguration.avcCopyProfile(extradata)
-        .or(
-            () ->
-                FirstPacketSamples.firstAsCopied(stream, NalSyntax.H264)
-                    .flatMap(
-                        sample -> DecoderConfiguration.avcFirstSampleProfile(extradata, sample)))
+        .or(() ->
+            FirstPacketSamples.firstAsCopied(stream, NalSyntax.H264)
+                .flatMap(sample -> DecoderConfiguration.avcFirstSampleProfile(extradata, sample)))
         .map(bytes -> CodecStrings.avc("avc1", bytes));
   }
 
@@ -73,11 +71,9 @@ final class CodecStringReader {
     }
 
     return DecoderConfiguration.hevcProfile(extradata)
-        .or(
-            () ->
-                FirstPacketSamples.firstAsCopied(stream, NalSyntax.HEVC)
-                    .flatMap(
-                        sample -> DecoderConfiguration.hevcFirstSampleProfile(extradata, sample)))
+        .or(() ->
+            FirstPacketSamples.firstAsCopied(stream, NalSyntax.HEVC)
+                .flatMap(sample -> DecoderConfiguration.hevcFirstSampleProfile(extradata, sample)))
         .map(bytes -> CodecStrings.hevc("hvc1", bytes));
   }
 

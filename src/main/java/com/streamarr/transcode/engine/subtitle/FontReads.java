@@ -55,15 +55,13 @@ final class FontReads {
   private static List<SubtitleFont> unreadable(List<ProbedStream> streams, String diagnostic) {
     return streams.stream()
         .filter(FontReads::isAttachment)
-        .map(
-            stream ->
-                SubtitleFont.builder()
-                    .streamIndex(stream.index())
-                    .fileName(Optional.empty())
-                    .mediaType(Optional.empty())
-                    .result(
-                        new FailedSubtitleFont(SubtitleFontFailureReason.UNREADABLE, diagnostic))
-                    .build())
+        .map(stream ->
+            SubtitleFont.builder()
+                .streamIndex(stream.index())
+                .fileName(Optional.empty())
+                .mediaType(Optional.empty())
+                .result(new FailedSubtitleFont(SubtitleFontFailureReason.UNREADABLE, diagnostic))
+                .build())
         .toList();
   }
 

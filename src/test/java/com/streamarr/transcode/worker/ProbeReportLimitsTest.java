@@ -362,15 +362,14 @@ class ProbeReportLimitsTest {
   private static List<StreamMeasurementIntervals> intervalsOf(
       List<Integer> intervalsOfEachMeasuredStream) {
     return intervalsOfEachMeasuredStream.stream()
-        .map(
-            intervals -> {
-              var stream = StreamMeasurementIntervals.newBuilder();
-              for (var interval = 0; interval < intervals; interval++) {
-                stream.addKeyframeIntervalBytes(4_000).addKeyframeIntervalPacketCounts(12);
-              }
+        .map(intervals -> {
+          var stream = StreamMeasurementIntervals.newBuilder();
+          for (var interval = 0; interval < intervals; interval++) {
+            stream.addKeyframeIntervalBytes(4_000).addKeyframeIntervalPacketCounts(12);
+          }
 
-              return stream.build();
-            })
+          return stream.build();
+        })
         .toList();
   }
 

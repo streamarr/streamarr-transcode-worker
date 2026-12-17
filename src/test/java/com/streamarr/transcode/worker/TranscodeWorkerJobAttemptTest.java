@@ -150,26 +150,25 @@ class TranscodeWorkerJobAttemptTest {
     var lastSegment = recording.segments().getLast().number();
     var audioStartTicks = (lastSegment + 2) * 6 * 48_000L;
     var launcher =
-        ScriptedProcessLauncher.forCommands(
-            (_, _) ->
-                ScriptedProcess.builder()
-                    .output(bytesOf(ENCODED_RECORDING))
-                    .stderr(
-                        """
-                        Stream mapping:
-                          Stream #0:0 -> #1:0 (copy)
-                          Stream #0:1 -> #1:1 (copy)
-                        #tb 0: 1/1000
-                        #tb 1: 1/48000
-                        0, %d, %d, 40, 1000, 0x0a1b2c3d
-                        1, %d, %d, 1024, 300, 0x0a1b2c3d
-                        """
-                            .formatted(
-                                lastSegment * 6_000L,
-                                lastSegment * 6_000L,
-                                audioStartTicks,
-                                audioStartTicks))
-                    .build());
+        ScriptedProcessLauncher.forCommands((_, _) ->
+            ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .stderr(
+                    """
+                    Stream mapping:
+                      Stream #0:0 -> #1:0 (copy)
+                      Stream #0:1 -> #1:1 (copy)
+                    #tb 0: 1/1000
+                    #tb 1: 1/48000
+                    0, %d, %d, 40, 1000, 0x0a1b2c3d
+                    1, %d, %d, 1024, 300, 0x0a1b2c3d
+                    """
+                        .formatted(
+                            lastSegment * 6_000L,
+                            lastSegment * 6_000L,
+                            audioStartTicks,
+                            audioStartTicks))
+                .build());
     var job = copyJobBuilderFor(recording);
     job.getExecutionBuilder().setMediaSegmentCount(lastSegment + 4);
 
@@ -237,19 +236,17 @@ class TranscodeWorkerJobAttemptTest {
           .extracting(upload -> upload.metadata().getSegmentName())
           .containsExactlyElementsOf(uploadNames(recording));
       assertThat(connection.uploads())
-          .allSatisfy(
-              upload -> {
-                var metadata = upload.metadata();
-                assertThat(metadata.getContentType())
-                    .isEqualTo(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4);
-                assertThat(metadata.getContentLengthBytes()).isEqualTo(upload.content().length);
-                assertThat(metadata.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
-                assertThat(metadata.getJobId()).isEqualTo(job.getJobId());
-                assertThat(metadata.getStreamSessionId()).isEqualTo(job.getStreamSessionId());
-                assertThat(metadata.getVariantLabel())
-                    .isEqualTo(job.getVariant().getVariantLabel());
-                assertThat(metadata.getWorker()).isEqualTo(connection.registration().getWorker());
-              });
+          .allSatisfy(upload -> {
+            var metadata = upload.metadata();
+            assertThat(metadata.getContentType())
+                .isEqualTo(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4);
+            assertThat(metadata.getContentLengthBytes()).isEqualTo(upload.content().length);
+            assertThat(metadata.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+            assertThat(metadata.getJobId()).isEqualTo(job.getJobId());
+            assertThat(metadata.getStreamSessionId()).isEqualTo(job.getStreamSessionId());
+            assertThat(metadata.getVariantLabel()).isEqualTo(job.getVariant().getVariantLabel());
+            assertThat(metadata.getWorker()).isEqualTo(connection.registration().getWorker());
+          });
       assertCarriesTheRecordedSamples(uploadedBytes(connection), recording);
     }
   }
@@ -577,11 +574,10 @@ class TranscodeWorkerJobAttemptTest {
       "Should run a job in the slot a stopped attempt freed while its FFmpeg is still quitting")
   void shouldRunAJobInTheSlotAStoppedAttemptFreedWhileItsFfmpegIsStillQuitting() throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcessLauncher.runningProcessBuilder()
-                    .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcessLauncher.runningProcessBuilder()
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var stopped = encodeJobBuilder().build();
     var running = encodeJobBuilder().build();
     var next = encodeJobBuilder().build();
@@ -618,13 +614,11 @@ class TranscodeWorkerJobAttemptTest {
     var output = bytesOf(ENCODED_RECORDING);
     var readerWaits = endOfFragment(output, firstFragmentOfSegment1);
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(
-                        Arrays.copyOf(output, endOfFragment(output, firstFragmentOfSegment1 + 2)))
-                    .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(Arrays.copyOf(output, endOfFragment(output, firstFragmentOfSegment1 + 2)))
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var started = new ArrayList<VariantJob>();
 
     try (var worker = worker(launcher)) {
@@ -642,11 +636,10 @@ class TranscodeWorkerJobAttemptTest {
 
         awaitEachReaderAt(launcher, running, readerWaits);
         assertThat(stopped)
-            .allSatisfy(
-                job -> {
-                  assertThat(processOf(launcher, job).isAlive()).isTrue();
-                  assertThat(terminalEventsOf(connection, job)).isEmpty();
-                });
+            .allSatisfy(job -> {
+              assertThat(processOf(launcher, job).isAlive()).isTrue();
+              assertThat(terminalEventsOf(connection, job)).isEmpty();
+            });
         stopped.forEach(job -> processOf(launcher, job).exit());
         stopped.forEach(job -> awaitTerminalEvent(connection, job));
       }
@@ -656,10 +649,9 @@ class TranscodeWorkerJobAttemptTest {
       running.forEach(job -> awaitTerminalEvent(connection, job));
       assertThat(started)
           .hasSize((BURSTS + 1) * BURST_SLOTS)
-          .allSatisfy(
-              job ->
-                  assertThat(terminalEventsOf(connection, job))
-                      .containsExactly(EventCase.JOB_ATTEMPT_STOPPED));
+          .allSatisfy(job ->
+              assertThat(terminalEventsOf(connection, job))
+                  .containsExactly(EventCase.JOB_ATTEMPT_STOPPED));
       assertThat(eventsOf(connection)).doesNotContain(EventCase.JOB_ATTEMPT_FAILED);
     }
   }
@@ -704,11 +696,10 @@ class TranscodeWorkerJobAttemptTest {
   void shouldHoldTheCopyPlaceUntilAnAudioTranscodeExitsWhenBothEncodeSlotsAreFull()
       throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcessLauncher.runningProcessBuilder()
-                    .exitTiming(ExitTiming.AT_END_OF_OUTPUT)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcessLauncher.runningProcessBuilder()
+                .exitTiming(ExitTiming.AT_END_OF_OUTPUT)
+                .build());
     var copy = copyThatEncodesItsAudioJobBuilder().build();
     var beyond = variantJobBuilder().build();
     var next = variantJobBuilder().build();
@@ -744,11 +735,10 @@ class TranscodeWorkerJobAttemptTest {
   void shouldRunACopyInThePlaceThatAStoppedCopyFreedWhileItsFfmpegIsStillQuitting()
       throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcessLauncher.runningProcessBuilder()
-                    .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcessLauncher.runningProcessBuilder()
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var stopped = variantJobBuilder().build();
     var next = variantJobBuilder().build();
 
@@ -1169,11 +1159,10 @@ class TranscodeWorkerJobAttemptTest {
     var unspecified = none.build();
     return Stream.of(
             TranscodeMode.TRANSCODE_MODE_REMUX, TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE)
-        .flatMap(
-            mode ->
-                Stream.of(
-                    Arguments.of(mode, "absent", absent),
-                    Arguments.of(mode, "unspecified", unspecified)));
+        .flatMap(mode ->
+            Stream.of(
+                Arguments.of(mode, "absent", absent),
+                Arguments.of(mode, "unspecified", unspecified)));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -1230,19 +1219,18 @@ class TranscodeWorkerJobAttemptTest {
           throws Exception {
     var recording = recording(ENCODED_RECORDING);
     var launcher =
-        ScriptedProcessLauncher.forCommands(
-            (command, _) -> {
-              if (!command.getLast().startsWith("unix:")) {
-                return ScriptedProcess.builder()
-                    .output(bytesOf(ENCODED_RECORDING))
-                    .readsMediaFromStdin(true)
-                    .exitTiming(ExitTiming.AT_END_OF_INPUT)
-                    .build();
-              }
+        ScriptedProcessLauncher.forCommands((command, _) -> {
+          if (!command.getLast().startsWith("unix:")) {
+            return ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .readsMediaFromStdin(true)
+                .exitTiming(ExitTiming.AT_END_OF_INPUT)
+                .build();
+          }
 
-              CopiedVideoTiming.writeTo(command, RpuMovingCopies.copiedTiming());
-              return ScriptedProcess.builder().output(RpuMovingCopies.copied()).build();
-            });
+          CopiedVideoTiming.writeTo(command, RpuMovingCopies.copiedTiming());
+          return ScriptedProcess.builder().output(RpuMovingCopies.copied()).build();
+        });
     var job =
         profile5SourceJobBuilder(DolbyVisionRpuPlacement.DOLBY_VISION_RPU_PLACEMENT_STARTS_SAMPLE)
             .build();
@@ -1383,11 +1371,10 @@ class TranscodeWorkerJobAttemptTest {
 
     assertThat(commands)
         .singleElement()
-        .satisfies(
-            command ->
-                assertThat(command)
-                    .containsSequence("-c:v", "copy", "-tag:v", sampleEntry)
-                    .doesNotContain("-bsf:v"));
+        .satisfies(command ->
+            assertThat(command)
+                .containsSequence("-c:v", "copy", "-tag:v", sampleEntry)
+                .doesNotContain("-bsf:v"));
   }
 
   // An HEVC encode of a Dolby Vision profile 5 source, which meets every condition of ADR 0013 for
@@ -1531,18 +1518,16 @@ class TranscodeWorkerJobAttemptTest {
             decisionChange(decision -> decision.setMode(TranscodeMode.TRANSCODE_MODE_UNSPECIFIED))),
         Arguments.of(
             "audio mode",
-            decisionChange(
-                decision -> {
-                  decision.getAudioBuilder().setMode(AudioMode.AUDIO_MODE_UNSPECIFIED);
-                  return decision;
-                })),
+            decisionChange(decision -> {
+              decision.getAudioBuilder().setMode(AudioMode.AUDIO_MODE_UNSPECIFIED);
+              return decision;
+            })),
         Arguments.of(
             "subtitle mode",
-            decisionChange(
-                decision -> {
-                  decision.getSubtitleBuilder().setMode(SubtitleMode.SUBTITLE_MODE_UNSPECIFIED);
-                  return decision;
-                })));
+            decisionChange(decision -> {
+              decision.getSubtitleBuilder().setMode(SubtitleMode.SUBTITLE_MODE_UNSPECIFIED);
+              return decision;
+            })));
   }
 
   private static UnaryOperator<TranscodeDecision.Builder> decisionChange(
@@ -1601,12 +1586,11 @@ class TranscodeWorkerJobAttemptTest {
         Arguments.of("level", unary(video -> video.setLevel(10))),
         Arguments.of(
             "deinterlace instruction",
-            unary(
-                video ->
-                    video.setDeinterlace(
-                        deinterlace(
-                            FieldOrder.FIELD_ORDER_TT,
-                            DeinterlaceOutput.DEINTERLACE_OUTPUT_ONE_FRAME_PER_FIELD)))));
+            unary(video ->
+                video.setDeinterlace(
+                    deinterlace(
+                        FieldOrder.FIELD_ORDER_TT,
+                        DeinterlaceOutput.DEINTERLACE_OUTPUT_ONE_FRAME_PER_FIELD)))));
   }
 
   @ParameterizedTest(name = "{0}, {1}")
@@ -2009,14 +1993,13 @@ class TranscodeWorkerJobAttemptTest {
     return Stream.of(
             TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE,
             TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE)
-        .flatMap(
-            mode ->
-                Stream.of(
-                        Optional.<Fraction>empty(),
-                        Optional.of(Fraction.getDefaultInstance()),
-                        Optional.of(Fraction.newBuilder().setNumerator(24).build()),
-                        Optional.of(Fraction.newBuilder().setDenominator(1).build()))
-                    .map(frameRate -> Arguments.of(mode, frameRate)));
+        .flatMap(mode ->
+            Stream.of(
+                    Optional.<Fraction>empty(),
+                    Optional.of(Fraction.getDefaultInstance()),
+                    Optional.of(Fraction.newBuilder().setNumerator(24).build()),
+                    Optional.of(Fraction.newBuilder().setDenominator(1).build()))
+                .map(frameRate -> Arguments.of(mode, frameRate)));
   }
 
   @ParameterizedTest(name = "{0}, {1} media segments from segment {2}")
@@ -2037,10 +2020,9 @@ class TranscodeWorkerJobAttemptTest {
   static Stream<Arguments> jobsAdvertisingNoMediaSegmentFromTheirStart() {
     return Stream.of(
             TranscodeMode.TRANSCODE_MODE_REMUX, TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE)
-        .flatMap(
-            mode ->
-                Stream.of(
-                    Arguments.of(mode, 0, 0), Arguments.of(mode, 5, 5), Arguments.of(mode, 4, 5)));
+        .flatMap(mode ->
+            Stream.of(
+                Arguments.of(mode, 0, 0), Arguments.of(mode, 5, 5), Arguments.of(mode, 4, 5)));
   }
 
   @ParameterizedTest(name = "{0} is {1}")
@@ -2092,10 +2074,9 @@ class TranscodeWorkerJobAttemptTest {
     return Stream.of(
             TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE,
             TranscodeMode.TRANSCODE_MODE_FULL_TRANSCODE)
-        .flatMap(
-            mode ->
-                IntStream.of(EncoderPreset.ENCODER_PRESET_UNSPECIFIED_VALUE, Integer.MAX_VALUE)
-                    .mapToObj(presetValue -> Arguments.of(mode, presetValue)));
+        .flatMap(mode ->
+            IntStream.of(EncoderPreset.ENCODER_PRESET_UNSPECIFIED_VALUE, Integer.MAX_VALUE)
+                .mapToObj(presetValue -> Arguments.of(mode, presetValue)));
   }
 
   // ADR 0044 leaves ultrafast off the preset scale: libx264 writes Constrained Baseline at
@@ -2761,12 +2742,11 @@ class TranscodeWorkerJobAttemptTest {
     var pause = endOfFragment(output, 1);
     // The paused FFmpeg goes on reading, as one that reads its source while it writes nothing.
     var launcher =
-        new ScriptedProcessLauncher(
-            _ -> {
-              var process = ScriptedProcess.builder().output(output).pauseAfter(pause).build();
-              process.startReading();
-              return process;
-            });
+        new ScriptedProcessLauncher(_ -> {
+          var process = ScriptedProcess.builder().output(output).pauseAfter(pause).build();
+          process.startReading();
+          return process;
+        });
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -2777,16 +2757,15 @@ class TranscodeWorkerJobAttemptTest {
       await().atMost(EVENT_LIMIT).until(() -> !progressReportsOf(connection).isEmpty());
       assertThat(progressReportsOf(connection))
           .singleElement()
-          .satisfies(
-              progress -> {
-                assertThat(progress.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
-                assertThat(progress.getOutputEnd())
-                    .isEqualTo(latestSampleEndIn(Arrays.copyOf(output, pause)));
-                assertThat(progress.hasKeyframeSearchBytesRead()).isFalse();
-                assertThat(progress.hasFfmpegBytesRead())
-                    .as("an attempt whose audio's input does not read ahead")
-                    .isFalse();
-              });
+          .satisfies(progress -> {
+            assertThat(progress.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+            assertThat(progress.getOutputEnd())
+                .isEqualTo(latestSampleEndIn(Arrays.copyOf(output, pause)));
+            assertThat(progress.hasKeyframeSearchBytesRead()).isFalse();
+            assertThat(progress.hasFfmpegBytesRead())
+                .as("an attempt whose audio's input does not read ahead")
+                .isFalse();
+          });
       assertThat(connection.uploads())
           .extracting(upload -> upload.metadata().getSegmentName())
           .as("segment 0 has not closed")
@@ -2854,10 +2833,9 @@ class TranscodeWorkerJobAttemptTest {
       var readBeforeTheDelayedCount = process.bytesRead();
 
       promptly()
-          .until(
-              () ->
-                  process.bytesRead() >= readBeforeTheDelayedCount + 3
-                      || !terminalEventsOf(connection, job).isEmpty());
+          .until(() ->
+              process.bytesRead() >= readBeforeTheDelayedCount + 3
+                  || !terminalEventsOf(connection, job).isEmpty());
 
       assertThat(eventsOf(connection))
           .as("the attempt's events, after the delayed count and two more")
@@ -2986,11 +2964,10 @@ class TranscodeWorkerJobAttemptTest {
   void shouldStartFfmpegReadingFromTheSourcesStartWhenTheSearchFindsNoKeyframe() throws Exception {
     var source = new ScriptedKeyframeSource(List.of(), 20);
     var launcher =
-        ScriptedProcessLauncher.forCommands(
-            (command, _) ->
-                isKeyframeScan(command)
-                    ? source.scan(command)
-                    : ScriptedProcessLauncher.runningProcessBuilder().build());
+        ScriptedProcessLauncher.forCommands((command, _) ->
+            isKeyframeScan(command)
+                ? source.scan(command)
+                : ScriptedProcessLauncher.runningProcessBuilder().build());
     var job = heldJobSearchingForItsKeyframe().build();
 
     try (var worker = worker(launcher)) {
@@ -3066,16 +3043,15 @@ class TranscodeWorkerJobAttemptTest {
 
       await().atMost(EVENT_LIMIT).until(() -> !progressReportsOf(connection).isEmpty());
       assertThat(progressReportsOf(connection).getFirst())
-          .satisfies(
-              progress -> {
-                assertThat(progress.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
-                assertThat(progress.hasKeyframeSearchBytesRead()).isTrue();
-                assertThat(progress.hasFfmpegBytesRead()).isFalse();
-                assertThat(progress.getKeyframeSearchBytesRead())
-                    .as("a 1,000-byte video packet and a 300-byte audio packet")
-                    .isEqualTo(1_300);
-                assertThat(progress.hasOutputEnd()).isFalse();
-              });
+          .satisfies(progress -> {
+            assertThat(progress.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+            assertThat(progress.hasKeyframeSearchBytesRead()).isTrue();
+            assertThat(progress.hasFfmpegBytesRead()).isFalse();
+            assertThat(progress.getKeyframeSearchBytesRead())
+                .as("a 1,000-byte video packet and a 300-byte audio packet")
+                .isEqualTo(1_300);
+            assertThat(progress.hasOutputEnd()).isFalse();
+          });
       assertThat(eventsOf(connection)).isEmpty();
     }
   }
@@ -3097,9 +3073,8 @@ class TranscodeWorkerJobAttemptTest {
         """;
     var picture = "#tb 0: 1/1000\n0, 22000, 22000, 1, 500, 0x0a1b2c3d\n".getBytes(US_ASCII);
     var launcher =
-        ScriptedProcessLauncher.forCommands(
-            (_, _) ->
-                ScriptedProcess.builder().output(picture).pauseAfter(0).stderr(copies).build());
+        ScriptedProcessLauncher.forCommands((_, _) ->
+            ScriptedProcess.builder().output(picture).pauseAfter(0).stderr(copies).build());
     var job = heldJobSearchingForItsKeyframe();
     job.getExecutionBuilder().getSeekPositionBuilder().setSeconds(21).setNanos(917_000_000);
 
@@ -3110,15 +3085,14 @@ class TranscodeWorkerJobAttemptTest {
 
       await().atMost(EVENT_LIMIT).until(() -> !progressReportsOf(connection).isEmpty());
       assertThat(progressReportsOf(connection).getFirst())
-          .satisfies(
-              progress -> {
-                assertThat(progress.hasKeyframeSearchBytesRead()).isTrue();
-                assertThat(progress.hasFfmpegBytesRead()).isFalse();
-                assertThat(progress.getKeyframeSearchBytesRead())
-                    .as("a 1,000-byte video packet and a 300-byte audio packet")
-                    .isEqualTo(1_300);
-                assertThat(progress.hasOutputEnd()).isFalse();
-              });
+          .satisfies(progress -> {
+            assertThat(progress.hasKeyframeSearchBytesRead()).isTrue();
+            assertThat(progress.hasFfmpegBytesRead()).isFalse();
+            assertThat(progress.getKeyframeSearchBytesRead())
+                .as("a 1,000-byte video packet and a 300-byte audio packet")
+                .isEqualTo(1_300);
+            assertThat(progress.hasOutputEnd()).isFalse();
+          });
       assertThat(launcher.commands(fromProto(job.getJobAttemptId())))
           .singleElement()
           .satisfies(command -> assertThat(command).contains("wrapped_avframe"));
@@ -3155,16 +3129,15 @@ class TranscodeWorkerJobAttemptTest {
     var source =
         new ScriptedKeyframeSource(ScriptedKeyframeSource.keyframesEveryTwoSecondsUpTo(20), 22);
     var launcher =
-        ScriptedProcessLauncher.forCommands(
-            (command, _) -> {
-              if (ScriptedKeyframeSource.isFirstPictureCheck(command) && command.contains("21.8")) {
-                return storedCheck;
-              }
+        ScriptedProcessLauncher.forCommands((command, _) -> {
+          if (ScriptedKeyframeSource.isFirstPictureCheck(command) && command.contains("21.8")) {
+            return storedCheck;
+          }
 
-              return isKeyframeScan(command)
-                  ? source.scan(command)
-                  : ScriptedProcessLauncher.runningProcessBuilder().build();
-            });
+          return isKeyframeScan(command)
+              ? source.scan(command)
+              : ScriptedProcessLauncher.runningProcessBuilder().build();
+        });
     var job = heldJobSearchingForItsKeyframe();
     job.getExecutionBuilder().getSeekPositionBuilder().setSeconds(21).setNanos(800_000_000);
     job.getExecutionBuilder().getVideoEndBuilder().setSeconds(22);
@@ -3211,11 +3184,10 @@ class TranscodeWorkerJobAttemptTest {
   void shouldRefuseAnotherEncodeAndAllowACopyWhenAKeyframeSearchHoldsTheLastSlot()
       throws Exception {
     var launcher =
-        ScriptedProcessLauncher.forCommands(
-            (command, _) ->
-                isKeyframeScan(command)
-                    ? searchPausedAfterTwoPackets()
-                    : ScriptedProcessLauncher.runningProcessBuilder().build());
+        ScriptedProcessLauncher.forCommands((command, _) ->
+            isKeyframeScan(command)
+                ? searchPausedAfterTwoPackets()
+                : ScriptedProcessLauncher.runningProcessBuilder().build());
     var searching = heldJobSearchingForItsKeyframe().build();
     var beyond = encodeJobBuilder().build();
     var copy = variantJobBuilder().build();
@@ -3274,9 +3246,8 @@ class TranscodeWorkerJobAttemptTest {
 
       await()
           .atMost(EVENT_LIMIT)
-          .untilAsserted(
-              () ->
-                  assertThat(keyframePacketScanCapacitiesSentTo(connection)).containsExactly(0, 1));
+          .untilAsserted(() ->
+              assertThat(keyframePacketScanCapacitiesSentTo(connection)).containsExactly(0, 1));
     }
   }
 
@@ -3302,9 +3273,8 @@ class TranscodeWorkerJobAttemptTest {
 
       await()
           .atMost(EVENT_LIMIT)
-          .untilAsserted(
-              () ->
-                  assertThat(keyframePacketScanCapacitiesSentTo(connection)).containsExactly(0, 1));
+          .untilAsserted(() ->
+              assertThat(keyframePacketScanCapacitiesSentTo(connection)).containsExactly(0, 1));
     }
   }
 
@@ -3480,13 +3450,12 @@ class TranscodeWorkerJobAttemptTest {
       var audioEnd = latestSampleEndIn(Arrays.copyOf(output, pause));
       await()
           .atMost(EVENT_LIMIT)
-          .untilAsserted(
-              () ->
-                  assertThat(progressReportsOf(connection))
-                      .last()
-                      .extracting(JobAttemptProgress::getOutputEnd)
-                      .as("the third audio-only fragment ends past the video's end at 20 s")
-                      .isEqualTo(audioEnd));
+          .untilAsserted(() ->
+              assertThat(progressReportsOf(connection))
+                  .last()
+                  .extracting(JobAttemptProgress::getOutputEnd)
+                  .as("the third audio-only fragment ends past the video's end at 20 s")
+                  .isEqualTo(audioEnd));
     }
   }
 
@@ -3502,13 +3471,12 @@ class TranscodeWorkerJobAttemptTest {
       throws Exception {
     var output = bytesOf(ENCODED_RECORDING);
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(output)
-                    .pauseAfter(endOfFragment(output, 1))
-                    .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(output)
+                .pauseAfter(endOfFragment(output, 1))
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -3601,13 +3569,12 @@ class TranscodeWorkerJobAttemptTest {
       throws Exception {
     var failureOffset = recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(bytesOf(ENCODED_RECORDING))
-                    .failReadAfter(failureOffset)
-                    .failReadWith(new IllegalStateException("scripted defect"))
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .failReadAfter(failureOffset)
+                .failReadWith(new IllegalStateException("scripted defect"))
+                .build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -3661,11 +3628,10 @@ class TranscodeWorkerJobAttemptTest {
   void shouldReturnToTheControlStreamAndReportTheStopOnlyAfterFfmpegHasExitedWhenStopped()
       throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcessLauncher.runningProcessBuilder()
-                    .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcessLauncher.runningProcessBuilder()
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -3689,11 +3655,10 @@ class TranscodeWorkerJobAttemptTest {
   @DisplayName("Should wait for a stopping FFmpeg to exit when the worker closes")
   void shouldWaitForAStoppingFfmpegToExitWhenTheWorkerCloses() throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcessLauncher.runningProcessBuilder()
-                    .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcessLauncher.runningProcessBuilder()
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -3762,10 +3727,9 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(connection, job);
       await()
           .atMost(EVENT_LIMIT)
-          .until(
-              () ->
-                  connection.uploads().size() == 1
-                      && connection.uploads().getFirst().awaitsAcknowledgement());
+          .until(() ->
+              connection.uploads().size() == 1
+                  && connection.uploads().getFirst().awaitsAcknowledgement());
       var process = processOf(launcher, job);
 
       stopVariant(connection, job);
@@ -3853,20 +3817,17 @@ class TranscodeWorkerJobAttemptTest {
 
       await()
           .atMost(Duration.ofSeconds(2))
-          .untilAsserted(
-              () ->
-                  assertThat(eventsOf(connection))
-                      .containsExactly(
-                          EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED));
+          .untilAsserted(() ->
+              assertThat(eventsOf(connection))
+                  .containsExactly(EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED));
       assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_TRANSCODE_FAILED);
       assertThat(connection.uploads())
           .singleElement()
-          .satisfies(
-              upload -> {
-                assertThat(upload.wasSentWhole()).isTrue();
-                assertThat(upload.endsCancelled()).isTrue();
-              });
+          .satisfies(upload -> {
+            assertThat(upload.wasSentWhole()).isTrue();
+            assertThat(upload.endsCancelled()).isTrue();
+          });
     }
   }
 
@@ -3996,11 +3957,10 @@ class TranscodeWorkerJobAttemptTest {
       "Should report the stop to its own session and not to the next when the worker reconnects")
   void shouldReportTheStopToItsOwnSessionAndNotToTheNextWhenTheWorkerReconnects() throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcessLauncher.runningProcessBuilder()
-                    .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcessLauncher.runningProcessBuilder()
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -4031,14 +3991,13 @@ class TranscodeWorkerJobAttemptTest {
   void shouldReportTheStopWithoutAForcedKillWhenFfmpegsOutputBreaksAfterTheStop() throws Exception {
     var failureOffset = recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(bytesOf(ENCODED_RECORDING))
-                    .pauseAfter(failureOffset)
-                    .failReadAfter(failureOffset)
-                    .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .pauseAfter(failureOffset)
+                .failReadAfter(failureOffset)
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -4070,14 +4029,13 @@ class TranscodeWorkerJobAttemptTest {
       throws Exception {
     var failureOffset = recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(bytesOf(ENCODED_RECORDING))
-                    .failReadAfter(failureOffset)
-                    .lingersAfterKill(true)
-                    .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .failReadAfter(failureOffset)
+                .lingersAfterKill(true)
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -4110,14 +4068,13 @@ class TranscodeWorkerJobAttemptTest {
     // FFmpeg exits when asked to quit.
     var failureOffset = recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(bytesOf(ENCODED_RECORDING))
-                    .pauseAfter(failureOffset)
-                    .failReadAfter(failureOffset)
-                    .exitTiming(ExitTiming.AT_QUIT)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .pauseAfter(failureOffset)
+                .failReadAfter(failureOffset)
+                .exitTiming(ExitTiming.AT_QUIT)
+                .build());
     var jobs = new ArrayList<VariantJob>();
 
     try (var worker = worker(launcher)) {
@@ -4160,12 +4117,11 @@ class TranscodeWorkerJobAttemptTest {
       throws Exception {
     // FFmpeg writes at once and exits only when asked to quit, so every attempt ends in its stop.
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(bytesOf(ENCODED_RECORDING))
-                    .exitTiming(ExitTiming.AT_QUIT)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .exitTiming(ExitTiming.AT_QUIT)
+                .build());
     var jobs = new ArrayList<VariantJob>();
 
     try (var worker = worker(launcher)) {
@@ -4180,23 +4136,21 @@ class TranscodeWorkerJobAttemptTest {
       }
 
       assertThat(jobs)
-          .allSatisfy(
-              job -> {
-                assertThat(terminalEventsOf(connection, job))
-                    .containsExactly(EventCase.JOB_ATTEMPT_STOPPED);
-                assertThat(processOf(launcher, job).wasDestroyedForcibly()).isFalse();
-              });
+          .allSatisfy(job -> {
+            assertThat(terminalEventsOf(connection, job))
+                .containsExactly(EventCase.JOB_ATTEMPT_STOPPED);
+            assertThat(processOf(launcher, job).wasDestroyedForcibly()).isFalse();
+          });
     }
   }
 
   // FFmpeg that writes the recording at once and exits only when the test lets it.
   private static ScriptedProcessLauncher writingUntilTheTestExits() {
-    return new ScriptedProcessLauncher(
-        _ ->
-            ScriptedProcess.builder()
-                .output(bytesOf(ENCODED_RECORDING))
-                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                .build());
+    return new ScriptedProcessLauncher(_ ->
+        ScriptedProcess.builder()
+            .output(bytesOf(ENCODED_RECORDING))
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build());
   }
 
   // The worker asks FFmpeg to quit, reports nothing while FFmpeg lives, and reports the stop once
@@ -4289,11 +4243,10 @@ class TranscodeWorkerJobAttemptTest {
   private static List<EventCase> eventsOf(ScriptedWorkerRuntime.Connection connection) {
     return connection.events().stream()
         .map(EstablishWorkerSessionRequest::getEventCase)
-        .filter(
-            eventCase ->
-                eventCase != EventCase.REGISTRATION
-                    && eventCase != EventCase.PROBE_CAPACITY_CHANGED
-                    && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
+        .filter(eventCase ->
+            eventCase != EventCase.REGISTRATION
+                && eventCase != EventCase.PROBE_CAPACITY_CHANGED
+                && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
         .toList();
   }
 

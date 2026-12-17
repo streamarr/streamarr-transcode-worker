@@ -90,10 +90,8 @@ public final class FragmentedMp4Reader {
     var moovHeader =
         readHeader()
             .map(header -> requireType(header, "moov", missing))
-            .orElseThrow(
-                () ->
-                    unexpected(
-                        Reason.END_OF_FILE_AFTER_FILE_TYPE, "moov", "the end of the stream"));
+            .orElseThrow(() ->
+                unexpected(Reason.END_OF_FILE_AFTER_FILE_TYPE, "moov", "the end of the stream"));
     readBox(moovHeader, ftypHeader.size());
     var boxes = unitBoxes.takePair();
     var ftyp = boxes.first();
@@ -120,10 +118,9 @@ public final class FragmentedMp4Reader {
     readBox(moofHeader, 0);
     var mdatHeader =
         readHeader()
-            .orElseThrow(
-                () ->
-                    new FragmentedMp4Exception(
-                        Reason.END_OF_FILE_AFTER_MOVIE_FRAGMENT, "no mdat follows the moof"));
+            .orElseThrow(() ->
+                new FragmentedMp4Exception(
+                    Reason.END_OF_FILE_AFTER_MOVIE_FRAGMENT, "no mdat follows the moof"));
     readBox(requireType(mdatHeader, "mdat", Reason.UNEXPECTED_BOX), moofHeader.size());
     var boxes = unitBoxes.takePair();
     var moof = boxes.first();
@@ -263,10 +260,9 @@ public final class FragmentedMp4Reader {
   private static List<TrackSamples> soundTrackSamplesOf(
       MovieTracks tracks, List<TrackSamples> trackSamples) {
     return tracks.soundTracks().stream()
-        .map(
-            track ->
-                new TrackSamples(
-                    track.trackId(), samplesOf(Optional.of(track.trackId()), trackSamples)))
+        .map(track ->
+            new TrackSamples(
+                track.trackId(), samplesOf(Optional.of(track.trackId()), trackSamples)))
         .toList();
   }
 
@@ -291,13 +287,12 @@ public final class FragmentedMp4Reader {
         .map(TrackSamples::trackId)
         .filter(trackId -> !declared.contains(trackId))
         .findFirst()
-        .ifPresent(
-            trackId -> {
-              throw FragmentedMp4Exception.malformed(
-                  "a traf carries samples of track "
-                      + trackId
-                      + ", which is neither the movie's video track nor one of its sound tracks");
-            });
+        .ifPresent(trackId -> {
+          throw FragmentedMp4Exception.malformed(
+              "a traf carries samples of track "
+                  + trackId
+                  + ", which is neither the movie's video track nor one of its sound tracks");
+        });
   }
 
   /** What the initialization segment's {@code moov} declares for reading every fragment. */

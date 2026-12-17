@@ -118,10 +118,9 @@ class FfmpegCommandBuilderGpuDolbyVisionReshapeTest {
     assertThat(Arrays.stream(filtersOf(command).split(",")))
         .filteredOn(filter -> filter.startsWith("tonemap_cuda="))
         .singleElement()
-        .satisfies(
-            tonemap ->
-                assertThat(tonemap.substring("tonemap_cuda=".length()).split(":"))
-                    .contains("tradeoff=disabled"));
+        .satisfies(tonemap ->
+            assertThat(tonemap.substring("tonemap_cuda=".length()).split(":"))
+                .contains("tradeoff=disabled"));
   }
 
   // ADR 0013: a picture without its RPU comes out unreshaped. tonemap_cuda applies its default
@@ -137,10 +136,9 @@ class FfmpegCommandBuilderGpuDolbyVisionReshapeTest {
     assertThat(Arrays.stream(filtersOf(command).split(",")))
         .filteredOn(filter -> filter.startsWith("tonemap_cuda="))
         .singleElement()
-        .satisfies(
-            tonemap ->
-                assertThat(tonemap.substring("tonemap_cuda=".length()).split(":"))
-                    .contains("tonemap=none"));
+        .satisfies(tonemap ->
+            assertThat(tonemap.substring("tonemap_cuda=".length()).split(":"))
+                .contains("tonemap=none"));
   }
 
   @ParameterizedTest(name = "{0}")

@@ -488,7 +488,8 @@ class FfprobeExecutorPacketScanMeasurementTest {
                 .streams(mpegTs(MPEG2_VIDEO, AAC_WITH_AUDIO_SPECIFIC_CONFIG, MP2_AUDIO))
                 .firstAacPacket(
                     """
-                    {"packets":[{"data":"\\n00000000: fff1 5080 2b7f fc21  ......."}]}""")),
+                    {"packets":[{"data":"\\n00000000: fff1 5080 2b7f fc21  ......."}]}\
+                    """)),
         unmeasured(
             "AAC whose first packet read fails",
             Unmeasured.builder()

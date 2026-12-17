@@ -75,19 +75,16 @@ class FfprobeExecutorCodecStringTest {
     static Stream<Arguments> copiedStreams() {
       var copies = new ObjectMapper().readTree(fixture("copy-codec-strings"));
       return copies.properties().stream()
-          .flatMap(
-              file ->
-                  file.getValue().properties().stream()
-                      .filter(
-                          copy ->
-                              !copy.getKey().equals("0")
-                                  || !SESSION_COVERED_VIDEO_FIXTURES.contains(file.getKey()))
-                      .map(
-                          copy ->
-                              Arguments.of(
-                                  file.getKey(),
-                                  Integer.parseInt(copy.getKey()),
-                                  copy.getValue().asString())));
+          .flatMap(file ->
+              file.getValue().properties().stream()
+                  .filter(copy ->
+                      !copy.getKey().equals("0")
+                          || !SESSION_COVERED_VIDEO_FIXTURES.contains(file.getKey()))
+                  .map(copy ->
+                      Arguments.of(
+                          file.getKey(),
+                          Integer.parseInt(copy.getKey()),
+                          copy.getValue().asString())));
     }
   }
 
@@ -464,8 +461,8 @@ class FfprobeExecutorCodecStringTest {
 
     private static String packets(String dump) {
       return """
-          {"packets":[{"pts":0,"data":"\\n%s\\n"}]}
-          """
+      {"packets":[{"pts":0,"data":"\\n%s\\n"}]}
+      """
           .formatted(dump);
     }
 

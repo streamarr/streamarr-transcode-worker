@@ -201,10 +201,9 @@ class TranscodeWorkerProbeCapacityTest {
         assertThat(connection.events())
             .filteredOn(EstablishWorkerSessionRequest::hasJobAttemptStarted)
             .singleElement()
-            .satisfies(
-                started ->
-                    assertThat(started.getJobAttemptStarted().getJobAttemptId())
-                        .isEqualTo(job.getJobAttemptId()));
+            .satisfies(started ->
+                assertThat(started.getJobAttemptStarted().getJobAttemptId())
+                    .isEqualTo(job.getJobAttemptId()));
       } finally {
         held.finish();
       }
@@ -306,14 +305,13 @@ class TranscodeWorkerProbeCapacityTest {
         task.get();
 
         assertThat(summary.takeInterval())
-            .hasValueSatisfying(
-                interval -> {
-                  assertThat(interval.started()).isEqualTo(1);
-                  assertThat(interval.finished()).isEqualTo(2);
-                  assertThat(interval.failures())
-                      .containsExactly(Map.entry(ProbeFailure.PROBE_FAILURE_NO_FREE_CAPACITY, 1));
-                  assertThat(interval.running()).isZero();
-                });
+            .hasValueSatisfying(interval -> {
+              assertThat(interval.started()).isEqualTo(1);
+              assertThat(interval.finished()).isEqualTo(2);
+              assertThat(interval.failures())
+                  .containsExactly(Map.entry(ProbeFailure.PROBE_FAILURE_NO_FREE_CAPACITY, 1));
+              assertThat(interval.running()).isZero();
+            });
       } finally {
         held.finish();
       }
@@ -392,10 +390,9 @@ class TranscodeWorkerProbeCapacityTest {
       clock.advance(Duration.ofSeconds(30));
       await()
           .atMost(EVENT_LIMIT)
-          .untilAsserted(
-              () ->
-                  assertThat(capacityChanges(connection))
-                      .containsExactly(changed(2, 0), changed(2, 1)));
+          .untilAsserted(() ->
+              assertThat(capacityChanges(connection))
+                  .containsExactly(changed(2, 0), changed(2, 1)));
     }
   }
 
@@ -663,13 +660,12 @@ class TranscodeWorkerProbeCapacityTest {
       assertThat(media)
           .allSatisfy(upload -> assertThat(upload.metadata().hasProductionTime()).isTrue());
       assertThat(media.subList(0, media.size() - 1))
-          .allSatisfy(
-              upload -> {
-                var duration = upload.metadata().getMediaDuration();
-                assertThat(duration.getSeconds() + duration.getNanos() / 1e9)
-                    .as("A whole grid interval at the recording's frame rate")
-                    .isCloseTo(recording.period(), within(0.1));
-              });
+          .allSatisfy(upload -> {
+            var duration = upload.metadata().getMediaDuration();
+            assertThat(duration.getSeconds() + duration.getNanos() / 1e9)
+                .as("A whole grid interval at the recording's frame rate")
+                .isCloseTo(recording.period(), within(0.1));
+          });
     }
   }
 
@@ -687,10 +683,9 @@ class TranscodeWorkerProbeCapacityTest {
   private static void awaitJobAttemptCompleted(ScriptedWorkerRuntime.Connection connection) {
     await()
         .atMost(EVENT_LIMIT)
-        .until(
-            () ->
-                connection.events().stream()
-                    .anyMatch(EstablishWorkerSessionRequest::hasJobAttemptCompleted));
+        .until(() ->
+            connection.events().stream()
+                .anyMatch(EstablishWorkerSessionRequest::hasJobAttemptCompleted));
   }
 
   private CompletableFuture<Void> startHeld(

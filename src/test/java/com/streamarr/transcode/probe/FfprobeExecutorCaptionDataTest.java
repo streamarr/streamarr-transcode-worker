@@ -23,10 +23,12 @@ class FfprobeExecutorCaptionDataTest {
 
   private static final String CLOSED_CAPTIONS =
       """
-      {"side_data_type":"ATSC A53 Part 4 Closed Captions"}""";
+      {"side_data_type":"ATSC A53 Part 4 Closed Captions"}\
+      """;
   private static final String UNREGISTERED_USER_DATA =
       """
-      {"side_data_type":"H.26[45] User Data Unregistered SEI message"}""";
+      {"side_data_type":"H.26[45] User Data Unregistered SEI message"}\
+      """;
   private static final String H264 = "\"codec_name\":\"h264\"";
   // The most that the keyframe read may print: 4 MiB.
   private static final int KEYFRAME_READ_LIMIT = 4 << 20;

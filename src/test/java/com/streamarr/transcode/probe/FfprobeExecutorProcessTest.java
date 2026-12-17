@@ -44,7 +44,8 @@ class FfprobeExecutorProcessTest {
       List.of("-analyzeduration", "200M", "-probesize", "1G", "-scan_all_pmts", "0");
   private static final String ONE_H264_STREAM =
       """
-      {"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}]}""";
+      {"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}]}\
+      """;
 
   @TempDir Path temporaryDirectory;
 
@@ -70,10 +71,10 @@ class FfprobeExecutorProcessTest {
     var binary =
         script(
             """
-        dd if=/dev/zero bs=65536 count=4 >&2
-        printf '%262144s' ''
-        printf '%s' '{"streams":[{"codec_type":"video"}]}'
-        """);
+            dd if=/dev/zero bs=65536 count=4 >&2
+            printf '%262144s' ''
+            printf '%s' '{"streams":[{"codec_type":"video"}]}'
+            """);
 
     var result =
         executorFor(binary).probe(temporaryDirectory.resolve("movie.mkv"), request()).getResult();
@@ -94,9 +95,9 @@ class FfprobeExecutorProcessTest {
         script(
             output
                 + """
-        printf '%s' "$$" > "$0.pid"
-        exec sleep 60
-        """);
+                printf '%s' "$$" > "$0.pid"
+                exec sleep 60
+                """);
     var request = request();
 
     var completed =
@@ -127,19 +128,19 @@ class FfprobeExecutorProcessTest {
         script(
             "ffprobe",
             """
-        printf '%s' '{"format":{"format_name":"mpegts","start_time":"0.000000"},
-          "streams":[{"index":0,"codec_type":"video","time_base":"1/90000","has_b_frames":2}]}'
-        """);
+            printf '%s' '{"format":{"format_name":"mpegts","start_time":"0.000000"},
+              "streams":[{"index":0,"codec_type":"video","time_base":"1/90000","has_b_frames":2}]}'
+            """);
     // The packet scan reads the source, a FIFO that no process writes, so the read never returns.
     var ffmpeg =
         script(
             "ffmpeg",
             """
-        while [ "$1" != "-i" ]; do shift; done
-        printf '%s\n' '0, 0, 0, 3750, 100, 0x00000000'
-        printf '%s' "$$" > "$0.pid"
-        exec cat "$2"
-        """);
+            while [ "$1" != "-i" ]; do shift; done
+            printf '%s\n' '0, 0, 0, 3750, 100, 0x00000000'
+            printf '%s' "$$" > "$0.pid"
+            exec cat "$2"
+            """);
     var request =
         request().toBuilder()
             .setProbeVersion(FfprobeExecutor.PROBE_VERSION)
@@ -173,18 +174,15 @@ class FfprobeExecutorProcessTest {
     var completion = new CompletableFuture<ProbeCompletion>();
     var task =
         Thread.ofVirtual()
-            .start(
-                () -> {
-                  var thrown =
-                      catchThrowable(() -> probe.executor().probe(probe.source(), probe.request()));
-                  completion.complete(
-                      new ProbeCompletion(
-                          thrown,
-                          Optional.ofNullable(process.get())
-                              .map(ProcessHandle::isAlive)
-                              .orElse(true),
-                          Thread.currentThread().isInterrupted()));
-                });
+            .start(() -> {
+              var thrown =
+                  catchThrowable(() -> probe.executor().probe(probe.source(), probe.request()));
+              completion.complete(
+                  new ProbeCompletion(
+                      thrown,
+                      Optional.ofNullable(process.get()).map(ProcessHandle::isAlive).orElse(true),
+                      Thread.currentThread().isInterrupted()));
+            });
 
     try {
       await()
@@ -218,11 +216,10 @@ class FfprobeExecutorProcessTest {
     assertThat(runs)
         .as("the probe, the extradata read, the first-frames reads and the first-packets read")
         .hasSizeGreaterThan(3)
-        .allSatisfy(
-            run -> {
-              assertThat(run).containsSubsequence(READ_LIMITS);
-              assertThat(run).endsWith(source.toString());
-            });
+        .allSatisfy(run -> {
+          assertThat(run).containsSubsequence(READ_LIMITS);
+          assertThat(run).endsWith(source.toString());
+        });
   }
 
   @Test
@@ -335,10 +332,10 @@ class FfprobeExecutorProcessTest {
     var binary =
         script(
             """
-        printf '%s\n' "$@" -- >> "$0.args"
-        printf '%s' '{"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}],
-          "frames":[{"stream_index":0}]}'
-        """);
+            printf '%s\n' "$@" -- >> "$0.args"
+            printf '%s' '{"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}],
+              "frames":[{"stream_index":0}]}'
+            """);
 
     var result = executorFor(binary).probe(source, request()).getResult();
 

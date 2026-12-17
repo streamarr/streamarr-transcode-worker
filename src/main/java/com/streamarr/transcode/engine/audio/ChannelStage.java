@@ -105,9 +105,8 @@ sealed interface ChannelStage {
     public Optional<String> filter() {
       var anySource = sources.values().stream().flatMap(Optional::stream).findFirst().orElseThrow();
       var channels = new ArrayList<String>();
-      sources.forEach(
-          (speaker, source) ->
-              channels.add(speaker + "=" + source.map(Speaker::name).orElse("0*" + anySource)));
+      sources.forEach((speaker, source) ->
+          channels.add(speaker + "=" + source.map(Speaker::name).orElse("0*" + anySource)));
       return Optional.of("pan=" + output.name() + "|" + String.join("|", channels));
     }
   }

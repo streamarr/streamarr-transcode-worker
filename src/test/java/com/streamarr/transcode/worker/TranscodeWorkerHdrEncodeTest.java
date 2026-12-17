@@ -560,15 +560,13 @@ class TranscodeWorkerHdrEncodeTest {
       ScriptedWorkerRuntime.Connection connection, EventCase... expected) {
     await()
         .atMost(EVENT_LIMIT)
-        .untilAsserted(
-            () ->
-                assertThat(
-                        connection.events().stream()
-                            .map(EstablishWorkerSessionRequest::getEventCase)
-                            .filter(
-                                eventCase ->
-                                    eventCase != EventCase.REGISTRATION
-                                        && eventCase != EventCase.PROBE_CAPACITY_CHANGED))
-                    .containsExactly(expected));
+        .untilAsserted(() ->
+            assertThat(
+                    connection.events().stream()
+                        .map(EstablishWorkerSessionRequest::getEventCase)
+                        .filter(eventCase ->
+                            eventCase != EventCase.REGISTRATION
+                                && eventCase != EventCase.PROBE_CAPACITY_CHANGED))
+                .containsExactly(expected));
   }
 }

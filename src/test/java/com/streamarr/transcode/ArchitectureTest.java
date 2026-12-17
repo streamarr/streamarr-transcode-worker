@@ -210,10 +210,8 @@ class ArchitectureTest {
     var classes = new ClassFileImporter().importClasses(fixture);
     var targets = new HashSet<String>();
     rule.evaluate(classes)
-        .<Dependency>handleViolations(
-            (dependencies, _) ->
-                dependencies.forEach(
-                    dependency -> targets.add(dependency.getTargetClass().getName())));
+        .<Dependency>handleViolations((dependencies, _) ->
+            dependencies.forEach(dependency -> targets.add(dependency.getTargetClass().getName())));
     return targets;
   }
 }

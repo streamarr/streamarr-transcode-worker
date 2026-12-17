@@ -58,7 +58,8 @@ class FfprobeExecutorSeiTest {
           .build();
   private static final String HDR10_PLUS_SIDE_DATA =
       """
-      {"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}""";
+      {"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}\
+      """;
 
   @Nested
   @DisplayName("HDR10+")
@@ -850,7 +851,8 @@ class FfprobeExecutorSeiTest {
                           frames(
                               """
                               {"side_data_type":"Content light level metadata","max_content":600,
-                               "max_average":200}"""))
+                               "max_average":200}\
+                              """))
                       .firstPackets(packets(Coding.HEVC.sample(Coding.HEVC.sei(LIGHT_LEVEL))))
                       .build())
               .getStreams(0);

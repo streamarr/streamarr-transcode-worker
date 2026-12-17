@@ -95,10 +95,9 @@ class ReleasePublisherTest {
         ((List<?>) ciImage.get("steps"))
             .stream()
                 .map(step -> (Map<?, ?>) step)
-                .filter(
-                    step ->
-                        "Exercise the packaged worker through its public interfaces"
-                            .equals(step.get("name")))
+                .filter(step ->
+                    "Exercise the packaged worker through its public interfaces"
+                        .equals(step.get("name")))
                 .findFirst()
                 .orElseThrow();
     assertThat(

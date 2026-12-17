@@ -1047,15 +1047,14 @@ class ProducerRpuMovingPipeTest {
   // The scripted launcher stops both stand-ins when the producer pauses or holds its FFmpeg.
   private Producer.ProducerBuilder producer(CopyingFfmpeg copying, ScriptedProcess encode) {
     return producer(
-        ScriptedProcessLauncher.forCommands(
-            (command, _) -> {
-              if (!isCopying(command)) {
-                return encode;
-              }
+        ScriptedProcessLauncher.forCommands((command, _) -> {
+          if (!isCopying(command)) {
+            return encode;
+          }
 
-              writeTimingAndAwaitHangUp(command, copying.framecrc());
-              return copying.process();
-            }));
+          writeTimingAndAwaitHangUp(command, copying.framecrc());
+          return copying.process();
+        }));
   }
 
   private static CopyingFfmpeg copyingWith(ScriptedProcess process, String framecrc) {

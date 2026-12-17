@@ -1400,28 +1400,28 @@ class FfmpegReleaseReviewTest {
 
   private static String modifying(String target, String addedLine) {
     return """
-        Index: FFmpeg/%1$s
-        ===================================================================
-        --- FFmpeg.orig/%1$s
-        +++ FFmpeg/%1$s
-        @@ -1,2 +1,3 @@
-         unchanged
-        +%2$s
-         unchanged
-        """
+    Index: FFmpeg/%1$s
+    ===================================================================
+    --- FFmpeg.orig/%1$s
+    +++ FFmpeg/%1$s
+    @@ -1,2 +1,3 @@
+     unchanged
+    +%2$s
+     unchanged
+    """
         .formatted(target, addedLine);
   }
 
   private static String creating(String target) {
     return """
-        Index: FFmpeg/%1$s
-        ===================================================================
-        --- /dev/null
-        +++ FFmpeg/%1$s
-        @@ -0,0 +1,2 @@
-        +/* This file is part of FFmpeg. */
-        +int created;
-        """
+    Index: FFmpeg/%1$s
+    ===================================================================
+    --- /dev/null
+    +++ FFmpeg/%1$s
+    @@ -0,0 +1,2 @@
+    +/* This file is part of FFmpeg. */
+    +int created;
+    """
         .formatted(target);
   }
 

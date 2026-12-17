@@ -16,11 +16,8 @@ final class VideoStreamFacts {
   static void add(JsonNode source, ProbeStreamInfo.Builder stream) {
     text(source, "pix_fmt")
         .flatMap(PixelFormat::named)
-        .ifPresent(
-            format ->
-                stream
-                    .setBitDepth(format.bitDepth())
-                    .setChromaSubsampling(format.chromaSubsampling()));
+        .ifPresent(format ->
+            stream.setBitDepth(format.bitDepth()).setChromaSubsampling(format.chromaSubsampling()));
     sideData(source, "Display Matrix")
         .filter(matrix -> matrix.path("rotation").isNumber())
         .map(VideoStreamFacts::rotationDegrees)

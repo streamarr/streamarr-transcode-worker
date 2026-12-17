@@ -185,10 +185,9 @@ class TranscodeWorkerGpuReshapeRetestTest {
   private List<String> encodeLaunchedFor(ScriptedProcessLauncher launcher, VariantJob job) {
     await()
         .atMost(EVENT_LIMIT)
-        .until(
-            () ->
-                runtime.connection().events().stream()
-                    .anyMatch(EstablishWorkerSessionRequest::hasJobAttemptStarted));
+        .until(() ->
+            runtime.connection().events().stream()
+                .anyMatch(EstablishWorkerSessionRequest::hasJobAttemptStarted));
     return launcher.commands(fromProto(job.getJobAttemptId())).stream()
         .filter(command -> command.contains("hevc_nvenc"))
         .findFirst()

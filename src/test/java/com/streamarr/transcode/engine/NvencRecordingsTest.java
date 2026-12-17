@@ -139,16 +139,14 @@ class NvencRecordingsTest {
     var required =
         NVENC_ENCODERS.stream()
             .filter(FfmpegCommandBuilder::isKeyframeVerified)
-            .flatMap(
-                encoder ->
-                    Arrays.stream(EncoderPreset.values())
-                        .map(EncoderPreset::nvencPreset)
-                        .distinct()
-                        .map(
-                            preset ->
-                                preset.equals(automatic)
-                                    ? encoder + "-1080p"
-                                    : encoder + "-1080p-" + preset))
+            .flatMap(encoder ->
+                Arrays.stream(EncoderPreset.values())
+                    .map(EncoderPreset::nvencPreset)
+                    .distinct()
+                    .map(preset ->
+                        preset.equals(automatic)
+                            ? encoder + "-1080p"
+                            : encoder + "-1080p-" + preset))
             .toList();
 
     assertThat(required).as("the keyframe-verified NVENC encoders' presets").hasSize(12);
@@ -163,15 +161,13 @@ class NvencRecordingsTest {
       shouldHoldTheMain10ExtendedRecordingsAtEveryDefaultLadderRungOfEachEncodeFeaturesRangeWhenTheWorkerTestsAnNvencEncoderForThatFeature() {
     var required =
         NVENC_ENCODERS.stream()
-            .flatMap(
-                encoder ->
-                    FfmpegCommandBuilder.testedEncodeFeatures(encoder).stream()
-                        .map(NvencRecordingsTest::recordedRangeOf)
-                        .distinct()
-                        .flatMap(
-                            range ->
-                                DEFAULT_LADDER_RUNGS.stream()
-                                    .map(rung -> encoder + "-" + rung + "-" + range)))
+            .flatMap(encoder ->
+                FfmpegCommandBuilder.testedEncodeFeatures(encoder).stream()
+                    .map(NvencRecordingsTest::recordedRangeOf)
+                    .distinct()
+                    .flatMap(range ->
+                        DEFAULT_LADDER_RUNGS.stream()
+                            .map(rung -> encoder + "-" + rung + "-" + range)))
             .toList();
 
     assertThat(required).as("the tested NVENC encoders' rungs and ranges").hasSize(12);
@@ -187,16 +183,10 @@ class NvencRecordingsTest {
     var required =
         NVENC_ENCODERS.stream()
             .filter(FfmpegCommandBuilder::testsGpuDolbyVisionReshape)
-            .flatMap(
-                encoder ->
-                    DEFAULT_LADDER_RUNGS.stream()
-                        .map(
-                            rung ->
-                                encoder
-                                    + "-"
-                                    + rung
-                                    + "-"
-                                    + NvencRecordedEncodes.DOLBY_VISION_RANGE))
+            .flatMap(encoder ->
+                DEFAULT_LADDER_RUNGS.stream()
+                    .map(rung ->
+                        encoder + "-" + rung + "-" + NvencRecordedEncodes.DOLBY_VISION_RANGE))
             .toList();
 
     assertThat(required).as("the rungs of the NVENC encoders with a GPU reshape").hasSize(4);

@@ -127,10 +127,9 @@ public final class FragmentedMp4RpuMover {
     var entry =
         CodecConfigurationReader.firstVideoSampleEntryOf(segment)
             .filter(sampleEntry -> HEVC_SAMPLE_ENTRIES.contains(sampleEntry.type()))
-            .orElseThrow(
-                () ->
-                    new FragmentedMp4Exception(
-                        Reason.OUTPUT_MISMATCH, "the copy of the source declares no HEVC video"));
+            .orElseThrow(() ->
+                new FragmentedMp4Exception(
+                    Reason.OUTPUT_MISMATCH, "the copy of the source declares no HEVC video"));
     return CodecConfigurationReader.nalUnitLengthSizeOf(entry);
   }
 
@@ -223,14 +222,13 @@ public final class FragmentedMp4RpuMover {
     return packet
         .timeBase()
         .ticksIn(timescale, value)
-        .orElseThrow(
-            () ->
-                unusable(
-                    value
-                        + " in "
-                        + packet.timeBase()
-                        + " does not convert exactly into the video track's timescale of "
-                        + timescale));
+        .orElseThrow(() ->
+            unusable(
+                value
+                    + " in "
+                    + packet.timeBase()
+                    + " does not convert exactly into the video track's timescale of "
+                    + timescale));
   }
 
   private static long requireSampleDuration(long duration) {
@@ -381,16 +379,13 @@ public final class FragmentedMp4RpuMover {
       var mediaData = fragment.mediaDataBox();
       this.videoSamples =
           fragment.videoSamples().stream()
-              .map(
-                  sample ->
-                      new VideoSample(
-                          this,
-                          sample,
-                          ByteBuffer.wrap(
-                                  mediaData,
-                                  sample.mediaDataPosition(),
-                                  Math.toIntExact(sample.size()))
-                              .slice()))
+              .map(sample ->
+                  new VideoSample(
+                      this,
+                      sample,
+                      ByteBuffer.wrap(
+                              mediaData, sample.mediaDataPosition(), Math.toIntExact(sample.size()))
+                          .slice()))
               .toList();
     }
 
@@ -418,11 +413,10 @@ public final class FragmentedMp4RpuMover {
       var mediaData = fragment.mediaDataBox();
       var audio =
           fragment.audioSamples().stream()
-              .map(
-                  sample ->
-                      ByteBuffer.wrap(
-                              mediaData, sample.mediaDataPosition(), Math.toIntExact(sample.size()))
-                          .slice())
+              .map(sample ->
+                  ByteBuffer.wrap(
+                          mediaData, sample.mediaDataPosition(), Math.toIntExact(sample.size()))
+                      .slice())
               .iterator();
       var layout = new Layout(new ArrayList<>(), new ArrayList<>(), dataStart);
       for (var child : moof.children()) {

@@ -36,11 +36,10 @@ final class StreamTags {
   static Optional<String> matroskaStatistic(JsonNode stream, String key) {
     var prefix = key.toUpperCase(Locale.ROOT) + "-";
     return tags(stream)
-        .filter(
-            tag -> {
-              var name = tag.getKey().toUpperCase(Locale.ROOT);
-              return name.equals(key) || name.startsWith(prefix);
-            })
+        .filter(tag -> {
+          var name = tag.getKey().toUpperCase(Locale.ROOT);
+          return name.equals(key) || name.startsWith(prefix);
+        })
         .map(tag -> tag.getValue().asString())
         .findFirst();
   }
@@ -67,11 +66,10 @@ final class StreamTags {
   private static Optional<BigDecimal> seconds(String duration) {
     return Optional.of(MATROSKA_DURATION.matcher(duration))
         .filter(Matcher::matches)
-        .map(
-            match ->
-                new BigDecimal(match.group(3))
-                    .add(BigDecimal.valueOf(Long.parseLong(match.group(2)) * 60))
-                    .add(BigDecimal.valueOf(Long.parseLong(match.group(1)) * 3600)));
+        .map(match ->
+            new BigDecimal(match.group(3))
+                .add(BigDecimal.valueOf(Long.parseLong(match.group(2)) * 60))
+                .add(BigDecimal.valueOf(Long.parseLong(match.group(1)) * 3600)));
   }
 
   private static Stream<Map.Entry<String, JsonNode>> tags(JsonNode stream) {

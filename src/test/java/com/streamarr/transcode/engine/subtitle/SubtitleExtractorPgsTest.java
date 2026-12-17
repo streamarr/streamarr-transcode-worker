@@ -148,17 +148,16 @@ class SubtitleExtractorPgsTest {
     assertThat(outcomes(extraction)).containsExactly("extracted", "extracted", "extracted");
     assertThat(passCommands(launcher))
         .singleElement()
-        .satisfies(
-            pass ->
-                assertThat(pass)
-                    .containsSequence(
-                        "-bsf:s",
-                        DROP_BEFORE_ZERO_THEN_CLAMP,
-                        "-bsf:s:1",
-                        CLAMP_AT_ZERO,
-                        "-bsf:s:2",
-                        CLAMP_AT_ZERO,
-                        "-map_metadata"));
+        .satisfies(pass ->
+            assertThat(pass)
+                .containsSequence(
+                    "-bsf:s",
+                    DROP_BEFORE_ZERO_THEN_CLAMP,
+                    "-bsf:s:1",
+                    CLAMP_AT_ZERO,
+                    "-bsf:s:2",
+                    CLAMP_AT_ZERO,
+                    "-map_metadata"));
   }
 
   @ParameterizedTest(name = "a PGS limit {0} bytes from the SUP document's length")

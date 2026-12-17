@@ -79,13 +79,12 @@ public final class RenditionOutputs {
             .build();
     var sound =
         soundTrackIds(soundTracks)
-            .mapToObj(
-                trackId ->
-                    IsoBoxes.audioTraf()
-                        .trackId(trackId)
-                        .baseMediaDecodeTime(second * 48_000L)
-                        .sampleDurations(List.of(48_000))
-                        .build());
+            .mapToObj(trackId ->
+                IsoBoxes.audioTraf()
+                    .trackId(trackId)
+                    .baseMediaDecodeTime(second * 48_000L)
+                    .sampleDurations(List.of(48_000))
+                    .build());
     return IsoBoxes.concat(
         IsoBoxes.moof(
             Stream.concat(Stream.of(video), sound).toArray(IsoBoxes.TrackFragment[]::new)),

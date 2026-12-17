@@ -116,24 +116,19 @@ class TranscodeWorkerProbeTest {
 
       assertThat(runtime.connection().results())
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.getFailure()).isEqualTo(ProbeFailure.PROBE_FAILURE_UNSPECIFIED);
-                assertThat(result.hasMedia()).isTrue();
-                var streams = result.getMedia().getStreamsList();
-                assertThat(streams)
-                    .extracting(ProbeStreamInfo::getCodec)
-                    .containsExactly("h264", "hevc");
-                assertThat(streams)
-                    .extracting(ProbeStreamInfo::getWidth)
-                    .containsExactly(1920, 3840);
-                assertThat(streams)
-                    .extracting(ProbeStreamInfo::getHeight)
-                    .containsExactly(1080, 2160);
-                assertThat(streams)
-                    .extracting(ProbeStreamInfo::hasCodecString)
-                    .containsExactly(false, false);
-              });
+          .satisfies(result -> {
+            assertThat(result.getFailure()).isEqualTo(ProbeFailure.PROBE_FAILURE_UNSPECIFIED);
+            assertThat(result.hasMedia()).isTrue();
+            var streams = result.getMedia().getStreamsList();
+            assertThat(streams)
+                .extracting(ProbeStreamInfo::getCodec)
+                .containsExactly("h264", "hevc");
+            assertThat(streams).extracting(ProbeStreamInfo::getWidth).containsExactly(1920, 3840);
+            assertThat(streams).extracting(ProbeStreamInfo::getHeight).containsExactly(1080, 2160);
+            assertThat(streams)
+                .extracting(ProbeStreamInfo::hasCodecString)
+                .containsExactly(false, false);
+          });
     }
   }
 
@@ -161,15 +156,14 @@ class TranscodeWorkerProbeTest {
 
       assertThat(runtime.connection().results())
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.hasMedia()).isTrue();
-                assertThat(result.getMedia().getContainer().getDuration())
-                    .isEqualTo(Duration.newBuilder().setSeconds(2).setNanos(92_000_000).build());
-                assertThat(result.getMedia().getStreamsList())
-                    .extracting(ProbeStreamInfo::hasEndTime)
-                    .containsExactly(false, false);
-              });
+          .satisfies(result -> {
+            assertThat(result.hasMedia()).isTrue();
+            assertThat(result.getMedia().getContainer().getDuration())
+                .isEqualTo(Duration.newBuilder().setSeconds(2).setNanos(92_000_000).build());
+            assertThat(result.getMedia().getStreamsList())
+                .extracting(ProbeStreamInfo::hasEndTime)
+                .containsExactly(false, false);
+          });
     }
   }
 
@@ -197,13 +191,13 @@ class TranscodeWorkerProbeTest {
                     .stdout(
                         command.arguments().contains("-read_intervals")
                             ? """
-                              {"packets":[{"pts":35840,"dts":34816,"flags":"K__"}]}
-                              """
+                            {"packets":[{"pts":35840,"dts":34816,"flags":"K__"}]}
+                            """
                             : """
-                              {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2",
-                                         "start_time":"0.000000"},
-                               "streams":[{"index":0,"codec_type":"video","id":"0x1"}]}
-                              """)
+                            {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2",
+                                       "start_time":"0.000000"},
+                             "streams":[{"index":0,"codec_type":"video","id":"0x1"}]}
+                            """)
                     .build());
 
     try (var worker = workerBuilder(tempDir).runtime(runtime).ffprobe(producer).build()) {
@@ -213,26 +207,19 @@ class TranscodeWorkerProbeTest {
 
       assertThat(runtime.connection().reports())
           .singleElement()
-          .satisfies(
-              report -> {
-                assertThat(report.getKeyframePresentationTimeDeltasList())
-                    .containsExactly(0L, 8_704L, 16_896L, 10_240L);
-                assertThat(report.getStreamMeasurementIntervalsList())
-                    .singleElement()
-                    .satisfies(
-                        intervals -> {
-                          assertThat(intervals.getKeyframeIntervalBytesList()).hasSize(4);
-                          assertThat(intervals.getKeyframeIntervalPacketCountsList()).hasSize(4);
-                        });
-                assertThat(
-                        report
-                            .getResult()
-                            .getMedia()
-                            .getKeyframes()
-                            .getPositions()
-                            .getKeyframeCount())
-                    .isEqualTo(4);
-              });
+          .satisfies(report -> {
+            assertThat(report.getKeyframePresentationTimeDeltasList())
+                .containsExactly(0L, 8_704L, 16_896L, 10_240L);
+            assertThat(report.getStreamMeasurementIntervalsList())
+                .singleElement()
+                .satisfies(intervals -> {
+                  assertThat(intervals.getKeyframeIntervalBytesList()).hasSize(4);
+                  assertThat(intervals.getKeyframeIntervalPacketCountsList()).hasSize(4);
+                });
+            assertThat(
+                    report.getResult().getMedia().getKeyframes().getPositions().getKeyframeCount())
+                .isEqualTo(4);
+          });
     }
   }
 
@@ -258,15 +245,15 @@ class TranscodeWorkerProbeTest {
                     .stdout(
                         command.tool() == ProbeCommand.ProbeTool.FFMPEG
                             ? """
-                              0, 0, 0, 3750, 100, 0x00000000
-                              0, 3750, 3750, 3750, 100, 0x00000000, F=0x0
-                              0, 180000, 180000, 3750, 100, 0x00000000
-                              """
+                            0, 0, 0, 3750, 100, 0x00000000
+                            0, 3750, 3750, 3750, 100, 0x00000000, F=0x0
+                            0, 180000, 180000, 3750, 100, 0x00000000
+                            """
                             : """
-                              {"format":{"format_name":"mpegts","start_time":"0.000000"},
-                               "streams":[{"index":0,"codec_type":"video",
-                                           "time_base":"1/90000","has_b_frames":0}]}
-                              """)
+                            {"format":{"format_name":"mpegts","start_time":"0.000000"},
+                             "streams":[{"index":0,"codec_type":"video",
+                                         "time_base":"1/90000","has_b_frames":0}]}
+                            """)
                     .build());
 
     try (var worker = workerBuilder(tempDir).runtime(runtime).ffprobe(producer).build()) {
@@ -276,19 +263,16 @@ class TranscodeWorkerProbeTest {
 
       assertThat(runtime.connection().reports())
           .singleElement()
-          .satisfies(
-              report -> {
-                assertThat(report.getKeyframePresentationTimeDeltasList())
-                    .containsExactly(0L, 180_000L);
-                assertThat(report.getResult().getMedia().getKeyframes().getPositions())
-                    .satisfies(
-                        positions -> {
-                          assertThat(positions.getKeyframeCount()).isEqualTo(2);
-                          assertThat(positions.getSource())
-                              .isEqualTo(
-                                  KeyframePositionSource.KEYFRAME_POSITION_SOURCE_PACKET_SCAN);
-                        });
-              });
+          .satisfies(report -> {
+            assertThat(report.getKeyframePresentationTimeDeltasList())
+                .containsExactly(0L, 180_000L);
+            assertThat(report.getResult().getMedia().getKeyframes().getPositions())
+                .satisfies(positions -> {
+                  assertThat(positions.getKeyframeCount()).isEqualTo(2);
+                  assertThat(positions.getSource())
+                      .isEqualTo(KeyframePositionSource.KEYFRAME_POSITION_SOURCE_PACKET_SCAN);
+                });
+          });
     }
   }
 
@@ -350,11 +334,10 @@ class TranscodeWorkerProbeTest {
 
       assertThat(runtime.connection().reports())
           .singleElement()
-          .satisfies(
-              report -> {
-                assertThat(report.getResult().getMedia().getStreamsCount()).isEqualTo(20_000);
-                assertThat(report.getSerializedSize()).isGreaterThan(REPORT_LENGTH_LIMIT_BYTES);
-              });
+          .satisfies(report -> {
+            assertThat(report.getResult().getMedia().getStreamsCount()).isEqualTo(20_000);
+            assertThat(report.getSerializedSize()).isGreaterThan(REPORT_LENGTH_LIMIT_BYTES);
+          });
     }
   }
 
@@ -382,14 +365,14 @@ class TranscodeWorkerProbeTest {
                     .stdout(
                         command.arguments().contains("-read_intervals")
                             ? """
-                              {"packets":[{"pts":35840,"dts":34816,"flags":"K__"}]}
-                              """
+                            {"packets":[{"pts":35840,"dts":34816,"flags":"K__"}]}
+                            """
                             : """
-                              {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2",
-                                         "start_time":"0.000000"},
-                               "streams":[{"index":0,"codec_type":"video","id":"0x1",
-                                           "tags":{"language":"%s"}}]}
-                              """
+                            {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2",
+                                       "start_time":"0.000000"},
+                             "streams":[{"index":0,"codec_type":"video","id":"0x1",
+                                         "tags":{"language":"%s"}}]}
+                            """
                                 .formatted(language))
                     .build());
 
@@ -590,8 +573,8 @@ class TranscodeWorkerProbeTest {
         Files.writeString(
             tempDir.resolve("outside.mkv"),
             """
-        {"streams":[{"index":0,"codec_type":"video"}]}
-        """);
+            {"streams":[{"index":0,"codec_type":"video"}]}
+            """);
     Files.createSymbolicLink(root.resolve("escape.mkv"), outside);
     var request = requestBuilder().setSource(sourceBuilder().setRelativeKey("escape.mkv")).build();
     var runtime = new ScriptedWorkerRuntime();
@@ -660,8 +643,8 @@ class TranscodeWorkerProbeTest {
                 processBuilder()
                     .stdout(
                         """
-            {"error":{"code":-1094995529}}
-            """)
+                        {"error":{"code":-1094995529}}
+                        """)
                     .exitCode(1)
                     .build());
 
@@ -764,12 +747,11 @@ class TranscodeWorkerProbeTest {
 
       assertThat(connection.results())
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.getProbeAttemptId()).isEqualTo(accepted.getProbeAttemptId());
-                assertThat(result.getProbeVersion()).isEqualTo(accepted.getProbeVersion());
-                assertThat(result.hasMedia()).isTrue();
-              });
+          .satisfies(result -> {
+            assertThat(result.getProbeAttemptId()).isEqualTo(accepted.getProbeAttemptId());
+            assertThat(result.getProbeVersion()).isEqualTo(accepted.getProbeVersion());
+            assertThat(result.hasMedia()).isTrue();
+          });
     }
   }
 
@@ -872,11 +854,10 @@ class TranscodeWorkerProbeTest {
         running.get();
         assertThat(replacement.results())
             .singleElement()
-            .satisfies(
-                result -> {
-                  assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
-                  assertThat(result.hasMedia()).isTrue();
-                });
+            .satisfies(result -> {
+              assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
+              assertThat(result.hasMedia()).isTrue();
+            });
 
         replacement.fail("replacement connection ended");
         assertThatThrownBy(worker::awaitDisconnection)
@@ -962,11 +943,10 @@ class TranscodeWorkerProbeTest {
         assertThat(old.results()).isEmpty();
         assertThat(replacement.results())
             .singleElement()
-            .satisfies(
-                result -> {
-                  assertThat(result.getProbeAttemptId()).isEqualTo(nextRequest.getProbeAttemptId());
-                  assertThat(result.hasMedia()).isTrue();
-                });
+            .satisfies(result -> {
+              assertThat(result.getProbeAttemptId()).isEqualTo(nextRequest.getProbeAttemptId());
+              assertThat(result.hasMedia()).isTrue();
+            });
       } finally {
         process.finish();
       }
@@ -996,11 +976,10 @@ class TranscodeWorkerProbeTest {
       assertThat(old.results()).isEmpty();
       assertThat(replacement.results())
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.getProbeAttemptId()).isEqualTo(accepted.getProbeAttemptId());
-                assertThat(result.hasMedia()).isTrue();
-              });
+          .satisfies(result -> {
+            assertThat(result.getProbeAttemptId()).isEqualTo(accepted.getProbeAttemptId());
+            assertThat(result.hasMedia()).isTrue();
+          });
     }
   }
 
@@ -1065,11 +1044,10 @@ class TranscodeWorkerProbeTest {
 
         assertThat(connection.results())
             .singleElement()
-            .satisfies(
-                result -> {
-                  assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
-                  assertThat(result.hasMedia()).isTrue();
-                });
+            .satisfies(result -> {
+              assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
+              assertThat(result.hasMedia()).isTrue();
+            });
         assertThat(connection.attemptsEndedWithoutReport()).isEmpty();
       } finally {
         process.finish();

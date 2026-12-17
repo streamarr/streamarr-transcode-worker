@@ -258,9 +258,8 @@ public final class TranscodeWorker implements AutoCloseable {
             .endedWithoutReport(endedWithoutReport)
             .reports(
                 ProbeReportSender.builder()
-                    .opener(
-                        (metadata, context) ->
-                            openProbeReport(sessionRequests.get(), metadata, context))
+                    .opener((metadata, context) ->
+                        openProbeReport(sessionRequests.get(), metadata, context))
                     .endedWithoutReport(endedWithoutReport)
                     .executor(runtime.newProbeReportScope())
                     .build())
@@ -429,22 +428,21 @@ public final class TranscodeWorker implements AutoCloseable {
   private void logProbeSummary() {
     probeSummary
         .takeInterval()
-        .ifPresent(
-            interval ->
-                log.info(
-                    "Probes in the last {}: {} started, {} finished, {} cancelled, failures {},"
-                        + " average time {} ms, {} running; {} playback slots, capacities {}; {}"
-                        + " brakes",
-                    PROBE_SUMMARY_INTERVAL,
-                    interval.started(),
-                    interval.finished(),
-                    interval.cancelled(),
-                    interval.failures(),
-                    interval.averageDuration().toMillis(),
-                    interval.running(),
-                    configuration.availableSlots(),
-                    probeCapacities.granted(),
-                    probeCapacities.takeBrakeCount()));
+        .ifPresent(interval ->
+            log.info(
+                "Probes in the last {}: {} started, {} finished, {} cancelled, failures {},"
+                    + " average time {} ms, {} running; {} playback slots, capacities {}; {}"
+                    + " brakes",
+                PROBE_SUMMARY_INTERVAL,
+                interval.started(),
+                interval.finished(),
+                interval.cancelled(),
+                interval.failures(),
+                interval.averageDuration().toMillis(),
+                interval.running(),
+                configuration.availableSlots(),
+                probeCapacities.granted(),
+                probeCapacities.takeBrakeCount()));
   }
 
   private WorkerIdentity identity() {
@@ -696,12 +694,11 @@ public final class TranscodeWorker implements AutoCloseable {
       var mapped = jobMapper.map(job, chosenAudio);
       var request =
           readPosition
-              .map(
-                  position ->
-                      mapped.toBuilder()
-                          .seekPosition(Optional.of(position))
-                          .readFromLastKeyframePresentingAtOrBefore(Optional.empty())
-                          .build())
+              .map(position ->
+                  mapped.toBuilder()
+                      .seekPosition(Optional.of(position))
+                      .readFromLastKeyframePresentingAtOrBefore(Optional.empty())
+                      .build())
               .orElse(mapped);
       encoder = engine.encoderBackendOf(request);
       producer = engine.startProducer(request, encoder, deliverToServer(job), budget.orElseThrow());
@@ -835,15 +832,12 @@ public final class TranscodeWorker implements AutoCloseable {
   private synchronized void reportJobAttemptProgress() {
     pendingReads
         .values()
-        .forEach(
-            pending ->
-                pending
-                    .searchProgress()
-                    .takeAdvancedBytesRead()
-                    .ifPresent(
-                        bytes ->
-                            tryReport(
-                                keyframeSearchProgress(pending.job().getJobAttemptId(), bytes))));
+        .forEach(pending ->
+            pending
+                .searchProgress()
+                .takeAdvancedBytesRead()
+                .ifPresent(bytes ->
+                    tryReport(keyframeSearchProgress(pending.job().getJobAttemptId(), bytes))));
     activeAttempts
         .values()
         .forEach(attempt -> advancedProgressOf(attempt).ifPresent(this::tryReport));
@@ -1079,11 +1073,10 @@ public final class TranscodeWorker implements AutoCloseable {
 
     var listed =
         hold.getJobAttemptsList().stream()
-            .map(
-                held ->
-                    Map.entry(
-                        ProtoUuid.fromProto(held.getJobAttemptId()),
-                        ContractDuration.of(held.getReleaseAfter())))
+            .map(held ->
+                Map.entry(
+                    ProtoUuid.fromProto(held.getJobAttemptId()),
+                    ContractDuration.of(held.getReleaseAfter())))
             .toList();
     if (listed.stream().anyMatch(entry -> !entry.getValue().isPositive())) {
       return Optional.of(IgnoredCommands.Reason.HOLD_WITHOUT_POSITIVE_RELEASE_TIME);
@@ -1312,13 +1305,12 @@ public final class TranscodeWorker implements AutoCloseable {
     awaitStopsInProgress();
     // Probe completion needs the worker monitor, so join only after closeConnection releases it.
     closeConnection()
-        .ifPresent(
-            closed -> {
-              stopAll(closed.attempts());
-              awaitStopsInProgress();
-              closed.probes().close();
-              closed.subtitles().close();
-            });
+        .ifPresent(closed -> {
+          stopAll(closed.attempts());
+          awaitStopsInProgress();
+          closed.probes().close();
+          closed.subtitles().close();
+        });
   }
 
   // Returns the closed session's probes and any attempt that started after the stops began.

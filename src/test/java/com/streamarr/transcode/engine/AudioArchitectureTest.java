@@ -85,9 +85,8 @@ class AudioArchitectureTest {
     var targets = new HashSet<String>();
     AUDIO_DEPENDENCIES
         .evaluate(audio)
-        .<Dependency>handleViolations(
-            (violations, _) ->
-                violations.forEach(edge -> targets.add(edge.getTargetClass().getName())));
+        .<Dependency>handleViolations((violations, _) ->
+            violations.forEach(edge -> targets.add(edge.getTargetClass().getName())));
     assertThat(targets)
         .containsExactlyInAnyOrder(
             FfmpegCommandBuilder.class.getName(), CopiedFrames.class.getName(),

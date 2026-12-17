@@ -60,7 +60,8 @@ class DeliveredWebVttTest {
         """
         <c.yellow.bg_blue>a</c> <i>b</i> <b>c</b> <u>d</u>
         <ruby>漢<rt>kan</rt></ruby> <v Bob>e</v> <v.loud Bob Smith>f</v>
-        <lang en-US>g</lang> <00:00:01.500>h <01:02:03.456>i""";
+        <lang en-US>g</lang> <00:00:01.500>h <01:02:03.456>i\
+        """;
 
     var delivered = delivered(oneCue(text));
 
@@ -78,7 +79,8 @@ class DeliveredWebVttTest {
                 <font color="red">red</font>
                 <I>upper</I> <span>s</span>
                 a < b < i> <
-                <00:01.5>late"""));
+                <00:01.5>late\
+                """));
 
     assertThat(delivered.document())
         .isEqualTo(
@@ -88,7 +90,8 @@ class DeliveredWebVttTest {
                 &lt;font color="red">red&lt;/font>
                 &lt;I>upper&lt;/I> &lt;span>s&lt;/span>
                 a &lt; b &lt; i> &lt;
-                &lt;00:01.5>late"""));
+                &lt;00:01.5>late\
+                """));
   }
 
   @Test
@@ -116,7 +119,8 @@ class DeliveredWebVttTest {
                 A --> B
                 a--->b
                 <v Ann-->Hi</v> <c.x-->y</c>
-                > quoted, a->b"""));
+                > quoted, a->b\
+                """));
 
     assertThat(delivered.document())
         .isEqualTo(
@@ -126,7 +130,8 @@ class DeliveredWebVttTest {
                 A --&gt; B
                 a---&gt;b
                 &lt;v Ann--&gt;Hi</v> &lt;c.x--&gt;y</c>
-                > quoted, a->b"""));
+                > quoted, a->b\
+                """));
   }
 
   @Test
@@ -540,11 +545,11 @@ class DeliveredWebVttTest {
 
   private static String oneCue(String text) {
     return """
-        WEBVTT
+    WEBVTT
 
-        00:01.000 --> 00:02.000
-        %s
-        """
+    00:01.000 --> 00:02.000
+    %s
+    """
         .formatted(text);
   }
 }

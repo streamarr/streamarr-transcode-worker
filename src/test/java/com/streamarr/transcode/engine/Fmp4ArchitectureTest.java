@@ -87,9 +87,8 @@ class Fmp4ArchitectureTest {
 
   private static boolean isOutputInput(JavaClass type) {
     return OUTPUT_INPUTS.stream()
-        .anyMatch(
-            input ->
-                type.isEquivalentTo(input) || type.getName().startsWith(input.getName() + "$"));
+        .anyMatch(input ->
+            type.isEquivalentTo(input) || type.getName().startsWith(input.getName() + "$"));
   }
 
   @Test
@@ -181,9 +180,8 @@ class Fmp4ArchitectureTest {
   private static Set<String> rejectedTargets(ArchRule rule, Class<?> fixture) {
     var targets = new HashSet<String>();
     rule.evaluate(new ClassFileImporter().importClasses(fixture))
-        .<Dependency>handleViolations(
-            (violations, _) ->
-                violations.forEach(edge -> targets.add(edge.getTargetClass().getName())));
+        .<Dependency>handleViolations((violations, _) ->
+            violations.forEach(edge -> targets.add(edge.getTargetClass().getName())));
     return targets;
   }
 }

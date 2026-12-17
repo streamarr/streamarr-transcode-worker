@@ -147,12 +147,11 @@ class WorkerProbeFactsTest {
 
     assertThat(media.getContainer().getChaptersList())
         .singleElement()
-        .satisfies(
-            chapter -> {
-              assertThat(chapter.hasTitle()).isEqualTo(retained);
-              assertThat(chapter.getTitle()).isEqualTo(retained ? title : "");
-              assertThat(chapter.getEndTime().getSeconds()).isEqualTo(1);
-            });
+        .satisfies(chapter -> {
+          assertThat(chapter.hasTitle()).isEqualTo(retained);
+          assertThat(chapter.getTitle()).isEqualTo(retained ? title : "");
+          assertThat(chapter.getEndTime().getSeconds()).isEqualTo(1);
+        });
     assertThat(media.getContainer().getChaptersOmitted()).isFalse();
   }
 

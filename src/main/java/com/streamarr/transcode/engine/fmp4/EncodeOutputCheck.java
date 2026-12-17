@@ -31,13 +31,12 @@ public final class EncodeOutputCheck {
       }
 
       return HdrTransfer.of(range)
-          .map(
-              transfer ->
-                  CodecConfigurationReader.colourDescriptionOf(sampleEntry)
-                      .equals(
-                          Optional.of(
-                              new CodecConfigurationReader.ColourDescription(
-                                  9, transfer.transferCharacteristics(), 9))))
+          .map(transfer ->
+              CodecConfigurationReader.colourDescriptionOf(sampleEntry)
+                  .equals(
+                      Optional.of(
+                          new CodecConfigurationReader.ColourDescription(
+                              9, transfer.transferCharacteristics(), 9))))
           .orElse(true);
     } catch (FragmentedMp4Exception _) {
       return false;

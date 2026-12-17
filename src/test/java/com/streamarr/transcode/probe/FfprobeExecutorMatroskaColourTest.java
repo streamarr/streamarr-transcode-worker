@@ -74,10 +74,12 @@ class FfprobeExecutorMatroskaColourTest {
        "red_y":"16000/50000","green_x":"13250/50000","green_y":"34500/50000",
        "blue_x":"7500/50000","blue_y":"3000/50000","white_point_x":"15635/50000",
        "white_point_y":"16450/50000","min_luminance":"50/10000",
-       "max_luminance":"10000000/10000"}""";
+       "max_luminance":"10000000/10000"}\
+      """;
   private static final String FRAME_LIGHT_LEVEL =
       """
-      {"side_data_type":"Content light level metadata","max_content":1000,"max_average":400}""";
+      {"side_data_type":"Content light level metadata","max_content":1000,"max_average":400}\
+      """;
 
   @TempDir Path temporaryDirectory;
 
@@ -506,7 +508,8 @@ class FfprobeExecutorMatroskaColourTest {
                             MATROSKA,
                             """
                             ,"side_data_list":[{"side_data_type":"Content light level metadata",
-                              "max_content":950,"max_average":120}]"""))
+                              "max_content":950,"max_average":120}]\
+                            """))
                     .source(source)
                     .build())
             .getStreams(0);
@@ -968,9 +971,9 @@ class FfprobeExecutorMatroskaColourTest {
 
   private static String output(String formatName, String fields) {
     return """
-        {"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","time_base":"1/1000"%s}],
-         "format":{"format_name":"%s"}}
-        """
+    {"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","time_base":"1/1000"%s}],
+     "format":{"format_name":"%s"}}
+    """
         .formatted(fields, formatName);
   }
 }

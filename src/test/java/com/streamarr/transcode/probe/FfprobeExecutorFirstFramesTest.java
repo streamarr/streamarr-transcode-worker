@@ -48,20 +48,24 @@ class FfprobeExecutorFirstFramesTest {
 
   private static final String HDR10_PLUS =
       """
-      {"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}""";
+      {"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}\
+      """;
   private static final String RPU_DATA =
       """
-      {"side_data_type":"Dolby Vision RPU Data"}""";
+      {"side_data_type":"Dolby Vision RPU Data"}\
+      """;
   private static final String PROFILE_5_RPU =
       """
       {"side_data_type":"Dolby Vision Metadata","vdr_rpu_profile":0,
        "bl_video_full_range_flag":1,"vdr_bit_depth":12,"el_spatial_resampling_filter_flag":0,
-       "disable_residual_flag":1}""";
+       "disable_residual_flag":1}\
+      """;
   private static final String PROFILE_8_RPU =
       """
       {"side_data_type":"Dolby Vision Metadata","vdr_rpu_profile":1,
        "bl_video_full_range_flag":0,"vdr_bit_depth":12,"el_spatial_resampling_filter_flag":0,
-       "disable_residual_flag":1}""";
+       "disable_residual_flag":1}\
+      """;
   private static final DolbyVisionRpuHeader PROFILE_5_HEADER =
       DolbyVisionRpuHeader.newBuilder()
           .setVdrRpuProfile(0)
@@ -75,10 +79,12 @@ class FfprobeExecutorFirstFramesTest {
        "red_y":"16000/50000","green_x":"13250/50000","green_y":"34500/50000",
        "blue_x":"7500/50000","blue_y":"3000/50000","white_point_x":"15635/50000",
        "white_point_y":"16450/50000","min_luminance":"50/10000",
-       "max_luminance":"10000000/10000"}""";
+       "max_luminance":"10000000/10000"}\
+      """;
   private static final String LIGHT_LEVEL =
       """
-      {"side_data_type":"Content light level metadata","max_content":1000,"max_average":400}""";
+      {"side_data_type":"Content light level metadata","max_content":1000,"max_average":400}\
+      """;
   private static final String HEVC = "\"codec_name\":\"hevc\"";
   // An HEVC stream with an hvcC record, so that the probe can delimit its packets' NAL units, and
   // packets whose NAL units and SEI messages the probe delimits, so that they rule out HDR10+ and
@@ -505,7 +511,8 @@ class FfprobeExecutorFirstFramesTest {
                   RPU_DATA
                       + ","
                       + """
-                      {"side_data_type":"Dolby Vision Metadata","vdr_rpu_profile":0}"""));
+                      {"side_data_type":"Dolby Vision Metadata","vdr_rpu_profile":0}\
+                      """));
 
       var present = video.getDynamicRange().getDolbyVisionPresent();
       assertThat(present.getObservedRpu()).isEqualTo(Presence.PRESENCE_PRESENT);
@@ -632,7 +639,8 @@ class FfprobeExecutorFirstFramesTest {
       var dolbyVisionRecord =
           """
           "side_data_list":[{"side_data_type":"DOVI configuration record","dv_level":6,
-            "rpu_present_flag":1,"el_present_flag":0,"bl_present_flag":1}]""";
+            "rpu_present_flag":1,"el_present_flag":0,"bl_present_flag":1}]\
+          """;
       var video =
           video(
               HEVC + ",\"color_transfer\":\"bt709\"," + dolbyVisionRecord,
@@ -720,7 +728,8 @@ class FfprobeExecutorFirstFramesTest {
       var dolbyVisionRecord =
           """
           "side_data_list":[{"side_data_type":"DOVI configuration record","dv_profile":10,
-            "dv_level":6,"rpu_present_flag":1,"el_present_flag":0,"bl_present_flag":1}]""";
+            "dv_level":6,"rpu_present_flag":1,"el_present_flag":0,"bl_present_flag":1}]\
+          """;
       var video =
           video(codec("av1") + ",\"color_transfer\":\"bt709\"," + dolbyVisionRecord, frames(""));
 
@@ -851,7 +860,8 @@ class FfprobeExecutorFirstFramesTest {
               frames(
                   """
                   {"side_data_type":"Mastering display metadata","min_luminance":"50/10000",
-                   "max_luminance":"10000000/10000"}""",
+                   "max_luminance":"10000000/10000"}\
+                  """,
                   "",
                   ""));
 
@@ -871,7 +881,8 @@ class FfprobeExecutorFirstFramesTest {
               frames(
                   """
                   {"side_data_type":"Content light level metadata","max_content":70000,
-                   "max_average":400}""",
+                   "max_average":400}\
+                  """,
                   "",
                   ""));
 
@@ -2336,17 +2347,19 @@ class FfprobeExecutorFirstFramesTest {
   /** The side data of an RPU whose header has the profile-guessing fields, at 12 bits. */
   private static String rpu(int vdrRpuProfile, int baseLayerFullRange) {
     return """
-        {"side_data_type":"Dolby Vision Metadata","vdr_rpu_profile":%d,
-         "bl_video_full_range_flag":%d,"vdr_bit_depth":12,"el_spatial_resampling_filter_flag":0,
-         "disable_residual_flag":1}"""
+    {"side_data_type":"Dolby Vision Metadata","vdr_rpu_profile":%d,
+     "bl_video_full_range_flag":%d,"vdr_bit_depth":12,"el_spatial_resampling_filter_flag":0,
+     "disable_residual_flag":1}\
+    """
         .formatted(vdrRpuProfile, baseLayerFullRange);
   }
 
   private static String dolbyVisionRecord(int profile, int compatibilityId) {
     return """
-        "side_data_list":[{"side_data_type":"DOVI configuration record","dv_profile":%d,
-          "dv_level":6,"rpu_present_flag":1,"el_present_flag":0,"bl_present_flag":1,
-          "dv_bl_signal_compatibility_id":%d}]"""
+    "side_data_list":[{"side_data_type":"DOVI configuration record","dv_profile":%d,
+      "dv_level":6,"rpu_present_flag":1,"el_present_flag":0,"bl_present_flag":1,
+      "dv_bl_signal_compatibility_id":%d}]\
+    """
         .formatted(profile, compatibilityId);
   }
 

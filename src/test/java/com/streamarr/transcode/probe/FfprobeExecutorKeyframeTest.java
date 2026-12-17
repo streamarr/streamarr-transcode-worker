@@ -447,11 +447,10 @@ class FfprobeExecutorKeyframeTest {
     assertThat(video.getMeasuredDuration()).isEqualTo(10_800_000L);
     assertThat(report.getStreamMeasurementIntervalsList())
         .singleElement()
-        .satisfies(
-            intervals -> {
-              assertThat(intervals.getKeyframeIntervalBytesCount()).isEqualTo(21_600);
-              assertThat(intervals.getKeyframeIntervalPacketCountsCount()).isEqualTo(21_600);
-            });
+        .satisfies(intervals -> {
+          assertThat(intervals.getKeyframeIntervalBytesCount()).isEqualTo(21_600);
+          assertThat(intervals.getKeyframeIntervalPacketCountsCount()).isEqualTo(21_600);
+        });
   }
 
   @Test
@@ -862,13 +861,12 @@ class FfprobeExecutorKeyframeTest {
     var report = ffprobe.executor().probe(source, keyframeRequest());
 
     assertThat(ffprobe.intervalReads())
-        .anySatisfy(
-            read ->
-                assertThat(read)
-                    .containsSequence("-select_streams", "2")
-                    .containsSequence("-read_intervals", interval)
-                    .containsSequence("-show_entries", "packet=pts,dts,flags")
-                    .endsWith(source.toString()));
+        .anySatisfy(read ->
+            assertThat(read)
+                .containsSequence("-select_streams", "2")
+                .containsSequence("-read_intervals", interval)
+                .containsSequence("-show_entries", "packet=pts,dts,flags")
+                .endsWith(source.toString()));
     assertThat(report.getResult().getMedia().getKeyframes().getPositions())
         .extracting(KeyframePositions::getStreamIndex, KeyframePositions::getKeyframeCount)
         .containsExactly(2, 4);
@@ -2128,9 +2126,9 @@ class FfprobeExecutorKeyframeTest {
           ScriptedFfprobe.builder()
               .streams(
                   """
-              {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","start_time":"0.000000"},
-               "streams":[{"index":0,"codec_type":"video","id":"0x1",%s}]}
-              """
+                  {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","start_time":"0.000000"},
+                   "streams":[{"index":0,"codec_type":"video","id":"0x1",%s}]}
+                  """
                       .formatted(UNAGREED_RATES))
               .packet(
                   lastSeconds + "%+#1",

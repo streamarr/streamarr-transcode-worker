@@ -249,9 +249,8 @@ class SegmentAssemblerTest {
 
   private static List<VideoFrame> framesInDecodeOrder(long from, long frameTicks, int count) {
     return LongStream.range(0, count)
-        .mapToObj(
-            frame ->
-                new VideoFrame(from + frame * frameTicks, from + frame * frameTicks, frameTicks))
+        .mapToObj(frame ->
+            new VideoFrame(from + frame * frameTicks, from + frame * frameTicks, frameTicks))
         .toList();
   }
 
@@ -664,11 +663,10 @@ class SegmentAssemblerTest {
         .alias("the assembler no longer references the delivered audio's fragment")
         .atMost(Duration.ofSeconds(5))
         .pollInterval(Duration.ofMillis(50))
-        .until(
-            () -> {
-              System.gc();
-              return lateAudio.refersTo(null);
-            });
+        .until(() -> {
+          System.gc();
+          return lateAudio.refersTo(null);
+        });
     // A collected assembler would free the fragment too.
     Reference.reachabilityFence(assembler);
   }

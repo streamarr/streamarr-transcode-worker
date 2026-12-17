@@ -101,9 +101,8 @@ class CommandArchitectureTest {
 
   private static boolean isJobValue(JavaClass type) {
     return JOB_VALUES.stream()
-        .anyMatch(
-            value ->
-                type.isEquivalentTo(value) || type.getName().startsWith(value.getName() + "$"));
+        .anyMatch(value ->
+            type.isEquivalentTo(value) || type.getName().startsWith(value.getName() + "$"));
   }
 
   @Test
@@ -156,9 +155,8 @@ class CommandArchitectureTest {
     var targets = new HashSet<String>();
     COMMAND_DEPENDENCIES
         .evaluate(commands)
-        .<Dependency>handleViolations(
-            (violations, _) ->
-                violations.forEach(edge -> targets.add(edge.getTargetClass().getName())));
+        .<Dependency>handleViolations((violations, _) ->
+            violations.forEach(edge -> targets.add(edge.getTargetClass().getName())));
     assertThat(targets)
         .containsExactlyInAnyOrder(
             FfmpegTranscodeEngine.class.getName(),

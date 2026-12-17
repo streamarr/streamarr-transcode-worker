@@ -194,12 +194,11 @@ class StderrDrainerTest {
     var drainer = new StderrDrainer(input);
 
     assertThatNoException()
-        .isThrownBy(
-            () -> {
-              drainer.close();
-              drainer.close();
-              drainer.close();
-            });
+        .isThrownBy(() -> {
+          drainer.close();
+          drainer.close();
+          drainer.close();
+        });
   }
 
   /**

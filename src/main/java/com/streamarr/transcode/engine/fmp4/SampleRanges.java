@@ -171,12 +171,11 @@ final class SampleRanges {
 
     private TrackExtends trackDefaultsOf(TrackFragmentHeader header) {
       return Optional.ofNullable(trackExtends.get(header.trackId()))
-          .orElseThrow(
-              () ->
-                  FragmentedMp4Exception.malformed(
-                      "a traf of track "
-                          + header.trackId()
-                          + " needs a default sample field, and no trex declares one"));
+          .orElseThrow(() ->
+              FragmentedMp4Exception.malformed(
+                  "a traf of track "
+                      + header.trackId()
+                      + " needs a default sample field, and no trex declares one"));
     }
   }
 
@@ -265,12 +264,11 @@ final class SampleRanges {
   private long trackDefaultSampleSizeOf(long trackId) {
     return Optional.ofNullable(trackExtends.get(trackId))
         .map(TrackExtends::defaultSampleSize)
-        .orElseThrow(
-            () ->
-                FragmentedMp4Exception.malformed(
-                    "a traf of track "
-                        + trackId
-                        + " needs a default sample size, and no trex declares one"));
+        .orElseThrow(() ->
+            FragmentedMp4Exception.malformed(
+                "a traf of track "
+                    + trackId
+                    + " needs a default sample size, and no trex declares one"));
   }
 
   /**

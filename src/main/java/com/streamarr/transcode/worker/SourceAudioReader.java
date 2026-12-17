@@ -221,11 +221,10 @@ final class SourceAudioReader {
     var mainChannels =
         ChosenAudio.factsOf(stream, Optional.empty())
             .speakerLayout()
-            .map(
-                layout ->
-                    layout.speakers().stream()
-                        .filter(speaker -> speaker != Speaker.LFE && speaker != Speaker.LFE2)
-                        .count())
+            .map(layout ->
+                layout.speakers().stream()
+                    .filter(speaker -> speaker != Speaker.LFE && speaker != Speaker.LFE2)
+                    .count())
             .orElse((long) stream.getChannels());
     return mainChannels > 2;
   }

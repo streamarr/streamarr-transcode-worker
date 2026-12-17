@@ -56,10 +56,8 @@ public sealed interface VideoDecision {
 
       if (assumedSourceMatrix.isPresent()
           && plannedOutput
-              .filter(
-                  output ->
-                      output.dynamicRange().compatibleBase()
-                          == VideoDynamicRange.CompatibleBase.SDR)
+              .filter(output ->
+                  output.dynamicRange().compatibleBase() == VideoDynamicRange.CompatibleBase.SDR)
               .isEmpty()) {
         throw new IllegalArgumentException(
             "a copy that names an assumed source matrix plans SDR output");

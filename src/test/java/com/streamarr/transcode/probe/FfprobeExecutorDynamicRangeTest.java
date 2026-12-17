@@ -417,7 +417,8 @@ class FfprobeExecutorDynamicRangeTest {
                           """
                           {"frames":[{"stream_index":0,"side_data_list":[
                             {"side_data_type":"Content light level metadata","max_content":900,
-                             "max_average":0}]}]}""")
+                             "max_average":0}]}]}\
+                          """)
                       .build())
               .getStreams(0);
 
@@ -494,9 +495,9 @@ class FfprobeExecutorDynamicRangeTest {
 
     private static String contentLightLevel(long maxCll, long maxFall) {
       return """
-          "side_data_list":[{"side_data_type":"Content light level metadata",
-            "max_content":%d,"max_average":%d}]
-          """
+      "side_data_list":[{"side_data_type":"Content light level metadata",
+        "max_content":%d,"max_average":%d}]
+      """
           .formatted(maxCll, maxFall);
     }
   }

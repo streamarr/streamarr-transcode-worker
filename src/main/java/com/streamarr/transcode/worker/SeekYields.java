@@ -42,11 +42,10 @@ final class SeekYields implements AutoCloseable {
     resumeEachBut(attemptIds);
     attemptIds.stream()
         .filter(attemptId -> !paused.containsKey(attemptId))
-        .forEach(
-            attemptId ->
-                runningProducers
-                    .apply(attemptId)
-                    .ifPresent(producer -> hold(attemptId, producer, holdLimit)));
+        .forEach(attemptId ->
+            runningProducers
+                .apply(attemptId)
+                .ifPresent(producer -> hold(attemptId, producer, holdLimit)));
   }
 
   /** Resumes every paused attempt. */

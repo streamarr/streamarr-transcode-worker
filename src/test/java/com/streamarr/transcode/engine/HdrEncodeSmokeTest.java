@@ -623,10 +623,9 @@ class HdrEncodeSmokeTest {
 
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
-        .satisfies(
-            outcome ->
-                assertThat(HardwareEncoderFault.of(backend, outcome))
-                    .contains(HardwareEncoderFault.DECODER_REFUSED));
+        .satisfies(outcome ->
+            assertThat(HardwareEncoderFault.of(backend, outcome))
+                .contains(HardwareEncoderFault.DECODER_REFUSED));
   }
 
   // ADR 0013: the encode keeps every picture, also a picture that reaches the reshape without its
@@ -678,10 +677,8 @@ class HdrEncodeSmokeTest {
     assertThat(stripped)
         .as("the pictures without an RPU, which their RPUs change")
         .isNotEmpty()
-        .allSatisfy(
-            picture ->
-                assertThat(reshaped.get(picture).md5())
-                    .isNotEqualTo(unreshaped.get(picture).md5()));
+        .allSatisfy(picture ->
+            assertThat(reshaped.get(picture).md5()).isNotEqualTo(unreshaped.get(picture).md5()));
     assertThat(handed)
         .as("the pictures handed to hevc_nvenc, none of them lost")
         .extracting(Picture::md5)
@@ -720,10 +717,9 @@ class HdrEncodeSmokeTest {
 
   static Stream<Arguments> openGopSeeks() {
     return Arrays.stream(ReshapeChain.values())
-        .flatMap(
-            chain ->
-                Arrays.stream(OpenGopContainer.values())
-                    .map(container -> Arguments.of(chain, container)));
+        .flatMap(chain ->
+            Arrays.stream(OpenGopContainer.values())
+                .map(container -> Arguments.of(chain, container)));
   }
 
   // ADR 0037 drops the leading pictures of a hardware decode's first keyframe with a bitstream
@@ -891,10 +887,9 @@ class HdrEncodeSmokeTest {
     var capabilities = DetectedCapabilities.realCapabilities();
     assumeTrue(
         capabilities.workerVerifiedEncoders().stream()
-            .anyMatch(
-                encoder ->
-                    encoder.backend().encoder().equals("hevc_nvenc")
-                        && encoder.encodeFeatures().contains(feature)),
+            .anyMatch(encoder ->
+                encoder.backend().encoder().equals("hevc_nvenc")
+                    && encoder.encodeFeatures().contains(feature)),
         "this host's HEVC encoder is not hevc_nvenc with " + feature);
   }
 
@@ -993,11 +988,10 @@ class HdrEncodeSmokeTest {
   private static List<String> staticMetadataLines(String probed) {
     return probed
         .lines()
-        .filter(
-            line ->
-                line.matches(
-                    "(red|green|blue|white_point)_[xy]=.*|(max|min)_luminance=.*"
-                        + "|max_(content|average)=.*"))
+        .filter(line ->
+            line.matches(
+                "(red|green|blue|white_point)_[xy]=.*|(max|min)_luminance=.*"
+                    + "|max_(content|average)=.*"))
         .toList();
   }
 
@@ -1214,9 +1208,8 @@ class HdrEncodeSmokeTest {
         .path("packets")
         .valueStream()
         .filter(packet -> packet.path("flags").asString().startsWith("K"))
-        .filter(
-            packet ->
-                timeOf(packet.path("pts").asLong() - startTicks, timeBase).equals(presentationTime))
+        .filter(packet ->
+            timeOf(packet.path("pts").asLong() - startTicks, timeBase).equals(presentationTime))
         .map(packet -> timeOf(packet.path("dts").asLong() - startTicks, timeBase))
         .findFirst()
         .orElseThrow();
@@ -1432,11 +1425,10 @@ class HdrEncodeSmokeTest {
     var types = pictureTypesInDecodeOrder(Files.readAllBytes(elementary));
     return IntStream.range(0, types.size())
         .filter(index -> types.get(index) == CRA_NUT)
-        .mapToObj(
-            index ->
-                types.subList(index + 1, types.size()).stream()
-                    .takeWhile(type -> type == RASL_N || type == RASL_R)
-                    .count())
+        .mapToObj(index ->
+            types.subList(index + 1, types.size()).stream()
+                .takeWhile(type -> type == RASL_N || type == RASL_R)
+                .count())
         .toList();
   }
 

@@ -212,12 +212,11 @@ public final class RecordingSegmentSink implements SegmentSink {
     var bytes = new ByteArrayOutputStream();
     segment
         .content()
-        .forEach(
-            view -> {
-              var copy = new byte[view.remaining()];
-              view.get(copy);
-              bytes.writeBytes(copy);
-            });
+        .forEach(view -> {
+          var copy = new byte[view.remaining()];
+          view.get(copy);
+          bytes.writeBytes(copy);
+        });
     return bytes.toByteArray();
   }
 

@@ -82,11 +82,10 @@ class TranscodeWorkerTransportIT {
       try (var notYetServing = new ServerSocket(0, 1, LOOPBACK)) {
         port = notYetServing.getLocalPort();
         start =
-            starts.submit(
-                () -> {
-                  worker.start(LOOPBACK.getHostAddress(), port);
-                  return null;
-                });
+            starts.submit(() -> {
+              worker.start(LOOPBACK.getHostAddress(), port);
+              return null;
+            });
         resetOneConnection(notYetServing);
       }
 
@@ -127,11 +126,10 @@ class TranscodeWorkerTransportIT {
         var worker = worker(configuration().build());
         var starts = Executors.newVirtualThreadPerTaskExecutor()) {
       var start =
-          starts.submit(
-              () -> {
-                worker.start(LOOPBACK.getHostAddress(), notYetServing.getLocalPort());
-                return null;
-              });
+          starts.submit(() -> {
+            worker.start(LOOPBACK.getHostAddress(), notYetServing.getLocalPort());
+            return null;
+          });
       resetOneConnection(notYetServing);
 
       worker.close();

@@ -60,26 +60,22 @@ record RenditionSplit(
     return new RenditionSplit(
         variant,
         renditions.stream()
-            .map(
-                rendition ->
-                    Optional.ofNullable(droppedPrimingSamples.get(rendition.renditionStreamIndex()))
-                        .map(
-                            dropped ->
-                                new RenditionInitialization(
-                                    rendition.renditionStreamIndex(),
-                                    InitializationSegmentSplit.withOpusPreSkipLoweredBy(
-                                        rendition.segment(), dropped)))
-                        .orElse(rendition))
+            .map(rendition ->
+                Optional.ofNullable(droppedPrimingSamples.get(rendition.renditionStreamIndex()))
+                    .map(dropped ->
+                        new RenditionInitialization(
+                            rendition.renditionStreamIndex(),
+                            InitializationSegmentSplit.withOpusPreSkipLoweredBy(
+                                rendition.segment(), dropped)))
+                    .orElse(rendition))
             .toList());
   }
 
   private static List<RenditionInitialization> renditionsOf(
       List<InitializationSegment> split, List<Integer> renditionStreamIndexes) {
     return IntStream.range(0, renditionStreamIndexes.size())
-        .mapToObj(
-            index ->
-                new RenditionInitialization(
-                    renditionStreamIndexes.get(index), split.get(index + 1)))
+        .mapToObj(index ->
+            new RenditionInitialization(renditionStreamIndexes.get(index), split.get(index + 1)))
         .toList();
   }
 

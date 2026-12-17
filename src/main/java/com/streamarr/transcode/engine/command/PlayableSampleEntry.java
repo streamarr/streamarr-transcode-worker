@@ -31,9 +31,8 @@ enum PlayableSampleEntry {
   /** The tag for the encoder's codec family; empty for a family that keeps FFmpeg's tag. */
   static Optional<PlayableSampleEntry> ofEncoder(String encoder) {
     return CodecFamily.ofEncoder(encoder)
-        .flatMap(
-            family ->
-                Arrays.stream(values()).filter(entry -> entry.codecFamily == family).findFirst());
+        .flatMap(family ->
+            Arrays.stream(values()).filter(entry -> entry.codecFamily == family).findFirst());
   }
 
   /**

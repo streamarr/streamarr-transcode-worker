@@ -298,11 +298,10 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     public List<Uuid> subtitleAttemptsEndedWithoutReport() {
       return call.events.stream()
           .filter(EstablishWorkerSessionRequest::hasSubtitleExtractionAttemptEndedWithoutReport)
-          .map(
-              event ->
-                  event
-                      .getSubtitleExtractionAttemptEndedWithoutReport()
-                      .getSubtitleExtractionAttemptId())
+          .map(event ->
+              event
+                  .getSubtitleExtractionAttemptEndedWithoutReport()
+                  .getSubtitleExtractionAttemptId())
           .toList();
     }
 
@@ -973,15 +972,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     public void execute(Runnable command) {
       started();
       try {
-        running.execute(
-            () -> {
-              try {
-                awaitReleased();
-                command.run();
-              } finally {
-                finished();
-              }
-            });
+        running.execute(() -> {
+          try {
+            awaitReleased();
+            command.run();
+          } finally {
+            finished();
+          }
+        });
       } catch (RejectedExecutionException rejection) {
         finished();
         throw rejection;

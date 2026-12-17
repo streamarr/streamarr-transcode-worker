@@ -315,7 +315,8 @@ class SubtitleExtractorCaptionTest {
                         """
                         [Parsed_movie_0 @ 0x5581] Failed to avformat_open_input '/media/video.ts'
                         [in#0 @ 0x5582] Error opening input: %s
-                        Error opening input files: %s"""
+                        Error opening input files: %s\
+                        """
                             .formatted(error, error)));
 
     var extraction = extractor(tools.launcher()).extract(request(captionTrack(VIDEO)).build());
@@ -520,11 +521,10 @@ class SubtitleExtractorCaptionTest {
 
   private static List<String> diagnostics(SubtitleExtraction extraction) {
     return extraction.tracks().stream()
-        .flatMap(
-            result ->
-                result instanceof FailedSubtitleTrack failed
-                    ? Stream.of(failed.diagnostic())
-                    : Stream.empty())
+        .flatMap(result ->
+            result instanceof FailedSubtitleTrack failed
+                ? Stream.of(failed.diagnostic())
+                : Stream.empty())
         .toList();
   }
 }

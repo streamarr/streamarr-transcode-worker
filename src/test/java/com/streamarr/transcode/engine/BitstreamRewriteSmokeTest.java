@@ -131,15 +131,13 @@ class BitstreamRewriteSmokeTest {
   private static List<List<String>> convertedPictures(
       List<List<byte[]>> accessUnits, IntFunction<SyntheticRpus.Builder> rpuOfPicture) {
     return IntStream.range(0, accessUnits.size())
-        .mapToObj(
-            picture ->
-                Stream.concat(
-                        accessUnits.get(picture).stream(),
-                        Stream.of(
-                            rpuNalUnit(
-                                rpuOfPicture.apply(picture).convertedToProfile81().escaped())))
-                    .map(HEX::formatHex)
-                    .toList())
+        .mapToObj(picture ->
+            Stream.concat(
+                    accessUnits.get(picture).stream(),
+                    Stream.of(
+                        rpuNalUnit(rpuOfPicture.apply(picture).convertedToProfile81().escaped())))
+                .map(HEX::formatHex)
+                .toList())
         .toList();
   }
 
@@ -199,11 +197,10 @@ class BitstreamRewriteSmokeTest {
     assertThat(delivered.recordTypes()).isEmpty();
     assertThat(delivered.nalUnitTypesPerSample())
         .isNotEmpty()
-        .allSatisfy(
-            types ->
-                assertThat(types)
-                    .anyMatch(type -> type < FIRST_NON_PICTURE_TYPE)
-                    .doesNotContain(RPU_TYPE, ENHANCEMENT_LAYER_TYPE));
+        .allSatisfy(types ->
+            assertThat(types)
+                .anyMatch(type -> type < FIRST_NON_PICTURE_TYPE)
+                .doesNotContain(RPU_TYPE, ENHANCEMENT_LAYER_TYPE));
   }
 
   // The source holds each RPU in front of the picture's suffix SEI NAL unit, the layout of the
@@ -219,13 +216,12 @@ class BitstreamRewriteSmokeTest {
     assertThat(delivered.recordTypes()).containsExactly("dvcC");
     assertThat(delivered.nalUnitTypesPerSample())
         .isNotEmpty()
-        .allSatisfy(
-            types -> {
-              assertThat(types).containsOnlyOnce(RPU_TYPE);
-              assertThat(types.indexOf(RPU_TYPE)).isLessThan(types.lastIndexOf(SUFFIX_SEI_TYPE));
-              assertThat(types.getLast()).isEqualTo(SUFFIX_SEI_TYPE);
-              assertThat(types.stream().filter(type -> type == ENHANCEMENT_LAYER_TYPE)).hasSize(4);
-            });
+        .allSatisfy(types -> {
+          assertThat(types).containsOnlyOnce(RPU_TYPE);
+          assertThat(types.indexOf(RPU_TYPE)).isLessThan(types.lastIndexOf(SUFFIX_SEI_TYPE));
+          assertThat(types.getLast()).isEqualTo(SUFFIX_SEI_TYPE);
+          assertThat(types.stream().filter(type -> type == ENHANCEMENT_LAYER_TYPE)).hasSize(4);
+        });
   }
 
   // ADR 0036, streamarr/streamarr-server#651 and streamarr/streamarr-server#399: every picture
@@ -716,12 +712,11 @@ class BitstreamRewriteSmokeTest {
     /** Each sample's NAL units of the type, headers included, in hexadecimal. */
     List<List<String>> unitsPerSample(int type) {
       return nalUnitsPerSample.stream()
-          .map(
-              units ->
-                  units.stream()
-                      .filter(unit -> unit.type() == type)
-                      .map(unit -> HEX.formatHex(unit.bytes()))
-                      .toList())
+          .map(units ->
+              units.stream()
+                  .filter(unit -> unit.type() == type)
+                  .map(unit -> HEX.formatHex(unit.bytes()))
+                  .toList())
           .toList();
     }
 

@@ -244,9 +244,9 @@ class TranscodeCapabilityServiceTest {
             "encoders",
                 createProcess(
                     """
-                V....D h264_vaapi VAAPI H.264 encoder
-                V....D h264_nvenc NVENC H.264 encoder
-                """,
+                    V....D h264_vaapi VAAPI H.264 encoder
+                    V....D h264_nvenc NVENC H.264 encoder
+                    """,
                     0),
             "hwaccels", createProcess("Hardware acceleration methods:\ncuda\n", 0),
             "h264_vaapi", createProcess("No usable device", 218),
@@ -333,9 +333,9 @@ class TranscodeCapabilityServiceTest {
             "encoders",
                 createProcess(
                     """
-                V....D h264_nvenc NVENC H.264 encoder
-                V....D h264_qsv QSV H.264 encoder
-                """,
+                    V....D h264_nvenc NVENC H.264 encoder
+                    V....D h264_qsv QSV H.264 encoder
+                    """,
                     0),
             "hwaccels", createProcess("Hardware acceleration methods:\ncuda\nqsv\n", 0));
     var service =
@@ -577,9 +577,9 @@ class TranscodeCapabilityServiceTest {
             "encoders",
                 createProcess(
                     """
-                V....D h264_nvenc NVENC H.264 encoder
-                V....D hevc_vaapi VAAPI H.265 encoder
-                """,
+                    V....D h264_nvenc NVENC H.264 encoder
+                    V....D hevc_vaapi VAAPI H.265 encoder
+                    """,
                     0),
             "hwaccels", createProcess("Hardware acceleration methods:\ncuda\n", 0),
             "hevc_vaapi", createProcess("No usable device", 218));
@@ -594,13 +594,12 @@ class TranscodeCapabilityServiceTest {
     assertThat(advertised)
         .extracting(encoder -> encoder.backend().codecFamily())
         .containsExactlyInAnyOrderElementsOf(codecFamilies.values());
-    codecFamilies.forEach(
-        (familyName, family) ->
-            assertThat(advertised)
-                .filteredOn(encoder -> encoder.backend().codecFamily() == family)
-                .singleElement()
-                .extracting(WorkerVerifiedEncoder::backend)
-                .isEqualTo(service.resolveEncoder(familyName).orElseThrow()));
+    codecFamilies.forEach((familyName, family) ->
+        assertThat(advertised)
+            .filteredOn(encoder -> encoder.backend().codecFamily() == family)
+            .singleElement()
+            .extracting(WorkerVerifiedEncoder::backend)
+            .isEqualTo(service.resolveEncoder(familyName).orElseThrow()));
     assertThat(advertised)
         .containsExactlyInAnyOrder(
             WorkerVerifiedEncoder.builder()

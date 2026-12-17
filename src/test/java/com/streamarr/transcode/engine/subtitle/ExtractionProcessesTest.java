@@ -170,10 +170,9 @@ class ExtractionProcessesTest {
   @DisplayName("Should throw when the process cannot start")
   void shouldThrowWhenTheProcessCannotStart() {
     var launcher =
-        ScriptedProcessLauncher.forCommands(
-            (_, _) -> {
-              throw new IOException("No such file or directory");
-            });
+        ScriptedProcessLauncher.forCommands((_, _) -> {
+          throw new IOException("No such file or directory");
+        });
     var processes = processes(launcher);
     var run = run().build();
 
@@ -195,15 +194,14 @@ class ExtractionProcessesTest {
     var thrown = new CompletableFuture<Throwable>();
     var runner =
         Thread.ofVirtual()
-            .start(
-                () -> {
-                  try {
-                    processes.run(run().build());
-                    thrown.complete(null);
-                  } catch (Throwable failure) {
-                    thrown.complete(failure);
-                  }
-                });
+            .start(() -> {
+              try {
+                processes.run(run().build());
+                thrown.complete(null);
+              } catch (Throwable failure) {
+                thrown.complete(failure);
+              }
+            });
 
     CompletableFuture.anyOf(process.exitAwaited(), thrown).get();
     runner.interrupt();

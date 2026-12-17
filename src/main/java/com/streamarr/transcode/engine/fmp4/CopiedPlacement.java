@@ -45,12 +45,11 @@ final class CopiedPlacement {
     timeline = Optional.of(copy);
     return copy.place(
             new CopiedFrame(sample.decodeTime(), length.duration(), length.headerPosition()))
-        .map(
-            placement ->
-                sample.toBuilder()
-                    .decodeTime(placement.decodeTime())
-                    .duration(placement.duration())
-                    .build());
+        .map(placement ->
+            sample.toBuilder()
+                .decodeTime(placement.decodeTime())
+                .duration(placement.duration())
+                .build());
   }
 
   // A variable block size FLAC copy is placed by its frame headers, and every other on its grid.

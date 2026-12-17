@@ -214,11 +214,10 @@ class ProcessBuilderLauncherTest {
       await()
           .pollInterval(Duration.ofMillis(100))
           .atMost(OUTCOME_LIMIT)
-          .until(
-              () -> {
-                var available = output.available();
-                return available == lastSeen.getAndSet(available);
-              });
+          .until(() -> {
+            var available = output.available();
+            return available == lastSeen.getAndSet(available);
+          });
       var settled = output.available();
 
       await()
@@ -343,11 +342,10 @@ class ProcessBuilderLauncherTest {
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
         .asInstanceOf(InstanceOfAssertFactories.type(Failed.class))
-        .satisfies(
-            failure -> {
-              assertThat(failure.reason()).isEqualTo(ProducerFailure.PROCESS_EXITED_WITH_ERROR);
-              assertThat(failure.detail()).endsWith("Conversion failed!");
-            });
+        .satisfies(failure -> {
+          assertThat(failure.reason()).isEqualTo(ProducerFailure.PROCESS_EXITED_WITH_ERROR);
+          assertThat(failure.detail()).endsWith("Conversion failed!");
+        });
   }
 
   @Test

@@ -81,9 +81,8 @@ class SegmentGrouperTest {
             : List.of(List.of(reference), List.of(leading));
 
     grouper.accept(first);
-    groups.forEach(
-        samples ->
-            grouper.accept(fragmentBuilder().tracks(first.tracks()).videoSamples(samples).build()));
+    groups.forEach(samples ->
+        grouper.accept(fragmentBuilder().tracks(first.tracks()).videoSamples(samples).build()));
 
     assertThat(grouper.finish()).contains(segment(0, first));
   }
@@ -693,13 +692,12 @@ class SegmentGrouperTest {
   private static Fragment videoFragment(List<VideoStart> starts) {
     var samples =
         starts.stream()
-            .map(
-                start ->
-                    Sample.builder()
-                        .decodeTime(start.presentationTime())
-                        .duration(1)
-                        .flags(flagsOf(start))
-                        .build())
+            .map(start ->
+                Sample.builder()
+                    .decodeTime(start.presentationTime())
+                    .duration(1)
+                    .flags(flagsOf(start))
+                    .build())
             .toList();
     return fragmentBuilder()
         .tracks(
