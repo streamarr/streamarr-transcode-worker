@@ -185,8 +185,8 @@ class ReleasePublisherTest {
         .containsEntry(
             "include",
             List.of(
-                Map.of("architecture", "amd64", "runner", "ubuntu-24.04"),
-                Map.of("architecture", "arm64", "runner", "ubuntu-24.04-arm")));
+                Map.of("architecture", "amd64", "runner", "ubuntu-26.04"),
+                Map.of("architecture", "arm64", "runner", "ubuntu-26.04-arm")));
     var steps = ReleasePublisherFixture.steps("build_release_images");
     assertThat(steps.getFirst().get("with"))
         .asInstanceOf(MAP)

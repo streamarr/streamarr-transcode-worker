@@ -121,7 +121,7 @@ class PreviewImageWorkflowTest {
     assertThat(build)
         .containsEntry("needs", AUTHORIZE_JOB)
         .containsEntry("permissions", Map.of("contents", "read"))
-        .containsEntry("runs-on", "ubuntu-24.04");
+        .containsEntry("runs-on", "ubuntu-26.04");
     assertThat(checkout.get("uses").toString()).startsWith("actions/checkout@");
     assertThat(map(checkout.get("with")))
         .containsOnly(

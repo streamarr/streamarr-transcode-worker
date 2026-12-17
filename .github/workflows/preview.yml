@@ -16,7 +16,7 @@ jobs:
       github.event.issue.pull_request
       && github.event.comment.body == '/deploy-preview'
       && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       pull-requests: read
@@ -53,8 +53,7 @@ jobs:
 
   build_preview:
     needs: authorize_preview
-    # Pack cannot read base layers from Docker's containerd image store, which ubuntu-26.04 uses.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -72,6 +71,8 @@ jobs:
           distribution: zulu
           java-version: '25'
       - uses: ./.github/actions/prepare-ffmpeg
+      - name: Use Docker's classic image store
+        run: .github/actions/pack-build/use-classic-image-store.sh /etc/docker/daemon.json
       - uses: buildpacks/github-actions/setup-pack@e3b14c6e906f91da358e01dc2849ce068188107f # v5.12.5
       - name: Build the unpublished preview image and verify its media runtime
         env:
@@ -95,7 +96,7 @@ jobs:
 
   publish_preview:
     needs: [authorize_preview, build_preview]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       pull-requests: write
