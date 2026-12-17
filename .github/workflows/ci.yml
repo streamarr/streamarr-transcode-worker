@@ -147,9 +147,9 @@ jobs:
       matrix:
         include:
           - architecture: amd64
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
           - architecture: arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -164,6 +164,8 @@ jobs:
           seed: ${{ matrix.architecture == 'arm64' }}
           seed-test: CircularLineBufferTest
       - uses: ./.github/actions/prepare-ffmpeg
+      - name: Use Docker's classic image store
+        run: .github/actions/pack-build/use-classic-image-store.sh /etc/docker/daemon.json
       - uses: buildpacks/github-actions/setup-pack@e3b14c6e906f91da358e01dc2849ce068188107f # v5.12.5
       - name: Build the unpublished image and verify its media runtime
         run: .github/actions/pack-build/build-worker-image.sh "$WORKER_IMAGE"
