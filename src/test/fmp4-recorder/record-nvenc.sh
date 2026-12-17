@@ -45,7 +45,7 @@ DEFAULT_TIME_LIMIT_S=1200
 GPU_RUN_ARGS=(--gpus all -e "NVIDIA_DRIVER_CAPABILITIES=compute,video,utility")
 # The analysis runs in this image, which holds the Node release in buildpacks/ffmpeg/.nvmrc, so the
 # host needs no Node of its own.
-NODE_IMAGE='node:24.20.0@sha256:be23f54a88d34e8824c741b19b91064094f92c1c97b194144bfc8b50d67258e2'
+NODE_IMAGE='node:26.15.0@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff'
 
 # The job every recording runs: 6 s slots, the worker's default 250 ms fragmentation target, a
 # 24000/1001 output frame rate and a 35 s source, which covers 6 slots. Its segment list starts the
