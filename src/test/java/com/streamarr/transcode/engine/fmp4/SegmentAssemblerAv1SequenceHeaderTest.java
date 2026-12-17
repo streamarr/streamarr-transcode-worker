@@ -431,11 +431,10 @@ class SegmentAssemblerAv1SequenceHeaderTest {
 
   private static List<ByteBuffer> keyframeSamplesOf(Mp4Stream stream) {
     return stream.fragments().stream()
-        .flatMap(
-            fragment ->
-                fragment.videoSamples().stream()
-                    .filter(sample -> (sample.flags() & SAMPLE_IS_NON_SYNC_SAMPLE) == 0)
-                    .map(sample -> sampleBytesOf(fragment, sample)))
+        .flatMap(fragment ->
+            fragment.videoSamples().stream()
+                .filter(sample -> (sample.flags() & SAMPLE_IS_NON_SYNC_SAMPLE) == 0)
+                .map(sample -> sampleBytesOf(fragment, sample)))
         .toList();
   }
 

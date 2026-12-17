@@ -151,14 +151,13 @@ record SubtitleCommands(@NonNull String ffmpegPath, @NonNull String ffprobePath)
   private static String escaped(String text) {
     var escaped = new StringBuilder();
     text.codePoints()
-        .forEach(
-            codePoint -> {
-              if (!isLiteral(codePoint)) {
-                escaped.append('\\');
-              }
+        .forEach(codePoint -> {
+          if (!isLiteral(codePoint)) {
+            escaped.append('\\');
+          }
 
-              escaped.appendCodePoint(codePoint);
-            });
+          escaped.appendCodePoint(codePoint);
+        });
     return escaped.toString();
   }
 

@@ -69,11 +69,10 @@ class RenovateConfigurationTest {
         .satisfies(match -> assertThat(match.group("currentValue")).isEqualTo(release.strip()));
     assertThat(extractions(manager, Files.readString(Path.of(NVENC_RECORDER))))
         .singleElement()
-        .satisfies(
-            match -> {
-              assertThat(match.group("currentValue")).isEqualTo(release.strip());
-              assertThat(match.group("currentDigest")).matches("sha256:[a-f0-9]{64}");
-            });
+        .satisfies(match -> {
+          assertThat(match.group("currentValue")).isEqualTo(release.strip());
+          assertThat(match.group("currentDigest")).matches("sha256:[a-f0-9]{64}");
+        });
     assertThat(renovate.at("/nvm/enabled").isBoolean())
         .as("a setting for the nvm manager, whose Node releases can precede their images")
         .isTrue();
@@ -94,11 +93,10 @@ class RenovateConfigurationTest {
     assertThat(manager.path("datasourceTemplate").asString()).isEqualTo("docker");
     assertThat(extractions(manager, Files.readString(Path.of(IMAGE_BUILD))))
         .singleElement()
-        .satisfies(
-            match -> {
-              assertThat(match.group("depName")).isEqualTo("paketobuildpacks/ubuntu-noble-builder");
-              assertThat(match.group("currentValue")).matches("\\d+\\.\\d+\\.\\d+");
-            });
+        .satisfies(match -> {
+          assertThat(match.group("depName")).isEqualTo("paketobuildpacks/ubuntu-noble-builder");
+          assertThat(match.group("currentValue")).matches("\\d+\\.\\d+\\.\\d+");
+        });
   }
 
   @Test
@@ -106,11 +104,10 @@ class RenovateConfigurationTest {
   void shouldProposeEachSharedWorkflowCommitWhenStreamarrWorkflowsMainMoves() throws IOException {
     assertThat(sharedWorkflowReferences())
         .isNotEmpty()
-        .allSatisfy(
-            reference ->
-                assertThat(reference)
-                    .as("a full commit pin that Renovate follows to the head of main")
-                    .matches("(- )?uses: streamarr/streamarr-workflows/\\S+@[a-f0-9]{40} # main"));
+        .allSatisfy(reference ->
+            assertThat(reference)
+                .as("a full commit pin that Renovate follows to the head of main")
+                .matches("(- )?uses: streamarr/streamarr-workflows/\\S+@[a-f0-9]{40} # main"));
   }
 
   @Test
@@ -130,17 +127,15 @@ class RenovateConfigurationTest {
     // version in the POM references; the preset's annotation manager reads every other one.
     assertThat(versionProperties)
         .isNotEmpty()
-        .allSatisfy(
-            property -> {
-              var name = property.getNodeName();
-              var resolved =
-                  projectProperties.contains(name) && references.contains("${" + name + "}");
-              assertThat(annotated(property))
-                  .as(
-                      "a Renovate annotation on %s, which the Maven manager resolves: %s",
-                      name, resolved)
-                  .isNotEqualTo(resolved);
-            });
+        .allSatisfy(property -> {
+          var name = property.getNodeName();
+          var resolved = projectProperties.contains(name) && references.contains("${" + name + "}");
+          assertThat(annotated(property))
+              .as(
+                  "a Renovate annotation on %s, which the Maven manager resolves: %s",
+                  name, resolved)
+              .isNotEqualTo(resolved);
+        });
   }
 
   private static JsonNode renovate() throws IOException {

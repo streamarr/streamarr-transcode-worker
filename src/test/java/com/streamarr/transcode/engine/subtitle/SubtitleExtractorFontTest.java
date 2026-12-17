@@ -167,16 +167,14 @@ class SubtitleExtractorFontTest {
             tuple(NOTES, Optional.empty(), Optional.empty()));
     assertThat(extraction.fonts())
         .extracting(SubtitleFont::result)
-        .allSatisfy(
-            result ->
-                assertThat(result)
-                    .isInstanceOfSatisfying(
-                        FailedSubtitleFont.class,
-                        failed -> {
-                          assertThat(failed.reason())
-                              .isEqualTo(SubtitleFontFailureReason.UNREADABLE);
-                          assertThat(failed.diagnostic()).contains("Invalid data found");
-                        }));
+        .allSatisfy(result ->
+            assertThat(result)
+                .isInstanceOfSatisfying(
+                    FailedSubtitleFont.class,
+                    failed -> {
+                      assertThat(failed.reason()).isEqualTo(SubtitleFontFailureReason.UNREADABLE);
+                      assertThat(failed.diagnostic()).contains("Invalid data found");
+                    }));
   }
 
   @Test
@@ -451,16 +449,14 @@ class SubtitleExtractorFontTest {
 
     assertThat(extraction.fonts())
         .extracting(SubtitleFont::result)
-        .allSatisfy(
-            result ->
-                assertThat(result)
-                    .isInstanceOfSatisfying(
-                        FailedSubtitleFont.class,
-                        failed -> {
-                          assertThat(failed.reason())
-                              .isEqualTo(SubtitleFontFailureReason.TOO_LARGE);
-                          assertThat(failed.diagnostic()).contains("536870912");
-                        }))
+        .allSatisfy(result ->
+            assertThat(result)
+                .isInstanceOfSatisfying(
+                    FailedSubtitleFont.class,
+                    failed -> {
+                      assertThat(failed.reason()).isEqualTo(SubtitleFontFailureReason.TOO_LARGE);
+                      assertThat(failed.diagnostic()).contains("536870912");
+                    }))
         .hasSize(2);
     assertThat(tools.endlessProcesses()).hasSize(2).noneMatch(Process::isAlive);
   }
@@ -706,12 +702,11 @@ class SubtitleExtractorFontTest {
 
   private static List<String> fontOutcomes(SubtitleExtraction extraction) {
     return extraction.fonts().stream()
-        .map(
-            font ->
-                switch (font.result()) {
-                  case ExtractedSubtitleFont _ -> "extracted";
-                  case FailedSubtitleFont(var reason, _) -> reason.name();
-                })
+        .map(font ->
+            switch (font.result()) {
+              case ExtractedSubtitleFont _ -> "extracted";
+              case FailedSubtitleFont(var reason, _) -> reason.name();
+            })
         .toList();
   }
 

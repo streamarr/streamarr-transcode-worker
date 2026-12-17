@@ -138,9 +138,8 @@ class FfprobeExecutorCodecProfileTest {
                 .profile(VideoCodecProfile.VIDEO_CODEC_PROFILE_AV1_MAIN)
                 .level(20))
         .map(RecordedStream.RecordedStreamBuilder::build)
-        .map(
-            recorded ->
-                Named.of(recorded.fixture() + " stream " + recorded.streamIndex(), recorded));
+        .map(recorded ->
+            Named.of(recorded.fixture() + " stream " + recorded.streamIndex(), recorded));
   }
 
   private static RecordedStream.RecordedStreamBuilder h264Stream() {

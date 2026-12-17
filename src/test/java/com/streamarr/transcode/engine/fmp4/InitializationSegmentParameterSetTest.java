@@ -89,12 +89,9 @@ class InitializationSegmentParameterSetTest {
   private static List<String> arraysOf(InitializationSegment segment) {
     var sampleEntry = CodecConfigurationReader.firstVideoSampleEntryOf(segment).orElseThrow();
     return CodecConfigurationReader.hevcRecordOf(sampleEntry).arrays().stream()
-        .flatMap(
-            array ->
-                array.nalUnits().stream()
-                    .map(
-                        unit ->
-                            array(array.header(), HexFormat.of().withUpperCase().formatHex(unit))))
+        .flatMap(array ->
+            array.nalUnits().stream()
+                .map(unit -> array(array.header(), HexFormat.of().withUpperCase().formatHex(unit))))
         .toList();
   }
 }

@@ -47,10 +47,8 @@ final class DownmixMatrix {
     var row = new EnumMap<Speaker, Double>(Speaker.class);
     of(source, SpeakerLayout.named("stereo"), levels)
         .values()
-        .forEach(
-            stereo ->
-                stereo.forEach(
-                    (speaker, gain) -> row.merge(speaker, MINUS_3_DB * gain, Double::sum)));
+        .forEach(stereo ->
+            stereo.forEach((speaker, gain) -> row.merge(speaker, MINUS_3_DB * gain, Double::sum)));
     return Map.of(FC, row);
   }
 

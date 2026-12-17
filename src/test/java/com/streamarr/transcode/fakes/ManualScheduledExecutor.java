@@ -48,11 +48,10 @@ public final class ManualScheduledExecutor extends AbstractExecutorService
         pending.stream()
             .filter(task -> task.dueAt() <= until)
             .min(Comparator.comparingLong(ManualTask::dueAt));
-    due.ifPresent(
-        task -> {
-          pending.remove(task);
-          now = task.dueAt();
-        });
+    due.ifPresent(task -> {
+      pending.remove(task);
+      now = task.dueAt();
+    });
     return due;
   }
 

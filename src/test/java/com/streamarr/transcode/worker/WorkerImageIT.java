@@ -160,12 +160,11 @@ class WorkerImageIT {
       assertThat(result.getMedia().getStreamsList())
           .filteredOn(stream -> "video".equals(stream.getCodecType()))
           .singleElement()
-          .satisfies(
-              video -> {
-                assertThat(video.getCodec()).isEqualTo("h264");
-                assertThat(video.getWidth()).isEqualTo(320);
-                assertThat(video.getHeight()).isEqualTo(180);
-              });
+          .satisfies(video -> {
+            assertThat(video.getCodec()).isEqualTo("h264");
+            assertThat(video.getWidth()).isEqualTo(320);
+            assertThat(video.getHeight()).isEqualTo(180);
+          });
       assertThat(
               image
                   .worker
@@ -502,13 +501,13 @@ class WorkerImageIT {
     var script =
         scriptedFfmpeg(
             """
-        read -r -n 1 command
-        if [[ $command == q ]]; then
-          printf q > /tmp/worker-image-graceful-stop
-          exit 0
-        fi
-        exit 71
-        """);
+            read -r -n 1 command
+            if [[ $command == q ]]; then
+              printf q > /tmp/worker-image-graceful-stop
+              exit 0
+            fi
+            exit 71
+            """);
     try (var image = ImageFixture.builder().media(media).ffmpegPath(script).build()) {
       image.accept();
       var request = fixtureJobBuilder(TranscodeMode.TRANSCODE_MODE_REMUX).build();
@@ -546,11 +545,11 @@ class WorkerImageIT {
     var script =
         scriptedFfmpeg(
             """
-        ffmpeg -re "$@"
-        status=$?
-        printf '%%s' "$status" > %s
-        exit "$status"
-        """
+            ffmpeg -re "$@"
+            status=$?
+            printf '%%s' "$status" > %s
+            exit "$status"
+            """
                 .formatted(exitFile));
     try (var image = ImageFixture.builder().media(media).ffmpegPath(script).build()) {
       image.accept();
@@ -669,14 +668,13 @@ class WorkerImageIT {
     private void watchWorkerExit() {
       workerExitWait = worker.getDockerClient().waitContainerCmd(worker.getContainerId()).start();
       Thread.ofVirtual()
-          .start(
-              () -> {
-                try {
-                  workerExit.complete(workerExitWait.awaitStatusCode());
-                } catch (RuntimeException failure) {
-                  workerExit.completeExceptionally(failure);
-                }
-              });
+          .start(() -> {
+            try {
+              workerExit.complete(workerExitWait.awaitStatusCode());
+            } catch (RuntimeException failure) {
+              workerExit.completeExceptionally(failure);
+            }
+          });
     }
 
     // The control plane answers the registration request successfully only once the worker

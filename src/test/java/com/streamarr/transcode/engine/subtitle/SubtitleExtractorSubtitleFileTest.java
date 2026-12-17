@@ -525,11 +525,10 @@ class SubtitleExtractorSubtitleFileTest {
 
   private static List<String> diagnostics(SubtitleExtraction extraction) {
     return extraction.tracks().stream()
-        .flatMap(
-            result ->
-                result instanceof FailedSubtitleTrack failed
-                    ? Stream.of(failed.diagnostic())
-                    : Stream.empty())
+        .flatMap(result ->
+            result instanceof FailedSubtitleTrack failed
+                ? Stream.of(failed.diagnostic())
+                : Stream.empty())
         .toList();
   }
 }

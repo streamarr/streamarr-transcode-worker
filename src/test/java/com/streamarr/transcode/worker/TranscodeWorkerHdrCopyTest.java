@@ -183,11 +183,10 @@ class TranscodeWorkerHdrCopyTest {
     return Stream.of(
         Arguments.of(
             "both values",
-            unary(
-                video ->
-                    video
-                        .setMasteringDisplay(MASTERING_DISPLAY)
-                        .setContentLightLevel(CONTENT_LIGHT_LEVEL)),
+            unary(video ->
+                video
+                    .setMasteringDisplay(MASTERING_DISPLAY)
+                    .setContentLightLevel(CONTENT_LIGHT_LEVEL)),
             List.of(MASTERING_DISPLAY_SEI, CONTENT_LIGHT_LEVEL_SEI)),
         Arguments.of(
             "only the mastering display",
@@ -216,17 +215,15 @@ class TranscodeWorkerHdrCopyTest {
     return Stream.of(
         Arguments.of(
             "an UNSPECIFIED compatible base",
-            unary(
-                video ->
-                    video.setOutputDynamicRange(
-                        pq().toBuilder()
-                            .setCompatibleBase(CompatibleBase.COMPATIBLE_BASE_UNSPECIFIED)))),
+            unary(video ->
+                video.setOutputDynamicRange(
+                    pq().toBuilder()
+                        .setCompatibleBase(CompatibleBase.COMPATIBLE_BASE_UNSPECIFIED)))),
         Arguments.of(
             "an UNSPECIFIED HDR10+ presence",
-            unary(
-                video ->
-                    video.setOutputDynamicRange(
-                        pq().toBuilder().setHdr10Plus(Presence.PRESENCE_UNSPECIFIED)))),
+            unary(video ->
+                video.setOutputDynamicRange(
+                    pq().toBuilder().setHdr10Plus(Presence.PRESENCE_UNSPECIFIED)))),
         Arguments.of(
             "a Dolby Vision presence that is not set",
             unary(video -> video.setOutputDynamicRange(pq().toBuilder().clearDolbyVision()))),
@@ -238,44 +235,39 @@ class TranscodeWorkerHdrCopyTest {
             unary(video -> video.setContentLightLevel(CONTENT_LIGHT_LEVEL))),
         Arguments.of(
             "a mastering display with an HLG output",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(
-                            pq().toBuilder().setCompatibleBase(CompatibleBase.COMPATIBLE_BASE_HLG))
-                        .setMasteringDisplay(MASTERING_DISPLAY))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(
+                        pq().toBuilder().setCompatibleBase(CompatibleBase.COMPATIBLE_BASE_HLG))
+                    .setMasteringDisplay(MASTERING_DISPLAY))),
         Arguments.of(
             "a content light level with an SDR output",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(
-                            pq().toBuilder().setCompatibleBase(CompatibleBase.COMPATIBLE_BASE_SDR))
-                        .setContentLightLevel(CONTENT_LIGHT_LEVEL))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(
+                        pq().toBuilder().setCompatibleBase(CompatibleBase.COMPATIBLE_BASE_SDR))
+                    .setContentLightLevel(CONTENT_LIGHT_LEVEL))),
         Arguments.of(
             "a chromaticity above 50000",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pq())
-                        .setMasteringDisplay(
-                            MASTERING_DISPLAY.toBuilder().setWhitePoint(coordinates(50001, 0))))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pq())
+                    .setMasteringDisplay(
+                        MASTERING_DISPLAY.toBuilder().setWhitePoint(coordinates(50001, 0))))),
         Arguments.of(
             "a MaxCLL above 65535",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pq())
-                        .setContentLightLevel(
-                            CONTENT_LIGHT_LEVEL.toBuilder().setMaxContentLightLevel(65536)))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pq())
+                    .setContentLightLevel(
+                        CONTENT_LIGHT_LEVEL.toBuilder().setMaxContentLightLevel(65536)))),
         Arguments.of(
             "a MaxFALL above 65535",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pq())
-                        .setContentLightLevel(
-                            CONTENT_LIGHT_LEVEL.toBuilder().setMaxFrameAverageLightLevel(65536)))));
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pq())
+                    .setContentLightLevel(
+                        CONTENT_LIGHT_LEVEL.toBuilder().setMaxFrameAverageLightLevel(65536)))));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -300,10 +292,8 @@ class TranscodeWorkerHdrCopyTest {
             unary(video -> video.setContentLightLevel(CONTENT_LIGHT_LEVEL))),
         Arguments.of(
             "a bitstream rewrite",
-            unary(
-                video ->
-                    video.addBitstreamRewrites(
-                        BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS))),
+            unary(video ->
+                video.addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS))),
         Arguments.of(
             "a Dolby Vision output", unary(video -> video.setDolbyVisionOutput(profile5Output()))));
   }
@@ -491,107 +481,87 @@ class TranscodeWorkerHdrCopyTest {
     return Stream.of(
         Arguments.of(
             "a rewrite without a planned range",
-            unary(
-                video ->
-                    video.addBitstreamRewrites(
-                        BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS))),
+            unary(video ->
+                video.addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS))),
         Arguments.of(
             "an UNSPECIFIED rewrite",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pq())
-                        .addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_UNSPECIFIED))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pq())
+                    .addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_UNSPECIFIED))),
         Arguments.of(
             "the profile 7 to 8.1 conversion without a Dolby Vision output",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pq())
-                        .addBitstreamRewrites(
-                            BitstreamRewrite
-                                .BITSTREAM_REWRITE_CONVERT_DOLBY_VISION_PROFILE_7_TO_8_1))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pq())
+                    .addBitstreamRewrites(
+                        BitstreamRewrite.BITSTREAM_REWRITE_CONVERT_DOLBY_VISION_PROFILE_7_TO_8_1))),
         Arguments.of(
             "the profile 7 to 8.1 conversion without a normalized record",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pqWithDolbyVision())
-                        .setDolbyVisionOutput(profile81Output())
-                        .addBitstreamRewrites(
-                            BitstreamRewrite
-                                .BITSTREAM_REWRITE_CONVERT_DOLBY_VISION_PROFILE_7_TO_8_1))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pqWithDolbyVision())
+                    .setDolbyVisionOutput(profile81Output())
+                    .addBitstreamRewrites(
+                        BitstreamRewrite.BITSTREAM_REWRITE_CONVERT_DOLBY_VISION_PROFILE_7_TO_8_1))),
         Arguments.of(
             "the profile 7 to 8.1 conversion under dvh1",
-            unary(
-                video ->
-                    dolbyVisionOutput(UnaryOperator.identity())
-                        .apply(video)
-                        .addBitstreamRewrites(
-                            BitstreamRewrite
-                                .BITSTREAM_REWRITE_CONVERT_DOLBY_VISION_PROFILE_7_TO_8_1))),
+            unary(video ->
+                dolbyVisionOutput(UnaryOperator.identity())
+                    .apply(video)
+                    .addBitstreamRewrites(
+                        BitstreamRewrite.BITSTREAM_REWRITE_CONVERT_DOLBY_VISION_PROFILE_7_TO_8_1))),
         Arguments.of(
             "a rewrite listed twice",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pq())
-                        .addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS)
-                        .addBitstreamRewrites(
-                            BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pq())
+                    .addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS)
+                    .addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS))),
         Arguments.of(
             "a Dolby Vision strip with a planned range that keeps Dolby Vision",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pqWithDolbyVision())
-                        .addBitstreamRewrites(
-                            BitstreamRewrite.BITSTREAM_REWRITE_STRIP_DOLBY_VISION))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pqWithDolbyVision())
+                    .addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_STRIP_DOLBY_VISION))),
         Arguments.of(
             "an HDR10+ strip with a planned range that keeps HDR10+",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(
-                            pq().toBuilder().setHdr10Plus(Presence.PRESENCE_PRESENT))
-                        .addBitstreamRewrites(
-                            BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pq().toBuilder().setHdr10Plus(Presence.PRESENCE_PRESENT))
+                    .addBitstreamRewrites(BitstreamRewrite.BITSTREAM_REWRITE_STRIP_HDR10_PLUS))),
         Arguments.of(
             "a normalized record without a Dolby Vision output",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pqWithDolbyVision())
-                        .addBitstreamRewrites(
-                            BitstreamRewrite.BITSTREAM_REWRITE_NORMALIZE_DOLBY_VISION_RECORD))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pqWithDolbyVision())
+                    .addBitstreamRewrites(
+                        BitstreamRewrite.BITSTREAM_REWRITE_NORMALIZE_DOLBY_VISION_RECORD))),
         Arguments.of(
             "a Dolby Vision output without a planned range",
             unary(video -> video.setDolbyVisionOutput(profile5Output()))),
         Arguments.of(
             "a Dolby Vision output with a planned range without Dolby Vision",
-            unary(
-                video ->
-                    video
-                        .setOutputDynamicRange(pq())
-                        .setDolbyVisionOutput(
-                            profile5Output()
-                                .setProfile(8)
-                                .setBaseLayerCompatibilityId(1)
-                                .setSampleEntry(
-                                    DolbyVisionSampleEntry.DOLBY_VISION_SAMPLE_ENTRY_HVC1)))),
+            unary(video ->
+                video
+                    .setOutputDynamicRange(pq())
+                    .setDolbyVisionOutput(
+                        profile5Output()
+                            .setProfile(8)
+                            .setBaseLayerCompatibilityId(1)
+                            .setSampleEntry(
+                                DolbyVisionSampleEntry.DOLBY_VISION_SAMPLE_ENTRY_HVC1)))),
         Arguments.of(
             "an UNSPECIFIED sample entry",
-            dolbyVisionOutput(
-                output ->
-                    output.setSampleEntry(
-                        DolbyVisionSampleEntry.DOLBY_VISION_SAMPLE_ENTRY_UNSPECIFIED))),
+            dolbyVisionOutput(output ->
+                output.setSampleEntry(
+                    DolbyVisionSampleEntry.DOLBY_VISION_SAMPLE_ENTRY_UNSPECIFIED))),
         Arguments.of(
             "a dav1 sample entry",
-            dolbyVisionOutput(
-                output ->
-                    output
-                        .setProfile(10)
-                        .setSampleEntry(DolbyVisionSampleEntry.DOLBY_VISION_SAMPLE_ENTRY_DAV1))),
+            dolbyVisionOutput(output ->
+                output
+                    .setProfile(10)
+                    .setSampleEntry(DolbyVisionSampleEntry.DOLBY_VISION_SAMPLE_ENTRY_DAV1))),
         Arguments.of(
             "a profile 8 output under dvh1", dolbyVisionOutput(output -> output.setProfile(8))),
         Arguments.of("level 0", dolbyVisionOutput(output -> output.setLevel(0))),

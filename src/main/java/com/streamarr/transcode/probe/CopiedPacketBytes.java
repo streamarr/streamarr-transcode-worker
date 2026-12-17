@@ -169,9 +169,8 @@ final class CopiedPacketBytes {
             .filter(NalSyntax.HEVC::isSei)
             .allMatch(CopiedPacketBytes::holdsOnlyUserDataUnregistered)
         && DecoderConfiguration.hevcProfile(configurationRecord)
-            .filter(
-                profile ->
-                    headerEquals(configurationRecord, profile, CodecStrings.HEVC_PROFILE_BYTES))
+            .filter(profile ->
+                headerEquals(configurationRecord, profile, CodecStrings.HEVC_PROFILE_BYTES))
             .isPresent();
   }
 

@@ -432,13 +432,12 @@ class InitializationSegmentSplitTest {
   // (libavformat/movenc.c, put_descr).
   private static List<Integer> elementaryStreamIdsOf(InitializationSegment segment) {
     return sampleEntriesOf(segment).stream()
-        .map(
-            entry ->
-                CodecConfigurationReader.audioChildrenOf(entry)
-                    .requiredChild("esds")
-                    .fields()
-                    .skip(ESDS_BYTES_BEFORE_ES_ID)
-                    .u16())
+        .map(entry ->
+            CodecConfigurationReader.audioChildrenOf(entry)
+                .requiredChild("esds")
+                .fields()
+                .skip(ESDS_BYTES_BEFORE_ES_ID)
+                .u16())
         .toList();
   }
 
@@ -500,14 +499,13 @@ class InitializationSegmentSplitTest {
 
     Stream<TrackOfOutput> tracks() {
       return IntStream.range(0, tracksAlone.size())
-          .mapToObj(
-              index ->
-                  TrackOfOutput.builder()
-                      .output(file)
-                      .video(video)
-                      .trackId(index + 1L)
-                      .alone(tracksAlone.get(index))
-                      .build());
+          .mapToObj(index ->
+              TrackOfOutput.builder()
+                  .output(file)
+                  .video(video)
+                  .trackId(index + 1L)
+                  .alone(tracksAlone.get(index))
+                  .build());
     }
   }
 

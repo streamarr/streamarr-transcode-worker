@@ -19,12 +19,11 @@ public final class SampleEntryBoxes {
         .after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES)
         .children(type)
         .stream()
-        .map(
-            box -> {
-              var body = new byte[box.body().remaining()];
-              box.body().duplicate().get(body);
-              return HexFormat.of().withUpperCase().formatHex(body);
-            })
+        .map(box -> {
+          var body = new byte[box.body().remaining()];
+          box.body().duplicate().get(body);
+          return HexFormat.of().withUpperCase().formatHex(body);
+        })
         .toList();
   }
 }

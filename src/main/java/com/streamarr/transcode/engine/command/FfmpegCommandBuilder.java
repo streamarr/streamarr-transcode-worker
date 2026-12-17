@@ -1490,14 +1490,12 @@ public class FfmpegCommandBuilder {
   private static StreamTime gridOrigin(TranscodeDecision decision) {
     return decision
         .audioRenditions()
-        .flatMap(
-            renditions ->
-                renditions.renditions().stream()
-                    .filter(
-                        rendition ->
-                            rendition.streamIndex() == renditions.defaultTrackStreamIndex())
-                    .findFirst()
-                    .flatMap(FfmpegCommandBuilder::firstKeptSample))
+        .flatMap(renditions ->
+            renditions.renditions().stream()
+                .filter(
+                    rendition -> rendition.streamIndex() == renditions.defaultTrackStreamIndex())
+                .findFirst()
+                .flatMap(FfmpegCommandBuilder::firstKeptSample))
         .orElse(MEDIA_TIME_ZERO);
   }
 
@@ -1790,17 +1788,16 @@ public class FfmpegCommandBuilder {
       Optional<AudioFrames> frames, TranscodeRequest request) {
     var seconds = seekArgument(audioReach(request));
     var toTheTrim = samplesFromTheStartToTheTrim(request);
-    return frames.map(
-        encoderFrames ->
-            "round(("
-                + encoderFrames.lead()
-                + "+"
-                + wholeFramesWithin(seconds, encoderFrames)
-                + "*("
-                + encoderFrames.samples()
-                + ")"
-                + toTheTrim
-                + ")/SR/TB)");
+    return frames.map(encoderFrames ->
+        "round(("
+            + encoderFrames.lead()
+            + "+"
+            + wholeFramesWithin(seconds, encoderFrames)
+            + "*("
+            + encoderFrames.samples()
+            + ")"
+            + toTheTrim
+            + ")/SR/TB)");
   }
 
   // An encoder without a lead keeps the expression that the recordings pin.
@@ -1857,9 +1854,8 @@ public class FfmpegCommandBuilder {
       return frames;
     }
 
-    return frames.map(
-        encoderFrames ->
-            new AudioFrames(String.valueOf(frameSize.getAsInt()), encoderFrames.lead()));
+    return frames.map(encoderFrames ->
+        new AudioFrames(String.valueOf(frameSize.getAsInt()), encoderFrames.lead()));
   }
 
   // How far before the first segment's start an encoded replacement attempt's audio starts: at
@@ -2028,10 +2024,9 @@ public class FfmpegCommandBuilder {
     // dmlp box from its first packet, which must be a major sync. Every packet of the other copied
     // codecs is a keyframe. The filter runs first, so that the AAC filter takes its configuration
     // from the first packet kept.
-    start.ifPresent(
-        position ->
-            filters.add(
-                "noise=drop='eq(st(0,ld(0)+gte(pts*tb," + seekArgument(position) + ")*key),0)'"));
+    start.ifPresent(position ->
+        filters.add(
+            "noise=drop='eq(st(0,ld(0)+gte(pts*tb," + seekArgument(position) + ")*key),0)'"));
     // delay_moov stops the mp4 muxer from inserting this filter itself, and a copy of the ADTS
     // AAC that MPEG-TS sources carry fails without it. Raw AAC passes through unchanged.
     if (AAC.equals(codec)) {
@@ -2420,17 +2415,16 @@ public class FfmpegCommandBuilder {
 
   private static List<String> hdrColourArgs(Optional<HdrTransfer> hdrTransfer) {
     return hdrTransfer
-        .map(
-            transfer ->
-                List.of(
-                    "-color_primaries",
-                    "bt2020",
-                    "-color_trc",
-                    transfer.ffmpegName(),
-                    "-colorspace",
-                    "bt2020nc",
-                    "-color_range",
-                    "tv"))
+        .map(transfer ->
+            List.of(
+                "-color_primaries",
+                "bt2020",
+                "-color_trc",
+                transfer.ffmpegName(),
+                "-colorspace",
+                "bt2020nc",
+                "-color_range",
+                "tv"))
         .orElse(List.of());
   }
 

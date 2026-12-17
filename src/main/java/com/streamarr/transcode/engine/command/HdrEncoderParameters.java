@@ -39,25 +39,24 @@ final class HdrEncoderParameters {
             "range=limited"));
     encode
         .staticHdrMetadata()
-        .ifPresent(
-            metadata -> {
-              var display = metadata.masteringDisplay();
-              parameters.add(
-                  String.format(
-                      Locale.ROOT,
-                      "master-display=G(%d,%d)B(%d,%d)R(%d,%d)WP(%d,%d)L(%d,%d)",
-                      display.green().x(),
-                      display.green().y(),
-                      display.blue().x(),
-                      display.blue().y(),
-                      display.red().x(),
-                      display.red().y(),
-                      display.whitePoint().x(),
-                      display.whitePoint().y(),
-                      display.maxLuminance(),
-                      display.minLuminance()));
-              parameters.add(maxContentLightLevel("max-cll=", metadata));
-            });
+        .ifPresent(metadata -> {
+          var display = metadata.masteringDisplay();
+          parameters.add(
+              String.format(
+                  Locale.ROOT,
+                  "master-display=G(%d,%d)B(%d,%d)R(%d,%d)WP(%d,%d)L(%d,%d)",
+                  display.green().x(),
+                  display.green().y(),
+                  display.blue().x(),
+                  display.blue().y(),
+                  display.red().x(),
+                  display.red().y(),
+                  display.whitePoint().x(),
+                  display.whitePoint().y(),
+                  display.maxLuminance(),
+                  display.minLuminance()));
+          parameters.add(maxContentLightLevel("max-cll=", metadata));
+        });
     return List.copyOf(parameters);
   }
 
@@ -77,25 +76,24 @@ final class HdrEncoderParameters {
                 "color-range=studio"));
     encode
         .staticHdrMetadata()
-        .ifPresent(
-            metadata -> {
-              var display = metadata.masteringDisplay();
-              parameters.add(
-                  "mastering-display=G"
-                      + chromaticity(display.green())
-                      + "B"
-                      + chromaticity(display.blue())
-                      + "R"
-                      + chromaticity(display.red())
-                      + "WP"
-                      + chromaticity(display.whitePoint())
-                      + "L("
-                      + luminance(display.maxLuminance())
-                      + ","
-                      + luminance(display.minLuminance())
-                      + ")");
-              parameters.add(maxContentLightLevel("content-light=", metadata));
-            });
+        .ifPresent(metadata -> {
+          var display = metadata.masteringDisplay();
+          parameters.add(
+              "mastering-display=G"
+                  + chromaticity(display.green())
+                  + "B"
+                  + chromaticity(display.blue())
+                  + "R"
+                  + chromaticity(display.red())
+                  + "WP"
+                  + chromaticity(display.whitePoint())
+                  + "L("
+                  + luminance(display.maxLuminance())
+                  + ","
+                  + luminance(display.minLuminance())
+                  + ")");
+          parameters.add(maxContentLightLevel("content-light=", metadata));
+        });
     return List.copyOf(parameters);
   }
 

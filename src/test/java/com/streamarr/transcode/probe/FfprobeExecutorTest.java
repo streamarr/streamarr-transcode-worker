@@ -192,12 +192,12 @@ class FfprobeExecutorTest {
     var executor =
         executor(
             """
-        {"format":null,"streams":[
-          {"index":null,"codec_type":"unknown","codec_name":null,"tags":null,"disposition":null},
-          {"codec_type":"video","width":null,"height":null,"r_frame_rate":null,"channels":6},
-          {"codec_type":"audio","channels":null,"bit_rate":null,"tags":{"language":null},
-           "disposition":{"default":null,"forced":1}}]}
-        """,
+            {"format":null,"streams":[
+              {"index":null,"codec_type":"unknown","codec_name":null,"tags":null,"disposition":null},
+              {"codec_type":"video","width":null,"height":null,"r_frame_rate":null,"channels":6},
+              {"codec_type":"audio","channels":null,"bit_rate":null,"tags":{"language":null},
+               "disposition":{"default":null,"forced":1}}]}
+            """,
             0);
 
     var media = executor.probe(SOURCE, request()).getResult().getMedia();
@@ -257,8 +257,8 @@ class FfprobeExecutorTest {
     var result =
         executor(
                 """
-        {"error":{"code":%d}}
-        """
+                {"error":{"code":%d}}
+                """
                     .formatted(errorCode),
                 1)
             .probe(SOURCE, request())
@@ -307,21 +307,20 @@ class FfprobeExecutorTest {
             "{\"streams\":[{\"codec_type\":\"video\"}, {\"codec_type\":null}]}");
     var malformedCodecTypes =
         Stream.of("7", "1.5", "true", "false", "\"\"", "\" \\t\\n\"", "{}", "[]")
-            .flatMap(
-                codecType ->
-                    Stream.of(
-                        """
-                        {"streams":[{"codec_type":%s}]}
-                        """
-                            .formatted(codecType),
-                        """
-                        {"streams":[{"codec_type":%s},{"codec_type":"video"}]}
-                        """
-                            .formatted(codecType),
-                        """
-                        {"streams":[{"codec_type":"video"},{"codec_type":%s}]}
-                        """
-                            .formatted(codecType)));
+            .flatMap(codecType ->
+                Stream.of(
+                    """
+                    {"streams":[{"codec_type":%s}]}
+                    """
+                        .formatted(codecType),
+                    """
+                    {"streams":[{"codec_type":%s},{"codec_type":"video"}]}
+                    """
+                        .formatted(codecType),
+                    """
+                    {"streams":[{"codec_type":"video"},{"codec_type":%s}]}
+                    """
+                        .formatted(codecType)));
     return Stream.concat(missingResults, malformedCodecTypes);
   }
 
@@ -350,8 +349,8 @@ class FfprobeExecutorTest {
     var result =
         executor(
                 """
-        {"error":{"code":%d}}
-        """
+                {"error":{"code":%d}}
+                """
                     .formatted(errorCode),
                 1)
             .probe(SOURCE, request())
@@ -367,8 +366,8 @@ class FfprobeExecutorTest {
     var executor =
         executor(
             """
-        {"error":{"code":%d,"string":"local diagnostic must not be transmitted"}}
-        """
+            {"error":{"code":%d,"string":"local diagnostic must not be transmitted"}}
+            """
                 .formatted(errorCode),
             1);
     var request = request();
@@ -402,8 +401,8 @@ class FfprobeExecutorTest {
     var executor =
         executor(
             """
-        {"format":{"duration":"%s"},"streams":[{"codec_type":"video","r_frame_rate":"%s"}]}
-        """
+            {"format":{"duration":"%s"},"streams":[{"codec_type":"video","r_frame_rate":"%s"}]}
+            """
                 .formatted(duration, rate),
             0);
 
@@ -422,11 +421,11 @@ class FfprobeExecutorTest {
     var executor =
         executor(
             """
-        {"format":{"duration":"%1$s","bit_rate":"%1$s"},
-         "streams":[{"codec_type":"video","width":"%1$s","height":"%1$s",
-                      "r_frame_rate":"%1$s","bit_rate":"%1$s"},
-                    {"codec_type":"audio","channels":"%1$s"}]}
-        """
+            {"format":{"duration":"%1$s","bit_rate":"%1$s"},
+             "streams":[{"codec_type":"video","width":"%1$s","height":"%1$s",
+                          "r_frame_rate":"%1$s","bit_rate":"%1$s"},
+                        {"codec_type":"audio","channels":"%1$s"}]}
+            """
                 .formatted(value),
             0);
 
@@ -613,8 +612,8 @@ class FfprobeExecutorTest {
     var executor =
         executor(
             """
-        {"streams":[{"index":2,"codec_type":"video","codec_name":"h264"}]}
-        """,
+            {"streams":[{"index":2,"codec_type":"video","codec_name":"h264"}]}
+            """,
             0);
     var request = request();
 
@@ -625,12 +624,11 @@ class FfprobeExecutorTest {
     assertThat(result.hasMedia()).isTrue();
     assertThat(result.getMedia().getStreamsList())
         .singleElement()
-        .satisfies(
-            stream -> {
-              assertThat(stream.getIndex()).isEqualTo(2);
-              assertThat(stream.getCodecType()).isEqualTo("video");
-              assertThat(stream.getCodec()).isEqualTo("h264");
-            });
+        .satisfies(stream -> {
+          assertThat(stream.getIndex()).isEqualTo(2);
+          assertThat(stream.getCodecType()).isEqualTo("video");
+          assertThat(stream.getCodec()).isEqualTo("h264");
+        });
   }
 
   private ProbeRequest request() {

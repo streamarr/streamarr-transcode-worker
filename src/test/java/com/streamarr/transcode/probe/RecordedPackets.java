@@ -141,8 +141,8 @@ record RecordedPackets(Map<Integer, Stream> streams, List<Packet> keyframes) {
   String lastKeyframePacketJson() {
     var last = keyframes.getLast();
     return """
-        {"packets":[{"pts":%d,"flags":"%s"}]}
-        """
+    {"packets":[{"pts":%d,"flags":"%s"}]}
+    """
         .formatted(last.presentationTime(), last.flags());
   }
 }

@@ -412,8 +412,8 @@ class FfprobeExecutorStreamFactsTest {
   private static String videoStreamWithPixelFormat(String pixelFormat) {
     var field = pixelFormat == null ? "" : ",\"pix_fmt\":\"" + pixelFormat + "\"";
     return """
-        {"streams":[{"index":0,"codec_type":"video","time_base":"1/1000"%s}]}
-        """
+    {"streams":[{"index":0,"codec_type":"video","time_base":"1/1000"%s}]}
+    """
         .formatted(field);
   }
 }

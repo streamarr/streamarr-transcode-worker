@@ -193,10 +193,9 @@ class ProducerTest {
 
   private static Producer.ProducerBuilder producerThatMustNotLaunch() {
     return Producer.builder()
-        .launcher(
-            (command, jobAttemptId) -> {
-              throw new AssertionError("FFmpeg must not start");
-            })
+        .launcher((command, jobAttemptId) -> {
+          throw new AssertionError("FFmpeg must not start");
+        })
         .pipeline(new FfmpegPipeline.SingleProcess(List.of("ffmpeg")))
         .jobAttemptId(JOB_ATTEMPT_ID)
         .intervals(SegmentIntervals.onPlainGrid(6))
@@ -238,11 +237,10 @@ class ProducerTest {
 
     assertThat(mediaSegmentNames())
         .isNotEmpty()
-        .allSatisfy(
-            name ->
-                assertThat(TopLevelBoxes.of(sink.contentOf(name)))
-                    .extracting(Box::type)
-                    .containsExactly("moof", "mdat"));
+        .allSatisfy(name ->
+            assertThat(TopLevelBoxes.of(sink.contentOf(name)))
+                .extracting(Box::type)
+                .containsExactly("moof", "mdat"));
   }
 
   // worker_session.proto pins this layout: the server adds a copy's framing to its measured bytes.
@@ -317,17 +315,15 @@ class ProducerTest {
 
     assertThat(mediaSegmentNames())
         .isNotEmpty()
-        .allSatisfy(
-            name -> {
-              var segment = mediaSegmentOf(sink, name);
-              var periodTicks = recording.period() * segment.audioTrack().timescale();
-              var interval = AudioInterval.ofDeliveredSegment(numberOf(name), periodTicks);
+        .allSatisfy(name -> {
+          var segment = mediaSegmentOf(sink, name);
+          var periodTicks = recording.period() * segment.audioTrack().timescale();
+          var interval = AudioInterval.ofDeliveredSegment(numberOf(name), periodTicks);
 
-              assertThat(segment.samplesOf(segment.audioTrack()))
-                  .extracting(Sample::presentationTime)
-                  .allMatch(
-                      interval::holds, name + " starts every audio sample inside " + interval);
-            });
+          assertThat(segment.samplesOf(segment.audioTrack()))
+              .extracting(Sample::presentationTime)
+              .allMatch(interval::holds, name + " starts every audio sample inside " + interval);
+        });
   }
 
   @ParameterizedTest(name = "{0}")
@@ -356,11 +352,10 @@ class ProducerTest {
 
     assertThat(mediaSegmentNames())
         .isNotEmpty()
-        .allSatisfy(
-            name ->
-                assertThat(mediaSegmentOf(sink, name).fragments())
-                    .extracting(MovieFragment::sequenceNumber)
-                    .containsExactly(numberOf(name) + 1L));
+        .allSatisfy(name ->
+            assertThat(mediaSegmentOf(sink, name).fragments())
+                .extracting(MovieFragment::sequenceNumber)
+                .containsExactly(numberOf(name) + 1L));
   }
 
   // An hvc1 record whose parameter set arrays are complete promises that no sample holds a
@@ -412,11 +407,8 @@ class ProducerTest {
     assertThat(replacement.acceptedNames())
         .filteredOn(name -> name.startsWith("segment"))
         .isNotEmpty()
-        .allSatisfy(
-            name ->
-                assertThat(replacement.contentOf(name))
-                    .as(name)
-                    .isEqualTo(startZero.contentOf(name)));
+        .allSatisfy(name ->
+            assertThat(replacement.contentOf(name)).as(name).isEqualTo(startZero.contentOf(name)));
   }
 
   // A stream copy writes the same video packets at the same decode times whatever its seek. A
@@ -436,11 +428,10 @@ class ProducerTest {
     assertThat(replacement.acceptedNames())
         .filteredOn(name -> name.startsWith("segment"))
         .startsWith("segment5.m4s")
-        .allSatisfy(
-            name ->
-                assertThat(videoSamplesOf(replacement, name))
-                    .as(name)
-                    .isEqualTo(videoSamplesOf(startZero, name)));
+        .allSatisfy(name ->
+            assertThat(videoSamplesOf(replacement, name))
+                .as(name)
+                .isEqualTo(videoSamplesOf(startZero, name)));
   }
 
   @ParameterizedTest(name = "{1} after {0}")
@@ -659,10 +650,9 @@ class ProducerTest {
 
     assertThat(process.pauseReached()).succeedsWithin(OUTCOME_LIMIT);
     awaiting()
-        .untilAsserted(
-            () ->
-                assertThat(sink.acceptedNames())
-                    .containsExactly("init.mp4", "segment0.m4s", "segment1.m4s"));
+        .untilAsserted(() ->
+            assertThat(sink.acceptedNames())
+                .containsExactly("init.mp4", "segment0.m4s", "segment1.m4s"));
     process.resume();
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
@@ -725,20 +715,19 @@ class ProducerTest {
 
     assertThat(process.pauseReached()).succeedsWithin(OUTCOME_LIMIT);
     awaiting()
-        .untilAsserted(
-            () ->
-                assertThat(sink.acceptedNames())
-                    .containsExactly(
-                        "init.mp4",
-                        "segment0.m4s",
-                        "segment1.m4s",
-                        "segment2.m4s",
-                        "segment3.m4s",
-                        "segment4.m4s",
-                        "segment5.m4s",
-                        "segment6.m4s",
-                        "segment7.m4s",
-                        "segment8.m4s"));
+        .untilAsserted(() ->
+            assertThat(sink.acceptedNames())
+                .containsExactly(
+                    "init.mp4",
+                    "segment0.m4s",
+                    "segment1.m4s",
+                    "segment2.m4s",
+                    "segment3.m4s",
+                    "segment4.m4s",
+                    "segment5.m4s",
+                    "segment6.m4s",
+                    "segment7.m4s",
+                    "segment8.m4s"));
     producer.stop();
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
   }
@@ -1899,11 +1888,10 @@ class ProducerTest {
         .containsOnly(Duration.ofSeconds(5), Duration.ZERO);
     assertThat(timings.subList(0, timings.size() - 1))
         .extracting(timing -> timing.mediaDuration().toNanos() / 1e9)
-        .allSatisfy(
-            seconds ->
-                assertThat(seconds)
-                    .as("A whole grid interval at the recording's frame rate")
-                    .isCloseTo(recording.period(), within(0.1)));
+        .allSatisfy(seconds ->
+            assertThat(seconds)
+                .as("A whole grid interval at the recording's frame rate")
+                .isCloseTo(recording.period(), within(0.1)));
   }
 
   @Test
@@ -2038,10 +2026,8 @@ class ProducerTest {
         assertThat(chargedAtLeast(attempts, layout)).isLessThanOrEqualTo(capacity);
         assertThat(running)
             .as("a cancelled delivery still held keeps some new reader waiting for memory")
-            .anySatisfy(
-                attempt ->
-                    assertThat(attempt.process().bytesTaken())
-                        .isLessThan(NEARLY_CAPPED_BUDGET_STOP));
+            .anySatisfy(attempt ->
+                assertThat(attempt.process().bytesTaken()).isLessThan(NEARLY_CAPPED_BUDGET_STOP));
         stopped.forEach(attempt -> attempt.sink().release());
         awaitEachReaderAtItsBudget(running);
         assertThat(stopped).allSatisfy(attempt -> assertThat(attempt.process().isAlive()).isTrue());
@@ -2589,10 +2575,8 @@ class ProducerTest {
         .alias("the delivered audio's fragment is freed")
         .atMost(OUTCOME_LIMIT)
         .pollInterval(Duration.ofMillis(100))
-        .until(
-            () ->
-                liveHeapBytes()
-                    <= heldBeforeReading + LateAudioOfADeliveredSegment.PADDING_BYTES / 2);
+        .until(() ->
+            liveHeapBytes() <= heldBeforeReading + LateAudioOfADeliveredSegment.PADDING_BYTES / 2);
     process.resume();
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
@@ -2624,10 +2608,8 @@ class ProducerTest {
         .alias("the fragments segment 0 took samples from are freed")
         .atMost(OUTCOME_LIMIT)
         .pollInterval(Duration.ofMillis(100))
-        .until(
-            () ->
-                liveHeapBytes()
-                    <= heldBeforeReading + ThreeSegmentsClosedTogether.PADDING_BYTES / 2);
+        .until(() ->
+            liveHeapBytes() <= heldBeforeReading + ThreeSegmentsClosedTogether.PADDING_BYTES / 2);
     sink.release();
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT);
     assertThat(sink.acceptedNames())
@@ -3819,9 +3801,9 @@ class ProducerTest {
             .stderr(
                 FramecrcFixtures.VIDEO_AND_AUDIO_WITH_RECORDS_OF_THE_VIDEO_ALONE
                     + """
-                [mp4 @ 0xabc] Cannot write moov atom before %s.
-                [out#0/mp4 @ 0xdef] Error writing trailer: Invalid argument
-                """
+                    [mp4 @ 0xabc] Cannot write moov atom before %s.
+                    [out#0/mp4 @ 0xdef] Error writing trailer: Invalid argument
+                    """
                         .formatted(packet))
             .build();
 
@@ -3858,21 +3840,21 @@ class ProducerTest {
             missingMovie()
                 .stderr(
                     """
-                Stream mapping:
-                  Stream #0:1 -> #1:1 (copy)
-                """
+                    Stream mapping:
+                      Stream #0:1 -> #1:1 (copy)
+                    """
                         + noPacket)),
         Arguments.of(
             "no video samples",
             missingMovie()
                 .stderr(
                     """
-                Stream mapping:
-                  Stream #0:0 -> #1:0 (copy)
-                  Stream #0:1 -> #1:1 (copy)
-                #tb 0: 1/1000
-                #tb 1: 1/48000
-                """
+                    Stream mapping:
+                      Stream #0:0 -> #1:0 (copy)
+                      Stream #0:1 -> #1:1 (copy)
+                    #tb 0: 1/1000
+                    #tb 1: 1/48000
+                    """
                         + noPacket)),
         Arguments.of(
             "message outside the muxer", missingMovie().stderr(videoAlone + "title: " + noPacket)),
@@ -4187,12 +4169,12 @@ class ProducerTest {
   // at the sample of 48 kHz.
   private static String framecrcOfSourceStreamsEndingAt(long videoMillis, long audioSample) {
     return """
-        Stream mapping:
-          Stream #0:0 -> #1:0 (copy)
-          Stream #0:1 -> #1:1 (copy)
-        #tb 0: 1/1000
-        #tb 1: 1/48000
-        """
+    Stream mapping:
+      Stream #0:0 -> #1:0 (copy)
+      Stream #0:1 -> #1:1 (copy)
+    #tb 0: 1/1000
+    #tb 1: 1/48000
+    """
         + "0, "
         + videoMillis
         + ", "
@@ -4549,10 +4531,9 @@ class ProducerTest {
             return;
           }
 
-          cancellation.onCancel(
-              () -> {
-                throw new IllegalStateException("the cancellation broke");
-              });
+          cancellation.onCancel(() -> {
+            throw new IllegalStateException("the cancellation broke");
+          });
           held.countDown();
           awaitLatch(release);
         };
@@ -4824,10 +4805,8 @@ class ProducerTest {
     var readBeforeTheDelayedCount = process.bytesRead();
 
     awaiting()
-        .until(
-            () ->
-                process.bytesRead() >= readBeforeTheDelayedCount + 3
-                    || producer.outcome().isDone());
+        .until(() ->
+            process.bytesRead() >= readBeforeTheDelayedCount + 3 || producer.outcome().isDone());
 
     assertThat(producer.outcome())
         .as("the attempt, after the delayed count and two more")
@@ -5478,11 +5457,10 @@ class ProducerTest {
     var start = new CyclicBarrier(2);
     var stops =
         Thread.ofVirtual()
-            .start(
-                () -> {
-                  awaitStart(start);
-                  stopping.forEach(BurstAttempt::stop);
-                });
+            .start(() -> {
+              awaitStart(start);
+              stopping.forEach(BurstAttempt::stop);
+            });
     awaitStart(start);
     var started = starting.get();
     assertThat(stops.join(OUTCOME_LIMIT)).isTrue();
@@ -5492,9 +5470,8 @@ class ProducerTest {
   // Each reader takes FFmpeg's output up to its own budget while its first media segment awaits
   // acceptance.
   private static void awaitEachReaderAtItsBudget(List<BurstAttempt> attempts) {
-    attempts.forEach(
-        attempt ->
-            awaiting().until(() -> attempt.process().bytesTaken() == NEARLY_CAPPED_BUDGET_STOP));
+    attempts.forEach(attempt ->
+        awaiting().until(() -> attempt.process().bytesTaken() == NEARLY_CAPPED_BUDGET_STOP));
   }
 
   // Returns once no reader has taken a byte for a while, as when each waits for memory.
@@ -5504,21 +5481,19 @@ class ProducerTest {
         .atMost(OUTCOME_LIMIT)
         .pollInterval(POLL_INTERVAL)
         .during(Duration.ofMillis(200))
-        .until(
-            () -> {
-              var taken = attempts.stream().map(attempt -> attempt.process().bytesTaken()).toList();
-              return taken.equals(lastTaken.getAndSet(taken));
-            });
+        .until(() -> {
+          var taken = attempts.stream().map(attempt -> attempt.process().bytesTaken()).toList();
+          return taken.equals(lastTaken.getAndSet(taken));
+        });
   }
 
   private static void endStoppedAttempts(List<BurstAttempt> stopped) {
     stopped.forEach(attempt -> attempt.process().exit());
     assertThat(stopped)
-        .allSatisfy(
-            attempt ->
-                assertThat(attempt.producer().outcome())
-                    .succeedsWithin(OUTCOME_LIMIT)
-                    .isEqualTo(new Stopped()));
+        .allSatisfy(attempt ->
+            assertThat(attempt.producer().outcome())
+                .succeedsWithin(OUTCOME_LIMIT)
+                .isEqualTo(new Stopped()));
   }
 
   // A lower bound of what the attempts charge the worker's budget at the moment between reading
@@ -5751,11 +5726,10 @@ class ProducerTest {
   private static int insideSecondPrerollFragment(Recording recording, byte[] recorded) {
     assertThat(recording.discardedPreroll())
         .singleElement()
-        .satisfies(
-            preroll -> {
-              assertThat(preroll.firstFragmentIndex()).isZero();
-              assertThat(preroll.fragmentCount()).isGreaterThanOrEqualTo(2);
-            });
+        .satisfies(preroll -> {
+          assertThat(preroll.firstFragmentIndex()).isZero();
+          assertThat(preroll.fragmentCount()).isGreaterThanOrEqualTo(2);
+        });
     var firstPrerollFragment = Math.toIntExact(recording.initializationSegment().byteLength());
     return endOfFragmentAt(recorded, firstPrerollFragment) + 10;
   }

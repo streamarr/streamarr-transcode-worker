@@ -276,9 +276,8 @@ class TranscodeWorkerSubtitleExtractionTest {
       var call = connection.awaitSubtitleReportCalls(1).getFirst();
 
       assertThat(call.deadline())
-          .hasValueSatisfying(
-              deadline ->
-                  assertThat(deadline.timeRemaining(TimeUnit.SECONDS)).isBetween(4 * 60L, 5 * 60L));
+          .hasValueSatisfying(deadline ->
+              assertThat(deadline.timeRemaining(TimeUnit.SECONDS)).isBetween(4 * 60L, 5 * 60L));
     }
   }
 

@@ -143,13 +143,12 @@ class AssumedMatrixCopySmokeTest {
             .toList();
     assertThat(parameterSets)
         .isNotEmpty()
-        .allSatisfy(
-            sps -> {
-              var colour = AvcSequenceParameterSet.colourDescriptionOf(sps);
-              assertThat(colour.matrix()).isEqualTo(matrix == AssumedSourceMatrix.BT709 ? 1 : 6);
-              assertThat(colour.primaries()).isEqualTo(2);
-              assertThat(colour.transfer()).isEqualTo(2);
-            });
+        .allSatisfy(sps -> {
+          var colour = AvcSequenceParameterSet.colourDescriptionOf(sps);
+          assertThat(colour.matrix()).isEqualTo(matrix == AssumedSourceMatrix.BT709 ? 1 : 6);
+          assertThat(colour.primaries()).isEqualTo(2);
+          assertThat(colour.transfer()).isEqualTo(2);
+        });
   }
 
   private static InitializationSegment initialization(byte[] media) {

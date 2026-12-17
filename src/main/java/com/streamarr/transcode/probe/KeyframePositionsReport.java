@@ -50,10 +50,9 @@ record KeyframePositionsReport(
     var start = containerStart(probed.ffprobeOutput(), timeBase);
     var zeroBased =
         keyframes.stream()
-            .map(
-                keyframe ->
-                    new KeyframeTime(
-                        keyframe.presentationTime() - start, keyframe.decodeTime() - start))
+            .map(keyframe ->
+                new KeyframeTime(
+                    keyframe.presentationTime() - start, keyframe.decodeTime() - start))
             .toList();
     var positions =
         KeyframePositions.newBuilder()
@@ -77,11 +76,10 @@ record KeyframePositionsReport(
       return report.setResult(result).build();
     }
 
-    measured.forEach(
-        stream ->
-            report.addStreamMeasurementIntervals(
-                ProbeReports.intervals(
-                    stream.streamIndex(), stream.intervalBytes(), stream.intervalPacketCounts())));
+    measured.forEach(stream ->
+        report.addStreamMeasurementIntervals(
+            ProbeReports.intervals(
+                stream.streamIndex(), stream.intervalBytes(), stream.intervalPacketCounts())));
     return report
         .setResult(
             result.toBuilder()
@@ -114,12 +112,11 @@ record KeyframePositionsReport(
     var media = result.getMedia().toBuilder();
     for (var end : streamEnds) {
       endTimeOf(end, timeline)
-          .ifPresent(
-              endTime ->
-                  media.addStreamEnds(
-                      SourceStreamEnd.newBuilder()
-                          .setStreamIndex(end.streamIndex())
-                          .setEndTime(endTime)));
+          .ifPresent(endTime ->
+              media.addStreamEnds(
+                  SourceStreamEnd.newBuilder()
+                      .setStreamIndex(end.streamIndex())
+                      .setEndTime(endTime)));
     }
 
     return result.toBuilder().setMedia(media).build();
@@ -150,11 +147,10 @@ record KeyframePositionsReport(
   private static boolean isReportable(List<StreamMeasurement> measured, int keyframeCount) {
     return !measured.isEmpty()
         && measured.stream()
-            .allMatch(
-                stream ->
-                    stream.intervalBytes().length == keyframeCount
-                        && stream.timeBase().numerator() <= Integer.MAX_VALUE
-                        && stream.timeBase().denominator() <= Integer.MAX_VALUE);
+            .allMatch(stream ->
+                stream.intervalBytes().length == keyframeCount
+                    && stream.timeBase().numerator() <= Integer.MAX_VALUE
+                    && stream.timeBase().denominator() <= Integer.MAX_VALUE);
   }
 
   private StreamMeasurements.Builder measurements() {

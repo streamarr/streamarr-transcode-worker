@@ -427,14 +427,13 @@ class TranscodeWorkerSeekYieldTest {
     startVariant(connection, otherSteady);
     startVariant(connection, seek);
     promptly()
-        .until(
-            () ->
-                eventsOf(connection)
-                    .equals(
-                        List.of(
-                            EventCase.JOB_ATTEMPT_STARTED,
-                            EventCase.JOB_ATTEMPT_STARTED,
-                            EventCase.JOB_ATTEMPT_STARTED)));
+        .until(() ->
+            eventsOf(connection)
+                .equals(
+                    List.of(
+                        EventCase.JOB_ATTEMPT_STARTED,
+                        EventCase.JOB_ATTEMPT_STARTED,
+                        EventCase.JOB_ATTEMPT_STARTED)));
     return connection;
   }
 
@@ -528,11 +527,10 @@ class TranscodeWorkerSeekYieldTest {
   private static List<EventCase> eventsOf(ScriptedWorkerRuntime.Connection connection) {
     return connection.events().stream()
         .map(EstablishWorkerSessionRequest::getEventCase)
-        .filter(
-            eventCase ->
-                eventCase != EventCase.REGISTRATION
-                    && eventCase != EventCase.PROBE_CAPACITY_CHANGED
-                    && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
+        .filter(eventCase ->
+            eventCase != EventCase.REGISTRATION
+                && eventCase != EventCase.PROBE_CAPACITY_CHANGED
+                && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
         .toList();
   }
 

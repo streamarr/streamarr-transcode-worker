@@ -79,11 +79,10 @@ final class VideoOutputCheck {
     }
 
     if (decision instanceof VideoDecision.Copy copy && copy.assumedSourceMatrix().isPresent()) {
-      readable(
-          () -> {
-            AvcCopyColour.requireMatch(sampleEntry, copy.assumedSourceMatrix().get());
-            return true;
-          });
+      readable(() -> {
+        AvcCopyColour.requireMatch(sampleEntry, copy.assumedSourceMatrix().get());
+        return true;
+      });
     }
 
     boolean holdsParameterSets =
@@ -157,12 +156,9 @@ final class VideoOutputCheck {
     }
 
     var records =
-        readable(
-            () ->
-                DolbyVisionRecord.recordsAmong(
-                    sampleEntry
-                        .after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES)
-                        .children()));
+        readable(() ->
+            DolbyVisionRecord.recordsAmong(
+                sampleEntry.after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES).children()));
     if (records.size() != 1) {
       throw mismatch(
           "the "
@@ -238,13 +234,9 @@ final class VideoOutputCheck {
   }
 
   private static boolean holdsDolbyVisionRecord(BoxView sampleEntry) {
-    return readable(
-        () ->
-            sampleEntry
-                .after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES)
-                .children()
-                .stream()
-                .anyMatch(child -> DolbyVisionRecord.BOX_TYPES.contains(child.type())));
+    return readable(() ->
+        sampleEntry.after(CodecConfigurationReader.VISUAL_SAMPLE_ENTRY_BYTES).children().stream()
+            .anyMatch(child -> DolbyVisionRecord.BOX_TYPES.contains(child.type())));
   }
 
   private static boolean encodeDeclaresInterlacedVideo(

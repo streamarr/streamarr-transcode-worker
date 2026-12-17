@@ -453,39 +453,37 @@ class TranscodeWorkerHardwareEncoderFailureTest {
 
   // Every NVENC encode fails with the error output; every software encode writes the recording.
   private static ScriptedProcessLauncher launcherFailingNvencWith(String errorOutput) {
-    return ScriptedProcessLauncher.forCommands(
-        (command, _) -> {
-          if (ScriptedKeyframeSource.isReadCheck(command)) {
-            return ScriptedKeyframeSource.keyframeAtTheSeekOf(command);
-          }
+    return ScriptedProcessLauncher.forCommands((command, _) -> {
+      if (ScriptedKeyframeSource.isReadCheck(command)) {
+        return ScriptedKeyframeSource.keyframeAtTheSeekOf(command);
+      }
 
-          if (command.contains("h264_nvenc")) {
-            return ScriptedProcess.builder()
-                .output(new byte[0])
-                .exitCode(1)
-                .stderr(errorOutput)
-                .build();
-          }
+      if (command.contains("h264_nvenc")) {
+        return ScriptedProcess.builder()
+            .output(new byte[0])
+            .exitCode(1)
+            .stderr(errorOutput)
+            .build();
+      }
 
-          return ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
-        });
+      return ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
+    });
   }
 
   // The first NVENC encode fails with the error output, and every later encode succeeds.
   private static ScriptedProcessLauncher launcherFailingNvencOnceWith(String errorOutput) {
     var failed = new AtomicBoolean();
-    return ScriptedProcessLauncher.forCommands(
-        (command, _) -> {
-          if (command.contains("h264_nvenc") && failed.compareAndSet(false, true)) {
-            return ScriptedProcess.builder()
-                .output(new byte[0])
-                .exitCode(1)
-                .stderr(errorOutput)
-                .build();
-          }
+    return ScriptedProcessLauncher.forCommands((command, _) -> {
+      if (command.contains("h264_nvenc") && failed.compareAndSet(false, true)) {
+        return ScriptedProcess.builder()
+            .output(new byte[0])
+            .exitCode(1)
+            .stderr(errorOutput)
+            .build();
+      }
 
-          return ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
-        });
+      return ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
+    });
   }
 
   private static VariantJob encodeJob() {
@@ -536,11 +534,10 @@ class TranscodeWorkerHardwareEncoderFailureTest {
   private static List<EventCase> eventsOf(ScriptedWorkerRuntime.Connection connection) {
     return connection.events().stream()
         .map(EstablishWorkerSessionRequest::getEventCase)
-        .filter(
-            eventCase ->
-                eventCase != EventCase.REGISTRATION
-                    && eventCase != EventCase.PROBE_CAPACITY_CHANGED
-                    && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
+        .filter(eventCase ->
+            eventCase != EventCase.REGISTRATION
+                && eventCase != EventCase.PROBE_CAPACITY_CHANGED
+                && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
         .toList();
   }
 
@@ -555,10 +552,9 @@ class TranscodeWorkerHardwareEncoderFailureTest {
       ScriptedWorkerRuntime.Connection connection, EventCase eventCase, int count) {
     await()
         .atMost(EVENT_LIMIT)
-        .untilAsserted(
-            () ->
-                assertThat(eventsOf(connection).stream().filter(eventCase::equals))
-                    .hasSizeGreaterThanOrEqualTo(count));
+        .untilAsserted(() ->
+            assertThat(eventsOf(connection).stream().filter(eventCase::equals))
+                .hasSizeGreaterThanOrEqualTo(count));
   }
 
   // An FFmpeg run that has already exited with the exit code after writing the standard output.

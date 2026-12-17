@@ -72,22 +72,20 @@ class InterlacedVideoSignalsTest {
             unary(sps -> sps.header(66).pictureOrderCount(0).dimensions(119, 67))),
         Arguments.of(
             "High with scaling lists, one of which ends early",
-            unary(
-                sps ->
-                    sps.header(100)
-                        .chromaFormat(1)
-                        .scalingLists(8)
-                        .pictureOrderCount(0)
-                        .dimensions(119, 33))),
+            unary(sps ->
+                sps.header(100)
+                    .chromaFormat(1)
+                    .scalingLists(8)
+                    .pictureOrderCount(0)
+                    .dimensions(119, 33))),
         Arguments.of(
             "High 4:4:4 with twelve scaling lists",
-            unary(
-                sps ->
-                    sps.header(244)
-                        .chromaFormat(3)
-                        .scalingLists(12)
-                        .pictureOrderCount(2)
-                        .dimensions(119, 33))),
+            unary(sps ->
+                sps.header(244)
+                    .chromaFormat(3)
+                    .scalingLists(12)
+                    .pictureOrderCount(2)
+                    .dimensions(119, 33))),
         Arguments.of(
             "picture order count type 1 with a reference cycle",
             unary(sps -> sps.header(77).pictureOrderCount(1).dimensions(44, 17))),

@@ -54,15 +54,14 @@ final class SubtitleExtractionFixtures {
     var thrown = new CompletableFuture<Throwable>();
     var extracting =
         Thread.ofVirtual()
-            .start(
-                () -> {
-                  try {
-                    extractor.extract(request);
-                    thrown.complete(new AssertionError("the extraction ended uninterrupted"));
-                  } catch (Throwable failure) {
-                    thrown.complete(failure);
-                  }
-                });
+            .start(() -> {
+              try {
+                extractor.extract(request);
+                thrown.complete(new AssertionError("the extraction ended uninterrupted"));
+              } catch (Throwable failure) {
+                thrown.complete(failure);
+              }
+            });
 
     CompletableFuture.anyOf(stalled.exitAwaited(), thrown).get();
     extracting.interrupt();
@@ -129,12 +128,11 @@ final class SubtitleExtractionFixtures {
   /** Each track's outcome: {@code extracted}, or the reason it failed. */
   static List<String> outcomes(SubtitleExtraction extraction) {
     return extraction.tracks().stream()
-        .map(
-            result ->
-                switch (result) {
-                  case ExtractedSubtitleTrack _, ExtractedPgsTrack _ -> "extracted";
-                  case FailedSubtitleTrack(var reason, _) -> reason.name();
-                })
+        .map(result ->
+            switch (result) {
+              case ExtractedSubtitleTrack _, ExtractedPgsTrack _ -> "extracted";
+              case FailedSubtitleTrack(var reason, _) -> reason.name();
+            })
         .toList();
   }
 

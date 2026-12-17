@@ -170,12 +170,11 @@ class PreviewImageWorkflowTest {
         .containsEntry("needs", List.of(AUTHORIZE_JOB, BUILD_JOB))
         .containsEntry("permissions", Map.of("pull-requests", "write"));
     assertThat(steps)
-        .allSatisfy(
-            step -> {
-              if (step.get("uses") instanceof String action) {
-                assertThat(action).matches(PINNED_ACTION).doesNotStartWith("actions/checkout@");
-              }
-            })
+        .allSatisfy(step -> {
+          if (step.get("uses") instanceof String action) {
+            assertThat(action).matches(PINNED_ACTION).doesNotStartWith("actions/checkout@");
+          }
+        })
         .allSatisfy(
             step -> assertThat(String.valueOf(step.get("run"))).doesNotContain("./", ".github/"));
     assertThat(steps.indexOf(stepNamed(steps, "Load preview image")))
@@ -492,17 +491,15 @@ class PreviewImageWorkflowTest {
   private static Map<String, String> resolve(
       Map<String, Object> variables, Map<String, String> expressions) {
     var resolved = new HashMap<String, String>();
-    variables.forEach(
-        (name, value) ->
-            resolved.put(
-                name,
-                EXPRESSION
-                    .matcher(value.toString())
-                    .replaceAll(
-                        match -> {
-                          assertThat(expressions).containsKey(match.group(1));
-                          return expressions.get(match.group(1));
-                        })));
+    variables.forEach((name, value) ->
+        resolved.put(
+            name,
+            EXPRESSION
+                .matcher(value.toString())
+                .replaceAll(match -> {
+                  assertThat(expressions).containsKey(match.group(1));
+                  return expressions.get(match.group(1));
+                })));
     return resolved;
   }
 

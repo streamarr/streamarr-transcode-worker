@@ -259,11 +259,10 @@ class TranscodeWorkerDynamicRangeTest {
 
       assertThat(runtime.connection().results())
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
-                assertThat(result.hasMedia()).as("the worker reports a successful probe").isTrue();
-              });
+          .satisfies(result -> {
+            assertThat(result.getProbeAttemptId()).isEqualTo(request.getProbeAttemptId());
+            assertThat(result.hasMedia()).as("the worker reports a successful probe").isTrue();
+          });
       return runtime.connection().results().getFirst().getMedia().getStreams(0);
     }
   }

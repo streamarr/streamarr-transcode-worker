@@ -168,11 +168,10 @@ class WorkerProbeCodecStringTest {
 
       assertThat(runtime.connection().results())
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.getFailure()).isEqualTo(ProbeFailure.PROBE_FAILURE_UNSPECIFIED);
-                assertThat(result.hasMedia()).isTrue();
-              });
+          .satisfies(result -> {
+            assertThat(result.getFailure()).isEqualTo(ProbeFailure.PROBE_FAILURE_UNSPECIFIED);
+            assertThat(result.hasMedia()).isTrue();
+          });
       return runtime.connection().results().getFirst().getMedia().getStreams(0);
     }
   }

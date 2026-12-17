@@ -314,12 +314,11 @@ class WorkerHealthServerIT {
     var launching = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     var launcher =
-        new ScriptedProcessLauncher(
-            _ -> {
-              launching.countDown();
-              awaitRelease(release);
-              return ScriptedProcessLauncher.runningProcessBuilder().build();
-            });
+        new ScriptedProcessLauncher(_ -> {
+          launching.countDown();
+          awaitRelease(release);
+          return ScriptedProcessLauncher.runningProcessBuilder().build();
+        });
     try (var worker =
             workerBuilder(directory)
                 .runtime(runtime)

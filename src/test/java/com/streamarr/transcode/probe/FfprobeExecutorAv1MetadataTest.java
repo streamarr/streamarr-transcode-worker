@@ -461,7 +461,8 @@ class FfprobeExecutorAv1MetadataTest {
                   answersWithFields(
                           """
                           "side_data_list":[{"side_data_type":"DOVI configuration record",
-                            "dv_profile":8,"dv_bl_signal_compatibility_id":1}],"""
+                            "dv_profile":8,"dv_bl_signal_compatibility_id":1}],\
+                          """
                               + extradata(AV1C))
                       .firstFrames(frames("", "", ""))
                       .firstPackets(
@@ -554,7 +555,8 @@ class FfprobeExecutorAv1MetadataTest {
                               """
                               {"side_data_type":"Dolby Vision Metadata","vdr_rpu_profile":1,
                                "bl_video_full_range_flag":0,"vdr_bit_depth":10,
-                               "el_spatial_resampling_filter_flag":0,"disable_residual_flag":1}"""))
+                               "el_spatial_resampling_filter_flag":0,"disable_residual_flag":1}\
+                              """))
                       .firstPackets(packets(temporalUnit(rpuObu(profile100Emdf().build()))))
                       .build())
               .getStreams(0);

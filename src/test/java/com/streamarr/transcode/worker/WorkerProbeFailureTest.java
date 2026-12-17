@@ -93,11 +93,10 @@ class WorkerProbeFailureTest {
       assertThat(connection.results())
           .hasSize(2)
           .last()
-          .satisfies(
-              result -> {
-                assertThat(result.getProbeAttemptId()).isEqualTo(next.getProbeAttemptId());
-                assertThat(result.hasMedia()).isTrue();
-              });
+          .satisfies(result -> {
+            assertThat(result.getProbeAttemptId()).isEqualTo(next.getProbeAttemptId());
+            assertThat(result.hasMedia()).isTrue();
+          });
     }
   }
 }

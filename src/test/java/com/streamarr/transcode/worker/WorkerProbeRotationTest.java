@@ -91,10 +91,10 @@ class WorkerProbeRotationTest {
 
   private static String matrix(String firstRow, String secondRow) {
     return """
-        00000000: %s
-        00000001: %s
-        00000002: 0 0 1073741824
-        """
+    00000000: %s
+    00000001: %s
+    00000002: 0 0 1073741824
+    """
         .formatted(firstRow, secondRow);
   }
 

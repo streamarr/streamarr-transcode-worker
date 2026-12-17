@@ -29,16 +29,14 @@ final class FirstPacketSamples {
 
     var lengthSize = syntax.lengthSize(extradata.get());
     return FirstPackets.of(stream)
-        .map(
-            packets ->
-                packets.stream()
-                    .map(
-                        bytes ->
-                            lengthSize.isPresent()
-                                ? lengthPrefixed(bytes, lengthSize.get())
-                                : NalUnits.annexB(bytes))
-                    .map(sample -> reachingDecoder(sample, syntax))
-                    .toList());
+        .map(packets ->
+            packets.stream()
+                .map(bytes ->
+                    lengthSize.isPresent()
+                        ? lengthPrefixed(bytes, lengthSize.get())
+                        : NalUnits.annexB(bytes))
+                .map(sample -> reachingDecoder(sample, syntax))
+                .toList());
   }
 
   /**

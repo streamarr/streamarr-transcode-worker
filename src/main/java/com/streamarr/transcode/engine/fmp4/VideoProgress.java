@@ -93,10 +93,9 @@ final class VideoProgress {
 
   private long leastLead() {
     return encodedFrameRate
-        .map(
-            rate ->
-                Math.ceilDiv(
-                    FRAMES_OF_AN_ENCODES_LEAD * timescale * rate.denominator(), rate.numerator()))
+        .map(rate ->
+            Math.ceilDiv(
+                FRAMES_OF_AN_ENCODES_LEAD * timescale * rate.denominator(), rate.numerator()))
         .orElse(0L);
   }
 

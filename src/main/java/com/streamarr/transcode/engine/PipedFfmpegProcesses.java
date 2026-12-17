@@ -150,12 +150,11 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
   private void endTheEncodingFfmpegIfTheCopyingFfmpegFails() {
     copiedWhole.set(true);
     copy.onExit()
-        .thenAccept(
-            exited -> {
-              if (exited.exitValue() != 0) {
-                endTheEncodingFfmpeg();
-              }
-            });
+        .thenAccept(exited -> {
+          if (exited.exitValue() != 0) {
+            endTheEncodingFfmpeg();
+          }
+        });
   }
 
   // As in transferCopy, the failure is set before the encoding FFmpeg's input ends, and decides
@@ -177,12 +176,11 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
     handle
         .onExit()
         .completeOnTimeout(handle, gracePeriod.toNanos(), TimeUnit.NANOSECONDS)
-        .thenAccept(
-            ended -> {
-              if (ended.isAlive()) {
-                ended.destroyForcibly();
-              }
-            });
+        .thenAccept(ended -> {
+          if (ended.isAlive()) {
+            ended.destroyForcibly();
+          }
+        });
   }
 
   private static void endInput(OutputStream encoded) {

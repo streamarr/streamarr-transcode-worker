@@ -170,9 +170,8 @@ public record SyntheticSequenceHeader(
     }
 
     bits.put(1, colourDescription.isPresent() ? 1 : 0);
-    colourDescription.ifPresent(
-        colour ->
-            bits.put(8, colour.primaries()).put(8, colour.transfer()).put(8, colour.matrix()));
+    colourDescription.ifPresent(colour ->
+        bits.put(8, colour.primaries()).put(8, colour.transfer()).put(8, colour.matrix()));
     var srgb = colourDescription.equals(Optional.of(new ColourDescription(1, 13, 0)));
     if (monochrome) {
       bits.put(1, 0);

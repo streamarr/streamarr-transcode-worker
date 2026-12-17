@@ -2001,11 +2001,10 @@ class FfprobeExecutorBitrateScanTest {
 
       if (arguments.contains("stream=index,extradata")) {
         var described = new StringBuilder();
-        extradata.forEach(
-            (index, hex) ->
-                described
-                    .append(described.isEmpty() ? "" : ",")
-                    .append("{\"index\":%d,\"extradata\":\"%s\"}".formatted(index, dump(hex))));
+        extradata.forEach((index, hex) ->
+            described
+                .append(described.isEmpty() ? "" : ",")
+                .append("{\"index\":%d,\"extradata\":\"%s\"}".formatted(index, dump(hex))));
         return new ScriptedProcess("{\"streams\":[" + described + "]}", "", 0);
       }
 

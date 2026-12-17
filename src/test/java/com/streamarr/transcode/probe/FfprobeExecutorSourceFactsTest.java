@@ -275,8 +275,8 @@ class FfprobeExecutorSourceFactsTest {
 
   private static String mp4Output(String stream, String formatFields) {
     return """
-        {"streams":[%s],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"%s}}
-        """
+    {"streams":[%s],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"%s}}
+    """
         .formatted(stream, formatFields);
   }
 }

@@ -90,24 +90,22 @@ final class ListedFrameRates {
 
     return RATES.stream()
         .filter(listed -> !listed.isLessThan(RATE_23_976))
-        .flatMap(
-            listed -> {
-              var quotient = rate.dividedBy(listed);
-              var divisor = quotient.roundHalfEven();
-              if (divisor.compareTo(SMALLEST_DIVISOR) < 0
-                  || divisor.compareTo(LARGEST_DIVISOR) > 0) {
-                return Stream.<Candidate>empty();
-              }
+        .flatMap(listed -> {
+          var quotient = rate.dividedBy(listed);
+          var divisor = quotient.roundHalfEven();
+          if (divisor.compareTo(SMALLEST_DIVISOR) < 0 || divisor.compareTo(LARGEST_DIVISOR) > 0) {
+            return Stream.<Candidate>empty();
+          }
 
-              var whole = new ExactFraction(divisor, BigInteger.ONE);
-              var error = quotient.minus(whole).abs().dividedBy(whole);
-              if (error.isGreaterThan(DECIMATION_TOLERANCE)) {
-                return Stream.<Candidate>empty();
-              }
+          var whole = new ExactFraction(divisor, BigInteger.ONE);
+          var error = quotient.minus(whole).abs().dividedBy(whole);
+          if (error.isGreaterThan(DECIMATION_TOLERANCE)) {
+            return Stream.<Candidate>empty();
+          }
 
-              return Stream.of(
-                  new Candidate(listed, error.times(ERROR_STEPS_PER_UNIT).roundHalfEven()));
-            })
+          return Stream.of(
+              new Candidate(listed, error.times(ERROR_STEPS_PER_UNIT).roundHalfEven()));
+        })
         .min(
             Comparator.comparing(Candidate::errorSteps)
                 .thenComparing(Candidate::listed, Comparator.reverseOrder()))

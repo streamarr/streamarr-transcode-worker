@@ -392,15 +392,14 @@ final class WorkerVariantJobMapper {
         AudioRenditions.builder()
             .defaultTrackStreamIndex(decision.getAudioRenditions().getDefaultTrackStreamIndex());
     renditionDecisions(decision)
-        .forEach(
-            (streamIndex, rendition) ->
-                renditions.rendition(
-                    AudioRendition.builder()
-                        .streamIndex(streamIndex)
-                        .decision(rendition)
-                        .sourceAudio(chosenAudio.renditionAudio(streamIndex))
-                        .firstSample(chosenAudio.renditionFirstSample(streamIndex))
-                        .build()));
+        .forEach((streamIndex, rendition) ->
+            renditions.rendition(
+                AudioRendition.builder()
+                    .streamIndex(streamIndex)
+                    .decision(rendition)
+                    .sourceAudio(chosenAudio.renditionAudio(streamIndex))
+                    .firstSample(chosenAudio.renditionFirstSample(streamIndex))
+                    .build()));
     return Optional.of(renditions.build());
   }
 
@@ -430,9 +429,8 @@ final class WorkerVariantJobMapper {
     }
 
     var decisions = new TreeMap<Integer, AudioDecision>();
-    byStreamIndex.forEach(
-        (streamIndex, rendition) ->
-            decisions.put(streamIndex, renditionDecision(streamIndex, rendition)));
+    byStreamIndex.forEach((streamIndex, rendition) ->
+        decisions.put(streamIndex, renditionDecision(streamIndex, rendition)));
     requireAnAudioEncodeInTheModeExactlyWhenARenditionEncodes(decision, decisions);
     return decisions;
   }

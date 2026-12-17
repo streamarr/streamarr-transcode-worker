@@ -53,13 +53,10 @@ class ReleaseConfigurationTest {
         .containsEntry("include-component-in-tag", false)
         .containsEntry("include-v-in-tag", true);
     assertThat((List<?>) worker.get("changelog-sections"))
-        .anySatisfy(
-            section ->
-                assertThat(section).isEqualTo(Map.of("type", "behavioral", "section", "Changes")))
-        .anySatisfy(
-            section ->
-                assertThat(section)
-                    .isEqualTo(Map.of("type", "structural", "section", "Refactoring")));
+        .anySatisfy(section ->
+            assertThat(section).isEqualTo(Map.of("type", "behavioral", "section", "Changes")))
+        .anySatisfy(section ->
+            assertThat(section).isEqualTo(Map.of("type", "structural", "section", "Refactoring")));
     assertThat(config)
         .containsEntry(
             "group-pull-request-title-pattern", "chore${scope}: release${component} ${version}");

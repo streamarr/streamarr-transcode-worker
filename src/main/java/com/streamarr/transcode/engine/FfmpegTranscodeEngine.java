@@ -274,10 +274,9 @@ public class FfmpegTranscodeEngine {
   // decode to the codec's pre-echo of the track's start.
   private static Map<Integer, Integer> droppedPrimingSamplesOf(TranscodeRequest request) {
     return request.transcodeDecision().renditions().stream()
-        .flatMap(
-            rendition ->
-                droppedPrimingSamplesOf(rendition).stream()
-                    .map(samples -> Map.entry(rendition.streamIndex(), samples)))
+        .flatMap(rendition ->
+            droppedPrimingSamplesOf(rendition).stream()
+                .map(samples -> Map.entry(rendition.streamIndex(), samples)))
         .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
   }
 
@@ -289,14 +288,12 @@ public class FfmpegTranscodeEngine {
     return rendition
         .firstSample()
         .filter(firstSample -> firstSample.ticks() < 0)
-        .map(
-            firstSample ->
-                rendition
-                    .sourceAudio()
-                    .flatMap(
-                        source ->
-                            CopiedOpusPackets.samplesBeforeZero(firstSample, source.firstPackets()))
-                    .orElse(EVERY_PRIMING_SAMPLE));
+        .map(firstSample ->
+            rendition
+                .sourceAudio()
+                .flatMap(source ->
+                    CopiedOpusPackets.samplesBeforeZero(firstSample, source.firstPackets()))
+                .orElse(EVERY_PRIMING_SAMPLE));
   }
 
   private static Set<Integer> copiedRenditionStreamIndexesOf(TranscodeRequest request) {

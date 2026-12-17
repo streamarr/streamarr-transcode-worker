@@ -243,10 +243,9 @@ class TranscodeCapabilityServiceSubtitleBurnInTest {
   @DisplayName("Should list no format when FFmpeg's decoder list cannot start")
   void shouldListNoFormatWhenFfmpegsDecoderListCannotStart() {
     var service =
-        serviceWhoseDecoderListIs(
-            () -> {
-              throw new IOException("Cannot run program");
-            });
+        serviceWhoseDecoderListIs(() -> {
+          throw new IOException("Cannot run program");
+        });
 
     service.detectCapabilities();
 

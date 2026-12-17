@@ -129,14 +129,12 @@ final class SourceStreamObservation {
     return observedStreams(_ -> true)
         .map(ObservedSourceStream::sourceIndex)
         .distinct()
-        .map(
-            source ->
-                Optional.ofNullable(copied.get(source))
-                    .map(
-                        packetsRead ->
-                            endingWithDecodedSamples(
-                                packetsRead, decoded.getOrDefault(source, packetsRead)))
-                    .orElseGet(() -> decoded.get(source)))
+        .map(source ->
+            Optional.ofNullable(copied.get(source))
+                .map(packetsRead ->
+                    endingWithDecodedSamples(
+                        packetsRead, decoded.getOrDefault(source, packetsRead)))
+                .orElseGet(() -> decoded.get(source)))
         .toList();
   }
 
@@ -153,13 +151,12 @@ final class SourceStreamObservation {
             .filter(entry -> outputStream.test(entry.getKey()))
             .filter(entry -> timeBases.containsKey(entry.getKey()))
             .filter(entry -> sourceIndexes.containsKey(entry.getKey()))
-            .flatMap(
-                entry ->
-                    observed(
-                        sourceIndexes.get(entry.getKey()),
-                        timeBases.get(entry.getKey()),
-                        entry.getValue())
-                        .stream());
+            .flatMap(entry ->
+                observed(
+                    sourceIndexes.get(entry.getKey()),
+                    timeBases.get(entry.getKey()),
+                    entry.getValue())
+                    .stream());
   }
 
   private static ObservedSourceStream endingWithDecodedSamples(

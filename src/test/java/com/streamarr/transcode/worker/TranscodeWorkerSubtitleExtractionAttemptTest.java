@@ -620,12 +620,11 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
   @RequiredArgsConstructor
   private enum EndedAttempt {
     THE_WORKER_NEVER_STARTED((_, _) -> {}),
-    THE_SERVER_HAS_ANSWERED(
-        (connection, request) -> {
-          connection.deliver(startExtraction(targetOf(connection), request));
-          connection.awaitAnsweredSubtitleReportCall();
-          connection.awaitSubtitleAttemptThreads();
-        });
+    THE_SERVER_HAS_ANSWERED((connection, request) -> {
+      connection.deliver(startExtraction(targetOf(connection), request));
+      connection.awaitAnsweredSubtitleReportCall();
+      connection.awaitSubtitleAttemptThreads();
+    });
 
     private final Ending ending;
 

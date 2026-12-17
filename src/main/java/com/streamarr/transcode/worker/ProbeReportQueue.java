@@ -46,11 +46,9 @@ final class ProbeReportQueue {
   void discard(UUID probeAttemptId) {
     waiting
         .values()
-        .forEach(
-            reports ->
-                reports.removeIf(
-                    report ->
-                        fromProto(report.getResult().getProbeAttemptId()).equals(probeAttemptId)));
+        .forEach(reports ->
+            reports.removeIf(report ->
+                fromProto(report.getResult().getProbeAttemptId()).equals(probeAttemptId)));
   }
 
   void clear() {

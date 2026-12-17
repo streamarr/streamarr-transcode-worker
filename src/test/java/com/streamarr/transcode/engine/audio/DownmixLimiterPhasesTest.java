@@ -89,9 +89,8 @@ class DownmixLimiterPhasesTest {
 
     assertThat(secondStage).hasSize(4);
     IntStream.range(0, 4)
-        .forEach(
-            phase ->
-                assertThat(secondStage.get(phase)).containsExactly(AnnexTwoMeter.PHASES[phase]));
+        .forEach(phase ->
+            assertThat(secondStage.get(phase)).containsExactly(AnnexTwoMeter.PHASES[phase]));
   }
 
   // The group delay at a fraction of the sample rate: Re(Σ n h[n] e^-jwn / Σ h[n] e^-jwn).

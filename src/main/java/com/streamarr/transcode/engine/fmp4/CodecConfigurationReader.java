@@ -310,10 +310,9 @@ final class CodecConfigurationReader {
     var configuration =
         DolbyVisionRecord.recordsAmong(children.children()).stream()
             .findFirst()
-            .orElseThrow(
-                () ->
-                    FragmentedMp4Exception.malformed(
-                        "dvh1 holds no Dolby Vision configuration record"));
+            .orElseThrow(() ->
+                FragmentedMp4Exception.malformed(
+                    "dvh1 holds no Dolby Vision configuration record"));
     var codecString =
         String.format(
             Locale.ROOT, "dvh1.%02d.%02d", configuration.profile(), configuration.level());

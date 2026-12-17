@@ -1116,12 +1116,11 @@ class FragmentedMp4RpuMoverTest {
         read[0] = true;
         Mp4Stream.read(Mp4Stream.readerOf(copy)).fragments().stream()
             .flatMap(fragment -> fragment.videoSamples().stream())
-            .map(
-                sample ->
-                    packetIn(TRACK_TIME_BASE)
-                        .keyframe(!BoxFields.isSet(sample.flags(), NON_SYNC_SAMPLE))
-                        .duration(sample.duration())
-                        .build())
+            .map(sample ->
+                packetIn(TRACK_TIME_BASE)
+                    .keyframe(!BoxFields.isSet(sample.flags(), NON_SYNC_SAMPLE))
+                    .duration(sample.duration())
+                    .build())
             .forEach(remaining::add);
       }
 
@@ -1161,24 +1160,22 @@ class FragmentedMp4RpuMoverTest {
 
   private static List<String> bytesOf(Fragment fragment, List<Sample> samples) {
     return samples.stream()
-        .map(
-            sample ->
-                HexFormat.of()
-                    .formatHex(
-                        fragment.mediaDataBox(),
-                        sample.mediaDataPosition(),
-                        sample.mediaDataPosition() + Math.toIntExact(sample.size())))
+        .map(sample ->
+            HexFormat.of()
+                .formatHex(
+                    fragment.mediaDataBox(),
+                    sample.mediaDataPosition(),
+                    sample.mediaDataPosition() + Math.toIntExact(sample.size())))
         .toList();
   }
 
   // Every sample's track, decode time, composition offset, duration and flags, in order.
   private static List<SampleTiming> timingOf(byte[] stream) throws IOException {
     return Mp4Stream.read(Mp4Stream.readerOf(stream)).fragments().stream()
-        .flatMap(
-            fragment ->
-                Stream.concat(
-                    fragment.videoSamples().stream().map(sample -> SampleTiming.of(true, sample)),
-                    fragment.audioSamples().stream().map(sample -> SampleTiming.of(false, sample))))
+        .flatMap(fragment ->
+            Stream.concat(
+                fragment.videoSamples().stream().map(sample -> SampleTiming.of(true, sample)),
+                fragment.audioSamples().stream().map(sample -> SampleTiming.of(false, sample))))
         .toList();
   }
 
@@ -1205,9 +1202,8 @@ class FragmentedMp4RpuMoverTest {
   private static List<String> moofChildrenOtherThanTrafsOf(byte[] stream) throws IOException {
     return Mp4Stream.read(Mp4Stream.readerOf(stream)).fragments().stream()
         .map(fragment -> fragment.boxes().getFirst())
-        .flatMap(
-            moof ->
-                new BoxView("moof", ByteBuffer.wrap(moof, 8, moof.length - 8)).children().stream())
+        .flatMap(moof ->
+            new BoxView("moof", ByteBuffer.wrap(moof, 8, moof.length - 8)).children().stream())
         .filter(child -> !child.type().equals("traf"))
         .map(child -> child.type() + " " + HexFormat.of().formatHex(bytesOf(child.body())))
         .toList();

@@ -197,20 +197,18 @@ final class DynamicRangeReader {
     var header = inFrames.get().firstHeader();
     return Optional.of(
         fromPackets
-            .map(
-                packets ->
-                    new RpuObservation(
-                        Presence.PRESENCE_PRESENT,
-                        header,
-                        packets.placement(),
-                        packets.enhancementLayer(),
-                        packets.level6()))
-            .orElseGet(
-                () ->
-                    new RpuObservation(
-                        Presence.PRESENCE_PRESENT,
-                        header,
-                        DolbyVisionRpuPlacement.DOLBY_VISION_RPU_PLACEMENT_UNSPECIFIED)));
+            .map(packets ->
+                new RpuObservation(
+                    Presence.PRESENCE_PRESENT,
+                    header,
+                    packets.placement(),
+                    packets.enhancementLayer(),
+                    packets.level6()))
+            .orElseGet(() ->
+                new RpuObservation(
+                    Presence.PRESENCE_PRESENT,
+                    header,
+                    DolbyVisionRpuPlacement.DOLBY_VISION_RPU_PLACEMENT_UNSPECIFIED)));
   }
 
   // A decoder hides where an RPU sits in its sample.

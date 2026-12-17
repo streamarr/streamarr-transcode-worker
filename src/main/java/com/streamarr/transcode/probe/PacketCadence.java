@@ -89,12 +89,8 @@ final class PacketCadence {
             tenthPercentile.dividedBy(ExactFraction.of(4)));
     var cluster =
         intervals.stream()
-            .filter(
-                interval ->
-                    !ExactFraction.of(interval)
-                        .minus(tenthPercentile)
-                        .abs()
-                        .isGreaterThan(tolerance))
+            .filter(interval ->
+                !ExactFraction.of(interval).minus(tenthPercentile).abs().isGreaterThan(tolerance))
             .toList();
     var exactRate = ExactFraction.of(mostCommon(cluster)).times(timeBase).reciprocal();
     if (exactRate.isInteger()) {

@@ -121,18 +121,17 @@ public final class SegmentAssembler {
     this.droppedPrimingSamples = Map.copyOf(droppedPrimingSamples);
     this.renditions =
         IntStream.range(0, renditionStreamIndexes.size())
-            .mapToObj(
-                index ->
-                    RenditionAssembler.builder()
-                        .streamIndex(renditionStreamIndexes.get(index))
-                        .soundTrack(index)
-                        .intervals(intervals)
-                        .startSequenceNumber(startSequenceNumber)
-                        .maximumSegmentBytes(maximumSegmentBytes)
-                        .copiedOrigin(
-                            Optional.ofNullable(
-                                copiedRenditionOrigins.get(renditionStreamIndexes.get(index))))
-                        .build())
+            .mapToObj(index ->
+                RenditionAssembler.builder()
+                    .streamIndex(renditionStreamIndexes.get(index))
+                    .soundTrack(index)
+                    .intervals(intervals)
+                    .startSequenceNumber(startSequenceNumber)
+                    .maximumSegmentBytes(maximumSegmentBytes)
+                    .copiedOrigin(
+                        Optional.ofNullable(
+                            copiedRenditionOrigins.get(renditionStreamIndexes.get(index))))
+                    .build())
             .toList();
   }
 
@@ -357,11 +356,9 @@ public final class SegmentAssembler {
   private Closing closingOfRewritten(Fragment fragment) {
     audio
         .add(fragment)
-        .ifPresent(
-            sample ->
-                video.addAudioArrival(
-                    sample.presentationTime(),
-                    fragment.tracks().audio().orElseThrow().timescale()));
+        .ifPresent(sample ->
+            video.addAudioArrival(
+                sample.presentationTime(), fragment.tracks().audio().orElseThrow().timescale()));
     video.add(fragment);
     return switch (grouper.accept(fragment)) {
       case NothingClosed _ -> Closing.of(closeEveryCompleted());

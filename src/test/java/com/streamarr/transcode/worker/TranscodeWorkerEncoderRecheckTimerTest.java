@@ -91,18 +91,17 @@ class TranscodeWorkerEncoderRecheckTimerTest {
       throws Exception {
     var softwareOutput = bytesOf(ENCODED_RECORDING);
     var launcher =
-        ScriptedProcessLauncher.forCommands(
-            (command, _) -> {
-              if (command.contains("h264_nvenc")) {
-                return nvencLosingItsDevice();
-              }
+        ScriptedProcessLauncher.forCommands((command, _) -> {
+          if (command.contains("h264_nvenc")) {
+            return nvencLosingItsDevice();
+          }
 
-              return ScriptedProcess.builder()
-                  .output(softwareOutput)
-                  .pauseAfter(endOfFragment(softwareOutput, 1))
-                  .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                  .build();
-            });
+          return ScriptedProcess.builder()
+              .output(softwareOutput)
+              .pauseAfter(endOfFragment(softwareOutput, 1))
+              .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+              .build();
+        });
     var failed = encodeJob();
     var running = encodeJob();
 
@@ -171,17 +170,15 @@ class TranscodeWorkerEncoderRecheckTimerTest {
     when(engine.hasWithdrawnEncoders()).thenReturn(true);
     when(engine.recheckWithdrawnEncoders())
         .thenThrow(new IllegalStateException("scripted recheck failure"))
-        .thenAnswer(
-            _ -> {
-              recheckedAfterAFailure.countDown();
-              return false;
-            });
+        .thenAnswer(_ -> {
+          recheckedAfterAFailure.countDown();
+          return false;
+        });
     doThrow(new IllegalStateException("scripted retest failure"))
-        .doAnswer(
-            _ -> {
-              retestedAfterAFailure.countDown();
-              return null;
-            })
+        .doAnswer(_ -> {
+          retestedAfterAFailure.countDown();
+          return null;
+        })
         .when(engine)
         .retestUnfinishedGpuReshapeTestEncodes();
 

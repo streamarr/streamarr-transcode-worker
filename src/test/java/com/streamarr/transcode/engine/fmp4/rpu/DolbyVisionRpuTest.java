@@ -219,12 +219,11 @@ class DolbyVisionRpuTest {
     assertThat(mapping.xPartitionsMinus1()).isZero();
     assertThat(mapping.yPartitionsMinus1()).isZero();
     assertThat(mapping.curves())
-        .allSatisfy(
-            curve -> {
-              assertThat(curve.pivots()).containsExactly(0, 1023);
-              assertThat(curve.pieces())
-                  .containsExactly(new Polynomial(0, List.of(0L, 1L), List.of(0L, 0L)));
-            });
+        .allSatisfy(curve -> {
+          assertThat(curve.pivots()).containsExactly(0, 1023);
+          assertThat(curve.pieces())
+              .containsExactly(new Polynomial(0, List.of(0L, 1L), List.of(0L, 0L)));
+        });
     var signal = converted.dmData().orElseThrow().signal().orElseThrow();
     assertThat(signal.yccToRgbCoefficients()).isEqualTo(PROFILE_81_YCC_TO_RGB);
     assertThat(signal.yccToRgbOffsets()).isEqualTo(PROFILE_81_YCC_TO_RGB_OFFSETS);

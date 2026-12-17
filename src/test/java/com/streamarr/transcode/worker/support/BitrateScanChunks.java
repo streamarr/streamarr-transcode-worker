@@ -144,10 +144,9 @@ public final class BitrateScanChunks {
   public static Map<Integer, IntervalCounts> joined(
       @NonNull List<Map<Integer, IntervalCounts>> chunks) {
     var joined = new LinkedHashMap<Integer, IntervalCounts>();
-    chunks.forEach(
-        chunk ->
-            chunk.forEach(
-                (stream, counts) -> joined.merge(stream, counts, IntervalCounts::followedBy)));
+    chunks.forEach(chunk ->
+        chunk.forEach(
+            (stream, counts) -> joined.merge(stream, counts, IntervalCounts::followedBy)));
     return joined;
   }
 }

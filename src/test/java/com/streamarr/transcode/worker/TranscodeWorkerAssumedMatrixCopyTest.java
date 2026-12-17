@@ -78,11 +78,10 @@ class TranscodeWorkerAssumedMatrixCopyTest {
       startVariant(connection, job.build());
       await()
           .atMost(Duration.ofSeconds(10))
-          .until(
-              () ->
-                  connection.events().stream()
-                      .anyMatch(
-                          event -> event.hasJobAttemptCompleted() || event.hasJobAttemptFailed()));
+          .until(() ->
+              connection.events().stream()
+                  .anyMatch(
+                      event -> event.hasJobAttemptCompleted() || event.hasJobAttemptFailed()));
 
       assertThat(connection.events()).noneMatch(EstablishWorkerSessionRequest::hasJobAttemptFailed);
       assertThat(connection.registration().getCapabilities().getBitstreamRewritesList())
@@ -134,10 +133,9 @@ class TranscodeWorkerAssumedMatrixCopyTest {
       startVariant(connection, job.build());
       await()
           .atMost(Duration.ofSeconds(10))
-          .until(
-              () ->
-                  connection.events().stream()
-                      .anyMatch(EstablishWorkerSessionRequest::hasJobAttemptFailed));
+          .until(() ->
+              connection.events().stream()
+                  .anyMatch(EstablishWorkerSessionRequest::hasJobAttemptFailed));
 
       assertThat(
               connection.events().stream()
@@ -171,10 +169,9 @@ class TranscodeWorkerAssumedMatrixCopyTest {
       startVariant(connection, job.build());
       await()
           .atMost(Duration.ofSeconds(10))
-          .until(
-              () ->
-                  connection.events().stream()
-                      .anyMatch(EstablishWorkerSessionRequest::hasJobAttemptFailed));
+          .until(() ->
+              connection.events().stream()
+                  .anyMatch(EstablishWorkerSessionRequest::hasJobAttemptFailed));
 
       assertThat(
               connection.events().stream()

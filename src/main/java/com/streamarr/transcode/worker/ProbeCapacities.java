@@ -126,14 +126,13 @@ final class ProbeCapacities {
 
   /** Frees the unit of a probe that ended, and grows the background limit when it was busy. */
   void release(@NonNull CountedProbe probe) {
-    changeCapacities(
-        () -> {
-          var inUse = backgroundUnitsInUse();
-          end(probe);
-          if (backgroundUnitsInUse() < inUse && isGrowthAllowed()) {
-            grow(inUse);
-          }
-        });
+    changeCapacities(() -> {
+      var inUse = backgroundUnitsInUse();
+      end(probe);
+      if (backgroundUnitsInUse() < inUse && isGrowthAllowed()) {
+        grow(inUse);
+      }
+    });
   }
 
   /**
@@ -143,22 +142,21 @@ final class ProbeCapacities {
    * it.
    */
   void probeTimedOut(@NonNull CountedProbe probe) {
-    changeCapacities(
-        () -> {
-          if (!loadsTheBackgroundUnits(probe.kind())) {
-            return;
-          }
+    changeCapacities(() -> {
+      if (!loadsTheBackgroundUnits(probe.kind())) {
+        return;
+      }
 
-          if (isTimeoutBrakeDue(probe)) {
-            brake();
-            latestBrakeForTimedOutProbe = true;
-            return;
-          }
+      if (isTimeoutBrakeDue(probe)) {
+        brake();
+        latestBrakeForTimedOutProbe = true;
+        return;
+      }
 
-          if (latestBrakeForTimedOutProbe && probe.brakesAppliedAtStart() < brakesApplied) {
-            showCongestion(probe);
-          }
-        });
+      if (latestBrakeForTimedOutProbe && probe.brakesAppliedAtStart() < brakesApplied) {
+        showCongestion(probe);
+      }
+    });
   }
 
   /** Frees the unit of a probe that the server cancelled at the probe timeout, and never grows. */
@@ -169,68 +167,64 @@ final class ProbeCapacities {
   // A job attempt that starts clears background probes from the host while its viewer waits. It
   // counts once, from its first start: a held encode's search starts it before its encode does.
   void jobAttemptStarted(@NonNull UUID jobAttemptId) {
-    changeCapacities(
-        () -> {
-          if (jobAttempts.putIfAbsent(jobAttemptId, new ProductionSpeedWindow(clock)) != null) {
-            return;
-          }
+    changeCapacities(() -> {
+      if (jobAttempts.putIfAbsent(jobAttemptId, new ProductionSpeedWindow(clock)) != null) {
+        return;
+      }
 
-          keyframePacketScanCapacity = 0;
-          brake();
-        });
+      keyframePacketScanCapacity = 0;
+      brake();
+    });
   }
 
   void jobAttemptEnded(@NonNull UUID jobAttemptId) {
-    changeCapacities(
-        () -> {
-          jobAttempts.remove(jobAttemptId);
-          slowJobAttempts.remove(jobAttemptId);
-          if (jobAttempts.isEmpty()) {
-            lastJobAttemptEndNanos = OptionalLong.of(clock.nanoTime());
-          }
-        });
+    changeCapacities(() -> {
+      jobAttempts.remove(jobAttemptId);
+      slowJobAttempts.remove(jobAttemptId);
+      if (jobAttempts.isEmpty()) {
+        lastJobAttemptEndNanos = OptionalLong.of(clock.nanoTime());
+      }
+    });
   }
 
   /** Judges the job attempt's production speed, and brakes once per window while it is slow. */
   void mediaSegmentProduced(@NonNull UUID jobAttemptId, @NonNull ProductionTiming timing) {
-    changeCapacities(
-        () -> {
-          var window = jobAttempts.get(jobAttemptId);
-          if (window == null) {
-            return;
-          }
+    changeCapacities(() -> {
+      var window = jobAttempts.get(jobAttemptId);
+      if (window == null) {
+        return;
+      }
 
-          window.add(timing);
-          var speed = window.judgedSpeed();
-          if (speed.isEmpty()) {
-            return;
-          }
+      window.add(timing);
+      var speed = window.judgedSpeed();
+      if (speed.isEmpty()) {
+        return;
+      }
 
-          if (speed.getAsDouble() >= SPEED_FLOOR) {
-            slowJobAttempts.remove(jobAttemptId);
-            return;
-          }
+      if (speed.getAsDouble() >= SPEED_FLOOR) {
+        slowJobAttempts.remove(jobAttemptId);
+        return;
+      }
 
-          slowJobAttempts.add(jobAttemptId);
-          if (hasBeenSinceLastBrake(MINIMUM_INTERVAL_BETWEEN_BRAKES)) {
-            brake();
-          }
-        });
+      slowJobAttempts.add(jobAttemptId);
+      if (hasBeenSinceLastBrake(MINIMUM_INTERVAL_BETWEEN_BRAKES)) {
+        brake();
+      }
+    });
   }
 
   /** Reopens keyframe packet scans once no job attempt has run for 30 s. */
   void reopenKeyframePacketScansWhenIdle() {
-    changeCapacities(
-        () -> {
-          if (keyframePacketScanCapacity > 0 || !jobAttempts.isEmpty()) {
-            return;
-          }
+    changeCapacities(() -> {
+      if (keyframePacketScanCapacity > 0 || !jobAttempts.isEmpty()) {
+        return;
+      }
 
-          var idleSince = lastJobAttemptEndNanos.orElseThrow();
-          if (clock.since(idleSince).compareTo(IDLE_BEFORE_KEYFRAME_PACKET_SCANS) >= 0) {
-            keyframePacketScanCapacity = IDLE_KEYFRAME_PACKET_SCAN_CAPACITY;
-          }
-        });
+      var idleSince = lastJobAttemptEndNanos.orElseThrow();
+      if (clock.since(idleSince).compareTo(IDLE_BEFORE_KEYFRAME_PACKET_SCANS) >= 0) {
+        keyframePacketScanCapacity = IDLE_KEYFRAME_PACKET_SCAN_CAPACITY;
+      }
+    });
   }
 
   /** The brakes since the previous call. */

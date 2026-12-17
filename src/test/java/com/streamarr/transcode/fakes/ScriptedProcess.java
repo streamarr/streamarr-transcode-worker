@@ -641,10 +641,9 @@ public final class ScriptedProcess extends Process {
   }
 
   private IOException readFailure() {
-    uncheckedReadFailure.ifPresent(
-        failure -> {
-          throw failure;
-        });
+    uncheckedReadFailure.ifPresent(failure -> {
+      throw failure;
+    });
     return new IOException("scripted read failure at byte " + position);
   }
 

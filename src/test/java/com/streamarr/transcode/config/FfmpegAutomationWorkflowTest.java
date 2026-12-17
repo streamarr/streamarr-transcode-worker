@@ -118,11 +118,10 @@ class FfmpegAutomationWorkflowTest {
         .filter(rule -> matchesRule(rule.path("matchDepNames"), DEPENDENCY))
         .filter(rule -> matchesRule(rule.path("matchPackageNames"), DEPENDENCY))
         .filter(rule -> matchesRule(rule.path("matchUpdateTypes"), updateType))
-        .forEach(
-            rule ->
-                Stream.of("groupName", "automerge", "dependencyDashboardApproval")
-                    .filter(rule::has)
-                    .forEach(property -> policy.set(property, rule.get(property))));
+        .forEach(rule ->
+            Stream.of("groupName", "automerge", "dependencyDashboardApproval")
+                .filter(rule::has)
+                .forEach(property -> policy.set(property, rule.get(property))));
 
     assertThat(policy.path("groupName").asString()).isEqualTo("FFmpeg runtime");
     assertThat(policy.path("automerge").isBoolean()).isTrue();
@@ -400,13 +399,12 @@ class FfmpegAutomationWorkflowTest {
     assertThat(Files.readAllLines(temporaryDirectory.resolve("capture-arguments")))
         .containsExactly(
             ARCHITECTURES.stream()
-                .map(
-                    architecture ->
-                        "--root %s --architecture %s --build-sources %s"
-                            .formatted(
-                                temporaryDirectory.resolve("workspace/trusted"),
-                                architecture,
-                                temporaryDirectory.resolve("build-sources")))
+                .map(architecture ->
+                    "--root %s --architecture %s --build-sources %s"
+                        .formatted(
+                            temporaryDirectory.resolve("workspace/trusted"),
+                            architecture,
+                            temporaryDirectory.resolve("build-sources")))
                 .toArray(String[]::new));
   }
 
@@ -851,12 +849,11 @@ class FfmpegAutomationWorkflowTest {
     assertThat(comment).contains("```text\n" + review + "\n```", "**approving review**");
     assertThat(Files.readAllLines(requests))
         .anySatisfy(request -> assertThat(request).contains("--add-label ffmpeg-notices-review"))
-        .anySatisfy(
-            request ->
-                assertThat(request)
-                    .contains(
-                        "pr comment 21",
-                        "--body-file " + temporaryDirectory.resolve("ffmpeg-comment.md")));
+        .anySatisfy(request ->
+            assertThat(request)
+                .contains(
+                    "pr comment 21",
+                    "--body-file " + temporaryDirectory.resolve("ffmpeg-comment.md")));
     if (regenerated) {
       assertThat(comment).doesNotContain("vendor-notices");
       return;
@@ -991,7 +988,8 @@ class FfmpegAutomationWorkflowTest {
         """
         %s
         ### Inventory content unchanged
-        Upstream changed nothing. **Approve now to bind `notices/manifest`.**"""
+        Upstream changed nothing. **Approve now to bind `notices/manifest`.**\
+        """
             .formatted(fence);
     recordRegeneratedInputs();
     var commands = Files.createDirectory(temporaryDirectory.resolve("commands"));
@@ -1497,9 +1495,8 @@ class FfmpegAutomationWorkflowTest {
 
   private static Stream<Arguments> hostileCaptures() {
     return ARCHITECTURES.stream()
-        .flatMap(
-            architecture ->
-                Stream.of(HostileCapture.values()).map(shape -> Arguments.of(architecture, shape)));
+        .flatMap(architecture ->
+            Stream.of(HostileCapture.values()).map(shape -> Arguments.of(architecture, shape)));
   }
 
   private static Stream<String> architectures() {

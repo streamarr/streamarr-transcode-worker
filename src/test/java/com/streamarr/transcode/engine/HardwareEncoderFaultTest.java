@@ -43,7 +43,8 @@ class HardwareEncoderFaultTest {
       argument)
       [out#0/mp4 @ 0x5613beaddf40] Nothing was written into output file, because at least one of \
       its streams received no packets.
-      Conversion failed!""";
+      Conversion failed!\
+      """;
 
   @ParameterizedTest
   @ValueSource(
@@ -79,7 +80,8 @@ class HardwareEncoderFaultTest {
         encoder before EOF
         [out#0/mp4 @ 0x55e904799640] Nothing was written into output file, because at least one \
         of its streams received no packets.
-        Conversion failed!""";
+        Conversion failed!\
+        """;
 
     assertThat(HardwareEncoderFault.of(H264_NVENC, exitedWith(errorOutput)))
         .contains(HardwareEncoderFault.SESSION_REFUSED);
@@ -97,7 +99,8 @@ class HardwareEncoderFaultTest {
         (no details)
         [h264_nvenc @ 0x55e904799fc0] InitializeEncoder failed: device does not exist (5)
         [h264_nvenc @ 0x55e904799fc0] No capable devices found
-        Conversion failed!""";
+        Conversion failed!\
+        """;
 
     assertThat(HardwareEncoderFault.of(H264_NVENC, exitedWith(errorOutput)))
         .contains(HardwareEncoderFault.FAILED);
@@ -246,7 +249,8 @@ class HardwareEncoderFaultTest {
         [fc#1 @ 0x55e1cc2a6800] Task finished with error code: -38 (Function not implemented)
         [vost#0:0/hevc_nvenc @ 0x55e1cc2b0d00] [enc:hevc_nvenc @ 0x55e1cc2b1140] Could not open \
         encoder before EOF
-        Conversion failed!""";
+        Conversion failed!\
+        """;
 
     assertThat(HardwareEncoderFault.of(HEVC_NVENC, exitedWith(errorOutput)))
         .contains(HardwareEncoderFault.DECODER_REFUSED);
@@ -262,7 +266,8 @@ class HardwareEncoderFaultTest {
             src: cuda
             dst: yuv420p yuv422p yuv444p
         [vf#0:0 @ 0x5613beacf940] Error reinitializing filters!
-        Conversion failed!""";
+        Conversion failed!\
+        """;
 
     assertThat(HardwareEncoderFault.of(HEVC_NVENC, exitedWith(errorOutput))).isEmpty();
   }

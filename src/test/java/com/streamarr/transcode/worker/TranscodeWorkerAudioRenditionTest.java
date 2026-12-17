@@ -141,7 +141,8 @@ class TranscodeWorkerAudioRenditionTest {
       """
       [{"pts":501,"nb_samples":648},{"pts":514,"nb_samples":960},{"pts":534,"nb_samples":960},
         {"pts":554,"nb_samples":960},{"pts":574,"nb_samples":960},{"pts":594,"nb_samples":960},
-        {"pts":614,"nb_samples":960},{"pts":634,"nb_samples":960}]""";
+        {"pts":614,"nb_samples":960},{"pts":634,"nb_samples":960}]\
+      """;
 
   // The pinned ffprobe prints this for the read of a Matroska AAC track's facts and first frames.
   // The track's first packet, at -21 ms, holds the encoder's priming, and the decoder drops that
@@ -559,19 +560,17 @@ class TranscodeWorkerAudioRenditionTest {
             "5/segment1.m4s");
     assertThat(renditionUploadsOf(connection))
         .hasSize(6)
-        .allSatisfy(
-            metadata -> {
-              assertThat(metadata.getContentCase()).isEqualTo(ContentCase.AUDIO_RENDITION_SEGMENT);
-              assertThat(metadata.hasMediaDuration()).isFalse();
-              assertThat(metadata.hasProductionTime()).isFalse();
-              assertThat(metadata.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
-              assertThat(metadata.getVariantLabel()).isEqualTo(job.getVariant().getVariantLabel());
-            });
+        .allSatisfy(metadata -> {
+          assertThat(metadata.getContentCase()).isEqualTo(ContentCase.AUDIO_RENDITION_SEGMENT);
+          assertThat(metadata.hasMediaDuration()).isFalse();
+          assertThat(metadata.hasProductionTime()).isFalse();
+          assertThat(metadata.getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+          assertThat(metadata.getVariantLabel()).isEqualTo(job.getVariant().getVariantLabel());
+        });
     assertThat(connection.uploads())
-        .allSatisfy(
-            upload ->
-                assertThat(upload.metadata().getContentLengthBytes())
-                    .isEqualTo(upload.content().length));
+        .allSatisfy(upload ->
+            assertThat(upload.metadata().getContentLengthBytes())
+                .isEqualTo(upload.content().length));
   }
 
   @Test
@@ -594,16 +593,14 @@ class TranscodeWorkerAudioRenditionTest {
         .extracting(SegmentUploadMetadata::getSegmentName)
         .containsExactly("init.mp4", "segment0.m4s", "segment1.m4s");
     assertThat(variantUploads)
-        .allSatisfy(
-            metadata ->
-                assertThat(metadata.getContentType())
-                    .isEqualTo(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4));
+        .allSatisfy(metadata ->
+            assertThat(metadata.getContentType())
+                .isEqualTo(SegmentContentType.SEGMENT_CONTENT_TYPE_VIDEO_MP4));
     assertThat(variantUploads.subList(1, 3))
-        .allSatisfy(
-            metadata -> {
-              assertThat(metadata.hasMediaDuration()).isTrue();
-              assertThat(metadata.hasProductionTime()).isTrue();
-            });
+        .allSatisfy(metadata -> {
+          assertThat(metadata.hasMediaDuration()).isTrue();
+          assertThat(metadata.hasProductionTime()).isTrue();
+        });
   }
 
   // The job advertises four segments of 1 s and FFmpeg writes two, so the variant's last segment,
@@ -620,27 +617,26 @@ class TranscodeWorkerAudioRenditionTest {
     var job = aacEncodeOfStream2BesideTheCopiedDefaultTrack().toBuilder();
     job.getExecutionBuilder().setMediaSegmentCount(4);
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(RenditionOutputs.videoWithSoundTracks(2, 2))
-                    .stderr(
-                        """
-                        Stream mapping:
-                          Stream #0:0 -> #0:0 (copy)
-                          Stream #1:1 -> #0:1 (copy)
-                          Stream #1:2 -> #0:2 (ac3 (native) -> aac (native))
-                          Stream #0:0 -> #1:0 (copy)
-                          Stream #1:1 -> #1:1 (copy)
-                          Stream #1:2 -> #1:2 (ac3 (native) -> pcm_f32le (native))
-                        #tb 0: 1/1000
-                        #tb 1: 1/1000
-                        #tb 2: 1/48000
-                        0, 1000, 1000, 1000, 1000, 0x0a1b2c3d
-                        1, 1990, 1990, 32, 300, 0x0a1b2c3d
-                        2, 95520, 95520, 1536, 12288, 0x0a1b2c3d
-                        """)
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(RenditionOutputs.videoWithSoundTracks(2, 2))
+                .stderr(
+                    """
+                    Stream mapping:
+                      Stream #0:0 -> #0:0 (copy)
+                      Stream #1:1 -> #0:1 (copy)
+                      Stream #1:2 -> #0:2 (ac3 (native) -> aac (native))
+                      Stream #0:0 -> #1:0 (copy)
+                      Stream #1:1 -> #1:1 (copy)
+                      Stream #1:2 -> #1:2 (ac3 (native) -> pcm_f32le (native))
+                    #tb 0: 1/1000
+                    #tb 1: 1/1000
+                    #tb 2: 1/48000
+                    0, 1000, 1000, 1000, 1000, 0x0a1b2c3d
+                    1, 1990, 1990, 32, 300, 0x0a1b2c3d
+                    2, 95520, 95520, 1536, 12288, 0x0a1b2c3d
+                    """)
+                .build());
 
     var connection = start(launcher, ffprobeAnsweringFirstPackets(Map.of()), job.build());
 
@@ -959,9 +955,8 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
     assertThat(probeCommands)
         .extracting(ProbeCommand::arguments)
-        .satisfiesExactly(
-            startTimes ->
-                assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"));
+        .satisfiesExactly(startTimes ->
+            assertThat(startTimes).contains("-show_entries").doesNotContain("-select_streams"));
     assertThat(launcher.command(fromProto(job.getJobAttemptId())))
         .containsSequence("-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "128k")
         .containsSequence("-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "128k");
@@ -986,11 +981,10 @@ class TranscodeWorkerAudioRenditionTest {
     assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
     assertThat(readsOfStream2())
         .singleElement()
-        .satisfies(
-            read ->
-                assertThat(read)
-                    .containsSubsequence("-show_streams", "-select_streams", "2")
-                    .doesNotContain("-read_intervals", "-show_entries"));
+        .satisfies(read ->
+            assertThat(read)
+                .containsSubsequence("-show_streams", "-select_streams", "2")
+                .doesNotContain("-read_intervals", "-show_entries"));
     var command = launcher.command(fromProto(job.getJobAttemptId()));
     assertThat(command.get(command.indexOf("-filter_complex") + 1))
         .startsWith("[1:2]")
@@ -1096,11 +1090,10 @@ class TranscodeWorkerAudioRenditionTest {
     var launcher = ScriptedProcessLauncher.running();
     var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_REMUX, copied("ac3"));
     var ffprobe =
-        ffprobeStarting(
-            command ->
-                decodesStream1(command)
-                    ? ScriptedProcess.builder().output(new byte[0]).exitCode(1).build()
-                    : printing(copiedAacAnswerOf(command)));
+        ffprobeStarting(command ->
+            decodesStream1(command)
+                ? ScriptedProcess.builder().output(new byte[0]).exitCode(1).build()
+                : printing(copiedAacAnswerOf(command)));
 
     var connection = start(launcher, ffprobe, job);
 
@@ -1124,12 +1117,10 @@ class TranscodeWorkerAudioRenditionTest {
             .setDefaultTrackStreamIndex(1);
     var job = renditionJob(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE, renditions).build();
     var ffprobe =
-        ffprobeStarting(
-            command ->
-                decodesStream1(command)
-                    ? ScriptedProcess.builder().output(new byte[0]).exitCode(1).build()
-                    : printing(
-                        copiedDefaultAnswerOf(command, firstPacket(-5, "1/1000"), EAC3_FACTS)));
+        ffprobeStarting(command ->
+            decodesStream1(command)
+                ? ScriptedProcess.builder().output(new byte[0]).exitCode(1).build()
+                : printing(copiedDefaultAnswerOf(command, firstPacket(-5, "1/1000"), EAC3_FACTS)));
 
     var connection = start(launcher, ffprobe, job);
 
@@ -1479,11 +1470,10 @@ class TranscodeWorkerAudioRenditionTest {
           String copy, CopiedOpus track, int preSkip) throws Exception {
     var job = jobWithStream2As(TranscodeMode.TRANSCODE_MODE_REMUX, copied("opus"));
     var launcher =
-        new ScriptedProcessLauncher(
-            _ ->
-                ScriptedProcess.builder()
-                    .output(RenditionOutputs.videoWithOpusTracks(2, 2, track.preSkip()))
-                    .build());
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(RenditionOutputs.videoWithOpusTracks(2, 2, track.preSkip()))
+                .build());
     var ffprobe =
         opusStream2Of(track.firstPacket(), () -> printing(opusPacketsOf(track.tocBytes())));
 
@@ -1550,11 +1540,10 @@ class TranscodeWorkerAudioRenditionTest {
       String description, Predicate<ProbeCommand> fails) throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var ffprobe =
-        ffprobeStarting(
-            command ->
-                fails.test(command)
-                    ? ScriptedProcess.builder().output(new byte[0]).exitCode(1).build()
-                    : answerOf(Map.of(), command));
+        ffprobeStarting(command ->
+            fails.test(command)
+                ? ScriptedProcess.builder().output(new byte[0]).exitCode(1).build()
+                : answerOf(Map.of(), command));
 
     var connection = start(launcher, ffprobe, twoCopiedRenditionsOfOneSecondSegments());
 
@@ -1685,11 +1674,10 @@ class TranscodeWorkerAudioRenditionTest {
   // Returns the source of matroskaWhoseStream2StartsAtHalfASecond. The read of stream 1's facts and
   // first frames names that stream as a 48 kHz AAC track.
   private FfprobeExecutor matroskaWhoseCopiedAacStartsBeforeZero() {
-    return ffprobeStarting(
-        command ->
-            ScriptedProcess.builder()
-                .output(copiedAacAnswerOf(command).getBytes(StandardCharsets.UTF_8))
-                .build());
+    return ffprobeStarting(command ->
+        ScriptedProcess.builder()
+            .output(copiedAacAnswerOf(command).getBytes(StandardCharsets.UTF_8))
+            .build());
   }
 
   // For stream 1, ffprobe prints the first packet at -21 ms or the AAC track's facts and first
@@ -1731,26 +1719,25 @@ class TranscodeWorkerAudioRenditionTest {
   // FFmpeg writes two seconds of two sound tracks. Its stream mapping chooses streams 0, 1 and 2
   // for the framecrc, and the framecrc shows samples of streams 0 and 1 only.
   private static ScriptedProcessLauncher writingAFramecrcWithoutASampleOfStream2() {
-    return new ScriptedProcessLauncher(
-        _ ->
-            ScriptedProcess.builder()
-                .output(RenditionOutputs.videoWithSoundTracks(2, 2))
-                .stderr(
-                    """
-                    Stream mapping:
-                      Stream #0:0 -> #0:0 (copy)
-                      Stream #1:1 -> #0:1 (copy)
-                      Stream #1:2 -> #0:2 (ac3 (native) -> aac (native))
-                      Stream #0:0 -> #1:0 (copy)
-                      Stream #1:1 -> #1:1 (copy)
-                      Stream #1:2 -> #1:2 (ac3 (native) -> pcm_f32le (native))
-                    #tb 0: 1/1000
-                    #tb 1: 1/1000
-                    #tb 2: 1/48000
-                    0, 1000, 1000, 1000, 1000, 0x0a1b2c3d
-                    1, 1990, 1990, 32, 300, 0x0a1b2c3d
-                    """)
-                .build());
+    return new ScriptedProcessLauncher(_ ->
+        ScriptedProcess.builder()
+            .output(RenditionOutputs.videoWithSoundTracks(2, 2))
+            .stderr(
+                """
+                Stream mapping:
+                  Stream #0:0 -> #0:0 (copy)
+                  Stream #1:1 -> #0:1 (copy)
+                  Stream #1:2 -> #0:2 (ac3 (native) -> aac (native))
+                  Stream #0:0 -> #1:0 (copy)
+                  Stream #1:1 -> #1:1 (copy)
+                  Stream #1:2 -> #1:2 (ac3 (native) -> pcm_f32le (native))
+                #tb 0: 1/1000
+                #tb 1: 1/1000
+                #tb 2: 1/48000
+                0, 1000, 1000, 1000, 1000, 0x0a1b2c3d
+                1, 1990, 1990, 32, 300, 0x0a1b2c3d
+                """)
+            .build());
   }
 
   // FFmpeg writes two seconds of three sound tracks. Its stream mapping chooses streams 0, 1, 2
@@ -1776,12 +1763,11 @@ class TranscodeWorkerAudioRenditionTest {
         1, %1$d, %1$d, 32, 300, 0x0a1b2c3d
         """
             .formatted(start.toMillis());
-    return new ScriptedProcessLauncher(
-        _ ->
-            ScriptedProcess.builder()
-                .output(RenditionOutputs.videoWithSoundTracks(3, 2))
-                .stderr(framecrc)
-                .build());
+    return new ScriptedProcessLauncher(_ ->
+        ScriptedProcess.builder()
+            .output(RenditionOutputs.videoWithSoundTracks(3, 2))
+            .stderr(framecrc)
+            .build());
   }
 
   private static ScriptedProcessLauncher writingTwoSecondsOfTwoSoundTracks() {
@@ -1969,14 +1955,13 @@ class TranscodeWorkerAudioRenditionTest {
   // with the Opus track of opusDecodedAs as stream 2.
   private FfprobeExecutor opusStream2Of(String firstPacket, Supplier<Process> packetsRead) {
     var opus = Map.of("2", opusDecodedAs("[]"));
-    return ffprobeStarting(
-        command -> {
-          if (readsTheFirstPacketOfStream2(command)) {
-            return printing(firstPacket);
-          }
+    return ffprobeStarting(command -> {
+      if (readsTheFirstPacketOfStream2(command)) {
+        return printing(firstPacket);
+      }
 
-          return readsThePacketsOfStream2(command) ? packetsRead.get() : answerOf(opus, command);
-        });
+      return readsThePacketsOfStream2(command) ? packetsRead.get() : answerOf(opus, command);
+    });
   }
 
   private static boolean readsThePacketsOfStream2(ProbeCommand command) {
@@ -1999,11 +1984,11 @@ class TranscodeWorkerAudioRenditionTest {
                     ::formatted)
             .collect(Collectors.joining(","));
     return """
-        {"packets":[%s],
-          "streams":[{"index":2,"codec_name":"opus","codec_type":"audio","sample_fmt":"fltp",
-            "sample_rate":"48000","channels":2,"channel_layout":"stereo","bits_per_sample":0,
-            "time_base":"1/1000"}]}
-        """
+    {"packets":[%s],
+      "streams":[{"index":2,"codec_name":"opus","codec_type":"audio","sample_fmt":"fltp",
+        "sample_rate":"48000","channels":2,"channel_layout":"stereo","bits_per_sample":0,
+        "time_base":"1/1000"}]}
+    """
         .formatted(packets);
   }
 
@@ -2026,22 +2011,21 @@ class TranscodeWorkerAudioRenditionTest {
 
   // ffprobe prints the given start times for the read that selects no stream.
   private FfprobeExecutor ffprobeOfSource(String starts, Map<String, String> firstPackets) {
-    return ffprobeStarting(
-        command -> {
-          var answer =
-              selectsAStream(command)
-                  ? firstPackets.getOrDefault(selectedStreamOf(command), FIRST_PACKET_AT_ZERO)
-                  : starts;
-          return ScriptedProcess.builder().output(answer.getBytes(StandardCharsets.UTF_8)).build();
-        });
+    return ffprobeStarting(command -> {
+      var answer =
+          selectsAStream(command)
+              ? firstPackets.getOrDefault(selectedStreamOf(command), FIRST_PACKET_AT_ZERO)
+              : starts;
+      return ScriptedProcess.builder().output(answer.getBytes(StandardCharsets.UTF_8)).build();
+    });
   }
 
   // What the pinned ffprobe prints for the read of an audio stream's first packet.
   private static String firstPacket(long pts, String timeBase) {
     return """
-        {"packets":[{"pts":%d,"side_data_list":[{}]}],"programs":[],"stream_groups":[],
-          "streams":[{"codec_type":"audio","time_base":"%s"}]}
-        """
+    {"packets":[{"pts":%d,"side_data_list":[{}]}],"programs":[],"stream_groups":[],
+      "streams":[{"codec_type":"audio","time_base":"%s"}]}
+    """
         .formatted(pts, timeBase);
   }
 
@@ -2049,11 +2033,11 @@ class TranscodeWorkerAudioRenditionTest {
   // stream's first decoded frames.
   private static String opusDecodedAs(String frames) {
     return """
-        {"frames":%s,
-          "streams":[{"index":2,"codec_name":"opus","codec_type":"audio","sample_fmt":"fltp",
-            "sample_rate":"48000","channels":2,"channel_layout":"stereo","bits_per_sample":0,
-            "time_base":"1/1000","start_pts":501,"start_time":"0.501000"}]}
-        """
+    {"frames":%s,
+      "streams":[{"index":2,"codec_name":"opus","codec_type":"audio","sample_fmt":"fltp",
+        "sample_rate":"48000","channels":2,"channel_layout":"stereo","bits_per_sample":0,
+        "time_base":"1/1000","start_pts":501,"start_time":"0.501000"}]}
+    """
         .formatted(frames);
   }
 
@@ -2076,9 +2060,9 @@ class TranscodeWorkerAudioRenditionTest {
             .map(start -> streamStart(formatName, start))
             .collect(Collectors.joining(","));
     return """
-        {"programs":[],"stream_groups":[],"streams":[%s],
-          "format":{"format_name":"%s","start_time":"%s"}}
-        """
+    {"programs":[],"stream_groups":[],"streams":[%s],
+      "format":{"format_name":"%s","start_time":"%s"}}
+    """
         .formatted(streams, formatName, containerStart);
   }
 
@@ -2099,12 +2083,11 @@ class TranscodeWorkerAudioRenditionTest {
   // ffprobe names no sample rate for stream 2 within its own read limits, and prints the given
   // answer within the read limits of a probe.
   private FfprobeExecutor ffprobeOfALateTrack(String withinAProbesLimits) {
-    return ffprobeStarting(
-        command -> {
-          var widened = command.arguments().contains("-analyzeduration");
-          var stream2 = widened ? withinAProbesLimits : LATE_AAC_WITHOUT_A_RATE;
-          return answerOf(Map.of("2", stream2), command);
-        });
+    return ffprobeStarting(command -> {
+      var widened = command.arguments().contains("-analyzeduration");
+      var stream2 = widened ? withinAProbesLimits : LATE_AAC_WITHOUT_A_RATE;
+      return answerOf(Map.of("2", stream2), command);
+    });
   }
 
   // The arguments of each ffprobe run that read stream 2 itself, in the order of the runs.
@@ -2283,11 +2266,10 @@ class TranscodeWorkerAudioRenditionTest {
   private static List<EventCase> eventsOf(ScriptedWorkerRuntime.Connection connection) {
     return connection.events().stream()
         .map(EstablishWorkerSessionRequest::getEventCase)
-        .filter(
-            eventCase ->
-                eventCase != EventCase.REGISTRATION
-                    && eventCase != EventCase.PROBE_CAPACITY_CHANGED
-                    && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
+        .filter(eventCase ->
+            eventCase != EventCase.REGISTRATION
+                && eventCase != EventCase.PROBE_CAPACITY_CHANGED
+                && eventCase != EventCase.JOB_ATTEMPT_PROGRESS)
         .toList();
   }
 }

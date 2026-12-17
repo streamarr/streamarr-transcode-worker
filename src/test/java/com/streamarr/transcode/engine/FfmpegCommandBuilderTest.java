@@ -503,10 +503,8 @@ class FfmpegCommandBuilderTest {
 
   private static Stream<Arguments> nvencToneMappedConversions() {
     return Stream.of(CompatibleBase.PQ, CompatibleBase.HLG)
-        .flatMap(
-            source ->
-                Stream.of("h264_nvenc", "hevc_nvenc")
-                    .map(encoder -> Arguments.of(source, encoder)));
+        .flatMap(source ->
+            Stream.of("h264_nvenc", "hevc_nvenc").map(encoder -> Arguments.of(source, encoder)));
   }
 
   private static VideoDecision.Encode.EncodeBuilder nvencEncode(String encoder) {
@@ -564,11 +562,10 @@ class FfmpegCommandBuilderTest {
     assertThat(cmd)
         .containsSequence("-c:v", "copy")
         .doesNotContain("-vf", "-pix_fmt")
-        .noneMatch(
-            argument ->
-                argument.contains("format=")
-                    || argument.contains("tonemap")
-                    || argument.contains("sidedata"));
+        .noneMatch(argument ->
+            argument.contains("format=")
+                || argument.contains("tonemap")
+                || argument.contains("sidedata"));
   }
 
   @Test

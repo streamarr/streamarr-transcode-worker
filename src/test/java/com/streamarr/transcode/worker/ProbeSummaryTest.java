@@ -39,16 +39,15 @@ class ProbeSummaryTest {
     summary.finished(slow, failed(ProbeFailure.PROBE_FAILURE_INVALID_MEDIA));
 
     assertThat(summary.takeInterval())
-        .hasValueSatisfying(
-            interval -> {
-              assertThat(interval.started()).isEqualTo(2);
-              assertThat(interval.finished()).isEqualTo(2);
-              assertThat(interval.cancelled()).isZero();
-              assertThat(interval.failures())
-                  .containsExactly(Map.entry(ProbeFailure.PROBE_FAILURE_INVALID_MEDIA, 1));
-              assertThat(interval.averageDuration()).isEqualTo(Duration.ofMillis(2_000));
-              assertThat(interval.running()).isZero();
-            });
+        .hasValueSatisfying(interval -> {
+          assertThat(interval.started()).isEqualTo(2);
+          assertThat(interval.finished()).isEqualTo(2);
+          assertThat(interval.cancelled()).isZero();
+          assertThat(interval.failures())
+              .containsExactly(Map.entry(ProbeFailure.PROBE_FAILURE_INVALID_MEDIA, 1));
+          assertThat(interval.averageDuration()).isEqualTo(Duration.ofMillis(2_000));
+          assertThat(interval.running()).isZero();
+        });
   }
 
   @Test
@@ -70,13 +69,12 @@ class ProbeSummaryTest {
     summary.takeInterval();
 
     assertThat(summary.takeInterval())
-        .hasValueSatisfying(
-            interval -> {
-              assertThat(interval.started()).isZero();
-              assertThat(interval.finished()).isZero();
-              assertThat(interval.running()).isEqualTo(1);
-              assertThat(interval.averageDuration()).isEqualTo(Duration.ZERO);
-            });
+        .hasValueSatisfying(interval -> {
+          assertThat(interval.started()).isZero();
+          assertThat(interval.finished()).isZero();
+          assertThat(interval.running()).isEqualTo(1);
+          assertThat(interval.averageDuration()).isEqualTo(Duration.ZERO);
+        });
   }
 
   @Test
@@ -85,14 +83,13 @@ class ProbeSummaryTest {
     summary.finished(UUID.randomUUID(), failed(ProbeFailure.PROBE_FAILURE_EXECUTION_FAILED));
 
     assertThat(summary.takeInterval())
-        .hasValueSatisfying(
-            interval -> {
-              assertThat(interval.started()).isZero();
-              assertThat(interval.finished()).isEqualTo(1);
-              assertThat(interval.failures())
-                  .containsExactly(Map.entry(ProbeFailure.PROBE_FAILURE_EXECUTION_FAILED, 1));
-              assertThat(interval.averageDuration()).isEqualTo(Duration.ZERO);
-            });
+        .hasValueSatisfying(interval -> {
+          assertThat(interval.started()).isZero();
+          assertThat(interval.finished()).isEqualTo(1);
+          assertThat(interval.failures())
+              .containsExactly(Map.entry(ProbeFailure.PROBE_FAILURE_EXECUTION_FAILED, 1));
+          assertThat(interval.averageDuration()).isEqualTo(Duration.ZERO);
+        });
   }
 
   @Test
@@ -104,15 +101,14 @@ class ProbeSummaryTest {
     summary.cancelled(attempt);
 
     assertThat(summary.takeInterval())
-        .hasValueSatisfying(
-            interval -> {
-              assertThat(interval.started()).isEqualTo(1);
-              assertThat(interval.finished()).isEqualTo(1);
-              assertThat(interval.cancelled()).isEqualTo(1);
-              assertThat(interval.failures()).isEmpty();
-              assertThat(interval.averageDuration()).isEqualTo(Duration.ofSeconds(3));
-              assertThat(interval.running()).isZero();
-            });
+        .hasValueSatisfying(interval -> {
+          assertThat(interval.started()).isEqualTo(1);
+          assertThat(interval.finished()).isEqualTo(1);
+          assertThat(interval.cancelled()).isEqualTo(1);
+          assertThat(interval.failures()).isEmpty();
+          assertThat(interval.averageDuration()).isEqualTo(Duration.ofSeconds(3));
+          assertThat(interval.running()).isZero();
+        });
   }
 
   private static ProbeAttemptResult media() {

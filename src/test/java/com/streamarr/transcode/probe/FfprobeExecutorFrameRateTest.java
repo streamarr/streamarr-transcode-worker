@@ -597,12 +597,11 @@ class FfprobeExecutorFrameRateTest {
   private static String repeating(int[] intervals, int count) {
     var time = new long[] {0};
     return IntStream.range(0, count)
-        .mapToObj(
-            frame -> {
-              var line = "%d,%d,100,%s,".formatted(time[0], time[0], frame == 0 ? "K__" : "___");
-              time[0] += intervals[frame % intervals.length];
-              return line;
-            })
+        .mapToObj(frame -> {
+          var line = "%d,%d,100,%s,".formatted(time[0], time[0], frame == 0 ? "K__" : "___");
+          time[0] += intervals[frame % intervals.length];
+          return line;
+        })
         .collect(Collectors.joining("\n"));
   }
 
@@ -635,9 +634,9 @@ class FfprobeExecutorFrameRateTest {
 
       var fieldOrderField = fieldOrder == null ? "" : ",\"field_order\":\"" + fieldOrder + "\"";
       return """
-          {"streams":[{"index":0,"codec_type":"video","r_frame_rate":"%s","avg_frame_rate":"%s",
-                       "time_base":"%s"%s,"tags":{%s}}]}
-          """
+      {"streams":[{"index":0,"codec_type":"video","r_frame_rate":"%s","avg_frame_rate":"%s",
+                   "time_base":"%s"%s,"tags":{%s}}]}
+      """
           .formatted(baseRate, averageRate, timeBase, fieldOrderField, tags);
     }
   }

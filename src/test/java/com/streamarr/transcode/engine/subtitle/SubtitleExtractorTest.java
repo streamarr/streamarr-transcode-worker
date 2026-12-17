@@ -974,10 +974,9 @@ class SubtitleExtractorTest {
   @DisplayName("Should throw when FFmpeg or ffprobe cannot start")
   void shouldThrowWhenFfmpegOrFfprobeCannotStart() {
     var launcher =
-        ScriptedProcessLauncher.forCommands(
-            (_, _) -> {
-              throw new IOException("Cannot run program \"nice\"");
-            });
+        ScriptedProcessLauncher.forCommands((_, _) -> {
+          throw new IOException("Cannot run program \"nice\"");
+        });
     var extractor = extractor(launcher);
     var request = request(track(SUBRIP)).build();
 

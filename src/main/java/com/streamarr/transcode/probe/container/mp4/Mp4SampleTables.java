@@ -158,10 +158,8 @@ final class Mp4SampleTables {
       }
 
       return keyframes.subList(first, keyframes.size()).stream()
-          .map(
-              keyframe ->
-                  new KeyframeTime(
-                      keyframe.presentationTime() + shift, keyframe.decodeTime() + shift))
+          .map(keyframe ->
+              new KeyframeTime(keyframe.presentationTime() + shift, keyframe.decodeTime() + shift))
           .toList();
     }
 

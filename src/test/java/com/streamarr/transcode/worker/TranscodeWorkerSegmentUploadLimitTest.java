@@ -82,10 +82,9 @@ class TranscodeWorkerSegmentUploadLimitTest {
       connection.withholdAcknowledgements();
       jobs.forEach(job -> startVariant(connection, job));
       promptly()
-          .until(
-              () ->
-                  connection.uploadsAwaitingAcknowledgement() == SERVER_UPLOAD_LIMIT
-                      && worker.queuedSegmentUploads() == OVERLAPPING_COPIES - SERVER_UPLOAD_LIMIT);
+          .until(() ->
+              connection.uploadsAwaitingAcknowledgement() == SERVER_UPLOAD_LIMIT
+                  && worker.queuedSegmentUploads() == OVERLAPPING_COPIES - SERVER_UPLOAD_LIMIT);
 
       assertThat(connection.uploads()).hasSize(SERVER_UPLOAD_LIMIT);
 
@@ -93,10 +92,9 @@ class TranscodeWorkerSegmentUploadLimitTest {
       promptly()
           .until(() -> jobs.stream().allMatch(job -> terminalEventOf(connection, job).isPresent()));
       assertThat(jobs)
-          .allSatisfy(
-              job ->
-                  assertThat(terminalEventOf(connection, job))
-                      .contains(EventCase.JOB_ATTEMPT_COMPLETED));
+          .allSatisfy(job ->
+              assertThat(terminalEventOf(connection, job))
+                  .contains(EventCase.JOB_ATTEMPT_COMPLETED));
       assertThat(connection.uploads())
           .hasSize(OVERLAPPING_COPIES * uploadNames(recording(ENCODED_RECORDING)).size());
       assertThat(connection.mostUploadsOpenAtOnce()).isEqualTo(SERVER_UPLOAD_LIMIT);
@@ -278,9 +276,8 @@ class TranscodeWorkerSegmentUploadLimitTest {
 
       promptly().until(() -> !uploadsOf(connection, queued).isEmpty());
       assertThat(firstUploadOf(connection, queued).deadline())
-          .hasValueSatisfying(
-              deadline ->
-                  assertThat(deadline.timeRemaining(TimeUnit.MINUTES)).isGreaterThanOrEqualTo(4));
+          .hasValueSatisfying(deadline ->
+              assertThat(deadline.timeRemaining(TimeUnit.MINUTES)).isGreaterThanOrEqualTo(4));
     }
   }
 
@@ -437,13 +434,11 @@ class TranscodeWorkerSegmentUploadLimitTest {
       promptly()
           .until(() -> jobs.stream().allMatch(job -> terminalEventOf(connection, job).isPresent()));
       assertThat(jobs)
-          .allSatisfy(
-              job -> {
-                assertThat(terminalEventOf(connection, job))
-                    .contains(EventCase.JOB_ATTEMPT_COMPLETED);
-                assertThat(acceptedSegmentNamesOf(connection, job))
-                    .containsExactlyElementsOf(uploadNames(recording(ENCODED_RECORDING)));
-              });
+          .allSatisfy(job -> {
+            assertThat(terminalEventOf(connection, job)).contains(EventCase.JOB_ATTEMPT_COMPLETED);
+            assertThat(acceptedSegmentNamesOf(connection, job))
+                .containsExactlyElementsOf(uploadNames(recording(ENCODED_RECORDING)));
+          });
     }
   }
 

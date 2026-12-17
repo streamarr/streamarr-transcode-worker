@@ -55,16 +55,16 @@ class TranscodeWorkerKeyframeLimitTest {
       command ->
           command.arguments().contains("packet=stream_index,pts,dts,duration,size,flags")
               ? """
-                stream_index=0|pts=0|dts=0|duration=500|size=1000|flags=K__
-                stream_index=0|pts=500|dts=500|duration=500|size=200|flags=___
-                stream_index=0|pts=1000|dts=1000|duration=500|size=1001|flags=K__
-                stream_index=0|pts=1500|dts=1500|duration=500|size=201|flags=___
-                """
+              stream_index=0|pts=0|dts=0|duration=500|size=1000|flags=K__
+              stream_index=0|pts=500|dts=500|duration=500|size=200|flags=___
+              stream_index=0|pts=1000|dts=1000|duration=500|size=1001|flags=K__
+              stream_index=0|pts=1500|dts=1500|duration=500|size=201|flags=___
+              """
               : """
-                {"format":{"format_name":"matroska,webm","start_time":"0.000000"},
-                 "streams":[{"index":0,"codec_type":"video","codec_name":"mpeg2video",
-                             "time_base":"1/1000","disposition":{"attached_pic":0}}]}
-                """;
+              {"format":{"format_name":"matroska,webm","start_time":"0.000000"},
+               "streams":[{"index":0,"codec_type":"video","codec_name":"mpeg2video",
+                           "time_base":"1/1000","disposition":{"attached_pic":0}}]}
+              """;
 
   @TempDir Path tempDir;
 
@@ -174,9 +174,8 @@ class TranscodeWorkerKeyframeLimitTest {
     assertThat(report.getResult().getBitrateScanChunk().hasMeasured()).isTrue();
     assertThat(report.getStreamMeasurementIntervalsList())
         .singleElement()
-        .satisfies(
-            intervals ->
-                assertThat(intervals.getKeyframeIntervalBytesList()).containsExactly(1200, 1202));
+        .satisfies(intervals ->
+            assertThat(intervals.getKeyframeIntervalBytesList()).containsExactly(1200, 1202));
   }
 
   @Test
@@ -205,17 +204,16 @@ class TranscodeWorkerKeyframeLimitTest {
     Files.copy(Path.of(fixture.toURI()), tempDir.resolve("movie.mp4"));
     return Probe.builder()
         .limits(limits)
-        .ffprobe(
-            command ->
-                command.arguments().contains("-read_intervals")
-                    ? """
-                      {"packets":[{"pts":35840,"dts":34816,"flags":"K__"}]}
-                      """
-                    : """
-                      {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2",
-                                 "start_time":"0.000000"},
-                       "streams":[{"index":0,"codec_type":"video","id":"0x1"}]}
-                      """)
+        .ffprobe(command ->
+            command.arguments().contains("-read_intervals")
+                ? """
+                {"packets":[{"pts":35840,"dts":34816,"flags":"K__"}]}
+                """
+                : """
+                {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2",
+                           "start_time":"0.000000"},
+                 "streams":[{"index":0,"codec_type":"video","id":"0x1"}]}
+                """)
         .request(requestBuilder().setSource(sourceBuilder().setRelativeKey("movie.mp4")).build())
         .build()
         .report(tempDir);
@@ -227,19 +225,18 @@ class TranscodeWorkerKeyframeLimitTest {
     Files.writeString(tempDir.resolve("movie.ts"), "media");
     return Probe.builder()
         .limits(limits)
-        .ffprobe(
-            command ->
-                command.tool() == ProbeCommand.ProbeTool.FFMPEG
-                    ? """
-                      0, 0, 0, 3750, 100, 0x00000000
-                      0, 3750, 3750, 3750, 100, 0x00000000, F=0x0
-                      0, 180000, 180000, 3750, 100, 0x00000000
-                      """
-                    : """
-                      {"format":{"format_name":"mpegts","start_time":"0.000000"},
-                       "streams":[{"index":0,"codec_type":"video",
-                                   "time_base":"1/90000","has_b_frames":0}]}
-                      """)
+        .ffprobe(command ->
+            command.tool() == ProbeCommand.ProbeTool.FFMPEG
+                ? """
+                0, 0, 0, 3750, 100, 0x00000000
+                0, 3750, 3750, 3750, 100, 0x00000000, F=0x0
+                0, 180000, 180000, 3750, 100, 0x00000000
+                """
+                : """
+                {"format":{"format_name":"mpegts","start_time":"0.000000"},
+                 "streams":[{"index":0,"codec_type":"video",
+                             "time_base":"1/90000","has_b_frames":0}]}
+                """)
         .request(
             requestBuilder()
                 .setScanKeyframePackets(true)

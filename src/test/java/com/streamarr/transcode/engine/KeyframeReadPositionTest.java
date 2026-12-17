@@ -258,11 +258,10 @@ class KeyframeReadPositionTest {
     var source = everyTwoSecondsUpTo(30, 30);
     var engine =
         engine(
-            ScriptedProcessLauncher.forCommands(
-                (command, _) ->
-                    ScriptedKeyframeSource.isReadCheck(command)
-                        ? ScriptedProcess.builder().output(new byte[0]).build()
-                        : source.scan(command)));
+            ScriptedProcessLauncher.forCommands((command, _) ->
+                ScriptedKeyframeSource.isReadCheck(command)
+                    ? ScriptedProcess.builder().output(new byte[0]).build()
+                    : source.scan(command)));
 
     var readPosition = engine.readPosition(searching(seconds("23.5"), 24), bytesRead::addAndGet);
 
@@ -310,21 +309,20 @@ class KeyframeReadPositionTest {
         """;
     var engine =
         engine(
-            ScriptedProcessLauncher.forCommands(
-                (command, _) -> {
-                  var output = scan;
-                  if (ScriptedKeyframeSource.isLandingCheck(command)) {
-                    output = landing;
-                  }
+            ScriptedProcessLauncher.forCommands((command, _) -> {
+              var output = scan;
+              if (ScriptedKeyframeSource.isLandingCheck(command)) {
+                output = landing;
+              }
 
-                  if (ScriptedKeyframeSource.isFirstPictureCheck(command)) {
-                    output = firstPicture;
-                  }
+              if (ScriptedKeyframeSource.isFirstPictureCheck(command)) {
+                output = firstPicture;
+              }
 
-                  return ScriptedProcess.builder()
-                      .output(output.getBytes(StandardCharsets.US_ASCII))
-                      .build();
-                }));
+              return ScriptedProcess.builder()
+                  .output(output.getBytes(StandardCharsets.US_ASCII))
+                  .build();
+            }));
 
     var readPosition = engine.readPosition(searching(seconds("23.5"), 24), bytesRead::addAndGet);
 
@@ -347,14 +345,13 @@ class KeyframeReadPositionTest {
         """;
     var engine =
         engine(
-            ScriptedProcessLauncher.forCommands(
-                (command, _) ->
-                    ScriptedProcess.builder()
-                        .output(
-                            command.contains("-ss")
-                                ? new byte[0]
-                                : framecrc.getBytes(StandardCharsets.US_ASCII))
-                        .build()));
+            ScriptedProcessLauncher.forCommands((command, _) ->
+                ScriptedProcess.builder()
+                    .output(
+                        command.contains("-ss")
+                            ? new byte[0]
+                            : framecrc.getBytes(StandardCharsets.US_ASCII))
+                    .build()));
 
     var readPosition = engine.readPosition(searching(seconds("7.5"), 8), bytesRead::addAndGet);
 
@@ -760,16 +757,16 @@ class KeyframeReadPositionTest {
             ReadPastVideoEndCase.builder()
                 .copies(
                     """
-            #tb 0: 1/1000
-            #tb 1: 1/1000
-            0, 22500, 23750, 250, 1000, 0x0a1b2c3d
-            1, 22500, 22500, 250, 300, 0x0a1b2c3d
-            0, 22750, 23250, 250, 1000, 0x0a1b2c3d, F=0x0
-            0, 23000, 23000, 250, 1000, 0x0a1b2c3d, F=0x0
-            0, 23250, 23500, 250, 1000, 0x0a1b2c3d, F=0x0
-            1, 60000, 60000, 250, 300, 0x0a1b2c3d
-            1, 600000, 600000, 250, 300, 0x0a1b2c3d
-            """)
+                    #tb 0: 1/1000
+                    #tb 1: 1/1000
+                    0, 22500, 23750, 250, 1000, 0x0a1b2c3d
+                    1, 22500, 22500, 250, 300, 0x0a1b2c3d
+                    0, 22750, 23250, 250, 1000, 0x0a1b2c3d, F=0x0
+                    0, 23000, 23000, 250, 1000, 0x0a1b2c3d, F=0x0
+                    0, 23250, 23500, 250, 1000, 0x0a1b2c3d, F=0x0
+                    1, 60000, 60000, 250, 300, 0x0a1b2c3d
+                    1, 600000, 600000, 250, 300, 0x0a1b2c3d
+                    """)
                 .videoEnd(Duration.ofSeconds(24))
                 .firstPicture(Duration.ofSeconds(23))
                 .build()),
@@ -780,16 +777,16 @@ class KeyframeReadPositionTest {
             ReadPastVideoEndCase.builder()
                 .copies(
                     """
-            #tb 0: 1/1000
-            #tb 1: 1/1000
-            0, 23500, 24000, 250, 1000, 0x0a1b2c3d
-            1, 23500, 23500, 250, 300, 0x0a1b2c3d
-            0, 23501, 23501, 250, 1000, 0x0a1b2c3d, F=0x0
-            0, 23501, 23501, 250, 1000, 0x0a1b2c3d, F=0x0
-            0, 23501, 23750, 250, 1000, 0x0a1b2c3d, F=0x0
-            1, 60000, 60000, 250, 300, 0x0a1b2c3d
-            1, 600000, 600000, 250, 300, 0x0a1b2c3d
-            """)
+                    #tb 0: 1/1000
+                    #tb 1: 1/1000
+                    0, 23500, 24000, 250, 1000, 0x0a1b2c3d
+                    1, 23500, 23500, 250, 300, 0x0a1b2c3d
+                    0, 23501, 23501, 250, 1000, 0x0a1b2c3d, F=0x0
+                    0, 23501, 23501, 250, 1000, 0x0a1b2c3d, F=0x0
+                    0, 23501, 23750, 250, 1000, 0x0a1b2c3d, F=0x0
+                    1, 60000, 60000, 250, 300, 0x0a1b2c3d
+                    1, 600000, 600000, 250, 300, 0x0a1b2c3d
+                    """)
                 .videoEnd(Duration.ofMillis(24_250))
                 .firstPicture(Duration.ofMillis(23_250))
                 .build()),
@@ -800,16 +797,16 @@ class KeyframeReadPositionTest {
             ReadPastVideoEndCase.builder()
                 .copies(
                     """
-            #tb 0: 1/1000
-            #tb 1: 1/1000
-            0, 23375, 23417, 42, 1000, 0x0a1b2c3d, F=0x5
-            1, 23375, 23375, 250, 300, 0x0a1b2c3d
-            0, 23417, 23542, 42, 1000, 0x0a1b2c3d, F=0x0
-            0, 23458, 23458, 42, 1000, 0x0a1b2c3d, F=0x0
-            0, 23500, 23500, 42, 1000, 0x0a1b2c3d, F=0x0
-            1, 60000, 60000, 250, 300, 0x0a1b2c3d
-            1, 600000, 600000, 250, 300, 0x0a1b2c3d
-            """)
+                    #tb 0: 1/1000
+                    #tb 1: 1/1000
+                    0, 23375, 23417, 42, 1000, 0x0a1b2c3d, F=0x5
+                    1, 23375, 23375, 250, 300, 0x0a1b2c3d
+                    0, 23417, 23542, 42, 1000, 0x0a1b2c3d, F=0x0
+                    0, 23458, 23458, 42, 1000, 0x0a1b2c3d, F=0x0
+                    0, 23500, 23500, 42, 1000, 0x0a1b2c3d, F=0x0
+                    1, 60000, 60000, 250, 300, 0x0a1b2c3d
+                    1, 600000, 600000, 250, 300, 0x0a1b2c3d
+                    """)
                 .videoEnd(Duration.ofMillis(23_584))
                 .firstPicture(Duration.ofMillis(23_458))
                 .build()));
@@ -949,10 +946,9 @@ class KeyframeReadPositionTest {
   @DisplayName("Should fail the search when a scan's FFmpeg cannot start")
   void shouldFailTheSearchWhenAScansFfmpegCannotStart() {
     var engine =
-        engine(
-            (_, _) -> {
-              throw new IOException("ffmpeg: not found");
-            });
+        engine((_, _) -> {
+          throw new IOException("ffmpeg: not found");
+        });
     var request = searching(seconds("23.5"), 24);
 
     assertThatExceptionOfType(TranscodeException.class)
@@ -1013,12 +1009,11 @@ class KeyframeReadPositionTest {
   // reads the source.
   private static ProcessLauncher checkingTheStoredPositionWith(
       ScriptedProcess check, ScriptedKeyframeSource source) {
-    return ScriptedProcessLauncher.forCommands(
-        (command, _) ->
-            ScriptedKeyframeSource.isFirstPictureCheck(command)
-                    && command.contains(STORED_POSITION_ARGUMENT)
-                ? check
-                : source.scan(command));
+    return ScriptedProcessLauncher.forCommands((command, _) ->
+        ScriptedKeyframeSource.isFirstPictureCheck(command)
+                && command.contains(STORED_POSITION_ARGUMENT)
+            ? check
+            : source.scan(command));
   }
 
   private FfmpegTranscodeEngine engineReading(ScriptedKeyframeSource source) {

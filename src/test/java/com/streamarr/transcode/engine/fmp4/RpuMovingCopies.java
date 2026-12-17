@@ -55,16 +55,14 @@ public final class RpuMovingCopies {
   public static List<String> videoSamplesOf(byte[] stream) {
     try {
       return Mp4Stream.read(Mp4Stream.readerOf(stream)).fragments().stream()
-          .flatMap(
-              fragment ->
-                  fragment.videoSamples().stream()
-                      .map(
-                          sample ->
-                              HexFormat.of()
-                                  .formatHex(
-                                      fragment.mediaDataBox(),
-                                      sample.mediaDataPosition(),
-                                      sample.mediaDataPosition() + Math.toIntExact(sample.size()))))
+          .flatMap(fragment ->
+              fragment.videoSamples().stream()
+                  .map(sample ->
+                      HexFormat.of()
+                          .formatHex(
+                              fragment.mediaDataBox(),
+                              sample.mediaDataPosition(),
+                              sample.mediaDataPosition() + Math.toIntExact(sample.size()))))
           .toList();
     } catch (IOException e) {
       throw new UncheckedIOException(e);

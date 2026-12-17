@@ -66,12 +66,10 @@ final class Mp4SampleEntries {
       return false;
     }
 
-    counts.ifPresent(
-        byTrack ->
-            streams.forEach(
-                (trackId, description) ->
-                    Optional.ofNullable(byTrack.get(trackId))
-                        .ifPresent(count -> description.put(SAMPLE_ENTRY_COUNT_FIELD, count))));
+    counts.ifPresent(byTrack ->
+        streams.forEach((trackId, description) ->
+            Optional.ofNullable(byTrack.get(trackId))
+                .ifPresent(count -> description.put(SAMPLE_ENTRY_COUNT_FIELD, count))));
     return true;
   }
 }

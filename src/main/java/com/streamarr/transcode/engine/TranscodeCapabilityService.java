@@ -606,13 +606,10 @@ public class TranscodeCapabilityService {
   private Set<EncodeFeature> detectEncodeFeatures(EncoderBackend backend, TestEncodeRun run) {
     return FfmpegCommandBuilder.testedEncodeFeatures(backend.encoder()).stream()
         .sorted()
-        .filter(
-            feature ->
-                featureTest(
-                        backend.encoder(),
-                        EncodeFeatureCheck.of(feature, backend.codecFamily()),
-                        run)
-                    == TestEncodeOutcome.PASSED)
+        .filter(feature ->
+            featureTest(
+                    backend.encoder(), EncodeFeatureCheck.of(feature, backend.codecFamily()), run)
+                == TestEncodeOutcome.PASSED)
         .collect(Collectors.toUnmodifiableSet());
   }
 
@@ -739,13 +736,12 @@ public class TranscodeCapabilityService {
 
   private boolean passesEveryBurnInTest() {
     return SubtitleBurnInCheck.ofEveryPicture().stream()
-        .allMatch(
-            check ->
-                outcomeOf(
-                        new FfmpegRun<Boolean>(
-                            "Subtitle burn-in test", check.arguments(), check::passes),
-                        VALIDATION_DEADLINE)
-                    == TestEncodeOutcome.PASSED);
+        .allMatch(check ->
+            outcomeOf(
+                    new FfmpegRun<Boolean>(
+                        "Subtitle burn-in test", check.arguments(), check::passes),
+                    VALIDATION_DEADLINE)
+                == TestEncodeOutcome.PASSED);
   }
 
   private Set<String> listedSubtitleDecoders() {

@@ -53,11 +53,10 @@ public final class ScriptedProcessLauncher implements ProcessLauncher {
    * check, which reads a keyframe at its seek position and shows its picture.
    */
   public static ScriptedProcessLauncher runningFromAKeyframeAtEachSeek() {
-    return forCommands(
-        (command, _) ->
-            ScriptedKeyframeSource.isReadCheck(command)
-                ? ScriptedKeyframeSource.keyframeAtTheSeekOf(command)
-                : runningProcessBuilder().build());
+    return forCommands((command, _) ->
+        ScriptedKeyframeSource.isReadCheck(command)
+            ? ScriptedKeyframeSource.keyframeAtTheSeekOf(command)
+            : runningProcessBuilder().build());
   }
 
   /** FFmpeg that writes the recording to its standard output and exits cleanly. */

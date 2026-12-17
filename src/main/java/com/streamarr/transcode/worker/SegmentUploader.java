@@ -62,11 +62,10 @@ final class SegmentUploader {
       DeliveryCancellation cancellation, Context.CancellableContext stop)
       throws InterruptedException, TimeoutException {
     var turn = uploadLimit.get().turn();
-    cancellation.onCancel(
-        () -> {
-          turn.cancel();
-          stop.cancel(new CancellationException("The job attempt stopped"));
-        });
+    cancellation.onCancel(() -> {
+      turn.cancel();
+      stop.cancel(new CancellationException("The job attempt stopped"));
+    });
     return turn.await(deadline);
   }
 

@@ -183,11 +183,10 @@ public final class ScriptedKeyframeSource {
     var framecrc = new StringBuilder("#tb 0: 1/1000\n#tb 1: 1/1000\n");
     picturesReadFrom(seek).stream()
         .findFirst()
-        .ifPresent(
-            time -> {
-              framecrc.append(audioRecord("1", time.minus(REORDER_DELAY).toMillis()));
-              framecrc.append(videoRecord("0", time));
-            });
+        .ifPresent(time -> {
+          framecrc.append(audioRecord("1", time.minus(REORDER_DELAY).toMillis()));
+          framecrc.append(videoRecord("0", time));
+        });
     return framecrc.toString().getBytes(StandardCharsets.US_ASCII);
   }
 

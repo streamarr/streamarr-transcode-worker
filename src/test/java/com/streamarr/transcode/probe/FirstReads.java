@@ -122,8 +122,8 @@ final class FirstReads {
 
   static String output(String fields) {
     return """
-        {"streams":[{"index":0,"codec_type":"video","time_base":"1/1000",%s}]}
-        """
+    {"streams":[{"index":0,"codec_type":"video","time_base":"1/1000",%s}]}
+    """
         .formatted(fields);
   }
 }

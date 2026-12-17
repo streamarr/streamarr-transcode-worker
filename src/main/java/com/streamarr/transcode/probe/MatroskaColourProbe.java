@@ -59,12 +59,11 @@ final class MatroskaColourProbe {
     if (needsLightLevel) {
       colour
           .flatMap(Colour::lightLevel)
-          .ifPresent(
-              level ->
-                  description
-                      .putObject(CONTAINER_LIGHT_LEVEL)
-                      .put("max_content", level.maxContent())
-                      .put("max_average", level.maxAverage()));
+          .ifPresent(level ->
+              description
+                  .putObject(CONTAINER_LIGHT_LEVEL)
+                  .put("max_content", level.maxContent())
+                  .put("max_average", level.maxAverage()));
     }
 
     if (needsMasteringDisplay && colour.filter(Colour::hasMasteringMetadata).isPresent()) {

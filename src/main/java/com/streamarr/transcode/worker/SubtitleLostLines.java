@@ -42,11 +42,10 @@ final class SubtitleLostLines {
 
   /** Registers one counter per reason, so that each series exists before its first lost line. */
   void bindTo(@NonNull MeterRegistry registry) {
-    counts.forEach(
-        (reason, count) ->
-            FunctionCounter.builder("streamarr.worker.subtitle_lost_lines", count, AtomicLong::get)
-                .description("Lines of source subtitle tracks that extraction lost")
-                .tags("reason", reason.tag)
-                .register(registry));
+    counts.forEach((reason, count) ->
+        FunctionCounter.builder("streamarr.worker.subtitle_lost_lines", count, AtomicLong::get)
+            .description("Lines of source subtitle tracks that extraction lost")
+            .tags("reason", reason.tag)
+            .register(registry));
   }
 }

@@ -158,11 +158,10 @@ class Av1SequenceHeaderSmokeTest {
     var sink = new RecordingSegmentSink();
     var commands = new CopyOnWriteArrayList<List<String>>();
     var launcher =
-        new TeeingProcessLauncher(
-            (command, jobAttemptId) -> {
-              commands.add(List.copyOf(command));
-              return new ProcessBuilderLauncher().launch(command, jobAttemptId);
-            });
+        new TeeingProcessLauncher((command, jobAttemptId) -> {
+          commands.add(List.copyOf(command));
+          return new ProcessBuilderLauncher().launch(command, jobAttemptId);
+        });
     var request = request(firstSegment);
 
     var producer = engine(launcher).startProducer(request, sink, SegmentMemoryBudget.forSlots(1));

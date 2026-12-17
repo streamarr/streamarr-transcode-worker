@@ -34,15 +34,13 @@ record StreamLabels(Optional<String> title, Optional<String> handlerName) {
   /** The bytes that the title and the handler name add to the stream's protobuf encoding. */
   int encodedBytes() {
     return title
-            .map(
-                value ->
-                    CodedOutputStream.computeStringSize(ProbeStreamInfo.TITLE_FIELD_NUMBER, value))
+            .map(value ->
+                CodedOutputStream.computeStringSize(ProbeStreamInfo.TITLE_FIELD_NUMBER, value))
             .orElse(0)
         + handlerName
-            .map(
-                value ->
-                    CodedOutputStream.computeStringSize(
-                        ProbeStreamInfo.HANDLER_NAME_FIELD_NUMBER, value))
+            .map(value ->
+                CodedOutputStream.computeStringSize(
+                    ProbeStreamInfo.HANDLER_NAME_FIELD_NUMBER, value))
             .orElse(0);
   }
 

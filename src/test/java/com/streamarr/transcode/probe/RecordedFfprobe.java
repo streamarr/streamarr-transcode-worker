@@ -454,17 +454,16 @@ final class RecordedFfprobe {
         .path("streams")
         .valueStream()
         .filter(stream -> isSelected(stream, arguments.get(selector + 1)))
-        .forEach(
-            stream ->
-                selected
-                    .addObject()
-                    .put("index", stream.path("index").asInt())
-                    .setAll(
-                        stream.has("extradata")
-                            ? MAPPER
-                                .createObjectNode()
-                                .put("extradata", stream.path("extradata").asString())
-                            : MAPPER.createObjectNode()));
+        .forEach(stream ->
+            selected
+                .addObject()
+                .put("index", stream.path("index").asInt())
+                .setAll(
+                    stream.has("extradata")
+                        ? MAPPER
+                            .createObjectNode()
+                            .put("extradata", stream.path("extradata").asString())
+                        : MAPPER.createObjectNode()));
     return MAPPER.createObjectNode().set("streams", selected).toString();
   }
 

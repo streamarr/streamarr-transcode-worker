@@ -42,11 +42,9 @@ final class CarrierPasses {
                   .build());
       if (pass.outputExceeded()) {
         var diagnostic = "FFmpeg's pass wrote more than " + outputLimit + " bytes";
-        remaining.forEach(
-            track ->
-                results.settle(
-                    track,
-                    track.failed(SubtitleTrackFailureReason.DOCUMENT_TOO_LARGE, diagnostic)));
+        remaining.forEach(track ->
+            results.settle(
+                track, track.failed(SubtitleTrackFailureReason.DOCUMENT_TOO_LARGE, diagnostic)));
         return Optional.empty();
       }
 

@@ -176,9 +176,8 @@ final class DecoderConfiguration {
    */
   static Optional<byte[]> avcProfileOrRecordHeader(byte[] extradata) {
     return avcProfile(extradata)
-        .or(
-            () ->
-                recordHeaderProfile(extradata, AVC_RECORD_VERSION, CodecStrings.AVC_PROFILE_BYTES));
+        .or(() ->
+            recordHeaderProfile(extradata, AVC_RECORD_VERSION, CodecStrings.AVC_PROFILE_BYTES));
   }
 
   /**
@@ -188,10 +187,8 @@ final class DecoderConfiguration {
    */
   static Optional<byte[]> hevcProfileOrRecordHeader(byte[] extradata) {
     return hevcProfile(extradata)
-        .or(
-            () ->
-                recordHeaderProfile(
-                    extradata, HEVC_RECORD_VERSION, CodecStrings.HEVC_PROFILE_BYTES));
+        .or(() ->
+            recordHeaderProfile(extradata, HEVC_RECORD_VERSION, CodecStrings.HEVC_PROFILE_BYTES));
   }
 
   // The profile fields that follow a record's configurationVersion; empty for extradata of another
@@ -265,9 +262,8 @@ final class DecoderConfiguration {
     if (Byte.toUnsignedInt(extradata[0]) == AV1_RECORD_MARKER) {
       return Optional.of(extradata)
           .filter(av1C -> av1C.length >= 3)
-          .map(
-              av1C ->
-                  new Av1SequenceHeader(Byte.toUnsignedInt(av1C[1]), Byte.toUnsignedInt(av1C[2])));
+          .map(av1C ->
+              new Av1SequenceHeader(Byte.toUnsignedInt(av1C[1]), Byte.toUnsignedInt(av1C[2])));
     }
 
     return Av1SequenceHeader.find(extradata);

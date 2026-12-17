@@ -69,11 +69,10 @@ final class MatroskaStatistics {
   private static Optional<Long> trustedBytes(JsonNode stream, String fileWritingApp) {
     var isTrusted =
         StreamTags.matroskaStatistic(stream, WRITING_APP)
-            .filter(
-                statisticsApp ->
-                    statisticsApp.equals(fileWritingApp)
-                        || (statisticsApp.startsWith("mkvpropedit ")
-                            && fileWritingApp.startsWith("mkvmerge ")))
+            .filter(statisticsApp ->
+                statisticsApp.equals(fileWritingApp)
+                    || (statisticsApp.startsWith("mkvpropedit ")
+                        && fileWritingApp.startsWith("mkvmerge ")))
             .isPresent();
     if (!isTrusted) {
       return Optional.empty();
@@ -99,11 +98,10 @@ final class MatroskaStatistics {
 
     return StreamTags.matroskaDuration(stream)
         .filter(seconds -> seconds.signum() > 0)
-        .map(
-            seconds ->
-                BigDecimal.valueOf(bytes)
-                    .multiply(BITS_PER_BYTE)
-                    .divide(seconds, 0, RoundingMode.HALF_UP))
+        .map(seconds ->
+            BigDecimal.valueOf(bytes)
+                .multiply(BITS_PER_BYTE)
+                .divide(seconds, 0, RoundingMode.HALF_UP))
         .filter(bitsPerSecond -> bitsPerSecond.signum() > 0)
         .filter(bitsPerSecond -> bitsPerSecond.compareTo(LARGEST_BITRATE) <= 0)
         .map(BigDecimal::longValueExact);

@@ -244,11 +244,10 @@ class TranscodeWorkerProbeAttemptEndedWithoutReportTest {
       assertThat(connection.results())
           .as("the worker refuses a probe that finds no free unit")
           .singleElement()
-          .satisfies(
-              result -> {
-                assertThat(result.getProbeAttemptId()).isEqualTo(next.getProbeAttemptId());
-                assertThat(result.hasMedia()).isTrue();
-              });
+          .satisfies(result -> {
+            assertThat(result.getProbeAttemptId()).isEqualTo(next.getProbeAttemptId());
+            assertThat(result.hasMedia()).isTrue();
+          });
     }
   }
 
@@ -407,11 +406,10 @@ class TranscodeWorkerProbeAttemptEndedWithoutReportTest {
       // The worker learns that the call failed before it frees the call's place, and the cancel
       // command arrives in between.
       var canceledInBetween = new CompletableFuture<Void>();
-      call.whenTheWorkerLearnsTheCallEnded(
-          () -> {
-            cancel(connection, request);
-            canceledInBetween.complete(null);
-          });
+      call.whenTheWorkerLearnsTheCallEnded(() -> {
+        cancel(connection, request);
+        canceledInBetween.complete(null);
+      });
 
       call.failTransport();
 

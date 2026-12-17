@@ -117,17 +117,15 @@ final class InitializationSegmentRewrite {
     return Optional.of(
         encode
             .staticHdrMetadata()
-            .map(
-                metadata ->
-                    concat(
-                        box(
-                            MASTERING_DISPLAY_BOX,
-                            HevcStaticMetadataSei.masteringDisplayPayload(
-                                metadata.masteringDisplay())),
-                        box(
-                            CONTENT_LIGHT_LEVEL_BOX,
-                            HevcStaticMetadataSei.contentLightLevelPayload(
-                                metadata.contentLightLevel()))))
+            .map(metadata ->
+                concat(
+                    box(
+                        MASTERING_DISPLAY_BOX,
+                        HevcStaticMetadataSei.masteringDisplayPayload(metadata.masteringDisplay())),
+                    box(
+                        CONTENT_LIGHT_LEVEL_BOX,
+                        HevcStaticMetadataSei.contentLightLevelPayload(
+                            metadata.contentLightLevel()))))
             .orElse(new byte[0]));
   }
 
@@ -212,11 +210,10 @@ final class InitializationSegmentRewrite {
       case VideoDecision.Encode encode ->
           encode
               .staticHdrMetadata()
-              .map(
-                  metadata ->
-                      HevcStaticMetadataSei.nalUnitsOf(
-                          Optional.of(metadata.masteringDisplay()),
-                          Optional.of(metadata.contentLightLevel())))
+              .map(metadata ->
+                  HevcStaticMetadataSei.nalUnitsOf(
+                      Optional.of(metadata.masteringDisplay()),
+                      Optional.of(metadata.contentLightLevel())))
               .orElse(List.of());
     };
   }

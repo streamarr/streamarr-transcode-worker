@@ -255,10 +255,9 @@ class AvcSequenceParameterSetTest {
             Sps.builder().vui(true).remainingVui(extendedVui(false, true)).build(),
             Sps.builder().vui(true).remainingVui(extendedVui(true, false)).build(),
             Sps.builder().vui(true).remainingVui(extendedVui(true, true)).build())
-        .flatMap(
-            source ->
-                Arrays.stream(AssumedSourceMatrix.values())
-                    .map(matrix -> Arguments.of(source, matrix)));
+        .flatMap(source ->
+            Arrays.stream(AssumedSourceMatrix.values())
+                .map(matrix -> Arguments.of(source, matrix)));
   }
 
   @ParameterizedTest
@@ -321,10 +320,9 @@ class AvcSequenceParameterSetTest {
   @ValueSource(strings = {"", "6742", "6742001e0000000000", "6842001e", "e742001ef4"})
   @DisplayName("Should fail as an output mismatch when the SPS cannot be rewritten")
   void shouldFailAsAnOutputMismatchWhenTheSpsCannotBeRewritten(String hex) {
-    assertThatThrownBy(
-            () ->
-                AvcSequenceParameterSet.withMatrix(
-                    HexFormat.of().parseHex(hex), AssumedSourceMatrix.BT601))
+    assertThatThrownBy(() ->
+            AvcSequenceParameterSet.withMatrix(
+                HexFormat.of().parseHex(hex), AssumedSourceMatrix.BT601))
         .isInstanceOfSatisfying(
             FragmentedMp4Exception.class,
             error ->

@@ -55,9 +55,8 @@ record SourceEndRule(
     var streams = chosen.observed();
     var ends =
         streams.stream()
-            .map(
-                stream ->
-                    new StreamEnd(stream.sourceIndex(), stream.end().truncatedToNanoseconds()))
+            .map(stream ->
+                new StreamEnd(stream.sourceIndex(), stream.end().truncatedToNanoseconds()))
             .toList();
     var endedEarly =
         lastSegmentWithSourceMedia(streams, lastDeliveredMediaSegment)
@@ -114,11 +113,10 @@ record SourceEndRule(
                     ObservedSourceStream::sourceIndex, Function.identity(), (first, _) -> first));
     return chosen.streamIndexes().stream()
         .filter(index -> !chosen.possiblyShown().contains(index))
-        .filter(
-            index ->
-                Optional.ofNullable(observed.get(index))
-                    .filter(stream -> hasSourceMediaFrom(stream, firstSegmentStart))
-                    .isEmpty())
+        .filter(index ->
+            Optional.ofNullable(observed.get(index))
+                .filter(stream -> hasSourceMediaFrom(stream, firstSegmentStart))
+                .isEmpty())
         .map(index -> new StreamWithoutSamples(index, firstSegmentStart.truncatedToNanoseconds()));
   }
 

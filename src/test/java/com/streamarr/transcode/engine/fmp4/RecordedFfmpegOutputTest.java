@@ -67,9 +67,8 @@ class RecordedFfmpegOutputTest {
 
   static Stream<Arguments> hlsRuns() {
     return recordings()
-        .flatMap(
-            recording ->
-                recording.hlsComparisons().stream().map(hlsRun -> Arguments.of(recording, hlsRun)));
+        .flatMap(recording ->
+            recording.hlsComparisons().stream().map(hlsRun -> Arguments.of(recording, hlsRun)));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -243,11 +242,10 @@ class RecordedFfmpegOutputTest {
         .isNotEmpty()
         .containsExactlyElementsOf(
             cuts.stream()
-                .map(
-                    cut ->
-                        new CutPoint(
-                            cut.number(),
-                            firstFrameAtOrAfterBoundary(recording, cut.number(), timescale)))
+                .map(cut ->
+                    new CutPoint(
+                        cut.number(),
+                        firstFrameAtOrAfterBoundary(recording, cut.number(), timescale)))
                 .toList());
   }
 
@@ -480,16 +478,15 @@ class RecordedFfmpegOutputTest {
 
   private static List<SegmentSummary> summaries(Grouping grouping) {
     return grouping.delivered().stream()
-        .map(
-            segment ->
-                SegmentSummary.builder()
-                    .number(segment.sequenceNumber())
-                    .firstVideoPresentationTime(firstVideoPresentationTime(segment))
-                    .firstFragmentIndex(grouping.units().indexOf(segment.fragments().getFirst()))
-                    .fragmentCount(segment.fragments().size())
-                    .keyframeCount(keyframeCount(segment))
-                    .byteLength(segment.fragments().stream().mapToLong(Fragment::byteLength).sum())
-                    .build())
+        .map(segment ->
+            SegmentSummary.builder()
+                .number(segment.sequenceNumber())
+                .firstVideoPresentationTime(firstVideoPresentationTime(segment))
+                .firstFragmentIndex(grouping.units().indexOf(segment.fragments().getFirst()))
+                .fragmentCount(segment.fragments().size())
+                .keyframeCount(keyframeCount(segment))
+                .byteLength(segment.fragments().stream().mapToLong(Fragment::byteLength).sum())
+                .build())
         .toList();
   }
 
@@ -528,12 +525,11 @@ class RecordedFfmpegOutputTest {
     return Stream.concat(gridStarts.keySet().stream(), hlsStarts.keySet().stream())
         .distinct()
         .sorted()
-        .map(
-            number ->
-                new CutPointMismatch(
-                    number,
-                    Optional.ofNullable(gridStarts.get(number)),
-                    Optional.ofNullable(hlsStarts.get(number))))
+        .map(number ->
+            new CutPointMismatch(
+                number,
+                Optional.ofNullable(gridStarts.get(number)),
+                Optional.ofNullable(hlsStarts.get(number))))
         .filter(mismatch -> !mismatch.grouping().equals(mismatch.hls()))
         .toList();
   }
@@ -586,9 +582,8 @@ class RecordedFfmpegOutputTest {
   private static int positionOf(byte[] bytes, String type, int occurrence) {
     var fourcc = type.getBytes(StandardCharsets.ISO_8859_1);
     return IntStream.range(0, bytes.length - fourcc.length)
-        .filter(
-            position ->
-                Arrays.equals(bytes, position, position + fourcc.length, fourcc, 0, fourcc.length))
+        .filter(position ->
+            Arrays.equals(bytes, position, position + fourcc.length, fourcc, 0, fourcc.length))
         .skip(occurrence)
         .findFirst()
         .orElseThrow();
