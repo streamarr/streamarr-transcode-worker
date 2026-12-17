@@ -57,7 +57,7 @@ jobs:
       - uses: ./.github/actions/prepare-ffmpeg
       - name: Use Docker's classic image store
         run: .github/actions/pack-build/use-classic-image-store.sh /etc/docker/daemon.json
-      - uses: buildpacks/github-actions/setup-pack@e3b14c6e906f91da358e01dc2849ce068188107f # v5.12.5
+      - uses: buildpacks/github-actions/setup-pack@3d42c111a89b2059e8983a62f5c8203d02fe172e # v6.3.0
       - name: Build the unpublished image and verify its media runtime
         run: .github/actions/pack-build/build-worker-image.sh "$WORKER_IMAGE" "$IMAGE_VERSION"
       - name: Exercise the packaged worker through its public interfaces
