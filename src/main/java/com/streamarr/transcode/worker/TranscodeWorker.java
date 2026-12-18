@@ -423,72 +423,6 @@ public final class TranscodeWorker implements AutoCloseable {
         .build();
   }
 
-  // Opens the report call while the session that produced the report is still the accepted one.
-  private synchronized Optional<
-          BlockingClientCall<ReportProbeAttemptRequest, ReportProbeAttemptResponse>>
-      openProbeReport(
-          WorkerSession reporting, ProbeAttemptReportMetadata.Builder metadata, Context context) {
-    if (reporting.requests == null || reporting.accepted == null) {
-      return Optional.empty();
-    }
-
-    metadata.setWorkerSessionId(reporting.accepted.getWorkerSessionId()).setWorker(identity());
-    return Optional.of(
-        reporting.openWithTheUploadDeadline(
-            context, TranscodeWorkerServiceBlockingV2Stub::reportProbeAttempt));
-  }
-
-  // Opens the report call while the session that started the attempt is still the accepted one.
-  private synchronized Optional<
-          BlockingClientCall<
-              ReportSubtitleExtractionAttemptRequest, ReportSubtitleExtractionAttemptResponse>>
-      openSubtitleReport(
-          WorkerSession reporting,
-          SubtitleExtractionAttemptReportMetadata.Builder metadata,
-          Context context) {
-    if (reporting.requests == null || reporting.accepted == null) {
-      return Optional.empty();
-    }
-
-    metadata.setWorkerSessionId(reporting.accepted.getWorkerSessionId()).setWorker(identity());
-    return Optional.of(
-        reporting.openWithTheUploadDeadline(
-            context, TranscodeWorkerServiceBlockingV2Stub::reportSubtitleExtractionAttempt));
-  }
-
-  // Sends the event only on the session that started the probe attempt: a later session never
-  // learns of an earlier session's probe attempt.
-  private synchronized void sendEndedWithoutReport(WorkerSession reporting, UUID probeAttemptId) {
-    if (reporting.requests == null) {
-      return;
-    }
-
-    tryReport(
-        reporting,
-        EstablishWorkerSessionRequest.newBuilder()
-            .setProbeAttemptEndedWithoutReport(
-                ProbeAttemptEndedWithoutReport.newBuilder()
-                    .setProbeAttemptId(toProto(probeAttemptId)))
-            .build());
-  }
-
-  // Sends the event only on the session that started the subtitle extraction attempt: a later
-  // session never learns of an earlier session's attempt.
-  private synchronized void sendSubtitleEndedWithoutReport(
-      WorkerSession reporting, UUID attemptId) {
-    if (reporting.requests == null) {
-      return;
-    }
-
-    tryReport(
-        reporting,
-        EstablishWorkerSessionRequest.newBuilder()
-            .setSubtitleExtractionAttemptEndedWithoutReport(
-                SubtitleExtractionAttemptEndedWithoutReport.newBuilder()
-                    .setSubtitleExtractionAttemptId(toProto(attemptId)))
-            .build());
-  }
-
   @SuppressWarnings("java:S3398") // Job lifecycle belongs to the worker, not its gRPC observer.
   private void startVariant(StartVariantCommand command, WorkerSession dispatching) {
     var job = command.getJob();
@@ -1346,7 +1280,8 @@ public final class TranscodeWorker implements AutoCloseable {
     private final AtomicReference<SegmentUploadLimit> uploadLimit =
         new AtomicReference<>(new SegmentUploadLimit(0, clock));
     private volatile boolean sessionAccepted;
-    private volatile WorkerSessionAccepted accepted;
+    // Guarded by the worker monitor.
+    private WorkerSessionAccepted accepted;
     // Null before the stream opens and once the session has ended.
     private StreamObserver<EstablishWorkerSessionRequest> requests;
     private Optional<GrantedCapacities> sentCapacities = Optional.empty();
@@ -1354,7 +1289,7 @@ public final class TranscodeWorker implements AutoCloseable {
     private WorkerSession(ManagedChannel channel, CompletableFuture<Void> disconnection) {
       this.channel = channel;
       this.disconnection = disconnection;
-      Consumer<UUID> endedWithoutReport = attemptId -> sendEndedWithoutReport(this, attemptId);
+      Consumer<UUID> endedWithoutReport = this::sendEndedWithoutReport;
       probes =
           WorkerProbeSession.builder()
               .ffprobe(ffprobe)
@@ -1362,7 +1297,7 @@ public final class TranscodeWorker implements AutoCloseable {
               .endedWithoutReport(endedWithoutReport)
               .reports(
                   ProbeReportSender.builder()
-                      .opener((metadata, context) -> openProbeReport(this, metadata, context))
+                      .opener(this::openProbeReport)
                       .endedWithoutReport(endedWithoutReport)
                       .executor(runtime.newProbeReportScope())
                       .build())
@@ -1374,12 +1309,93 @@ public final class TranscodeWorker implements AutoCloseable {
           WorkerSubtitleExtractionSession.builder()
               .extractor(subtitleExtractor)
               .mapper(subtitleMapper)
-              .opener((metadata, context) -> openSubtitleReport(this, metadata, context))
-              .endedWithoutReport(attemptId -> sendSubtitleEndedWithoutReport(this, attemptId))
+              .opener(this::openSubtitleReport)
+              .endedWithoutReport(this::sendSubtitleEndedWithoutReport)
               .lostLines(subtitleLostLines)
               .executor(runtime.newSubtitleExtractionScope())
               .capacity(configuration.subtitleExtractionCapacity())
               .build();
+    }
+
+    // Opens the report call while the session that produced the report is still the accepted one.
+    private Optional<BlockingClientCall<ReportProbeAttemptRequest, ReportProbeAttemptResponse>>
+        openProbeReport(ProbeAttemptReportMetadata.Builder metadata, Context context) {
+      synchronized (TranscodeWorker.this) {
+        if (requests == null || accepted == null) {
+          return Optional.empty();
+        }
+
+        metadata.setWorkerSessionId(accepted.getWorkerSessionId()).setWorker(identity());
+        return Optional.of(
+            openWithTheUploadDeadline(
+                context, TranscodeWorkerServiceBlockingV2Stub::reportProbeAttempt));
+      }
+    }
+
+    // Opens the report call while the session that started the attempt is still the accepted one.
+    private Optional<
+            BlockingClientCall<
+                ReportSubtitleExtractionAttemptRequest, ReportSubtitleExtractionAttemptResponse>>
+        openSubtitleReport(
+            SubtitleExtractionAttemptReportMetadata.Builder metadata, Context context) {
+      synchronized (TranscodeWorker.this) {
+        if (requests == null || accepted == null) {
+          return Optional.empty();
+        }
+
+        metadata.setWorkerSessionId(accepted.getWorkerSessionId()).setWorker(identity());
+        return Optional.of(
+            openWithTheUploadDeadline(
+                context, TranscodeWorkerServiceBlockingV2Stub::reportSubtitleExtractionAttempt));
+      }
+    }
+
+    // Sends the event only on the session that started the probe attempt: a later session never
+    // learns of an earlier session's probe attempt.
+    private void sendEndedWithoutReport(UUID probeAttemptId) {
+      synchronized (TranscodeWorker.this) {
+        if (requests == null) {
+          return;
+        }
+
+        tryReport(
+            this,
+            EstablishWorkerSessionRequest.newBuilder()
+                .setProbeAttemptEndedWithoutReport(
+                    ProbeAttemptEndedWithoutReport.newBuilder()
+                        .setProbeAttemptId(toProto(probeAttemptId)))
+                .build());
+      }
+    }
+
+    // Sends the event only on the session that started the subtitle extraction attempt: a later
+    // session never learns of an earlier session's attempt.
+    private void sendSubtitleEndedWithoutReport(UUID attemptId) {
+      synchronized (TranscodeWorker.this) {
+        if (requests == null) {
+          return;
+        }
+
+        tryReport(
+            this,
+            EstablishWorkerSessionRequest.newBuilder()
+                .setSubtitleExtractionAttemptEndedWithoutReport(
+                    SubtitleExtractionAttemptEndedWithoutReport.newBuilder()
+                        .setSubtitleExtractionAttemptId(toProto(attemptId)))
+                .build());
+      }
+    }
+
+    // The report and upload calls read the acceptance under the worker monitor.
+    private void accept(WorkerSessionAccepted sessionAcceptance) {
+      synchronized (TranscodeWorker.this) {
+        accepted = sessionAcceptance;
+        uploadLimit.set(new SegmentUploadLimit(sessionAcceptance.getSegmentUploadLimit(), clock));
+        probes.accepted(sessionAcceptance);
+        subtitles.accepted(sessionAcceptance);
+        sessionAccepted = true;
+        acceptance.complete(sessionAcceptance);
+      }
     }
 
     // Holds the worker monitor. The deadline covers the call from its opening to the server's
@@ -1403,12 +1419,7 @@ public final class TranscodeWorker implements AutoCloseable {
     @Override
     public void onNext(EstablishWorkerSessionResponse response) {
       if (response.hasSessionAccepted()) {
-        accepted = response.getSessionAccepted();
-        uploadLimit.set(new SegmentUploadLimit(accepted.getSegmentUploadLimit(), clock));
-        probes.accepted(accepted);
-        subtitles.accepted(accepted);
-        sessionAccepted = true;
-        acceptance.complete(accepted);
+        accept(response.getSessionAccepted());
         return;
       }
 
