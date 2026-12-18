@@ -3,6 +3,7 @@ package com.streamarr.transcode.worker;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMESPACE_ID;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
 import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.cancelExtraction;
 import static com.streamarr.transcode.worker.support.WorkerSubtitleFixtures.extractionRequestBuilder;
@@ -275,6 +276,45 @@ class TranscodeWorkerSubtitleExtractionAttemptTest {
                   .build());
       parked.finish();
       assertExtracted(answered(connection.awaitSubtitleReportCalls(2).getLast()));
+    } finally {
+      parked.finish();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse an attempt from another worker session as having no free capacity when every"
+          + " unit runs an extraction")
+  void shouldRefuseAnAttemptFromAnotherWorkerSessionAsHavingNoFreeCapacityWhenEveryUnitIsInUse()
+      throws Exception {
+    var running = request();
+    var refused = request();
+    var parked = parkedFfprobe();
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker =
+        worker(
+            configurationBuilder().subtitleExtractionCapacity(1).build(),
+            parking(running, parked))) {
+      worker.start("localhost", 1);
+      var first = runtime.connection(serverInstance(1));
+      var second = runtime.connection(serverInstance(2));
+      first.deliver(startExtraction(targetOf(first), running));
+      parked.awaitStarted(UNTIL_THE_TIMEOUT);
+
+      second.deliver(startExtraction(targetOf(second), refused));
+
+      var refusal = answered(second.awaitSubtitleReportCalls(1).getFirst());
+      assertThat(refusal.metadata().getSubtitleExtractionAttemptId())
+          .isEqualTo(attemptIdOf(refused));
+      assertThat(refusal.result())
+          .isEqualTo(
+              SubtitleExtractionAttemptResult.newBuilder()
+                  .setFailure(
+                      SubtitleExtractionFailure.SUBTITLE_EXTRACTION_FAILURE_NO_FREE_CAPACITY)
+                  .build());
+      parked.finish();
+      assertExtracted(answered(first.awaitSubtitleReportCalls(1).getFirst()));
     } finally {
       parked.finish();
     }

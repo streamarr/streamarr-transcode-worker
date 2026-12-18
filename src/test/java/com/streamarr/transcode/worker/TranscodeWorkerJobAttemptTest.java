@@ -16,6 +16,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfig
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.copyJobBuilderFor;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
@@ -495,6 +496,55 @@ class TranscodeWorkerJobAttemptTest {
           .isEqualTo(beyond.getJobAttemptId());
       assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+      assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse an encode from another worker session as a startup failure when every slot"
+          + " runs an encode")
+  void shouldRefuseAnEncodeFromAnotherWorkerSessionAsAStartupFailureWhenEverySlotRunsAnEncode()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var beyond = encodeJobBuilder().build();
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker = worker(launcher)) {
+      worker.start("localhost", 1);
+      var first = runtime.connection(serverInstance(1));
+      var second = runtime.connection(serverInstance(2));
+      startVariant(first, encodeJobBuilder().build());
+      startVariant(second, encodeJobBuilder().build());
+
+      startVariant(second, beyond);
+
+      assertThat(failureOf(second, beyond))
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+      assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse a copy from another worker session as a full copy cap when the worker's heap"
+          + " holds no more copies")
+  void shouldRefuseACopyFromAnotherWorkerSessionAsAFullCopyCapWhenTheHeapHoldsNoMoreCopies()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var beyond = variantJobBuilder().build();
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker = workerWithHeap(launcher, ONE_COPY_HEAP_MIB)) {
+      worker.start("localhost", 1);
+      var first = runtime.connection(serverInstance(1));
+      var second = runtime.connection(serverInstance(2));
+      startVariant(first, variantJobBuilder().build());
+
+      startVariant(second, beyond);
+
+      assertThat(failureOf(second, beyond))
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
     }
   }

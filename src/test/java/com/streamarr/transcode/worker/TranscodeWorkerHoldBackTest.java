@@ -5,6 +5,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
@@ -91,6 +92,30 @@ class TranscodeWorkerHoldBackTest {
       promptly().until(() -> heldAttempts().equals(List.of(fartherAhead)));
       release(connection);
       promptly().until(() -> heldAttempts().isEmpty());
+      exitAll();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should resume a job attempt that another worker session held back when that session ends")
+  void shouldResumeAJobAttemptThatAnotherWorkerSessionHeldBackWhenThatSessionEnds()
+      throws Exception {
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker = worker()) {
+      worker.start("localhost", 1);
+      var holding = runtime.connection(serverInstance(1));
+      var dispatching = runtime.connection(serverInstance(2));
+      startThreeAttemptsOn(dispatching);
+      holdBack(holding, Map.of(ahead, LONG_HOLD));
+      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+
+      holding.fail("the server instance went away");
+
+      promptly().until(() -> heldAttempts().isEmpty());
+      assertThat(eventsOf(dispatching)).doesNotContain(EventCase.JOB_ATTEMPT_STOPPED);
+      assertThat(List.of(ahead, fartherAhead, behind)).allMatch(job -> processOf(job).isAlive());
       exitAll();
     }
   }
@@ -525,6 +550,11 @@ class TranscodeWorkerHoldBackTest {
       throws Exception {
     worker.start("localhost", 1);
     var connection = runtime.connection();
+    startThreeAttemptsOn(connection);
+    return connection;
+  }
+
+  private void startThreeAttemptsOn(ScriptedWorkerRuntime.Connection connection) {
     startVariant(connection, ahead);
     startVariant(connection, fartherAhead);
     startVariant(connection, behind);
@@ -536,7 +566,6 @@ class TranscodeWorkerHoldBackTest {
                         EventCase.JOB_ATTEMPT_STARTED,
                         EventCase.JOB_ATTEMPT_STARTED,
                         EventCase.JOB_ATTEMPT_STARTED)));
-    return connection;
   }
 
   private static void holdBack(

@@ -9,6 +9,7 @@ import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.cancel;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.failure;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.processBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.requestBuilder;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.start;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
@@ -140,6 +141,39 @@ class TranscodeWorkerProbeCapacityTest {
         runtime.probes().drain();
         assertThat(launches).as("ffprobe ran for the probe inside the capacity only").hasValue(1);
         assertThat(connection.results()).hasSize(2);
+      } finally {
+        held.finish();
+      }
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse a probe from another worker session when every unit of its capacity is in"
+          + " use")
+  void shouldRefuseAProbeFromAnotherWorkerSessionWhenEveryUnitOfItsCapacityIsInUse()
+      throws Exception {
+    var held = processBuilder().running(true).build();
+    var beyondCapacity = requestBuilder().build();
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker =
+        workerBuilder(tempDir)
+            .configuration(fixedCapacity(1))
+            .runtime(runtime)
+            .ffprobe(launchCounting(new AtomicInteger(), held))
+            .build()) {
+      try {
+        worker.start("localhost", 1);
+        var first = runtime.connection(serverInstance(1));
+        var second = runtime.connection(serverInstance(2));
+        start(first, requestBuilder().build());
+        held.awaitStarted(first.probes().runNext());
+
+        start(second, beyondCapacity);
+
+        assertThat(second.results())
+            .containsExactly(failure(beyondCapacity, ProbeFailure.PROBE_FAILURE_NO_FREE_CAPACITY));
       } finally {
         held.finish();
       }

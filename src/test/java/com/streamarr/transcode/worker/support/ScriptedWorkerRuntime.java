@@ -24,6 +24,7 @@ import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.rpc.Code;
+import com.streamarr.transcode.fakes.ManualScheduledExecutor;
 import com.streamarr.transcode.worker.TranscodeWorkerConfiguration;
 import com.streamarr.transcode.worker.WorkerRuntime;
 import io.grpc.CallOptions;
@@ -55,12 +56,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.CompletableFuture;
@@ -72,6 +75,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -85,8 +89,17 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   private static final Context.Key<String> CALL_ID = Context.key("scripted-call-id");
 
   private final WorkerSessionAccepted limits;
-  private Connection connection;
+  // The latest connection to each address, and the latest of all.
+  private final Map<InetSocketAddress, Connection> connections = new ConcurrentHashMap<>();
+  private final Set<InetSocketAddress> withheldAcceptances = ConcurrentHashMap.newKeySet();
+  private volatile Connection connection;
   private QueuedProbeExecutor probes;
+  // Empty until a test scripts the lookup: each lookup then finds the host and port it looks up.
+  private volatile Optional<List<InetSocketAddress>> lookedUp = Optional.empty();
+  private volatile boolean lookupsFail;
+  // Guarded by this monitor.
+  private int lookups;
+  private volatile ManualScheduledExecutor lookupTimer;
 
   /** A runtime whose server accepts the worker session and states no limit. */
   public ScriptedWorkerRuntime() {
@@ -114,10 +127,33 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   }
 
   @Override
+  public List<InetSocketAddress> lookUp(String host, int port) throws UnknownHostException {
+    countLookup();
+    if (lookupsFail) {
+      throw new UnknownHostException(host + ": the scripted lookup fails");
+    }
+
+    return lookedUp.orElseGet(() -> List.of(InetSocketAddress.createUnresolved(host, port)));
+  }
+
+  private synchronized void countLookup() {
+    lookups++;
+    notifyAll();
+  }
+
+  @Override
+  public ScheduledExecutorService newLookupTimer() {
+    lookupTimer = new ManualScheduledExecutor();
+    return lookupTimer;
+  }
+
+  @Override
   public ManagedChannel openChannel(
       TranscodeWorkerConfiguration configuration, InetSocketAddress address) {
-    connection = new Connection(limits);
-    return connection;
+    var opened = new Connection(limits, !withheldAcceptances.contains(address));
+    connections.put(address, opened);
+    connection = opened;
+    return opened;
   }
 
   @Override
@@ -128,6 +164,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   @Override
   public ExecutorService newProbeScope() {
     probes = new QueuedProbeExecutor();
+    connection().probes = probes;
     return probes;
   }
 
@@ -136,9 +173,49 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     return connection().subtitleAttemptThreads;
   }
 
+  /** The connection that the worker opened last. */
   public Connection connection() {
     assertThat(connection).as("the worker has opened its control connection").isNotNull();
     return connection;
+  }
+
+  /** The connection that the worker opened last to the server instance at this address. */
+  public Connection connection(InetSocketAddress address) {
+    var opened = connections.get(address);
+    assertThat(opened).as("the worker has opened a control connection to %s", address).isNotNull();
+    return opened;
+  }
+
+  /** From now on each lookup of the server's host name finds these addresses, in this order. */
+  public void resolveTo(InetSocketAddress... addresses) {
+    lookedUp = Optional.of(List.of(addresses));
+    lookupsFail = false;
+  }
+
+  /** From now on each lookup of the server's host name fails, as one of an unknown name does. */
+  public void failLookups() {
+    lookupsFail = true;
+  }
+
+  /**
+   * The server instance at this address takes the worker's registration on each session that the
+   * worker opens from now on, and leaves the session unaccepted.
+   */
+  public void withholdAcceptanceAt(InetSocketAddress address) {
+    withheldAcceptances.add(address);
+  }
+
+  /** Waits until the worker has looked the server's host name up this many times. */
+  public synchronized void awaitLookups(int count) throws InterruptedException {
+    while (lookups < count) {
+      wait();
+    }
+  }
+
+  /** The timer of the worker's latest start, whose time moves only when the test advances it. */
+  public ManualScheduledExecutor lookupTimer() {
+    assertThat(lookupTimer).as("the worker has started its lookups").isNotNull();
+    return lookupTimer;
   }
 
   public QueuedProbeExecutor probes() {
@@ -169,6 +246,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   public static final class Connection extends ManagedChannel {
 
     private final SessionCall call;
+    private QueuedProbeExecutor probes;
     private final List<UploadCall> uploads = new CopyOnWriteArrayList<>();
     private final UploadReadiness readiness = new UploadReadiness();
     private final OpenUploads openUploads = new OpenUploads();
@@ -204,8 +282,8 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     // scripted server that runs every callback on the thread that causes it, except one that
     // arrives while another thread runs a callback of the same call: the transport then runs it
     // on that other thread once the running callback returns.
-    private Connection(WorkerSessionAccepted limits) {
-      call = new SessionCall(limits);
+    private Connection(WorkerSessionAccepted limits, boolean accepting) {
+      call = new SessionCall(limits, accepting);
       var name = InProcessServerBuilder.generateName();
       server =
           started(
@@ -258,6 +336,17 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
 
         state = channel.getState(true);
       }
+    }
+
+    /** The probe tasks of the worker session on this connection. */
+    public QueuedProbeExecutor probes() {
+      assertThat(probes).as("the worker has opened the session's probe task scope").isNotNull();
+      return probes;
+    }
+
+    /** Accepts the worker session that the server instance left unaccepted. */
+    public void accept() {
+      call.accept();
     }
 
     /** The id of the worker session that the scripted server accepted. */
@@ -889,11 +978,13 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     private final CompletableFuture<Uuid> workerSessionId = new CompletableFuture<>();
     private final List<EventAnswer> answers = new CopyOnWriteArrayList<>();
     private final WorkerSessionAccepted limits;
+    private final boolean accepting;
     private Listener<EstablishWorkerSessionResponse> responses;
     private volatile boolean refusing;
 
-    private SessionCall(WorkerSessionAccepted limits) {
+    private SessionCall(WorkerSessionAccepted limits, boolean accepting) {
       this.limits = limits;
+      this.accepting = accepting;
     }
 
     @Override
@@ -913,11 +1004,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       }
 
       if (message.hasRegistration()) {
-        registration.complete(message.getRegistration());
-        var accepted = limits.toBuilder().setWorkerSessionId(toProto(UUID.randomUUID())).build();
-        workerSessionId.complete(accepted.getWorkerSessionId());
-        responses.onMessage(
-            EstablishWorkerSessionResponse.newBuilder().setSessionAccepted(accepted).build());
+        register(message.getRegistration());
       }
 
       answers.stream()
@@ -925,6 +1012,20 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
           .findFirst()
           .filter(answers::remove)
           .ifPresent(answer -> responses.onMessage(answer.command()));
+    }
+
+    private void register(WorkerRegistration sent) {
+      registration.complete(sent);
+      if (accepting) {
+        accept();
+      }
+    }
+
+    private void accept() {
+      var accepted = limits.toBuilder().setWorkerSessionId(toProto(UUID.randomUUID())).build();
+      workerSessionId.complete(accepted.getWorkerSessionId());
+      responses.onMessage(
+          EstablishWorkerSessionResponse.newBuilder().setSessionAccepted(accepted).build());
     }
 
     @Override
