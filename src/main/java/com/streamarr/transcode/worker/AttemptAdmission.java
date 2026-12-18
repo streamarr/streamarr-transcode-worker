@@ -20,7 +20,7 @@ final class AttemptAdmission {
         new Limit(
             slots,
             SegmentMemoryBudget.forSlots(slots),
-            JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+            JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
     var maximumCopies = copiesWithin(maximumHeapBytes, slots);
     copies =
         new Limit(

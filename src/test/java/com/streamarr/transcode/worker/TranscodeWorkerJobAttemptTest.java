@@ -16,6 +16,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfig
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.copyJobBuilderFor;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
@@ -88,6 +89,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
@@ -468,9 +470,9 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
-      "Should refuse a job beyond the advertised slots as a startup failure without launching"
-          + " FFmpeg")
-  void shouldRefuseAJobBeyondTheAdvertisedSlotsAsAStartupFailureWithoutLaunchingFfmpeg()
+      "Should refuse an encode as a full encode cap without launching FFmpeg when every slot runs"
+          + " an encode")
+  void shouldRefuseAnEncodeAsAFullEncodeCapWithoutLaunchingFfmpegWhenEverySlotRunsAnEncode()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var first = encodeJobBuilder().build();
@@ -494,7 +496,56 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(lastEvent(connection).getJobAttemptFailed().getJobAttemptId())
           .isEqualTo(beyond.getJobAttemptId());
       assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
-          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
+      assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse an encode from another worker session as a full encode cap when every slot"
+          + " runs an encode")
+  void shouldRefuseAnEncodeFromAnotherWorkerSessionAsAFullEncodeCapWhenEverySlotRunsAnEncode()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var beyond = encodeJobBuilder().build();
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker = worker(launcher)) {
+      worker.start("localhost", 1);
+      var first = runtime.connection(serverInstance(1));
+      var second = runtime.connection(serverInstance(2));
+      startVariant(first, encodeJobBuilder().build());
+      startVariant(second, encodeJobBuilder().build());
+
+      startVariant(second, beyond);
+
+      assertThat(failureOf(second, beyond))
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
+      assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should refuse a copy from another worker session as a full copy cap when the worker's heap"
+          + " holds no more copies")
+  void shouldRefuseACopyFromAnotherWorkerSessionAsAFullCopyCapWhenTheHeapHoldsNoMoreCopies()
+      throws Exception {
+    var launcher = ScriptedProcessLauncher.running();
+    var beyond = variantJobBuilder().build();
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker = workerWithHeap(launcher, ONE_COPY_HEAP_MIB)) {
+      worker.start("localhost", 1);
+      var first = runtime.connection(serverInstance(1));
+      var second = runtime.connection(serverInstance(2));
+      startVariant(first, variantJobBuilder().build());
+
+      startVariant(second, beyond);
+
+      assertThat(failureOf(second, beyond))
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
     }
   }
@@ -521,8 +572,9 @@ class TranscodeWorkerJobAttemptTest {
   @ParameterizedTest
   @ValueSource(ints = {TranscodeMode.TRANSCODE_MODE_UNSPECIFIED_VALUE, Integer.MAX_VALUE})
   @DisplayName(
-      "Should report a startup failure before rejecting an invalid transcode mode when slots are full")
-  void shouldReportAStartupFailureBeforeRejectingAnInvalidModeWhenSlotsAreFull(int mode)
+      "Should report a full encode cap before rejecting an invalid transcode mode when slots are"
+          + " full")
+  void shouldReportAFullEncodeCapBeforeRejectingAnInvalidModeWhenSlotsAreFull(int mode)
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var invalid = jobWithInvalidMode(mode);
@@ -534,7 +586,7 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(connection, invalid);
 
       assertThat(failureOf(connection, invalid))
-          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(invalid.getJobAttemptId()))).isFalse();
       assertThat(worker.copyFullness()).isZero();
     }
@@ -3180,6 +3232,50 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
+      "Should start a job attempt on its own session when another session ends while the job"
+          + " attempt searches for its keyframe")
+  void shouldStartAJobAttemptOnItsOwnSessionWhenAnotherSessionEndsWhileItSearchesForItsKeyframe()
+      throws Exception {
+    var source = new ScriptedKeyframeSource(List.of(), 20);
+    var firstScan = new AtomicBoolean(true);
+    var launcher =
+        ScriptedProcessLauncher.forCommands((command, _) -> {
+          if (!isKeyframeScan(command)) {
+            return ScriptedProcessLauncher.runningProcessBuilder().build();
+          }
+
+          var scan = source.scan(command);
+          if (!firstScan.getAndSet(false)) {
+            return scan;
+          }
+
+          // The first scan waits for more source before it writes its packets.
+          return ScriptedProcess.builder()
+              .output(scan.getInputStream().readAllBytes())
+              .pauseAfter(0)
+              .build();
+        });
+    var job = heldJobSearchingForItsKeyframe().build();
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker = worker(launcher)) {
+      worker.start("localhost", 1);
+      var second = runtime.connection(serverInstance(2));
+      startVariant(second, job);
+      var scan = launcher.process(awaitLaunch(launcher, job));
+      scan.pauseReached().get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
+
+      runtime.connection(serverInstance(1)).fail("the first server instance went away");
+
+      assertThat(scan.isAlive()).isTrue();
+      assertThat(eventsOf(second)).isEmpty();
+      scan.resume();
+      awaitEvents(second, EventCase.JOB_ATTEMPT_STARTED);
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should refuse another encode and allow a copy when a keyframe search holds the last slot")
   void shouldRefuseAnotherEncodeAndAllowACopyWhenAKeyframeSearchHoldsTheLastSlot()
       throws Exception {
@@ -3204,7 +3300,7 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(connection, copy);
 
       assertThat(failureOf(connection, beyond))
-          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
       assertThat(processOf(launcher, copy).isAlive()).isTrue();
       stopVariant(connection, searching);

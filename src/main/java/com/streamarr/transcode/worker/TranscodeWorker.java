@@ -73,9 +73,9 @@ import io.grpc.Context;
 import io.grpc.ManagedChannel;
 import io.grpc.stub.BlockingClientCall;
 import io.grpc.stub.StreamObserver;
-import java.io.IOException;
 import java.math.BigInteger;
 import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
@@ -88,11 +88,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -110,6 +112,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private static final Duration PROBE_SUMMARY_INTERVAL = Duration.ofMinutes(1);
   private static final Duration PROBE_CAPACITY_REFRESH_INTERVAL = Duration.ofSeconds(1);
   private static final Duration JOB_ATTEMPT_PROGRESS_INTERVAL = Duration.ofSeconds(1);
+  private static final Duration SERVER_LOOKUP_INTERVAL = Duration.ofSeconds(5);
 
   private final TranscodeWorkerConfiguration configuration;
   private final FfmpegTranscodeEngine engine;
@@ -124,6 +127,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private final AttemptAdmission admission;
   private final ProbeSummary probeSummary;
   private final ProbeCapacities probeCapacities;
+  private final Semaphore subtitleExtractionUnits;
   private final IgnoredCommands ignoredCommands;
   private final Supplier<ScheduledExecutorService> holdBackReleases;
   private final MonotonicClock clock;
@@ -134,11 +138,15 @@ public final class TranscodeWorker implements AutoCloseable {
   private final Map<UUID, PendingRead> pendingReads = new ConcurrentHashMap<>();
   private final Set<Thread> stopThreads = new HashSet<>();
 
+  // One worker session for each address that the server's host name resolves to. Changed under
+  // this monitor, and concurrent so that the health check and the gauges read it without it.
+  private final Map<InetSocketAddress, WorkerSession> sessions = new ConcurrentHashMap<>();
+
   private ScheduledExecutorService sessionTimers;
   private ScheduledExecutorService encoderRecheckTimer;
+  // Set from start() until close().
+  private ServerLookup lookup;
   private CompletableFuture<Void> disconnected;
-  // Set under this monitor, and read without it by the health check and the gauges.
-  private final AtomicReference<WorkerSession> session = new AtomicReference<>();
 
   @Builder
   private TranscodeWorker(
@@ -170,6 +178,7 @@ public final class TranscodeWorker implements AutoCloseable {
             .backgroundProbeCapacity(configuration.backgroundProbeCapacity())
             .onChange(this::sendProbeCapacityChange)
             .build();
+    subtitleExtractionUnits = new Semaphore(configuration.subtitleExtractionCapacity());
     admission = new AttemptAdmission(configuration.availableSlots(), maximumHeapBytes);
     log.info(
         "The worker runs up to {} copies at once: what its {} MiB heap holds after the encodes'"
@@ -210,41 +219,45 @@ public final class TranscodeWorker implements AutoCloseable {
    * once to end.
    */
   public int queuedSegmentUploads() {
-    return Optional.ofNullable(session.get())
-        .map(current -> current.uploadLimit.get().queued())
-        .orElse(0);
+    return sessions.values().stream().mapToInt(open -> open.uploadLimit.get().queued()).sum();
   }
 
   /**
-   * Connects to the server and waits until it accepts the worker session. The wait spans a server
-   * that is still starting, up to the configured session acceptance timeout, and ends early when
-   * the worker closes.
+   * Looks the server's host name up, opens a worker session to each address that it resolves to,
+   * and waits until the server accepts one of them. The wait spans a server that is still starting
+   * and a name that does not resolve yet, up to the configured session acceptance timeout. It ends
+   * early when the worker closes or when every session that it opened has ended unaccepted. The
+   * worker then looks the name up again every few seconds and opens a session to each new address.
    *
-   * @throws SessionAcceptanceTimeoutException when the server has not accepted the session in time
+   * @throws SessionAcceptanceTimeoutException when the server has not accepted a session in time
    */
   public void start(String host, int port)
-      throws IOException, InterruptedException, ExecutionException, TimeoutException {
+      throws InterruptedException, ExecutionException, TimeoutException {
     var timeout = configuration.sessionAcceptanceTimeout();
-    log.info("Waiting for the Streamarr server at {}:{} to accept the worker session", host, port);
+    log.info("Waiting for the Streamarr server at {}:{} to accept a worker session", host, port);
+    var started = beginLookups(host, port);
+    lookUp(started);
     // Waits without the monitor, so that close() can end the wait.
-    var accepted = openSession(host, port);
     try {
-      accepted.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+      started.firstAcceptance.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
     } catch (TimeoutException _) {
       throw new SessionAcceptanceTimeoutException(host, port, timeout);
+    } catch (ExecutionException e) {
+      if (e.getCause() instanceof SessionAcceptanceTimeoutException timedOut) {
+        throw timedOut;
+      }
+
+      throw e;
     }
   }
 
-  private synchronized CompletableFuture<WorkerSessionAccepted> openSession(String host, int port)
-      throws IOException {
-    if (session.get() != null) {
+  private synchronized ServerLookup beginLookups(String host, int port) {
+    if (lookup != null) {
       throw new IllegalStateException("Transcode worker is already started");
     }
 
-    var channel =
-        runtime.openChannel(configuration, InetSocketAddress.createUnresolved(host, port));
+    lookup = new ServerLookup(host, port);
     disconnected = new CompletableFuture<>();
-    var opened = new WorkerSession(channel, disconnected);
     sessionTimers =
         Executors.newSingleThreadScheduledExecutor(
             Thread.ofVirtual().name("session-timers").factory());
@@ -283,19 +296,71 @@ public final class TranscodeWorker implements AutoCloseable {
         JOB_ATTEMPT_PROGRESS_INTERVAL.toMillis(),
         JOB_ATTEMPT_PROGRESS_INTERVAL.toMillis(),
         TimeUnit.MILLISECONDS);
-    session.set(opened);
+    return lookup;
+  }
+
+  // Runs without the monitor, since a lookup can wait for DNS: on start()'s thread first, and then
+  // on the lookup timer. It schedules the next lookup before it looks up, so a lookup that waits
+  // delays the next one and never ends the lookups.
+  private void lookUp(ServerLookup looking) {
+    scheduleNextLookup(looking);
+    try {
+      openSessions(looking, runtime.lookUp(looking.host, looking.port));
+    } catch (UnknownHostException e) {
+      log.warn(
+          "Could not look up the Streamarr server {}; the worker keeps its sessions and looks it up"
+              + " again in {}: {}",
+          looking.host,
+          SERVER_LOOKUP_INTERVAL,
+          e.getMessage());
+    } catch (RuntimeException e) {
+      log.error(
+          "The lookup of the Streamarr server {} failed; the worker looks it up again in {}",
+          looking.host,
+          SERVER_LOOKUP_INTERVAL,
+          e);
+    }
+  }
+
+  private synchronized void scheduleNextLookup(ServerLookup looking) {
+    if (lookup != looking || !looking.opening) {
+      return;
+    }
+
+    looking.timer.schedule(
+        () -> lookUp(looking), SERVER_LOOKUP_INTERVAL.toNanos(), TimeUnit.NANOSECONDS);
+  }
+
+  // A session stays open until it ends on its own, so an address that leaves the lookup keeps its
+  // session, and an address whose session has ended gets a new one while it still resolves.
+  private synchronized void openSessions(ServerLookup looking, List<InetSocketAddress> addresses) {
+    if (lookup != looking || !looking.opening) {
+      return;
+    }
+
+    addresses.stream()
+        .distinct()
+        .filter(address -> !sessions.containsKey(address))
+        .forEach(address -> openSession(looking, address));
+  }
+
+  // Guarded by this monitor.
+  private void openSession(ServerLookup looking, InetSocketAddress address) {
+    var opened = new WorkerSession(address, runtime.openChannel(configuration, address));
+    sessions.put(address, opened);
+    var timeout = configuration.sessionAcceptanceTimeout();
+    looking.timer.schedule(
+        () -> endUnlessAccepted(opened, timeout), timeout.toNanos(), TimeUnit.NANOSECONDS);
     // Waiting for the channel to become ready lets the worker start before the server listens.
     opened.requests =
-        TranscodeWorkerServiceGrpc.newStub(channel)
+        TranscodeWorkerServiceGrpc.newStub(opened.channel)
             .withWaitForReady()
             .establishWorkerSession(opened);
     send(opened, registration(opened));
-    return opened.acceptance;
   }
 
   public boolean hasAcceptedSession() {
-    var current = session.get();
-    return current != null && current.sessionAccepted && !current.disconnection.isDone();
+    return sessions.values().stream().anyMatch(open -> open.sessionAccepted);
   }
 
   public void awaitDisconnection() throws InterruptedException {
@@ -374,7 +439,7 @@ public final class TranscodeWorker implements AutoCloseable {
   // Reads the capacities under the worker monitor that orders every message, so the last message
   // sent always carries the latest values, whichever thread changed them.
   private synchronized void sendProbeCapacityChange() {
-    Optional.ofNullable(session.get()).ifPresent(this::sendProbeCapacityChange);
+    sessions.values().forEach(this::sendProbeCapacityChange);
   }
 
   // Guarded by this monitor.
@@ -915,8 +980,8 @@ public final class TranscodeWorker implements AutoCloseable {
 
   @SuppressWarnings("java:S3398") // Job lifecycle belongs to the worker, not its gRPC observer.
   private synchronized void yieldToSeek(YieldToSeekCommand command, WorkerSession yielding) {
-    // A yield from a session that close() ended must not touch the session that replaced it.
-    if (!command.getTarget().equals(identity()) || session.get() != yielding) {
+    // A yield from a session that has ended touches no job attempt.
+    if (!command.getTarget().equals(identity()) || !isOpen(yielding)) {
       return;
     }
 
@@ -957,8 +1022,8 @@ public final class TranscodeWorker implements AutoCloseable {
 
   @SuppressWarnings("java:S3398") // Job lifecycle belongs to the worker, not its gRPC observer.
   private synchronized void holdBack(HoldBackCommand command, WorkerSession holding) {
-    // A hold-back from a session that close() ended must not touch the session that replaced it.
-    if (!command.getTarget().equals(identity()) || session.get() != holding) {
+    // A hold-back from a session that has ended touches no job attempt.
+    if (!command.getTarget().equals(identity()) || !isOpen(holding)) {
       return;
     }
 
@@ -1075,7 +1140,12 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // Guarded by this monitor.
   private void tryReportToEverySession(EstablishWorkerSessionRequest report) {
-    Optional.ofNullable(session.get()).ifPresent(current -> tryReport(current, report));
+    sessions.values().forEach(open -> tryReport(open, report));
+  }
+
+  // Guarded by this monitor.
+  private boolean isOpen(WorkerSession candidate) {
+    return sessions.get(candidate.address) == candidate;
   }
 
   private void tryReport(WorkerSession reporting, EstablishWorkerSessionRequest report) {
@@ -1157,38 +1227,102 @@ public final class TranscodeWorker implements AutoCloseable {
     sending.requests.onNext(request);
   }
 
+  // A session's end stops its own job attempts and no other session's, on the thread that ended
+  // it. The worker exits once no session remains.
   @SuppressWarnings("java:S3398") // Session lifecycle belongs to the worker, not its gRPC observer.
-  private void endSession(WorkerSession ending) {
-    stopAll(claimSessionAttempts(ending));
+  private void endSession(WorkerSession ending, SessionEnd end) {
+    removeSession(ending, end).ifPresent(TranscodeWorker::finishEnd);
   }
 
-  @SuppressWarnings("java:S3398") // The fence shares the worker monitor with close() and start().
-  private synchronized List<Producer> claimSessionAttempts(WorkerSession ending) {
-    if (session.get() != ending) {
-      return List.of();
+  // Runs on the lookup timer once the session acceptance timeout has passed since the session
+  // opened.
+  private void endUnlessAccepted(WorkerSession waiting, Duration timeout) {
+    var address = waiting.address;
+    var timedOut =
+        new SessionAcceptanceTimeoutException(address.getHostString(), address.getPort(), timeout);
+    removeUnaccepted(waiting, timedOut).ifPresent(TranscodeWorker::finishEnd);
+  }
+
+  private synchronized Optional<EndedSession> removeUnaccepted(
+      WorkerSession waiting, SessionAcceptanceTimeoutException timedOut) {
+    if (waiting.sessionAccepted) {
+      return Optional.empty();
     }
 
-    ending.requests = null;
-    ending.accepted = null;
-    ending.probes.shutdown();
-    ending.subtitles.shutdown();
+    return removeSession(waiting, new SessionFailed(timedOut));
+  }
 
-    if (!activeAttempts.isEmpty()) {
+  private synchronized Optional<EndedSession> removeSession(WorkerSession ending, SessionEnd end) {
+    if (!sessions.remove(ending.address, ending)) {
+      return Optional.empty();
+    }
+
+    ending.end();
+    joinLater(ending);
+    var attempts = claimAttempts(dispatching -> dispatching == ending);
+    if (!attempts.isEmpty()) {
       log.warn(
-          "Worker session ended with {} abandoned job attempt(s): {}",
-          activeAttempts.size(),
-          activeAttempts.keySet());
+          "The worker session with the Streamarr server at {} ended with {} abandoned job"
+              + " attempt(s)",
+          ending.address,
+          attempts.size());
     }
 
-    return claimActiveAttempts();
+    if (!sessions.isEmpty()) {
+      return Optional.of(new EndedSession(attempts, () -> {}));
+    }
+
+    return Optional.of(new EndedSession(attempts, lastSessionEnded(end)));
   }
 
-  // An attempt that is still reading its audio stream ends with the read, before any report.
-  private synchronized List<Producer> claimActiveAttempts() {
-    pendingReads.values().forEach(pending -> pending.thread().interrupt());
-    pendingReads.keySet().forEach(probeCapacities::jobAttemptEnded);
-    pendingReads.clear();
-    var attempts = List.copyOf(activeAttempts.values());
+  // Guarded by this monitor. The worker exits once its last session has stopped its job attempts,
+  // and from then on its lookups open no session.
+  private Runnable lastSessionEnded(SessionEnd end) {
+    lookup.opening = false;
+    var firstAcceptance = lookup.firstAcceptance;
+    var exit = disconnected;
+    return () -> end.endTheWorker(firstAcceptance, exit);
+  }
+
+  private static void finishEnd(EndedSession ended) {
+    stopAll(ended.attempts());
+    ended.afterStops().run();
+  }
+
+  // Guarded by this monitor. The ended session's probes and subtitle extraction attempts open their
+  // report calls under this monitor, so a thread of their own waits for them; close() waits for
+  // that thread.
+  private void joinLater(WorkerSession ended) {
+    var joining =
+        Thread.ofVirtual()
+            .name("end-session-" + ended.address)
+            .unstarted(() -> {
+              try {
+                ended.join();
+              } finally {
+                releaseStop();
+              }
+            });
+    stopThreads.add(joining);
+    joining.start();
+  }
+
+  // Claims the attempts that the matching sessions dispatched. An attempt that is still reading its
+  // audio stream ends with the read, before any report.
+  private synchronized List<Producer> claimAttempts(Predicate<WorkerSession> dispatchedBy) {
+    var reads =
+        pendingReads.entrySet().stream()
+            .filter(read -> dispatchedBy.test(read.getValue().session()))
+            .toList();
+    reads.forEach(read -> {
+      read.getValue().thread().interrupt();
+      probeCapacities.jobAttemptEnded(read.getKey());
+      pendingReads.remove(read.getKey());
+    });
+    var attempts =
+        activeAttempts.values().stream()
+            .filter(attempt -> dispatchedBy.test(attempt.session()))
+            .toList();
     attempts.forEach(this::claim);
     return attempts.stream().map(ActiveAttempt::producer).toList();
   }
@@ -1210,69 +1344,49 @@ public final class TranscodeWorker implements AutoCloseable {
 
   @Override
   public void close() {
-    // Stopping first lets FFmpeg quit while the session can still carry its uploads.
-    stopAll(claimActiveAttempts());
+    // Stopping first lets FFmpeg quit while the sessions can still carry its uploads.
+    stopAll(claimAttempts(_ -> true));
     awaitStopsInProgress();
-    // Probe completion needs the worker monitor, so join only after closeConnection releases it.
-    closeConnection()
+    // Probe completion needs the worker monitor, so join only after closeSessions releases it.
+    closeSessions()
         .ifPresent(closed -> {
           stopAll(closed.attempts());
           awaitStopsInProgress();
-          closed.probes().close();
-          closed.subtitles().close();
+          closed.sessions().forEach(WorkerSession::join);
         });
   }
 
-  // Returns the closed session's probes and any attempt that started after the stops began.
-  private synchronized Optional<ClosedSession> closeConnection() {
-    var closing = session.getAndSet(null);
-    if (closing == null) {
+  // Returns the closed sessions and any attempt that started after the stops began.
+  private synchronized Optional<ClosedSessions> closeSessions() {
+    if (lookup == null) {
       return Optional.empty();
     }
 
-    closing.probes.shutdown();
-    closing.subtitles.shutdown();
+    var closing = lookup;
+    lookup = null;
+    closing.timer.shutdownNow();
     sessionTimers.shutdownNow();
     sessionTimers = null;
     encoderRecheckTimer.shutdownNow();
     encoderRecheckTimer = null;
-    closing.yields.close();
-    closing.holdBacks.close();
-    var attempts = claimActiveAttempts();
-    try {
-      if (closing.requests != null) {
-        closing.requests.onCompleted();
-      }
-    } catch (RuntimeException _) {
-      // The session stream already failed; shutdown proceeds regardless.
-    }
-    closing.channel.shutdownNow();
-    try {
-      if (!closing.channel.awaitTermination(CONNECTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-        log.warn("gRPC channel did not terminate within {}s", CONNECTION_TIMEOUT_SECONDS);
-      }
-    } catch (InterruptedException _) {
-      Thread.currentThread().interrupt();
-    }
+    var closed = List.copyOf(sessions.values());
+    sessions.clear();
+    closed.forEach(WorkerSession::end);
+    var attempts = claimAttempts(_ -> true);
+    closed.forEach(WorkerSession::awaitTermination);
+    closing.firstAcceptance.completeExceptionally(
+        new IllegalStateException("Transcode worker closed"));
     disconnected.complete(null);
-    closing.requests = null;
-    closing.accepted = null;
-    return Optional.of(
-        ClosedSession.builder()
-            .probes(closing.probes)
-            .subtitles(closing.subtitles)
-            .attempts(attempts)
-            .build());
+    return Optional.of(new ClosedSessions(closed, attempts));
   }
 
-  // One worker session: its channel and control stream, and what the server stated when it
-  // accepted the session. The worker monitor guards the control stream and the capacities that the
-  // session last reported.
+  // One worker session, with the server instance at one address: its channel and control stream,
+  // and what the server stated when it accepted the session. The worker monitor guards the control
+  // stream and the capacities that the session last reported.
   private final class WorkerSession implements StreamObserver<EstablishWorkerSessionResponse> {
 
+    private final InetSocketAddress address;
     private final ManagedChannel channel;
-    private final CompletableFuture<WorkerSessionAccepted> acceptance = new CompletableFuture<>();
-    private final CompletableFuture<Void> disconnection;
     private final WorkerProbeSession probes;
     private final WorkerSubtitleExtractionSession subtitles;
     private final SeekYields yields = new SeekYields();
@@ -1286,9 +1400,9 @@ public final class TranscodeWorker implements AutoCloseable {
     private StreamObserver<EstablishWorkerSessionRequest> requests;
     private Optional<GrantedCapacities> sentCapacities = Optional.empty();
 
-    private WorkerSession(ManagedChannel channel, CompletableFuture<Void> disconnection) {
+    private WorkerSession(InetSocketAddress address, ManagedChannel channel) {
+      this.address = address;
       this.channel = channel;
-      this.disconnection = disconnection;
       Consumer<UUID> endedWithoutReport = this::sendEndedWithoutReport;
       probes =
           WorkerProbeSession.builder()
@@ -1313,7 +1427,7 @@ public final class TranscodeWorker implements AutoCloseable {
               .endedWithoutReport(this::sendSubtitleEndedWithoutReport)
               .lostLines(subtitleLostLines)
               .executor(runtime.newSubtitleExtractionScope())
-              .capacity(configuration.subtitleExtractionCapacity())
+              .units(subtitleExtractionUnits)
               .build();
     }
 
@@ -1386,15 +1500,61 @@ public final class TranscodeWorker implements AutoCloseable {
       }
     }
 
-    // The report and upload calls read the acceptance under the worker monitor.
+    // Guarded by the worker monitor, and never waits. The session's work ends, and so does its
+    // control stream: the session sends nothing more. Each job attempt that it paused or held back
+    // resumes, since no later command of this session will release it.
+    private void end() {
+      sessionAccepted = false;
+      accepted = null;
+      probes.shutdown();
+      subtitles.shutdown();
+      yields.resumeEvery();
+      yields.close();
+      holdBacks.releaseEvery();
+      holdBacks.close();
+      try {
+        if (requests != null) {
+          requests.onCompleted();
+        }
+      } catch (RuntimeException _) {
+        // The session stream already failed; the end proceeds regardless.
+      }
+
+      requests = null;
+      channel.shutdownNow();
+    }
+
+    // Guarded by the worker monitor.
+    private void awaitTermination() {
+      try {
+        if (!channel.awaitTermination(CONNECTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+          log.warn("gRPC channel did not terminate within {}s", CONNECTION_TIMEOUT_SECONDS);
+        }
+      } catch (InterruptedException _) {
+        Thread.currentThread().interrupt();
+      }
+    }
+
+    // Probe completion and report calls need the worker monitor, so this runs without it.
+    private void join() {
+      probes.close();
+      subtitles.close();
+    }
+
+    // The report and upload calls read the acceptance under the worker monitor. The server's
+    // acceptance of a session that has ended changes nothing.
     private void accept(WorkerSessionAccepted sessionAcceptance) {
       synchronized (TranscodeWorker.this) {
+        if (!isOpen(this)) {
+          return;
+        }
+
         accepted = sessionAcceptance;
         uploadLimit.set(new SegmentUploadLimit(sessionAcceptance.getSegmentUploadLimit(), clock));
         probes.accepted(sessionAcceptance);
         subtitles.accepted(sessionAcceptance);
         sessionAccepted = true;
-        acceptance.complete(sessionAcceptance);
+        lookup.firstAcceptance.complete(null);
       }
     }
 
@@ -1510,28 +1670,66 @@ public final class TranscodeWorker implements AutoCloseable {
 
     @Override
     public void onError(Throwable throwable) {
-      sessionAccepted = false;
-      acceptance.completeExceptionally(throwable);
-      endSession(this);
-      disconnection.completeExceptionally(throwable);
+      endSession(this, new SessionFailed(throwable));
     }
 
     @Override
     public void onCompleted() {
-      sessionAccepted = false;
-      if (!acceptance.isDone()) {
-        acceptance.completeExceptionally(new IllegalStateException("Worker session closed"));
-      }
-      endSession(this);
-      disconnection.complete(null);
+      endSession(this, new SessionCompleted());
     }
   }
 
-  @Builder
-  private record ClosedSession(
-      WorkerProbeSession probes,
-      WorkerSubtitleExtractionSession subtitles,
-      List<Producer> attempts) {}
+  // One start of the worker: the server's host name, the timer that looks it up again and ends each
+  // session that the server does not accept in time, and the first acceptance that start() awaits.
+  private final class ServerLookup {
+
+    private final String host;
+    private final int port;
+    private final ScheduledExecutorService timer = runtime.newLookupTimer();
+    private final CompletableFuture<Void> firstAcceptance = new CompletableFuture<>();
+    // Guarded by the worker monitor. The lookups open no session once the worker exits.
+    private boolean opening = true;
+
+    private ServerLookup(String host, int port) {
+      this.host = host;
+      this.port = port;
+    }
+  }
+
+  // How a session ended, which decides how the worker ends when no session remains.
+  private sealed interface SessionEnd {
+
+    // Ends start()'s wait for a first acceptance, when it still waits, and then the worker.
+    void endTheWorker(CompletableFuture<Void> firstAcceptance, CompletableFuture<Void> exit);
+  }
+
+  // The server completed the session's stream.
+  private record SessionCompleted() implements SessionEnd {
+
+    @Override
+    public void endTheWorker(
+        CompletableFuture<Void> firstAcceptance, CompletableFuture<Void> exit) {
+      firstAcceptance.completeExceptionally(new IllegalStateException("Worker session closed"));
+      exit.complete(null);
+    }
+  }
+
+  // The session's stream failed, or the server did not accept the session in time.
+  private record SessionFailed(Throwable cause) implements SessionEnd {
+
+    @Override
+    public void endTheWorker(
+        CompletableFuture<Void> firstAcceptance, CompletableFuture<Void> exit) {
+      firstAcceptance.completeExceptionally(cause);
+      exit.completeExceptionally(cause);
+    }
+  }
+
+  // What a session's end leaves to do without the worker monitor: stopping the session's job
+  // attempts, and then the worker's exit when no session remains.
+  private record EndedSession(List<Producer> attempts, Runnable afterStops) {}
+
+  private record ClosedSessions(List<WorkerSession> sessions, List<Producer> attempts) {}
 
   // A hold limit or release time as the contract carries it, counted exactly so that none
   // overflows before the worker checks that it makes a release delay.

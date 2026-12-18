@@ -67,13 +67,17 @@ import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.worker.support.ControlPlaneServer;
 import com.streamarr.transcode.worker.support.ReceivedProbeReports;
+import io.grpc.ManagedChannel;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -82,6 +86,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -104,6 +110,10 @@ class TranscodeWorkerControlPlaneIT {
       "V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)\n";
   private static final String H264_QSV_ENCODERS =
       "V....D h264_qsv             H.264 (Intel Quick Sync Video acceleration) (codec h264)\n";
+
+  // Long enough for a loaded machine to accept the first sessions, and short enough that a session
+  // waiting for a server that has gone ends promptly.
+  private static final Duration SERVER_INSTANCE_ACCEPTANCE_TIMEOUT = Duration.ofSeconds(10);
 
   @TempDir Path tempDir;
 
@@ -341,7 +351,7 @@ class TranscodeWorkerControlPlaneIT {
       var failure = service.awaitFailure();
       assertThat(failure.getJobAttemptId()).isEqualTo(secondEncode.getJobAttemptId());
       assertThat(failure.getFailure())
-          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(secondEncode.getJobAttemptId()))).isFalse();
       assertThat(List.of(copy, copyWithAudioEncode, encode))
           .allSatisfy(job ->
@@ -758,6 +768,106 @@ class TranscodeWorkerControlPlaneIT {
   }
 
   @Test
+  @DisplayName(
+      "Should stop only the ended session's job attempts and stay ready when another instance's"
+          + " session remains")
+  void shouldStopOnlyTheEndedSessionsJobAttemptsAndStayReadyWhenAnotherInstancesSessionRemains()
+      throws Exception {
+    var lost = new ControllableWorkerService();
+    var kept = new ControllableWorkerService();
+    var launcher = ScriptedProcessLauncher.running();
+    var lostJob = variantJob();
+    var keptJob = variantJob();
+    try (var lostServer = new ControlPlaneServer(lost);
+        var keptServer = new ControlPlaneServer(kept)) {
+      lostServer.start();
+      keptServer.start();
+      try (var worker = workerServedBy(launcher, lostServer, keptServer)) {
+        worker.start("localhost", lostServer.port());
+        lost.registered.await();
+        kept.registered.await();
+        lost.sendStart(lost.registeredWorker(), lostJob);
+        lost.awaitStarted(lostJob);
+        kept.sendStart(kept.registeredWorker(), keptJob);
+        kept.awaitStarted(keptJob);
+
+        lost.failSession();
+
+        var lostProcess = launcher.process(fromProto(lostJob.getJobAttemptId()));
+        lostProcess.waitFor();
+        assertQuitGracefully(lostProcess);
+        assertThat(launcher.process(fromProto(keptJob.getJobAttemptId())).isAlive()).isTrue();
+        assertThat(worker.hasAcceptedSession()).isTrue();
+        kept.sendStop(kept.registeredWorker(), keptJob);
+        kept.awaitStopped(keptJob);
+      }
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should upload a job attempt's segments to its own instance when the worker holds a session"
+          + " with each instance")
+  void shouldUploadAJobAttemptsSegmentsToItsOwnInstanceWhenTheWorkerHoldsASessionWithEachInstance()
+      throws Exception {
+    var first = new ControllableWorkerService();
+    var second = new ControllableWorkerService();
+    var segmentNames = uploadNames(recording(ENCODED_RECORDING));
+    var firstJob = variantJob();
+    var secondJob = variantJob();
+    try (var firstServer = new ControlPlaneServer(first);
+        var secondServer = new ControlPlaneServer(second)) {
+      firstServer.start();
+      secondServer.start();
+      try (var worker =
+          workerServedBy(
+              ScriptedProcessLauncher.writing(ENCODED_RECORDING), firstServer, secondServer)) {
+        worker.start("localhost", firstServer.port());
+        first.registered.await();
+        second.registered.await();
+
+        first.sendStart(first.registeredWorker(), firstJob);
+        second.sendStart(second.registeredWorker(), secondJob);
+        first.awaitStarted(firstJob);
+        second.awaitStarted(secondJob);
+        first.awaitCompleted(firstJob);
+        second.awaitCompleted(secondJob);
+
+        assertReceivedOnlyTheSegmentsOf(first, firstJob, segmentNames);
+        assertReceivedOnlyTheSegmentsOf(second, secondJob, segmentNames);
+        assertThat(first.hasUntakenEvent()).isFalse();
+        assertThat(second.hasUntakenEvent()).isFalse();
+      }
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should end the worker when no server instance's session remains and none accepts a new one")
+  void shouldEndTheWorkerWhenNoServerInstancesSessionRemainsAndNoneAcceptsANewOne()
+      throws Exception {
+    var first = new ControllableWorkerService();
+    var second = new ControllableWorkerService();
+    try (var firstServer = new ControlPlaneServer(first);
+        var secondServer = new ControlPlaneServer(second)) {
+      firstServer.start();
+      secondServer.start();
+      try (var worker =
+          workerServedBy(ScriptedProcessLauncher.running(), firstServer, secondServer)) {
+        worker.start("localhost", firstServer.port());
+        first.registered.await();
+        second.registered.await();
+
+        firstServer.close();
+        secondServer.close();
+
+        assertThatThrownBy(worker::awaitDisconnection).isInstanceOf(WorkerJobException.class);
+        assertThat(worker.hasAcceptedSession()).isFalse();
+      }
+    }
+  }
+
+  @Test
   @DisplayName("Should ask FFmpeg to quit gracefully when the worker closes during an upload")
   void shouldAskFfmpegToQuitGracefullyWhenTheWorkerClosesDuringAnUpload() throws Exception {
     var service = new ControllableWorkerService();
@@ -944,6 +1054,37 @@ class TranscodeWorkerControlPlaneIT {
     return worker(mediaRoot, engine(launcher), slots);
   }
 
+  private static void assertReceivedOnlyTheSegmentsOf(
+      ControllableWorkerService server, VariantJob job, List<String> segmentNames) {
+    assertThat(server.uploads)
+        .allSatisfy(upload -> {
+          assertThat(upload.metadata().getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+          assertThat(upload.metadata().getWorkerSessionId()).isEqualTo(server.workerSessionId());
+        })
+        .extracting(upload -> upload.metadata().getSegmentName())
+        .containsExactlyElementsOf(segmentNames);
+  }
+
+  // A worker whose server name resolves to each of these servers, as Streamarr's name resolves to
+  // each of its instances.
+  private TranscodeWorker workerServedBy(
+      ScriptedProcessLauncher launcher, ControlPlaneServer... servers) throws IOException {
+    var configuration =
+        workerConfigurationBuilder()
+            .availableSlots(2)
+            .sourceNamespaces(Map.of(SOURCE_NAMESPACE_ID, preparedMediaRoot()))
+            .sessionAcceptanceTimeout(SERVER_INSTANCE_ACCEPTANCE_TIMEOUT)
+            .build();
+    return TranscodeWorker.builder()
+        .configuration(configuration)
+        .runtime(ServerInstances.of(servers))
+        .engine(engine(launcher))
+        .ffprobe(fileContentsProducer())
+        .subtitleExtractor(subtitleExtractor(ScriptedProcessLauncher.running()))
+        .clock(MonotonicClock.system())
+        .build();
+  }
+
   private TranscodeWorker hardwareWorker(
       Path mediaRoot, ScriptedProcessLauncher launcher, String encodersOutput) {
     return worker(mediaRoot, engineBuilder(launcher, encodersOutput).build(), 1);
@@ -1077,6 +1218,7 @@ class TranscodeWorkerControlPlaneIT {
     private final boolean closeBeforeRegistration;
     private final CountDownLatch registered = new CountDownLatch(1);
     private final AtomicReference<WorkerRegistration> registration = new AtomicReference<>();
+    private final AtomicReference<Uuid> workerSessionId = new AtomicReference<>();
     private final ReceivedProbeReports probeReports = new ReceivedProbeReports();
     // The service's monitor guards these fields. Each wait for a worker message waits on it.
     private final List<EstablishWorkerSessionRequest> events = new ArrayList<>();
@@ -1137,11 +1279,11 @@ class TranscodeWorkerControlPlaneIT {
             return;
           }
           registration.set(request.getRegistration());
+          workerSessionId.set(toProto(UUID.randomUUID()));
           responseObserver.onNext(
               EstablishWorkerSessionResponse.newBuilder()
                   .setSessionAccepted(
-                      WorkerSessionAccepted.newBuilder()
-                          .setWorkerSessionId(toProto(UUID.randomUUID())))
+                      WorkerSessionAccepted.newBuilder().setWorkerSessionId(workerSessionId.get()))
                   .build());
           registered.countDown();
         }
@@ -1270,6 +1412,10 @@ class TranscodeWorkerControlPlaneIT {
       return registration.get();
     }
 
+    private Uuid workerSessionId() {
+      return workerSessionId.get();
+    }
+
     private VideoEncoderBackend advertisedBackend(VideoCodecFamily codecFamily) {
       return registration().getCapabilities().getVideoEncodersList().stream()
           .map(WorkerVerifiedVideoEncoder::getBackend)
@@ -1339,4 +1485,49 @@ class TranscodeWorkerControlPlaneIT {
   }
 
   private record UploadedSegment(SegmentUploadMetadata metadata, byte[] bytes) {}
+
+  // Looks the server's name up as the servers' loopback addresses and otherwise runs as the worker
+  // does, so that each server stands for one server instance.
+  private record ServerInstances(List<InetSocketAddress> addresses) implements WorkerRuntime {
+
+    private static final WorkerRuntime GRPC = new GrpcWorkerRuntime();
+
+    private static ServerInstances of(ControlPlaneServer... servers) {
+      return new ServerInstances(
+          Arrays.stream(servers)
+              .map(server -> new InetSocketAddress(InetAddress.getLoopbackAddress(), server.port()))
+              .toList());
+    }
+
+    @Override
+    public List<InetSocketAddress> lookUp(String host, int port) {
+      return addresses;
+    }
+
+    @Override
+    public ScheduledExecutorService newLookupTimer() {
+      return GRPC.newLookupTimer();
+    }
+
+    @Override
+    public ManagedChannel openChannel(
+        TranscodeWorkerConfiguration configuration, InetSocketAddress address) {
+      return GRPC.openChannel(configuration, address);
+    }
+
+    @Override
+    public ExecutorService newProbeScope() {
+      return GRPC.newProbeScope();
+    }
+
+    @Override
+    public ExecutorService newProbeReportScope() {
+      return GRPC.newProbeReportScope();
+    }
+
+    @Override
+    public ExecutorService newSubtitleExtractionScope() {
+      return GRPC.newSubtitleExtractionScope();
+    }
+  }
 }

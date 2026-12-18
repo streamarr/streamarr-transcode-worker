@@ -5,6 +5,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
@@ -201,6 +202,29 @@ class TranscodeWorkerSeekYieldTest {
       resume(earlier);
 
       assertThat(pausedAttempts()).containsExactly(steady);
+      exitAll();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should resume a job attempt that another worker session paused when that session ends")
+  void shouldResumeAJobAttemptThatAnotherWorkerSessionPausedWhenThatSessionEnds() throws Exception {
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker = worker()) {
+      worker.start("localhost", 1);
+      var pausing = runtime.connection(serverInstance(1));
+      var dispatching = runtime.connection(serverInstance(2));
+      startThreeAttemptsOn(dispatching);
+      yieldToSeek(pausing, LONG_HOLD, steady);
+      promptly().until(() -> pausedAttempts().equals(List.of(steady)));
+
+      pausing.fail("the server instance went away");
+
+      promptly().until(() -> pausedAttempts().isEmpty());
+      assertThat(eventsOf(dispatching)).doesNotContain(EventCase.JOB_ATTEMPT_STOPPED);
+      assertThat(List.of(steady, otherSteady, seek)).allMatch(job -> processOf(job).isAlive());
       exitAll();
     }
   }
@@ -423,6 +447,11 @@ class TranscodeWorkerSeekYieldTest {
       throws Exception {
     worker.start("localhost", 1);
     var connection = runtime.connection();
+    startThreeAttemptsOn(connection);
+    return connection;
+  }
+
+  private void startThreeAttemptsOn(ScriptedWorkerRuntime.Connection connection) {
     startVariant(connection, steady);
     startVariant(connection, otherSteady);
     startVariant(connection, seek);
@@ -434,7 +463,6 @@ class TranscodeWorkerSeekYieldTest {
                         EventCase.JOB_ATTEMPT_STARTED,
                         EventCase.JOB_ATTEMPT_STARTED,
                         EventCase.JOB_ATTEMPT_STARTED)));
-    return connection;
   }
 
   private static void yieldToSeek(

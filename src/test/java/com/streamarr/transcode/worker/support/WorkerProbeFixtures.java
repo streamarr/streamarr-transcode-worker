@@ -45,6 +45,7 @@ import com.streamarr.transcode.probe.FfprobeExecutor;
 import com.streamarr.transcode.worker.TranscodeWorker;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -69,6 +70,14 @@ public final class WorkerProbeFixtures {
         .engine(engine(ScriptedProcessLauncher.running()))
         .subtitleExtractor(subtitleExtractor(ScriptedProcessLauncher.running()))
         .clock(MonotonicClock.system());
+  }
+
+  /**
+   * The address of the numbered server instance behind the server's host name, which a test
+   * resolves the name to with {@link ScriptedWorkerRuntime#resolveTo}.
+   */
+  public static InetSocketAddress serverInstance(int number) {
+    return InetSocketAddress.createUnresolved("10.0.0." + number, 9090);
   }
 
   public static ProbeRequest.Builder requestBuilder() {
