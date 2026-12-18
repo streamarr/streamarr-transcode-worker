@@ -25,8 +25,7 @@ class GrpcWorkerRuntimeTest {
   void shouldLookUpTheAddressThatAnIpLiteralNamesWhenTheHostIsAnIpLiteral() throws Exception {
     var addresses = runtime.lookUp("127.0.0.1", SERVER_PORT);
 
-    assertThat(addresses)
-        .containsExactly(new InetSocketAddress(InetAddress.getLoopbackAddress(), SERVER_PORT));
+    assertThat(addresses).containsExactly(new InetSocketAddress("127.0.0.1", SERVER_PORT));
   }
 
   @Test
