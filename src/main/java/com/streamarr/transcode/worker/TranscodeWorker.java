@@ -134,17 +134,11 @@ public final class TranscodeWorker implements AutoCloseable {
   private final Map<UUID, PendingRead> pendingReads = new ConcurrentHashMap<>();
   private final Set<Thread> stopThreads = new HashSet<>();
 
-  private ManagedChannel channel;
-  private StreamObserver<EstablishWorkerSessionRequest> requests;
-  private WorkerSessionAccepted workerSession;
-  private final AtomicReference<SegmentUploadLimit> uploadLimit;
-  private WorkerProbeSession probeSession;
-  private WorkerSubtitleExtractionSession subtitleSession;
   private ScheduledExecutorService sessionTimers;
   private ScheduledExecutorService encoderRecheckTimer;
-  private Optional<GrantedCapacities> sentCapacities = Optional.empty();
   private CompletableFuture<Void> disconnected;
-  private final AtomicReference<WorkerResponseObserver> responseObserver = new AtomicReference<>();
+  // Set under this monitor, and read without it by the health check and the gauges.
+  private final AtomicReference<WorkerSession> session = new AtomicReference<>();
 
   @Builder
   private TranscodeWorker(
@@ -165,7 +159,6 @@ public final class TranscodeWorker implements AutoCloseable {
     this.subtitleExtractor = subtitleExtractor;
     this.runtime = runtime;
     this.clock = clock;
-    uploadLimit = new AtomicReference<>(new SegmentUploadLimit(0, clock));
     this.probeSummary = probeSummary == null ? new ProbeSummary(clock) : probeSummary;
     this.ignoredCommands = ignoredCommands == null ? new IgnoredCommands() : ignoredCommands;
     this.subtitleLostLines =
@@ -217,7 +210,9 @@ public final class TranscodeWorker implements AutoCloseable {
    * once to end.
    */
   public int queuedSegmentUploads() {
-    return uploadLimit.get().queued();
+    return Optional.ofNullable(session.get())
+        .map(current -> current.uploadLimit.get().queued())
+        .orElse(0);
   }
 
   /**
@@ -242,43 +237,14 @@ public final class TranscodeWorker implements AutoCloseable {
 
   private synchronized CompletableFuture<WorkerSessionAccepted> openSession(String host, int port)
       throws IOException {
-    if (channel != null) {
+    if (session.get() != null) {
       throw new IllegalStateException("Transcode worker is already started");
     }
 
-    channel = runtime.openChannel(configuration, InetSocketAddress.createUnresolved(host, port));
-    var accepted = new CompletableFuture<WorkerSessionAccepted>();
-    var sessionRequests = new AtomicReference<StreamObserver<EstablishWorkerSessionRequest>>();
-    Consumer<UUID> endedWithoutReport =
-        attemptId -> sendEndedWithoutReport(sessionRequests.get(), attemptId);
-    probeSession =
-        WorkerProbeSession.builder()
-            .ffprobe(ffprobe)
-            .sources(sources)
-            .endedWithoutReport(endedWithoutReport)
-            .reports(
-                ProbeReportSender.builder()
-                    .opener((metadata, context) ->
-                        openProbeReport(sessionRequests.get(), metadata, context))
-                    .endedWithoutReport(endedWithoutReport)
-                    .executor(runtime.newProbeReportScope())
-                    .build())
-            .executor(runtime.newProbeScope())
-            .capacities(probeCapacities)
-            .summary(probeSummary)
-            .build();
-    subtitleSession =
-        WorkerSubtitleExtractionSession.builder()
-            .extractor(subtitleExtractor)
-            .mapper(subtitleMapper)
-            .opener(
-                (metadata, context) -> openSubtitleReport(sessionRequests.get(), metadata, context))
-            .endedWithoutReport(
-                attemptId -> sendSubtitleEndedWithoutReport(sessionRequests.get(), attemptId))
-            .lostLines(subtitleLostLines)
-            .executor(runtime.newSubtitleExtractionScope())
-            .capacity(configuration.subtitleExtractionCapacity())
-            .build();
+    var channel =
+        runtime.openChannel(configuration, InetSocketAddress.createUnresolved(host, port));
+    disconnected = new CompletableFuture<>();
+    var opened = new WorkerSession(channel, disconnected);
     sessionTimers =
         Executors.newSingleThreadScheduledExecutor(
             Thread.ofVirtual().name("session-timers").factory());
@@ -317,22 +283,19 @@ public final class TranscodeWorker implements AutoCloseable {
         JOB_ATTEMPT_PROGRESS_INTERVAL.toMillis(),
         JOB_ATTEMPT_PROGRESS_INTERVAL.toMillis(),
         TimeUnit.MILLISECONDS);
-    disconnected = new CompletableFuture<>();
-    var observer = new WorkerResponseObserver(accepted, probeSession, subtitleSession);
-    responseObserver.set(observer);
+    session.set(opened);
     // Waiting for the channel to become ready lets the worker start before the server listens.
-    requests =
+    opened.requests =
         TranscodeWorkerServiceGrpc.newStub(channel)
             .withWaitForReady()
-            .establishWorkerSession(observer);
-    sessionRequests.set(requests);
-    send(registration());
-    return accepted;
+            .establishWorkerSession(opened);
+    send(opened, registration(opened));
+    return opened.acceptance;
   }
 
   public boolean hasAcceptedSession() {
-    var observer = responseObserver.get();
-    return observer != null && observer.sessionAccepted && !observer.sessionDisconnected.isDone();
+    var current = session.get();
+    return current != null && current.sessionAccepted && !current.disconnection.isDone();
   }
 
   public void awaitDisconnection() throws InterruptedException {
@@ -343,7 +306,7 @@ public final class TranscodeWorker implements AutoCloseable {
     }
   }
 
-  private EstablishWorkerSessionRequest registration() {
+  private EstablishWorkerSessionRequest registration(WorkerSession registering) {
     var capabilities = WorkerCapabilities.newBuilder();
     capabilities.addProbeVersions(FfprobeExecutor.PROBE_VERSION);
     capabilities.addMeasurementVersions(FfprobeExecutor.MEASUREMENT_VERSION);
@@ -364,7 +327,7 @@ public final class TranscodeWorker implements AutoCloseable {
         .map(ProtoUuid::toProto)
         .forEach(capabilities::addSourceNamespaceIds);
     var granted = probeCapacities.granted();
-    sentCapacities = Optional.of(granted);
+    registering.sentCapacities = Optional.of(granted);
     var registration =
         WorkerRegistration.newBuilder()
             .setWorker(identity())
@@ -404,19 +367,27 @@ public final class TranscodeWorker implements AutoCloseable {
     engine.workerVerifiedEncoders().stream()
         .map(WorkerVideoEncoders::toProto)
         .forEach(changed::addVideoEncoders);
-    tryReport(EstablishWorkerSessionRequest.newBuilder().setVideoEncodersChanged(changed).build());
+    tryReportToEverySession(
+        EstablishWorkerSessionRequest.newBuilder().setVideoEncodersChanged(changed).build());
   }
 
   // Reads the capacities under the worker monitor that orders every message, so the last message
   // sent always carries the latest values, whichever thread changed them.
   private synchronized void sendProbeCapacityChange() {
+    Optional.ofNullable(session.get()).ifPresent(this::sendProbeCapacityChange);
+  }
+
+  // Guarded by this monitor.
+  private void sendProbeCapacityChange(WorkerSession receiving) {
     var granted = probeCapacities.granted();
-    if (requests == null || sentCapacities.isEmpty() || sentCapacities.get().equals(granted)) {
+    var sent = receiving.sentCapacities;
+    if (receiving.requests == null || sent.isEmpty() || sent.get().equals(granted)) {
       return;
     }
 
-    sentCapacities = Optional.of(granted);
+    receiving.sentCapacities = Optional.of(granted);
     tryReport(
+        receiving,
         EstablishWorkerSessionRequest.newBuilder()
             .setProbeCapacityChanged(
                 ProbeCapacityChanged.newBuilder()
@@ -452,112 +423,27 @@ public final class TranscodeWorker implements AutoCloseable {
         .build();
   }
 
-  // Opens the report call while the session that produced the report is still the accepted one.
-  private synchronized Optional<
-          BlockingClientCall<ReportProbeAttemptRequest, ReportProbeAttemptResponse>>
-      openProbeReport(
-          StreamObserver<EstablishWorkerSessionRequest> sessionRequests,
-          ProbeAttemptReportMetadata.Builder metadata,
-          Context context) {
-    if (requests == null || requests != sessionRequests || workerSession == null) {
-      return Optional.empty();
-    }
-
-    metadata.setWorkerSessionId(workerSession.getWorkerSessionId()).setWorker(identity());
-    return Optional.of(
-        openWithTheUploadDeadline(
-            context, TranscodeWorkerServiceBlockingV2Stub::reportProbeAttempt));
-  }
-
-  // Opens the report call while the session that started the attempt is still the accepted one.
-  private synchronized Optional<
-          BlockingClientCall<
-              ReportSubtitleExtractionAttemptRequest, ReportSubtitleExtractionAttemptResponse>>
-      openSubtitleReport(
-          StreamObserver<EstablishWorkerSessionRequest> sessionRequests,
-          SubtitleExtractionAttemptReportMetadata.Builder metadata,
-          Context context) {
-    if (requests == null || requests != sessionRequests || workerSession == null) {
-      return Optional.empty();
-    }
-
-    metadata.setWorkerSessionId(workerSession.getWorkerSessionId()).setWorker(identity());
-    return Optional.of(
-        openWithTheUploadDeadline(
-            context, TranscodeWorkerServiceBlockingV2Stub::reportSubtitleExtractionAttempt));
-  }
-
-  // Holds this monitor. The deadline covers the call from its opening to the server's answer. The
-  // call starts in the context, so cancelling the context ends the call from any thread without
-  // touching it: only the thread that opened the call uses it, as BlockingClientCall allows one
-  // thread to write and one to read.
-  private <Q, R> BlockingClientCall<Q, R> openWithTheUploadDeadline(
-      Context context,
-      Function<TranscodeWorkerServiceBlockingV2Stub, BlockingClientCall<Q, R>> open) {
-    var stub =
-        TranscodeWorkerServiceGrpc.newBlockingV2Stub(channel)
-            .withDeadlineAfter(configuration.uploadDeadline());
-    var previous = context.attach();
-    try {
-      return open.apply(stub);
-    } finally {
-      context.detach(previous);
-    }
-  }
-
-  // Sends the event only on the session that started the probe attempt: a later session never
-  // learns of an earlier session's probe attempt.
-  private synchronized void sendEndedWithoutReport(
-      StreamObserver<EstablishWorkerSessionRequest> sessionRequests, UUID probeAttemptId) {
-    if (requests == null || requests != sessionRequests) {
-      return;
-    }
-
-    tryReport(
-        EstablishWorkerSessionRequest.newBuilder()
-            .setProbeAttemptEndedWithoutReport(
-                ProbeAttemptEndedWithoutReport.newBuilder()
-                    .setProbeAttemptId(toProto(probeAttemptId)))
-            .build());
-  }
-
-  // Sends the event only on the session that started the subtitle extraction attempt: a later
-  // session never learns of an earlier session's attempt.
-  private synchronized void sendSubtitleEndedWithoutReport(
-      StreamObserver<EstablishWorkerSessionRequest> sessionRequests, UUID attemptId) {
-    if (requests == null || requests != sessionRequests) {
-      return;
-    }
-
-    tryReport(
-        EstablishWorkerSessionRequest.newBuilder()
-            .setSubtitleExtractionAttemptEndedWithoutReport(
-                SubtitleExtractionAttemptEndedWithoutReport.newBuilder()
-                    .setSubtitleExtractionAttemptId(toProto(attemptId)))
-            .build());
-  }
-
   @SuppressWarnings("java:S3398") // Job lifecycle belongs to the worker, not its gRPC observer.
-  private void startVariant(StartVariantCommand command, WorkerProbeSession session) {
+  private void startVariant(StartVariantCommand command, WorkerSession dispatching) {
     var job = command.getJob();
     if (!isRunnableHere(command)) {
-      reportFailure(job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
       return;
     }
 
     if (WorkerVariantJobMapper.readsItsAudio(job)
         || WorkerVariantJobMapper.searchesForItsKeyframe(job)) {
-      startReading(command, session);
+      startReading(command, dispatching);
       return;
     }
 
-    startWith(command, new ChosenAudio.NotRead(), Optional.empty());
+    startWithoutRead(command, dispatching);
   }
 
   // The stop waits for FFmpeg to exit, so it runs without the monitor that uploads need.
-  private void startWith(
-      StartVariantCommand command, ChosenAudio chosenAudio, Optional<Duration> readPosition) {
-    if (startAttempt(command, chosenAudio, readPosition) instanceof Orphaned(var producer)) {
+  private void startWithoutRead(StartVariantCommand command, WorkerSession dispatching) {
+    if (startAttempt(command, dispatching, SourceRead.NOTHING_READ)
+        instanceof Orphaned(var producer)) {
       producer.stop();
     }
   }
@@ -569,14 +455,14 @@ public final class TranscodeWorker implements AutoCloseable {
   // against the probe capacities from the read's start, since the read loads the host as the
   // encode does. A start that its session's stream delivers after the session ended starts no
   // read: no cleanup of that session would end it.
-  private synchronized void startReading(StartVariantCommand command, WorkerProbeSession session) {
+  private synchronized void startReading(StartVariantCommand command, WorkerSession dispatching) {
     var jobAttemptId = fromProto(command.getJob().getJobAttemptId());
-    if (probeSession != session || requests == null) {
+    if (dispatching.requests == null) {
       log.debug("Ignoring job attempt {}: its worker session has ended", jobAttemptId);
       return;
     }
 
-    if (admit(command.getJob()).isEmpty()) {
+    if (admit(dispatching, command.getJob()).isEmpty()) {
       return;
     }
 
@@ -585,7 +471,14 @@ public final class TranscodeWorker implements AutoCloseable {
         Thread.ofVirtual()
             .name("read-source-" + jobAttemptId)
             .unstarted(() -> readAndStart(command, searchProgress));
-    pendingReads.put(jobAttemptId, new PendingRead(command.getJob(), reading, searchProgress));
+    pendingReads.put(
+        jobAttemptId,
+        PendingRead.builder()
+            .job(command.getJob())
+            .session(dispatching)
+            .thread(reading)
+            .searchProgress(searchProgress)
+            .build());
     probeCapacities.jobAttemptStarted(jobAttemptId);
     reading.start();
   }
@@ -608,7 +501,8 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
-    if (startAfterRead(command, chosenAudio, readPosition) instanceof Orphaned(var producer)) {
+    if (startAfterRead(command, new SourceRead(chosenAudio, readPosition))
+        instanceof Orphaned(var producer)) {
       producer.stop();
     }
   }
@@ -635,14 +529,14 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   // A stop or the session's end that claimed the attempt during the read already settled it.
-  private synchronized AttemptStart startAfterRead(
-      StartVariantCommand command, ChosenAudio chosenAudio, Optional<Duration> readPosition) {
+  private synchronized AttemptStart startAfterRead(StartVariantCommand command, SourceRead read) {
     var jobAttemptId = fromProto(command.getJob().getJobAttemptId());
-    if (pendingReads.remove(jobAttemptId) == null) {
+    var pending = pendingReads.remove(jobAttemptId);
+    if (pending == null) {
       return new Refused();
     }
 
-    var start = startAttempt(command, chosenAudio, readPosition);
+    var start = startAttempt(command, pending.session(), read);
     if (start instanceof Refused) {
       probeCapacities.jobAttemptEnded(jobAttemptId);
     }
@@ -653,29 +547,31 @@ public final class TranscodeWorker implements AutoCloseable {
   private synchronized void failAfterRead(
       VariantJob job, JobAttemptFailure failure, RuntimeException cause) {
     var jobAttemptId = fromProto(job.getJobAttemptId());
-    if (pendingReads.remove(jobAttemptId) == null) {
+    var pending = pendingReads.remove(jobAttemptId);
+    if (pending == null) {
       return;
     }
 
     probeCapacities.jobAttemptEnded(jobAttemptId);
     log.error(
         "The search for the keyframe that job attempt {} reads from failed", jobAttemptId, cause);
-    reportFailure(job, failure);
+    reportFailure(pending.session(), job, failure);
   }
 
   private synchronized AttemptStart startAttempt(
-      StartVariantCommand command, ChosenAudio chosenAudio, Optional<Duration> readPosition) {
+      StartVariantCommand command, WorkerSession dispatching, SourceRead read) {
     var job = command.getJob();
-    var budget = admit(job);
+    var budget = admit(dispatching, job);
     if (budget.isEmpty()) {
       return new Refused();
     }
 
+    var chosenAudio = read.chosenAudio();
     if (chosenAudio instanceof ChosenAudio.NotAnAudioStream) {
       log.warn(
           "Refusing job attempt {}: the stream that it names as its audio is not an audio stream",
           fromProto(job.getJobAttemptId()));
-      reportFailure(job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
       return new Refused();
     }
 
@@ -684,7 +580,7 @@ public final class TranscodeWorker implements AutoCloseable {
           "Failed to read the audio stream of job attempt {}",
           fromProto(job.getJobAttemptId()),
           failure);
-      reportFailure(job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
       return new Refused();
     }
 
@@ -693,7 +589,7 @@ public final class TranscodeWorker implements AutoCloseable {
     try {
       var mapped = jobMapper.map(job, chosenAudio);
       var request =
-          readPosition
+          read.readPosition()
               .map(position ->
                   mapped.toBuilder()
                       .seekPosition(Optional.of(position))
@@ -701,28 +597,36 @@ public final class TranscodeWorker implements AutoCloseable {
                       .build())
               .orElse(mapped);
       encoder = engine.encoderBackendOf(request);
-      producer = engine.startProducer(request, encoder, deliverToServer(job), budget.orElseThrow());
+      producer =
+          engine.startProducer(
+              request, encoder, deliverToServer(dispatching, job), budget.orElseThrow());
     } catch (InvalidJobSpecificationException | UnadvertisedCodecFamilyException e) {
       log.warn("Refusing job attempt {}: {}", fromProto(job.getJobAttemptId()), e.getMessage());
-      reportFailure(job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
+      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
       return new Refused();
     } catch (RuntimeException e) {
       logStartupFailure(job, e);
-      reportFailure(job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
       return new Refused();
     }
 
-    var attempt = new ActiveAttempt(job, producer, encoder);
+    var attempt =
+        ActiveAttempt.builder()
+            .job(job)
+            .session(dispatching)
+            .producer(producer)
+            .encoder(encoder)
+            .build();
     var jobAttemptId = fromProto(job.getJobAttemptId());
     activeAttempts.put(jobAttemptId, attempt);
     probeCapacities.jobAttemptStarted(jobAttemptId);
     producer.outcome().whenComplete((_, _) -> probeCapacities.jobAttemptEnded(jobAttemptId));
     try {
-      send(jobAttemptStarted(job.getJobAttemptId(), encoder));
+      send(dispatching, jobAttemptStarted(job.getJobAttemptId(), encoder));
     } catch (RuntimeException e) {
       logStartupFailure(job, e);
       claim(attempt);
-      reportFailure(job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
       return new Orphaned(producer);
     }
 
@@ -733,7 +637,7 @@ public final class TranscodeWorker implements AutoCloseable {
   // Holds this monitor. Only pending reads and active attempts hold places. The server freed a
   // stopped attempt's place when it sent the stop, but the budget charges its producer until it
   // has released its segments.
-  private Optional<SegmentMemoryBudget> admit(VariantJob job) {
+  private Optional<SegmentMemoryBudget> admit(WorkerSession dispatching, VariantJob job) {
     var work = VideoWork.of(job);
     var limit = admission.forWork(work);
     if (placesInUse(work) < limit.capacity()) {
@@ -745,7 +649,7 @@ public final class TranscodeWorker implements AutoCloseable {
         fromProto(job.getJobAttemptId()),
         limit.capacity(),
         work.plural());
-    reportFailure(job, limit.refusal());
+    reportFailure(dispatching, job, limit.refusal());
     return Optional.empty();
   }
 
@@ -796,13 +700,12 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // Capture the session before starting the producer. A delivery can outlive the session while
   // FFmpeg is stopping, even if the next session has already started the same job attempt id.
-  private SegmentSink deliverToServer(VariantJob job) {
-    var session = requests;
+  private SegmentSink deliverToServer(WorkerSession dispatching, VariantJob job) {
     var uploader =
         new SegmentUploader(
             configuration.uploadDeadline(),
-            uploadLimit::get,
-            (metadata, stop) -> openUpload(session, metadata, stop));
+            dispatching.uploadLimit::get,
+            (metadata, stop) -> openUpload(dispatching, metadata, stop));
     return (segment, cancellation) -> {
       if (segment instanceof ProducedSegment.Media media) {
         probeCapacities.mediaSegmentProduced(fromProto(job.getJobAttemptId()), media.timing());
@@ -815,15 +718,15 @@ public final class TranscodeWorker implements AutoCloseable {
   // Opens the upload call, with the worker session and the worker named in the metadata, while
   // the metadata's attempt is still active in this session.
   private synchronized BlockingClientCall<UploadSegmentRequest, UploadSegmentResponse> openUpload(
-      StreamObserver<EstablishWorkerSessionRequest> session,
-      SegmentUploadMetadata.Builder metadata,
-      Context stop) {
-    if (requests != session || !activeAttempts.containsKey(fromProto(metadata.getJobAttemptId()))) {
+      WorkerSession uploading, SegmentUploadMetadata.Builder metadata, Context stop) {
+    if (uploading.requests == null
+        || !activeAttempts.containsKey(fromProto(metadata.getJobAttemptId()))) {
       throw new WorkerJobException("Job attempt is no longer active");
     }
 
-    metadata.setWorkerSessionId(workerSession.getWorkerSessionId()).setWorker(identity());
-    return openWithTheUploadDeadline(stop, TranscodeWorkerServiceBlockingV2Stub::uploadSegment);
+    metadata.setWorkerSessionId(uploading.accepted.getWorkerSessionId()).setWorker(identity());
+    return uploading.openWithTheUploadDeadline(
+        stop, TranscodeWorkerServiceBlockingV2Stub::uploadSegment);
   }
 
   // Reports how far each active attempt's output has reached since its previous report, so the
@@ -837,10 +740,14 @@ public final class TranscodeWorker implements AutoCloseable {
                 .searchProgress()
                 .takeAdvancedBytesRead()
                 .ifPresent(bytes ->
-                    tryReport(keyframeSearchProgress(pending.job().getJobAttemptId(), bytes))));
+                    tryReport(
+                        pending.session(),
+                        keyframeSearchProgress(pending.job().getJobAttemptId(), bytes))));
     activeAttempts
         .values()
-        .forEach(attempt -> advancedProgressOf(attempt).ifPresent(this::tryReport));
+        .forEach(attempt ->
+            advancedProgressOf(attempt)
+                .ifPresent(progress -> tryReport(attempt.session(), progress)));
   }
 
   // FFmpeg writes nothing while an attempt's audio input reads ahead, so the bytes that it has read
@@ -881,7 +788,7 @@ public final class TranscodeWorker implements AutoCloseable {
     var hardwareFault =
         attempt.encoder().flatMap(encoder -> HardwareEncoderFault.of(encoder, outcome));
     if (hardwareFault.isEmpty()) {
-      tryReport(reportOf(job, outcome));
+      tryReport(attempt.session(), reportOf(job, outcome));
       return;
     }
 
@@ -904,7 +811,10 @@ public final class TranscodeWorker implements AutoCloseable {
       reportVideoEncodersChanged();
     }
 
-    reportFailure(attempt.job(), JobAttemptFailure.JOB_ATTEMPT_FAILURE_HARDWARE_ENCODER_FAILED);
+    reportFailure(
+        attempt.session(),
+        attempt.job(),
+        JobAttemptFailure.JOB_ATTEMPT_FAILURE_HARDWARE_ENCODER_FAILED);
   }
 
   private static EstablishWorkerSessionRequest reportOf(VariantJob job, AttemptOutcome outcome) {
@@ -995,35 +905,32 @@ public final class TranscodeWorker implements AutoCloseable {
     }
 
     claim(attempt);
-    var stop = new ClaimedStop(attempt, requests);
     var stopping =
         Thread.ofVirtual()
             .name("stop-" + fromProto(command.getJobAttemptId()))
-            .unstarted(() -> finishStop(stop));
+            .unstarted(() -> finishStop(attempt));
     stopThreads.add(stopping);
     stopping.start();
   }
 
   @SuppressWarnings("java:S3398") // Job lifecycle belongs to the worker, not its gRPC observer.
-  private synchronized void yieldToSeek(
-      YieldToSeekCommand command, WorkerResponseObserver session) {
+  private synchronized void yieldToSeek(YieldToSeekCommand command, WorkerSession yielding) {
     // A yield from a session that close() ended must not touch the session that replaced it.
-    if (!command.getTarget().equals(identity()) || responseObserver.get() != session) {
+    if (!command.getTarget().equals(identity()) || session.get() != yielding) {
       return;
     }
 
     var ignored =
         switch (command.getActionCase()) {
-          case PAUSE -> pause(command.getPause(), session);
-          case RESUME -> resumeEvery(session);
+          case PAUSE -> pause(command.getPause(), yielding);
+          case RESUME -> resumeEvery(yielding);
           case ACTION_NOT_SET -> Optional.of(IgnoredCommands.Reason.YIELD_WITHOUT_ACTION);
         };
     ignored.ifPresent(ignoredCommands::ignored);
   }
 
   // Guarded by this monitor. Returns why it ignored the pause, or nothing once the pause applies.
-  private Optional<IgnoredCommands.Reason> pause(
-      PauseJobAttempts pause, WorkerResponseObserver session) {
+  private Optional<IgnoredCommands.Reason> pause(PauseJobAttempts pause, WorkerSession yielding) {
     if (pause.getJobAttemptIdsCount() == 0) {
       return Optional.of(IgnoredCommands.Reason.PAUSE_WITHOUT_JOB_ATTEMPTS);
     }
@@ -1039,34 +946,33 @@ public final class TranscodeWorker implements AutoCloseable {
 
     var attemptIds =
         pause.getJobAttemptIdsList().stream().map(ProtoUuid::fromProto).collect(Collectors.toSet());
-    session.sessionYields.yieldTo(attemptIds, holdLimit.releaseDelay(), this::runningProducer);
+    yielding.yields.yieldTo(attemptIds, holdLimit.releaseDelay(), this::runningProducer);
     return Optional.empty();
   }
 
-  private static Optional<IgnoredCommands.Reason> resumeEvery(WorkerResponseObserver session) {
-    session.sessionYields.resumeEvery();
+  private static Optional<IgnoredCommands.Reason> resumeEvery(WorkerSession yielding) {
+    yielding.yields.resumeEvery();
     return Optional.empty();
   }
 
   @SuppressWarnings("java:S3398") // Job lifecycle belongs to the worker, not its gRPC observer.
-  private synchronized void holdBack(HoldBackCommand command, WorkerResponseObserver session) {
+  private synchronized void holdBack(HoldBackCommand command, WorkerSession holding) {
     // A hold-back from a session that close() ended must not touch the session that replaced it.
-    if (!command.getTarget().equals(identity()) || responseObserver.get() != session) {
+    if (!command.getTarget().equals(identity()) || session.get() != holding) {
       return;
     }
 
     var ignored =
         switch (command.getActionCase()) {
-          case HOLD -> hold(command.getHold(), session);
-          case RELEASE -> releaseEvery(session);
+          case HOLD -> hold(command.getHold(), holding);
+          case RELEASE -> releaseEvery(holding);
           case ACTION_NOT_SET -> Optional.of(IgnoredCommands.Reason.HOLD_BACK_WITHOUT_ACTION);
         };
     ignored.ifPresent(ignoredCommands::ignored);
   }
 
   // Guarded by this monitor. Returns why it ignored the hold, or nothing once the hold applies.
-  private Optional<IgnoredCommands.Reason> hold(
-      HoldBackJobAttempts hold, WorkerResponseObserver session) {
+  private Optional<IgnoredCommands.Reason> hold(HoldBackJobAttempts hold, WorkerSession holding) {
     if (hold.getJobAttemptsCount() == 0) {
       return Optional.of(IgnoredCommands.Reason.HOLD_WITHOUT_JOB_ATTEMPTS);
     }
@@ -1093,12 +999,12 @@ public final class TranscodeWorker implements AutoCloseable {
                     Map.Entry::getKey,
                     entry -> entry.getValue().releaseDelay(),
                     (first, _) -> first));
-    session.sessionHoldBacks.holdBack(releaseAfter, this::runningProducer);
+    holding.holdBacks.holdBack(releaseAfter, this::runningProducer);
     return Optional.empty();
   }
 
-  private static Optional<IgnoredCommands.Reason> releaseEvery(WorkerResponseObserver session) {
-    session.sessionHoldBacks.releaseEvery();
+  private static Optional<IgnoredCommands.Reason> releaseEvery(WorkerSession holding) {
+    holding.holdBacks.releaseEvery();
     return Optional.empty();
   }
 
@@ -1117,19 +1023,18 @@ public final class TranscodeWorker implements AutoCloseable {
 
     pending.thread().interrupt();
     probeCapacities.jobAttemptEnded(fromProto(command.getJobAttemptId()));
-    tryReport(jobAttemptStopped(pending.job().getJobAttemptId()));
+    tryReport(pending.session(), jobAttemptStopped(pending.job().getJobAttemptId()));
   }
 
   // The producer settles the stop unless it had already recorded another outcome, which the worker
   // then reports instead: a failure recorded before the stop stays a failure.
-  private void finishStop(ClaimedStop stop) {
+  private void finishStop(ActiveAttempt attempt) {
     try {
-      var producer = stop.attempt().producer();
+      var producer = attempt.producer();
       producer.stop();
-      reportClaimed(stop, producer.outcome().join());
+      reportClaimed(attempt, producer.outcome().join());
     } catch (RuntimeException e) {
-      log.error(
-          "Stopping job attempt {} failed", fromProto(stop.attempt().job().getJobAttemptId()), e);
+      log.error("Stopping job attempt {} failed", fromProto(attempt.job().getJobAttemptId()), e);
     } finally {
       releaseStop();
     }
@@ -1156,21 +1061,26 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   // A stop that outlives its session reports nothing; the server learned of the end on disconnect.
-  private synchronized void reportClaimed(ClaimedStop stop, AttemptOutcome outcome) {
-    if (requests != stop.session()) {
+  private synchronized void reportClaimed(ActiveAttempt attempt, AttemptOutcome outcome) {
+    if (attempt.session().requests == null) {
       return;
     }
 
-    tryReport(reportOf(stop.attempt().job(), outcome));
+    tryReport(attempt.session(), reportOf(attempt.job(), outcome));
   }
 
-  private void reportFailure(VariantJob job, JobAttemptFailure failure) {
-    tryReport(jobAttemptFailed(job, failure));
+  private void reportFailure(WorkerSession reporting, VariantJob job, JobAttemptFailure failure) {
+    tryReport(reporting, jobAttemptFailed(job, failure));
   }
 
-  private void tryReport(EstablishWorkerSessionRequest report) {
+  // Guarded by this monitor.
+  private void tryReportToEverySession(EstablishWorkerSessionRequest report) {
+    Optional.ofNullable(session.get()).ifPresent(current -> tryReport(current, report));
+  }
+
+  private void tryReport(WorkerSession reporting, EstablishWorkerSessionRequest report) {
     try {
-      send(report);
+      send(reporting, report);
     } catch (RuntimeException e) {
       // The control stream is gone (shutdown or connection loss). The server learns of the
       // attempt's end from the disconnect itself, so the lost report costs precision, not safety.
@@ -1240,28 +1150,28 @@ public final class TranscodeWorker implements AutoCloseable {
         .build();
   }
 
-  private synchronized void send(EstablishWorkerSessionRequest request) {
-    if (requests == null) {
+  private synchronized void send(WorkerSession sending, EstablishWorkerSessionRequest request) {
+    if (sending.requests == null) {
       throw new IllegalStateException("Worker session is closed");
     }
-    requests.onNext(request);
+    sending.requests.onNext(request);
   }
 
   @SuppressWarnings("java:S3398") // Session lifecycle belongs to the worker, not its gRPC observer.
-  private void endSession(WorkerProbeSession sessionProbes) {
-    stopAll(claimSessionAttempts(sessionProbes));
+  private void endSession(WorkerSession ending) {
+    stopAll(claimSessionAttempts(ending));
   }
 
   @SuppressWarnings("java:S3398") // The fence shares the worker monitor with close() and start().
-  private synchronized List<Producer> claimSessionAttempts(WorkerProbeSession sessionProbes) {
-    if (probeSession != sessionProbes) {
+  private synchronized List<Producer> claimSessionAttempts(WorkerSession ending) {
+    if (session.get() != ending) {
       return List.of();
     }
 
-    requests = null;
-    workerSession = null;
-    sessionProbes.shutdown();
-    subtitleSession.shutdown();
+    ending.requests = null;
+    ending.accepted = null;
+    ending.probes.shutdown();
+    ending.subtitles.shutdown();
 
     if (!activeAttempts.isEmpty()) {
       log.warn(
@@ -1315,86 +1225,206 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // Returns the closed session's probes and any attempt that started after the stops began.
   private synchronized Optional<ClosedSession> closeConnection() {
-    var observer = responseObserver.getAndSet(null);
-
-    if (channel == null) {
+    var closing = session.getAndSet(null);
+    if (closing == null) {
       return Optional.empty();
     }
 
-    probeSession.shutdown();
-    subtitleSession.shutdown();
+    closing.probes.shutdown();
+    closing.subtitles.shutdown();
     sessionTimers.shutdownNow();
     sessionTimers = null;
     encoderRecheckTimer.shutdownNow();
     encoderRecheckTimer = null;
-    observer.sessionYields.close();
-    observer.sessionHoldBacks.close();
+    closing.yields.close();
+    closing.holdBacks.close();
     var attempts = claimActiveAttempts();
     try {
-      if (requests != null) {
-        requests.onCompleted();
+      if (closing.requests != null) {
+        closing.requests.onCompleted();
       }
     } catch (RuntimeException _) {
       // The session stream already failed; shutdown proceeds regardless.
     }
-    channel.shutdownNow();
+    closing.channel.shutdownNow();
     try {
-      if (!channel.awaitTermination(CONNECTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+      if (!closing.channel.awaitTermination(CONNECTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
         log.warn("gRPC channel did not terminate within {}s", CONNECTION_TIMEOUT_SECONDS);
       }
     } catch (InterruptedException _) {
       Thread.currentThread().interrupt();
     }
     disconnected.complete(null);
-    requests = null;
-    workerSession = null;
-    channel = null;
-    var closedProbes = probeSession;
-    probeSession = null;
-    var closedSubtitles = subtitleSession;
-    subtitleSession = null;
+    closing.requests = null;
+    closing.accepted = null;
     return Optional.of(
         ClosedSession.builder()
-            .probes(closedProbes)
-            .subtitles(closedSubtitles)
+            .probes(closing.probes)
+            .subtitles(closing.subtitles)
             .attempts(attempts)
             .build());
   }
 
-  private final class WorkerResponseObserver
-      implements StreamObserver<EstablishWorkerSessionResponse> {
+  // One worker session: its channel and control stream, and what the server stated when it
+  // accepted the session. The worker monitor guards the control stream and the capacities that the
+  // session last reported.
+  private final class WorkerSession implements StreamObserver<EstablishWorkerSessionResponse> {
 
-    private final CompletableFuture<WorkerSessionAccepted> accepted;
+    private final ManagedChannel channel;
+    private final CompletableFuture<WorkerSessionAccepted> acceptance = new CompletableFuture<>();
+    private final CompletableFuture<Void> disconnection;
+    private final WorkerProbeSession probes;
+    private final WorkerSubtitleExtractionSession subtitles;
+    private final SeekYields yields = new SeekYields();
+    private final HoldBacks holdBacks = new HoldBacks(holdBackReleases.get());
+    private final AtomicReference<SegmentUploadLimit> uploadLimit =
+        new AtomicReference<>(new SegmentUploadLimit(0, clock));
     private volatile boolean sessionAccepted;
-    private final WorkerProbeSession sessionProbes;
-    private final WorkerSubtitleExtractionSession sessionSubtitles;
-    private final SeekYields sessionYields = new SeekYields();
-    private final HoldBacks sessionHoldBacks = new HoldBacks(holdBackReleases.get());
-    private final CompletableFuture<Void> sessionDisconnected = disconnected;
+    // Guarded by the worker monitor.
+    private WorkerSessionAccepted accepted;
+    // Null before the stream opens and once the session has ended.
+    private StreamObserver<EstablishWorkerSessionRequest> requests;
+    private Optional<GrantedCapacities> sentCapacities = Optional.empty();
 
-    private WorkerResponseObserver(
-        CompletableFuture<WorkerSessionAccepted> accepted,
-        WorkerProbeSession sessionProbes,
-        WorkerSubtitleExtractionSession sessionSubtitles) {
-      this.accepted = accepted;
-      this.sessionProbes = sessionProbes;
-      this.sessionSubtitles = sessionSubtitles;
+    private WorkerSession(ManagedChannel channel, CompletableFuture<Void> disconnection) {
+      this.channel = channel;
+      this.disconnection = disconnection;
+      Consumer<UUID> endedWithoutReport = this::sendEndedWithoutReport;
+      probes =
+          WorkerProbeSession.builder()
+              .ffprobe(ffprobe)
+              .sources(sources)
+              .endedWithoutReport(endedWithoutReport)
+              .reports(
+                  ProbeReportSender.builder()
+                      .opener(this::openProbeReport)
+                      .endedWithoutReport(endedWithoutReport)
+                      .executor(runtime.newProbeReportScope())
+                      .build())
+              .executor(runtime.newProbeScope())
+              .capacities(probeCapacities)
+              .summary(probeSummary)
+              .build();
+      subtitles =
+          WorkerSubtitleExtractionSession.builder()
+              .extractor(subtitleExtractor)
+              .mapper(subtitleMapper)
+              .opener(this::openSubtitleReport)
+              .endedWithoutReport(this::sendSubtitleEndedWithoutReport)
+              .lostLines(subtitleLostLines)
+              .executor(runtime.newSubtitleExtractionScope())
+              .capacity(configuration.subtitleExtractionCapacity())
+              .build();
+    }
+
+    // Opens the report call while the session that produced the report is still the accepted one.
+    private Optional<BlockingClientCall<ReportProbeAttemptRequest, ReportProbeAttemptResponse>>
+        openProbeReport(ProbeAttemptReportMetadata.Builder metadata, Context context) {
+      synchronized (TranscodeWorker.this) {
+        if (requests == null || accepted == null) {
+          return Optional.empty();
+        }
+
+        metadata.setWorkerSessionId(accepted.getWorkerSessionId()).setWorker(identity());
+        return Optional.of(
+            openWithTheUploadDeadline(
+                context, TranscodeWorkerServiceBlockingV2Stub::reportProbeAttempt));
+      }
+    }
+
+    // Opens the report call while the session that started the attempt is still the accepted one.
+    private Optional<
+            BlockingClientCall<
+                ReportSubtitleExtractionAttemptRequest, ReportSubtitleExtractionAttemptResponse>>
+        openSubtitleReport(
+            SubtitleExtractionAttemptReportMetadata.Builder metadata, Context context) {
+      synchronized (TranscodeWorker.this) {
+        if (requests == null || accepted == null) {
+          return Optional.empty();
+        }
+
+        metadata.setWorkerSessionId(accepted.getWorkerSessionId()).setWorker(identity());
+        return Optional.of(
+            openWithTheUploadDeadline(
+                context, TranscodeWorkerServiceBlockingV2Stub::reportSubtitleExtractionAttempt));
+      }
+    }
+
+    // Sends the event only on the session that started the probe attempt: a later session never
+    // learns of an earlier session's probe attempt.
+    private void sendEndedWithoutReport(UUID probeAttemptId) {
+      synchronized (TranscodeWorker.this) {
+        if (requests == null) {
+          return;
+        }
+
+        tryReport(
+            this,
+            EstablishWorkerSessionRequest.newBuilder()
+                .setProbeAttemptEndedWithoutReport(
+                    ProbeAttemptEndedWithoutReport.newBuilder()
+                        .setProbeAttemptId(toProto(probeAttemptId)))
+                .build());
+      }
+    }
+
+    // Sends the event only on the session that started the subtitle extraction attempt: a later
+    // session never learns of an earlier session's attempt.
+    private void sendSubtitleEndedWithoutReport(UUID attemptId) {
+      synchronized (TranscodeWorker.this) {
+        if (requests == null) {
+          return;
+        }
+
+        tryReport(
+            this,
+            EstablishWorkerSessionRequest.newBuilder()
+                .setSubtitleExtractionAttemptEndedWithoutReport(
+                    SubtitleExtractionAttemptEndedWithoutReport.newBuilder()
+                        .setSubtitleExtractionAttemptId(toProto(attemptId)))
+                .build());
+      }
+    }
+
+    // The report and upload calls read the acceptance under the worker monitor.
+    private void accept(WorkerSessionAccepted sessionAcceptance) {
+      synchronized (TranscodeWorker.this) {
+        accepted = sessionAcceptance;
+        uploadLimit.set(new SegmentUploadLimit(sessionAcceptance.getSegmentUploadLimit(), clock));
+        probes.accepted(sessionAcceptance);
+        subtitles.accepted(sessionAcceptance);
+        sessionAccepted = true;
+        acceptance.complete(sessionAcceptance);
+      }
+    }
+
+    // Holds the worker monitor. The deadline covers the call from its opening to the server's
+    // answer. The call starts in the context, so cancelling the context ends the call from any
+    // thread without touching it: only the thread that opened the call uses it, as
+    // BlockingClientCall allows one thread to write and one to read.
+    private <Q, R> BlockingClientCall<Q, R> openWithTheUploadDeadline(
+        Context context,
+        Function<TranscodeWorkerServiceBlockingV2Stub, BlockingClientCall<Q, R>> open) {
+      var stub =
+          TranscodeWorkerServiceGrpc.newBlockingV2Stub(channel)
+              .withDeadlineAfter(configuration.uploadDeadline());
+      var previous = context.attach();
+      try {
+        return open.apply(stub);
+      } finally {
+        context.detach(previous);
+      }
     }
 
     @Override
     public void onNext(EstablishWorkerSessionResponse response) {
       if (response.hasSessionAccepted()) {
-        workerSession = response.getSessionAccepted();
-        uploadLimit.set(new SegmentUploadLimit(workerSession.getSegmentUploadLimit(), clock));
-        sessionProbes.accepted(workerSession);
-        sessionSubtitles.accepted(workerSession);
-        sessionAccepted = true;
-        accepted.complete(workerSession);
+        accept(response.getSessionAccepted());
         return;
       }
 
       if (response.hasStartVariant()) {
-        startVariant(response.getStartVariant(), sessionProbes);
+        startVariant(response.getStartVariant(), this);
         return;
       }
 
@@ -1446,7 +1476,7 @@ public final class TranscodeWorker implements AutoCloseable {
         return;
       }
 
-      sessionProbes.start(command.getRequest());
+      probes.start(command.getRequest());
     }
 
     private void startSubtitleExtraction(StartSubtitleExtractionCommand command) {
@@ -1459,7 +1489,7 @@ public final class TranscodeWorker implements AutoCloseable {
         return;
       }
 
-      sessionSubtitles.start(command);
+      subtitles.start(command);
     }
 
     private void cancelSubtitleExtraction(CancelSubtitleExtractionCommand command) {
@@ -1467,7 +1497,7 @@ public final class TranscodeWorker implements AutoCloseable {
         return;
       }
 
-      sessionSubtitles.cancel(fromProto(command.getSubtitleExtractionAttemptId()));
+      subtitles.cancel(fromProto(command.getSubtitleExtractionAttemptId()));
     }
 
     private void cancelProbe(CancelProbeCommand command) {
@@ -1475,25 +1505,25 @@ public final class TranscodeWorker implements AutoCloseable {
         return;
       }
 
-      sessionProbes.cancel(fromProto(command.getProbeAttemptId()), command.getReason());
+      probes.cancel(fromProto(command.getProbeAttemptId()), command.getReason());
     }
 
     @Override
     public void onError(Throwable throwable) {
       sessionAccepted = false;
-      accepted.completeExceptionally(throwable);
-      endSession(sessionProbes);
-      sessionDisconnected.completeExceptionally(throwable);
+      acceptance.completeExceptionally(throwable);
+      endSession(this);
+      disconnection.completeExceptionally(throwable);
     }
 
     @Override
     public void onCompleted() {
       sessionAccepted = false;
-      if (!accepted.isDone()) {
-        accepted.completeExceptionally(new IllegalStateException("Worker session closed"));
+      if (!acceptance.isDone()) {
+        acceptance.completeExceptionally(new IllegalStateException("Worker session closed"));
       }
-      endSession(sessionProbes);
-      sessionDisconnected.complete(null);
+      endSession(this);
+      disconnection.complete(null);
     }
   }
 
@@ -1532,18 +1562,28 @@ public final class TranscodeWorker implements AutoCloseable {
     }
   }
 
+  @Builder
   private record ActiveAttempt(
-      VariantJob job, Producer producer, Optional<EncoderBackend> encoder) {}
-
-  private record ClaimedStop(
-      ActiveAttempt attempt, StreamObserver<EstablishWorkerSessionRequest> session) {}
+      VariantJob job, WorkerSession session, Producer producer, Optional<EncoderBackend> encoder) {}
 
   /**
    * An attempt whose thread reads the job's audio stream, or searches the source for the keyframe
    * that it reads from, before the attempt starts FFmpeg.
    */
+  @Builder
   private record PendingRead(
-      VariantJob job, Thread thread, KeyframeSearchProgress searchProgress) {}
+      VariantJob job,
+      WorkerSession session,
+      Thread thread,
+      KeyframeSearchProgress searchProgress) {}
+
+  // What an attempt read from its source before it starts FFmpeg: the audio stream that its job
+  // names, and the position of the keyframe that it reads from.
+  private record SourceRead(ChosenAudio chosenAudio, Optional<Duration> readPosition) {
+
+    private static final SourceRead NOTHING_READ =
+        new SourceRead(new ChosenAudio.NotRead(), Optional.empty());
+  }
 
   private sealed interface AttemptStart {}
 
