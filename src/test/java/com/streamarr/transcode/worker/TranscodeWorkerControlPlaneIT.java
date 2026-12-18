@@ -810,30 +810,33 @@ class TranscodeWorkerControlPlaneIT {
           + " with each instance")
   void shouldUploadAJobAttemptsSegmentsToItsOwnInstanceWhenTheWorkerHoldsASessionWithEachInstance()
       throws Exception {
-    var idle = new ControllableWorkerService();
-    var dispatching = new ControllableWorkerService();
-    var recording = recording(ENCODED_RECORDING);
-    var job = variantJob();
-    try (var idleServer = new ControlPlaneServer(idle);
-        var dispatchingServer = new ControlPlaneServer(dispatching)) {
-      idleServer.start();
-      dispatchingServer.start();
+    var first = new ControllableWorkerService();
+    var second = new ControllableWorkerService();
+    var segmentNames = uploadNames(recording(ENCODED_RECORDING));
+    var firstJob = variantJob();
+    var secondJob = variantJob();
+    try (var firstServer = new ControlPlaneServer(first);
+        var secondServer = new ControlPlaneServer(second)) {
+      firstServer.start();
+      secondServer.start();
       try (var worker =
           workerServedBy(
-              ScriptedProcessLauncher.writing(ENCODED_RECORDING), idleServer, dispatchingServer)) {
-        worker.start("localhost", idleServer.port());
-        idle.registered.await();
-        dispatching.registered.await();
+              ScriptedProcessLauncher.writing(ENCODED_RECORDING), firstServer, secondServer)) {
+        worker.start("localhost", firstServer.port());
+        first.registered.await();
+        second.registered.await();
 
-        dispatching.sendStart(dispatching.registeredWorker(), job);
-        dispatching.awaitStarted(job);
-        dispatching.awaitCompleted(job);
+        first.sendStart(first.registeredWorker(), firstJob);
+        second.sendStart(second.registeredWorker(), secondJob);
+        first.awaitStarted(firstJob);
+        second.awaitStarted(secondJob);
+        first.awaitCompleted(firstJob);
+        second.awaitCompleted(secondJob);
 
-        assertThat(dispatching.uploads)
-            .extracting(upload -> upload.metadata().getSegmentName())
-            .containsExactlyElementsOf(uploadNames(recording));
-        assertThat(idle.uploads).isEmpty();
-        assertThat(idle.hasUntakenEvent()).isFalse();
+        assertReceivedOnlyTheSegmentsOf(first, firstJob, segmentNames);
+        assertReceivedOnlyTheSegmentsOf(second, secondJob, segmentNames);
+        assertThat(first.hasUntakenEvent()).isFalse();
+        assertThat(second.hasUntakenEvent()).isFalse();
       }
     }
   }
@@ -1051,6 +1054,17 @@ class TranscodeWorkerControlPlaneIT {
     return worker(mediaRoot, engine(launcher), slots);
   }
 
+  private static void assertReceivedOnlyTheSegmentsOf(
+      ControllableWorkerService server, VariantJob job, List<String> segmentNames) {
+    assertThat(server.uploads)
+        .allSatisfy(upload -> {
+          assertThat(upload.metadata().getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+          assertThat(upload.metadata().getWorkerSessionId()).isEqualTo(server.workerSessionId());
+        })
+        .extracting(upload -> upload.metadata().getSegmentName())
+        .containsExactlyElementsOf(segmentNames);
+  }
+
   // A worker whose server name resolves to each of these servers, as Streamarr's name resolves to
   // each of its instances.
   private TranscodeWorker workerServedBy(
@@ -1204,6 +1218,7 @@ class TranscodeWorkerControlPlaneIT {
     private final boolean closeBeforeRegistration;
     private final CountDownLatch registered = new CountDownLatch(1);
     private final AtomicReference<WorkerRegistration> registration = new AtomicReference<>();
+    private final AtomicReference<Uuid> workerSessionId = new AtomicReference<>();
     private final ReceivedProbeReports probeReports = new ReceivedProbeReports();
     // The service's monitor guards these fields. Each wait for a worker message waits on it.
     private final List<EstablishWorkerSessionRequest> events = new ArrayList<>();
@@ -1264,11 +1279,11 @@ class TranscodeWorkerControlPlaneIT {
             return;
           }
           registration.set(request.getRegistration());
+          workerSessionId.set(toProto(UUID.randomUUID()));
           responseObserver.onNext(
               EstablishWorkerSessionResponse.newBuilder()
                   .setSessionAccepted(
-                      WorkerSessionAccepted.newBuilder()
-                          .setWorkerSessionId(toProto(UUID.randomUUID())))
+                      WorkerSessionAccepted.newBuilder().setWorkerSessionId(workerSessionId.get()))
                   .build());
           registered.countDown();
         }
@@ -1395,6 +1410,10 @@ class TranscodeWorkerControlPlaneIT {
 
     private WorkerRegistration registration() {
       return registration.get();
+    }
+
+    private Uuid workerSessionId() {
+      return workerSessionId.get();
     }
 
     private VideoEncoderBackend advertisedBackend(VideoCodecFamily codecFamily) {

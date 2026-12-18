@@ -15,6 +15,7 @@ import static org.awaitility.Awaitility.await;
 
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest.EventCase;
+import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
@@ -26,6 +27,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -174,23 +176,24 @@ class TranscodeWorkerSessionPerServerInstanceTest {
   void shouldUploadAndReportAJobAttemptsSegmentsThroughItsOwnSessionWhenTheWorkerHoldsTwoSessions()
       throws Exception {
     runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
-    var job = variantJobBuilder().build();
+    var firstJob = variantJobBuilder().build();
+    var secondJob = variantJobBuilder().build();
     try (var worker = worker(ScriptedProcessLauncher.writing(ENCODED_RECORDING))) {
       worker.start(SERVER, SERVER_PORT);
       var first = runtime.connection(FIRST_INSTANCE);
       var second = runtime.connection(SECOND_INSTANCE);
 
-      startVariant(second, job);
+      startVariant(first, firstJob);
+      startVariant(second, secondJob);
 
-      // The producer uploads on its own thread, which offers no hook.
-      await().atMost(EVENT_LIMIT).until(() -> !second.uploads().isEmpty());
-      assertThat(second.uploads())
-          .allSatisfy(upload ->
-              assertThat(upload.metadata().getWorkerSessionId())
-                  .isEqualTo(second.workerSessionId()));
-      assertThat(eventsOf(second)).contains(EventCase.JOB_ATTEMPT_STARTED);
-      assertThat(first.uploads()).isEmpty();
-      assertThat(eventsOf(first)).isEmpty();
+      // The producers upload and complete on their own threads, which offer no hook.
+      await()
+          .atMost(EVENT_LIMIT)
+          .until(() ->
+              eventsOf(first).contains(EventCase.JOB_ATTEMPT_COMPLETED)
+                  && eventsOf(second).contains(EventCase.JOB_ATTEMPT_COMPLETED));
+      assertCarriesOnly(first, firstJob);
+      assertCarriesOnly(second, secondJob);
     }
   }
 
@@ -317,6 +320,33 @@ class TranscodeWorkerSessionPerServerInstanceTest {
 
   private ScriptedProcess processOf(VariantJob job) {
     return launcher.process(fromProto(job.getJobAttemptId()));
+  }
+
+  private static void assertCarriesOnly(Connection connection, VariantJob job) {
+    assertThat(connection.uploads())
+        .isNotEmpty()
+        .allSatisfy(upload -> {
+          assertThat(upload.metadata().getJobAttemptId()).isEqualTo(job.getJobAttemptId());
+          assertThat(upload.metadata().getWorkerSessionId())
+              .isEqualTo(connection.workerSessionId());
+        });
+    assertThat(eventsOf(connection))
+        .containsExactly(EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+    assertThat(
+            connection.events().stream()
+                .map(TranscodeWorkerSessionPerServerInstanceTest::jobAttemptOf)
+                .flatMap(Optional::stream))
+        .containsOnly(job.getJobAttemptId());
+  }
+
+  private static Optional<Uuid> jobAttemptOf(EstablishWorkerSessionRequest event) {
+    return switch (event.getEventCase()) {
+      case JOB_ATTEMPT_STARTED -> Optional.of(event.getJobAttemptStarted().getJobAttemptId());
+      case JOB_ATTEMPT_COMPLETED -> Optional.of(event.getJobAttemptCompleted().getJobAttemptId());
+      case JOB_ATTEMPT_FAILED -> Optional.of(event.getJobAttemptFailed().getJobAttemptId());
+      case JOB_ATTEMPT_STOPPED -> Optional.of(event.getJobAttemptStopped().getJobAttemptId());
+      default -> Optional.empty();
+    };
   }
 
   private static List<EventCase> eventsOf(Connection connection) {
