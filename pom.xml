@@ -32,7 +32,7 @@
         <archunit.version>1.5.1</archunit.version>
         <native.access.args>--enable-native-access=ALL-UNNAMED</native.access.args>
         <grpc.version>1.84.3</grpc.version>
-        <buf.sdk.version>1.84.3.1.20261216003409.d0dffea596c1</buf.sdk.version>
+        <buf.sdk.version>1.84.3.1.20261218003809.f1d9abb27e76</buf.sdk.version>
         <concurrency-limits.version>0.5.4</concurrency-limits.version>
         <!-- renovate: depName=com.google.protobuf:protobuf-java -->
         <protobuf-java.version>4.36.2</protobuf-java.version>
@@ -73,7 +73,7 @@
         </dependency>
         <dependency>
             <groupId>build.buf.gen</groupId>
-            <artifactId>streamarr-org_transcode_grpc_java</artifactId>
+            <artifactId>streamarr-org_contracts_grpc_java</artifactId>
             <version>${buf.sdk.version}</version>
         </dependency>
         <dependency>
