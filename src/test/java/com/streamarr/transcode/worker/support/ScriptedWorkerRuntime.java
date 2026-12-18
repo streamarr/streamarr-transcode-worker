@@ -126,14 +126,19 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     return new ScriptedWorkerRuntime(limits.build());
   }
 
+  // Counts the lookup only once it has chosen its answer, so a test that waits for the lookup can
+  // script the next one without changing this one.
   @Override
   public List<InetSocketAddress> lookUp(String host, int port) throws UnknownHostException {
-    countLookup();
-    if (lookupsFail) {
-      throw new UnknownHostException(host + ": the scripted lookup fails");
-    }
+    try {
+      if (lookupsFail) {
+        throw new UnknownHostException(host + ": the scripted lookup fails");
+      }
 
-    return lookedUp.orElseGet(() -> List.of(InetSocketAddress.createUnresolved(host, port)));
+      return lookedUp.orElseGet(() -> List.of(InetSocketAddress.createUnresolved(host, port)));
+    } finally {
+      countLookup();
+    }
   }
 
   private synchronized void countLookup() {

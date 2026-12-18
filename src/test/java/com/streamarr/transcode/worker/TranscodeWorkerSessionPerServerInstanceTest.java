@@ -283,13 +283,16 @@ class TranscodeWorkerSessionPerServerInstanceTest {
             return null;
           });
       runtime.awaitLookups(1);
+      runtime.withholdAcceptanceAt(FIRST_INSTANCE);
       runtime.resolveTo(FIRST_INSTANCE);
-
       runtime.lookupTimer().advance(LOOKUP_INTERVAL);
+      var opened = runtime.connection(FIRST_INSTANCE);
+      assertThat(opened.registration().getAvailableSlots()).isEqualTo(2);
+      assertThat(start).isNotDone();
+
+      opened.accept();
 
       start.get();
-      assertThat(runtime.connection(FIRST_INSTANCE).registration().getAvailableSlots())
-          .isEqualTo(2);
       assertThat(worker.hasAcceptedSession()).isTrue();
     }
   }
