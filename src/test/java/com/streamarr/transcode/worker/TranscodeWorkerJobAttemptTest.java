@@ -469,9 +469,9 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
-      "Should refuse an encode beyond the advertised slots as a full encode cap without launching"
-          + " FFmpeg")
-  void shouldRefuseAnEncodeBeyondTheAdvertisedSlotsAsAFullEncodeCapWithoutLaunchingFfmpeg()
+      "Should refuse an encode as a full encode cap without launching FFmpeg when every slot runs"
+          + " an encode")
+  void shouldRefuseAnEncodeAsAFullEncodeCapWithoutLaunchingFfmpegWhenEverySlotRunsAnEncode()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var first = encodeJobBuilder().build();

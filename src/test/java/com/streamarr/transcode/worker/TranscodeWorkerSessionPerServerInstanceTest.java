@@ -120,8 +120,11 @@ class TranscodeWorkerSessionPerServerInstanceTest {
   }
 
   @Test
-  @DisplayName("Should keep the session of an address that leaves the lookup until it ends")
-  void shouldKeepTheSessionOfAnAddressThatLeavesTheLookupUntilItEnds() throws Exception {
+  @DisplayName(
+      "Should keep the session of an address until the session ends when the address leaves the"
+          + " lookup")
+  void shouldKeepTheSessionOfAnAddressUntilTheSessionEndsWhenTheAddressLeavesTheLookup()
+      throws Exception {
     runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
     var job = variantJobBuilder().build();
     try (var worker = worker(launcher)) {
@@ -166,8 +169,9 @@ class TranscodeWorkerSessionPerServerInstanceTest {
 
   @Test
   @DisplayName(
-      "Should upload and report a job attempt's segments through the session that dispatched it")
-  void shouldUploadAndReportAJobAttemptsSegmentsThroughTheSessionThatDispatchedIt()
+      "Should upload and report a job attempt's segments through its own session when the worker"
+          + " holds two sessions")
+  void shouldUploadAndReportAJobAttemptsSegmentsThroughItsOwnSessionWhenTheWorkerHoldsTwoSessions()
       throws Exception {
     runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
     var job = variantJobBuilder().build();

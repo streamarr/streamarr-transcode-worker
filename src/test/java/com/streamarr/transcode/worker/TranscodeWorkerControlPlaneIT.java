@@ -769,9 +769,9 @@ class TranscodeWorkerControlPlaneIT {
 
   @Test
   @DisplayName(
-      "Should stop only the job attempts of the server instance whose session ends and stay ready"
-          + " with the other instance's session")
-  void shouldStopOnlyTheJobAttemptsOfTheServerInstanceWhoseSessionEndsAndStayReady()
+      "Should stop only the ended session's job attempts and stay ready when another instance's"
+          + " session remains")
+  void shouldStopOnlyTheEndedSessionsJobAttemptsAndStayReadyWhenAnotherInstancesSessionRemains()
       throws Exception {
     var lost = new ControllableWorkerService();
     var kept = new ControllableWorkerService();
@@ -806,9 +806,10 @@ class TranscodeWorkerControlPlaneIT {
 
   @Test
   @DisplayName(
-      "Should upload a job attempt's segments to the server instance that dispatched it when the"
-          + " worker holds a session with each instance")
-  void shouldUploadAJobAttemptsSegmentsToTheServerInstanceThatDispatchedIt() throws Exception {
+      "Should upload a job attempt's segments to its own instance when the worker holds a session"
+          + " with each instance")
+  void shouldUploadAJobAttemptsSegmentsToItsOwnInstanceWhenTheWorkerHoldsASessionWithEachInstance()
+      throws Exception {
     var idle = new ControllableWorkerService();
     var dispatching = new ControllableWorkerService();
     var recording = recording(ENCODED_RECORDING);
