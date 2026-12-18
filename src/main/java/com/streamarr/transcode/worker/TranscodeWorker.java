@@ -88,6 +88,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -124,6 +125,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private final AttemptAdmission admission;
   private final ProbeSummary probeSummary;
   private final ProbeCapacities probeCapacities;
+  private final Semaphore subtitleExtractionUnits;
   private final IgnoredCommands ignoredCommands;
   private final Supplier<ScheduledExecutorService> holdBackReleases;
   private final MonotonicClock clock;
@@ -170,6 +172,7 @@ public final class TranscodeWorker implements AutoCloseable {
             .backgroundProbeCapacity(configuration.backgroundProbeCapacity())
             .onChange(this::sendProbeCapacityChange)
             .build();
+    subtitleExtractionUnits = new Semaphore(configuration.subtitleExtractionCapacity());
     admission = new AttemptAdmission(configuration.availableSlots(), maximumHeapBytes);
     log.info(
         "The worker runs up to {} copies at once: what its {} MiB heap holds after the encodes'"
@@ -1313,7 +1316,7 @@ public final class TranscodeWorker implements AutoCloseable {
               .endedWithoutReport(this::sendSubtitleEndedWithoutReport)
               .lostLines(subtitleLostLines)
               .executor(runtime.newSubtitleExtractionScope())
-              .capacity(configuration.subtitleExtractionCapacity())
+              .units(subtitleExtractionUnits)
               .build();
     }
 

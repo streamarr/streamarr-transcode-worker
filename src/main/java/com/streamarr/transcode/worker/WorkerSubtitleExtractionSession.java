@@ -17,6 +17,7 @@ import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import lombok.AccessLevel;
@@ -30,7 +31,8 @@ import lombok.extern.slf4j.Slf4j;
  * 0113). An attempt that the worker refuses also ends with its report, so the control stream's
  * thread never waits for the extraction or for the server. An attempt that ends without the
  * server's answer, or that the server cancels, ends with one event instead. This object's monitor
- * guards the attempts and the capacity's units, and no thread waits under it.
+ * guards the attempts, and no thread waits under it. The worker's sessions share the units of its
+ * capacity.
  */
 @Slf4j
 final class WorkerSubtitleExtractionSession implements AutoCloseable {
@@ -46,10 +48,8 @@ final class WorkerSubtitleExtractionSession implements AutoCloseable {
   private final Consumer<UUID> endedWithoutReport;
   private final SubtitleLostLines lostLines;
   private final ExecutorService executor;
-  private final int capacity;
+  private final Semaphore units;
   private final Map<UUID, ExtractionAttempt> attempts = new HashMap<>();
-  // Guarded by this object's monitor.
-  private int unitsInUse;
   // The server states its limits when it accepts the session, before it starts any attempt.
   private final AtomicReference<SubtitleExtractionLimits> limits =
       new AtomicReference<>(limitsOf(WorkerSessionAccepted.getDefaultInstance()));
@@ -62,14 +62,14 @@ final class WorkerSubtitleExtractionSession implements AutoCloseable {
       @NonNull Consumer<UUID> endedWithoutReport,
       @NonNull SubtitleLostLines lostLines,
       @NonNull ExecutorService executor,
-      int capacity) {
+      @NonNull Semaphore units) {
     this.extractor = extractor;
     this.mapper = mapper;
     this.opener = opener;
     this.endedWithoutReport = endedWithoutReport;
     this.lostLines = lostLines;
     this.executor = executor;
-    this.capacity = capacity;
+    this.units = units;
   }
 
   /** Takes the subtitle extraction limits that the server stated when it accepted the session. */
@@ -137,21 +137,10 @@ final class WorkerSubtitleExtractionSession implements AutoCloseable {
         return;
       }
 
-      var attempt = new ExtractionAttempt(attemptId, command, tryTakeUnit());
+      var attempt = new ExtractionAttempt(attemptId, command, units.tryAcquire());
       attempts.put(attemptId, attempt);
       executor.execute(attempt);
     }
-  }
-
-  // Guarded by this object's monitor. The server sends an attempt only against a free unit, so an
-  // attempt finds none only when the server counts its attempts differently from the worker.
-  private boolean tryTakeUnit() {
-    if (unitsInUse >= capacity) {
-      return false;
-    }
-
-    unitsInUse++;
-    return true;
   }
 
   /**
@@ -272,9 +261,7 @@ final class WorkerSubtitleExtractionSession implements AutoCloseable {
         return;
       }
 
-      synchronized (WorkerSubtitleExtractionSession.this) {
-        unitsInUse--;
-      }
+      units.release();
     }
 
     private SubtitleReport extract(SubtitleExtractionRequest request) throws InterruptedException {
