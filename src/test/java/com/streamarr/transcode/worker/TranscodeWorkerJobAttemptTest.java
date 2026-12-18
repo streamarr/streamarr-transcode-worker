@@ -469,9 +469,9 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
-      "Should refuse a job beyond the advertised slots as a startup failure without launching"
+      "Should refuse an encode beyond the advertised slots as a full encode cap without launching"
           + " FFmpeg")
-  void shouldRefuseAJobBeyondTheAdvertisedSlotsAsAStartupFailureWithoutLaunchingFfmpeg()
+  void shouldRefuseAnEncodeBeyondTheAdvertisedSlotsAsAFullEncodeCapWithoutLaunchingFfmpeg()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var first = encodeJobBuilder().build();
@@ -495,16 +495,16 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(lastEvent(connection).getJobAttemptFailed().getJobAttemptId())
           .isEqualTo(beyond.getJobAttemptId());
       assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
-          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
     }
   }
 
   @Test
   @DisplayName(
-      "Should refuse an encode from another worker session as a startup failure when every slot"
+      "Should refuse an encode from another worker session as a full encode cap when every slot"
           + " runs an encode")
-  void shouldRefuseAnEncodeFromAnotherWorkerSessionAsAStartupFailureWhenEverySlotRunsAnEncode()
+  void shouldRefuseAnEncodeFromAnotherWorkerSessionAsAFullEncodeCapWhenEverySlotRunsAnEncode()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var beyond = encodeJobBuilder().build();
@@ -520,7 +520,7 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(second, beyond);
 
       assertThat(failureOf(second, beyond))
-          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
     }
   }
@@ -571,8 +571,9 @@ class TranscodeWorkerJobAttemptTest {
   @ParameterizedTest
   @ValueSource(ints = {TranscodeMode.TRANSCODE_MODE_UNSPECIFIED_VALUE, Integer.MAX_VALUE})
   @DisplayName(
-      "Should report a startup failure before rejecting an invalid transcode mode when slots are full")
-  void shouldReportAStartupFailureBeforeRejectingAnInvalidModeWhenSlotsAreFull(int mode)
+      "Should report a full encode cap before rejecting an invalid transcode mode when slots are"
+          + " full")
+  void shouldReportAFullEncodeCapBeforeRejectingAnInvalidModeWhenSlotsAreFull(int mode)
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var invalid = jobWithInvalidMode(mode);
@@ -584,7 +585,7 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(connection, invalid);
 
       assertThat(failureOf(connection, invalid))
-          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(invalid.getJobAttemptId()))).isFalse();
       assertThat(worker.copyFullness()).isZero();
     }
@@ -3254,7 +3255,7 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(connection, copy);
 
       assertThat(failureOf(connection, beyond))
-          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(beyond.getJobAttemptId()))).isFalse();
       assertThat(processOf(launcher, copy).isAlive()).isTrue();
       stopVariant(connection, searching);

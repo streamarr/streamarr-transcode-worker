@@ -351,7 +351,7 @@ class TranscodeWorkerControlPlaneIT {
       var failure = service.awaitFailure();
       assertThat(failure.getJobAttemptId()).isEqualTo(secondEncode.getJobAttemptId());
       assertThat(failure.getFailure())
-          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED);
       assertThat(launcher.hasLaunched(fromProto(secondEncode.getJobAttemptId()))).isFalse();
       assertThat(List.of(copy, copyWithAudioEncode, encode))
           .allSatisfy(job ->
