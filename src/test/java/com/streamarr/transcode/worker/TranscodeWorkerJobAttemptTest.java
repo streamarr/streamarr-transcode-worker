@@ -89,6 +89,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
@@ -3226,6 +3227,50 @@ class TranscodeWorkerJobAttemptTest {
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STOPPED);
       await().atMost(EVENT_LIMIT).until(scan::wasDestroyedForcibly);
       assertThat(launcher.commands(fromProto(job.getJobAttemptId()))).hasSize(1);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should start a job attempt on its own session when another session ends while the job"
+          + " attempt searches for its keyframe")
+  void shouldStartAJobAttemptOnItsOwnSessionWhenAnotherSessionEndsWhileItSearchesForItsKeyframe()
+      throws Exception {
+    var source = new ScriptedKeyframeSource(List.of(), 20);
+    var firstScan = new AtomicBoolean(true);
+    var launcher =
+        ScriptedProcessLauncher.forCommands((command, _) -> {
+          if (!isKeyframeScan(command)) {
+            return ScriptedProcessLauncher.runningProcessBuilder().build();
+          }
+
+          var scan = source.scan(command);
+          if (!firstScan.getAndSet(false)) {
+            return scan;
+          }
+
+          // The first scan waits for more source before it writes its packets.
+          return ScriptedProcess.builder()
+              .output(scan.getInputStream().readAllBytes())
+              .pauseAfter(0)
+              .build();
+        });
+    var job = heldJobSearchingForItsKeyframe().build();
+    runtime.resolveTo(serverInstance(1), serverInstance(2));
+
+    try (var worker = worker(launcher)) {
+      worker.start("localhost", 1);
+      var second = runtime.connection(serverInstance(2));
+      startVariant(second, job);
+      var scan = launcher.process(awaitLaunch(launcher, job));
+      scan.pauseReached().get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
+
+      runtime.connection(serverInstance(1)).fail("the first server instance went away");
+
+      assertThat(scan.isAlive()).isTrue();
+      assertThat(eventsOf(second)).isEmpty();
+      scan.resume();
+      awaitEvents(second, EventCase.JOB_ATTEMPT_STARTED);
     }
   }
 
