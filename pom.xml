@@ -32,7 +32,7 @@
         <archunit.version>1.5.1</archunit.version>
         <native.access.args>--enable-native-access=ALL-UNNAMED</native.access.args>
         <grpc.version>1.86.0</grpc.version>
-        <buf.sdk.version>1.86.0.1.20261218054201.ee802801cb0c</buf.sdk.version>
+        <buf.sdk.version>1.86.0.1.20261218205302.65e2a4e4e1da</buf.sdk.version>
         <concurrency-limits.version>0.5.4</concurrency-limits.version>
         <!-- renovate: depName=com.google.protobuf:protobuf-java -->
         <protobuf-java.version>4.37.0</protobuf-java.version>
