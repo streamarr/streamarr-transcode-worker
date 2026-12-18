@@ -27,7 +27,7 @@
         <failsafe.excludedGroups>SmokeTest,ImageTest</failsafe.excludedGroups>
         <testcontainers.version>2.0.5</testcontainers.version>
         <spotless.version>3.12.0</spotless.version>
-        <checkstyle.version>13.11.0</checkstyle.version>
+        <checkstyle.version>14.5.0</checkstyle.version>
         <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
         <archunit.version>1.5.1</archunit.version>
         <native.access.args>--enable-native-access=ALL-UNNAMED</native.access.args>
