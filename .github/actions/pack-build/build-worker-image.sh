@@ -24,7 +24,7 @@ if [[ -n ${RUNNER_TEMP:-} && ( -d $HOME/.m2/repository || -d $HOME/.m2/wrapper/d
 fi
 
 pack build "$image" \
-  --builder paketobuildpacks/ubuntu-noble-builder:0.0.247 \
+  --builder paketobuildpacks/ubuntu-noble-builder:0.0.250 \
   --buildpack paketo-buildpacks/java \
   --buildpack ./buildpacks/ffmpeg \
   --env BP_JVM_VERSION=25 \
