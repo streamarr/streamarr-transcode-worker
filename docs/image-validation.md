@@ -66,23 +66,62 @@ Only GitHub's latest release updates `latest`. See [releases](releases.md) for v
 
 ## Preview images
 
-A repository owner, member, or collaborator with write access can comment `/deploy-preview` on an
-open pull request from a branch of this repository. The workflow publishes its head as
-`streamarr/streamarr-transcode-worker:pr-<number>`, the same command and tag form the server uses,
+To publish a preview image of a pull request, post a new comment that contains only
+`/deploy-preview`. The command is case-sensitive. The commenter must be an owner, member or
+collaborator with write access or higher. The pull request must be open, and its branch must be in
+this repository. Pull requests from forks get no preview.
+
+The preview is a linux/amd64 image with the tag
+`streamarr/streamarr-transcode-worker:pr-<number>`. The server uses the same command and tag form,
 so a server preview and a worker preview can run together on one test host.
 
-An authorization job without repository code checks the commenter's access and the pull request,
-then records the head commit. The build job checks out that commit with a read-only token, no
-secrets, and no cache. It builds the amd64 image with `build-worker-image.sh`, so the preview
-passes the same media runtime checks as CI. It does not run `WorkerImageIT`; the pull request's own
-CI does. A separate job that never checks out repository code loads the image and confirms the
-pull request is still open at the built commit. A push during the build cancels the publication,
-so comment again. Otherwise the job pushes the preview tag and comments the source commit on the
-pull request. Closing the pull request deletes the tag; the deletion waits for a publication already
-in progress.
-Pull requests from forks get no preview, because their head can change after the command.
-GitHub runs comment-triggered workflows from the default branch, so the command works only after
-this workflow is on `main`.
+The [Preview Image workflow](../.github/workflows/preview.yml) runs three jobs:
+
+1. **Authorize.** The [shared authorization workflow](https://github.com/streamarr/streamarr-workflows#readme)
+   checks the command, the commenter's access and the pull request. It returns the full SHA of the
+   pull request's head commit. No other job starts without that SHA.
+2. **Build.** This job checks out exactly that commit. It has a read-only token, no secrets, no saved
+   Git credentials and no Actions cache, and it stops after 30 minutes. It builds the image with the
+   [`pack-build` action](../.github/actions/pack-build/action.yml), so the preview passes the same
+   media runtime checks as CI. It does not run `WorkerImageIT`, which the pull request's own CI runs.
+   It uploads `preview-image.tar` in the `preview-image` artifact only when the image is for
+   linux/amd64 and its revision label is the authorized commit.
+3. **Publish.** The shared publisher never checks out or runs the pull request's code. It authorizes
+   the request again and accepts only the image that the same run attempt built. The pull request
+   must still be open at the built commit. The publisher then pushes the preview tag and comments
+   with the commit and the pull command.
+
+Know these limits before you request a preview:
+
+- The build runs the pull request's code in the default branch's workflow context. Request a preview
+  only for changes that you trust.
+- The build takes its actions and image scripts from `main`, not from the pull request. A preview
+  leaves out the pull request's changes to `.github/actions`, but includes its changes to the worker
+  and to the FFmpeg buildpack.
+- A push during the build stops the publication. Post the command again.
+- To retry a failed run, rerun all of its jobs. The publisher refuses an image from an earlier attempt.
+- GitHub runs comment-triggered workflows from `main`, so a change to these workflows takes effect
+  only after it merges.
+
+Closing or merging the pull request starts
+[Preview Image Cleanup](../.github/workflows/preview-cleanup.yml), which removes the pull request's
+preview tag. The job waits for a publication that is already in progress. It looks up the tag before
+it deletes the tag:
+
+- When Docker Hub answers that the tag does not exist (HTTP 404), the job succeeds and deletes
+  nothing. A pull request without a preview ends this way. This result does not show that the token
+  can delete tags.
+- When the lookup fails with any other answer, the job fails and does not try to delete the tag.
+- When the tag exists, the job deletes it. If Docker Hub refuses the deletion with HTTP 403, the job
+  fails and the tag stays on Docker Hub. Docker Hub has refused preview tag deletions in
+  `streamarr-server` this way. The cause of those refusals is not known.
+
+To delete an existing tag, the `DOCKERHUB_TOKEN` secret must hold the personal access token of a
+Docker Hub user. The user needs access to `streamarr/streamarr-transcode-worker`, and the token needs
+delete permission. An organization access token cannot delete the tag. Cleanup uses Docker Hub's
+`/v2/repositories/` paths, and Docker Hub
+[accepts organization access tokens only on `/v2/namespaces/` paths](https://docs.docker.com/reference/api/hub/latest/).
+After a failed cleanup, check the token's access and permission, then rerun the job.
 
 Hardware encoder support and redistribution materials remain in the moved buildpack. Ordinary
 CI runners prove CPU operation. They do not claim to exercise GPU devices or drivers.

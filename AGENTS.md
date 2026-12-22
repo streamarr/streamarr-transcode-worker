@@ -203,6 +203,7 @@ read is a check-then-act race. Check and act inside one synchronized section, as
 - CI publishes the exact image it tested — publication never rebuilds. Pull requests and manual runs never authenticate or publish. See [Image validation](docs/image-validation.md)
 - Tags can be replaced; consumers pin a tag and digest. Stable `X.Y.Z` tags and `latest` belong to Release Publisher; CI on `main` publishes commit and snapshot tags
 - The aggregate `build` check covers verification, SonarCloud, smoke tests, and both native image jobs. Keep a new required job inside it
+- A preview build runs pull request code in the default branch's context. Load its actions with `$/`, never `./`, and give it no secrets, saved credentials or Actions cache. See [Preview images](docs/image-validation.md#preview-images)
 - Workflows, release configuration, and packaging scripts are pinned by tests in `src/test/java/com/streamarr/transcode/config` and the Node tests beside the scripts. Change the test with the workflow
 
 ## Testing

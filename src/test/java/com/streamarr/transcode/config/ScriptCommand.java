@@ -15,6 +15,7 @@ final class ScriptCommand {
   private final List<String> command = new ArrayList<>();
   private final Map<String, String> environment = new HashMap<>();
   private Path prependedPath;
+  private Path workingDirectory;
 
   private ScriptCommand(Path script) {
     command.add(script.toString());
@@ -45,9 +46,18 @@ final class ScriptCommand {
     return this;
   }
 
+  ScriptCommand workingDirectory(Path directory) {
+    workingDirectory = directory;
+    return this;
+  }
+
   Result execute() throws IOException, InterruptedException {
     var processBuilder = new ProcessBuilder(command).redirectErrorStream(true);
     processBuilder.environment().putAll(environment);
+    if (workingDirectory != null) {
+      processBuilder.directory(workingDirectory.toFile());
+    }
+
     if (prependedPath != null) {
       var systemPath = processBuilder.environment().get("PATH");
       processBuilder.environment().put("PATH", prependedPath + ":" + systemPath);

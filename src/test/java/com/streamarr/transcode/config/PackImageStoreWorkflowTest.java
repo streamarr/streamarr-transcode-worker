@@ -23,11 +23,7 @@ class PackImageStoreWorkflowTest {
       ".github/actions/pack-build/use-classic-image-store.sh";
 
   @ParameterizedTest
-  @CsvSource({
-    "ci.yml, image",
-    "publish-release.yml, build_release_images",
-    "preview.yml, build_preview"
-  })
+  @CsvSource({"ci.yml, image", "publish-release.yml, build_release_images"})
   @DisplayName("Should switch Docker to its classic image store when a job builds with Pack")
   void shouldSwitchDockerToItsClassicImageStoreWhenAJobBuildsWithPack(
       String workflow, String jobName) throws IOException {

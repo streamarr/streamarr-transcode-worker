@@ -1,0 +1,33 @@
+name: Build worker image
+description: Build the checked-out worker with Pack and verify its media runtime, without publishing it
+
+inputs:
+  image:
+    description: Local name of the built image
+    required: true
+  version:
+    description: Version recorded in the image's OCI label
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Use Docker's classic image store
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        "$ACTION_PATH/use-classic-image-store.sh" /etc/docker/daemon.json
+
+    - name: Install pack CLI
+      uses: buildpacks/github-actions/setup-pack@3d42c111a89b2059e8983a62f5c8203d02fe172e # v6.3.0
+
+    - name: Build the image and verify its media runtime
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        IMAGE: ${{ inputs.image }}
+        IMAGE_VERSION: ${{ inputs.version }}
+        WORKER_CHECKOUT: ${{ github.workspace }}
+      run: |
+        "$ACTION_PATH/build-worker-image.sh" "$IMAGE" "$IMAGE_VERSION"
