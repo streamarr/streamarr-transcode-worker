@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("UnitTest")
@@ -33,8 +34,6 @@ class PreviewImageWorkflowTest {
   private static final String BUILD_JOB = "build_preview";
   private static final String PUBLISH_JOB = "publish_preview";
   private static final String CLEANUP_JOB = "delete_preview_tag";
-  private static final String THIS_ATTEMPTS_IMAGE =
-      "index.docker.io/streamarr/streamarr-transcode-worker:build-123-2-x86_64";
   private static final Map<String, String> DOCKER_HUB_SECRETS =
       Map.of(
           "dockerhub-username", "${{ secrets.DOCKERHUB_USERNAME }}",
@@ -67,12 +66,13 @@ class PreviewImageWorkflowTest {
   void shouldHoldNoSecretOrWriteAccessWhenBuildingPullRequestCode() throws IOException {
     var build = job(PREVIEW, BUILD_JOB);
 
-    assertThat(String.valueOf(workflow(PREVIEW).get("env"))).doesNotContain("secrets.");
+    assertThat(String.valueOf(workflow(PREVIEW).get("env"))).doesNotContainIgnoringCase("secrets");
+    assertThat(build.keySet())
+        .isSubsetOf("needs", "runs-on", "timeout-minutes", "permissions", "env", "steps");
     assertThat(build)
         .containsEntry("needs", AUTHORIZE_JOB)
-        .containsEntry("permissions", Map.of("contents", "read"))
-        .doesNotContainKeys("if", "environment", "continue-on-error");
-    assertThat(build.toString()).doesNotContain("secrets.", "github.token");
+        .containsEntry("permissions", Map.of("contents", "read"));
+    assertThat(build.toString()).doesNotContainIgnoringCase("secrets", "token");
     assertThat(steps(build))
         .filteredOn(step -> usesOf(step).startsWith("actions/checkout@"))
         .singleElement()
@@ -105,8 +105,8 @@ class PreviewImageWorkflowTest {
         .extracting(PreviewImageWorkflowTest::usesOf)
         .noneMatch(action -> action.contains("cache") || action.contains("setup-maven"));
     assertThat(actions)
-        .extracting(step -> map(step.get("with")))
-        .noneMatch(inputs -> inputs.containsKey("cache"));
+        .flatExtracting(step -> map(step.get("with")).keySet())
+        .noneMatch(input -> input.startsWith("cache"));
     // setup-node restores a package manager's cache unless this input turns that off.
     assertThat(actions)
         .filteredOn(step -> usesOf(step).startsWith("actions/setup-node@"))
@@ -115,28 +115,61 @@ class PreviewImageWorkflowTest {
         .containsOnly(false);
   }
 
-  @Test
+  @ParameterizedTest(name = "run {0}, attempt {1}")
+  @CsvSource({"123, 2", "9876543210, 1"})
   @DisplayName(
       "Should upload this attempt's image of the authorized commit when the build succeeds")
   void shouldUploadThisAttemptsImageOfTheAuthorizedCommitWhenTheBuildSucceeds(
-      @TempDir Path directory) throws Exception {
+      String runId, String runAttempt, @TempDir Path directory) throws Exception {
     var preview = new PreviewBuildFixture(directory);
 
-    var result = preview.build(preview.authorizedHead().build());
+    var result =
+        preview.build(preview.authorizedHead().runId(runId).runAttempt(runAttempt).build());
 
     assertThat(result.exitCode()).as(result.output()).isZero();
     var archive = preview.uploadedArchive("preview-image", "preview-image.tar");
-    assertThat(archive.keySet()).isEqualTo(Set.of(THIS_ATTEMPTS_IMAGE));
-    var image = map(archive.get(THIS_ATTEMPTS_IMAGE));
-    assertThat(image)
-        .containsEntry("platform", "linux/amd64")
-        .containsEntry("source", preview.buildDirectory());
+    var expectedImage =
+        "index.docker.io/streamarr/streamarr-transcode-worker:build-%s-%s-x86_64"
+            .formatted(runId, runAttempt);
+    assertThat(archive.keySet()).isEqualTo(Set.of(expectedImage));
+    var image = map(archive.get(expectedImage));
+    assertThat(image).containsEntry("platform", "linux/amd64");
     assertThat(map(image.get("labels")))
         .containsEntry("org.opencontainers.image.revision", preview.head())
         .containsEntry("org.opencontainers.image.version", preview.head());
   }
 
-  @ParameterizedTest(name = "authorized revision \"{0}\"")
+  @Test
+  @DisplayName("Should build the checkout with its FFmpeg buildpack when building a preview")
+  void shouldBuildTheCheckoutWithItsFfmpegBuildpackWhenBuildingAPreview(@TempDir Path directory)
+      throws Exception {
+    var preview = new PreviewBuildFixture(directory);
+
+    var result = preview.build(preview.authorizedHead().build());
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    var checkout = preview.buildDirectory();
+    assertThat(preview.packInputs())
+        .containsOnly(
+            Map.of(
+                "source",
+                checkout,
+                "buildpacks",
+                List.of("paketo-buildpacks/java", checkout + "/buildpacks/ffmpeg")));
+  }
+
+  @Test
+  @DisplayName("Should run Maven on Zulu Java 25 when building a preview")
+  void shouldRunMavenOnZuluJava25WhenBuildingAPreview(@TempDir Path directory) throws Exception {
+    var preview = new PreviewBuildFixture(directory);
+
+    var result = preview.build(preview.authorizedHead().build());
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    assertThat(preview.mavenJavaHomes()).containsOnly("zulu-25");
+  }
+
+  @ParameterizedTest(name = "authorized revision {0}")
   @ValueSource(
       strings = {
         "",
@@ -163,7 +196,8 @@ class PreviewImageWorkflowTest {
     var preview = new PreviewBuildFixture(directory);
 
     var result =
-        preview.build(preview.authorizedHead().checkedOutRevision(preview.earlierCommit()).build());
+        preview.build(
+            preview.authorizedHead().checkedOutRevision(preview.defaultBranchHead()).build());
 
     assertThat(result.exitCode()).isNotZero();
     assertThat(preview.builtImages()).isEmpty();
@@ -176,7 +210,11 @@ class PreviewImageWorkflowTest {
       throws Exception {
     var preview = new PreviewBuildFixture(directory);
     preview.changeInPullRequest(
-        Path.of("buildpacks/ffmpeg/bin/prepare"), "git checkout --quiet HEAD~1\n");
+        Path.of("buildpacks/ffmpeg/bin/prepare"),
+        """
+        git -c user.name=Preview -c user.email=preview@example.test -c commit.gpgsign=false \\
+          commit --quiet --allow-empty --message='A commit that nobody authorized'
+        """);
 
     var result = preview.build(preview.authorizedHead().build());
 
@@ -205,7 +243,7 @@ class PreviewImageWorkflowTest {
       throws Exception {
     var preview = new PreviewBuildFixture(directory);
 
-    var result = preview.build(preview.authorizedHead().platform(platform).build());
+    var result = preview.build(preview.authorizedHead().imagePlatform(platform).build());
 
     assertThat(result.exitCode()).isNotZero();
     assertThat(preview.builtImages()).as("an image to refuse").isNotEmpty();

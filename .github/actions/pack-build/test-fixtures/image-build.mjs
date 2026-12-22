@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
 
 const path = process.env.FAKE_BUILD_STATE;
 const state = JSON.parse(readFileSync(path, 'utf8'));
 const args = process.argv.slice(2);
 const output = (value) => process.stdout.write(`${value}\n`);
+const valuesOf = (option) => args.flatMap((arg, i) => (arg === option ? [args[i + 1]] : []));
 
 switch (basename(process.argv[1])) {
   case 'mvnw':
+    state.mavenJavaHomes = [...(state.mavenJavaHomes ?? []), process.env.JAVA_HOME ?? ''];
+    writeFileSync(path, JSON.stringify(state));
     if (args.includes(`-Dexpression=${state.failingExpression}`)) {
       output(`[ERROR] Cannot evaluate ${state.failingExpression}`);
       process.exit(1);
@@ -27,16 +30,13 @@ switch (basename(process.argv[1])) {
       process.stderr.write('failed to fetch base layers\n');
       process.exit(1);
     }
-    state.volumes = args.flatMap((arg, i) => {
-      if (arg !== '--volume') return [];
-      const [source, target, mode] = args[i + 1].split(':');
-      return [{ target, mode, contents: readdirSync(source, { recursive: true }).sort() }];
+    state.volumes = valuesOf('--volume').map((volume) => {
+      const [source, target, mode] = volume.split(':');
+      return { target, mode, contents: readdirSync(source, { recursive: true }).sort() };
     });
-    const environment = Object.fromEntries(args.flatMap((argument, index) => {
-      if (argument !== '--env') return [];
-      const assignment = args[index + 1];
+    const environment = Object.fromEntries(valuesOf('--env').map((assignment) => {
       const separator = assignment.indexOf('=');
-      return [[assignment.slice(0, separator), assignment.slice(separator + 1)]];
+      return [assignment.slice(0, separator), assignment.slice(separator + 1)];
     }));
     state.images[args[1]] = {
       'org.opencontainers.image.version': environment.BP_OCI_VERSION,
@@ -45,7 +45,11 @@ switch (basename(process.argv[1])) {
       ...Object.fromEntries(environment.BP_IMAGE_LABELS.split(' ').map((label) => label.split('='))),
     };
     state.environments = { ...state.environments, [args[1]]: environment };
-    state.sources = { ...state.sources, [args[1]]: process.cwd() };
+    // Pack builds the current directory unless --path names another. A buildpack is a local
+    // directory or a registry name.
+    const source = resolve(valuesOf('--path')[0] ?? '.');
+    const buildpacks = valuesOf('--buildpack').map((name) => (/^[./]/.test(name) ? resolve(name) : name));
+    state.inputs = { ...state.inputs, [args[1]]: { source, buildpacks } };
     writeFileSync(path, JSON.stringify(state));
     break;
   }
@@ -65,7 +69,7 @@ switch (basename(process.argv[1])) {
     if (!labels) process.exit(1);
     const [os, architecture] = (state.platform ?? 'linux/amd64').split('/');
     if (args[1] === 'save') {
-      const archive = { [image]: { platform: `${os}/${architecture}`, labels, source: state.sources[image] } };
+      const archive = { [image]: { platform: `${os}/${architecture}`, labels } };
       writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify(archive));
       break;
     }
@@ -74,7 +78,8 @@ switch (basename(process.argv[1])) {
       output(JSON.stringify([{ Os: os, Architecture: architecture, Config: { Labels: labels } }]));
       break;
     }
-    output(args[args.indexOf('--format') + 1].replace(/\{\{\s*(.+?)\s*\}\}/g, (_, field) => {
+    output(args[args.indexOf('--format') + 1].replace(/\{\{([^}]+)\}\}/g, (_, expression) => {
+      const field = expression.trim();
       if (field === '.Os') return os;
       if (field === '.Architecture') return architecture;
       return labels[field.match(/^index \.Config\.Labels "([^"]+)"$/)[1]] ?? '<no value>';

@@ -9,6 +9,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.Builder;
@@ -25,8 +27,17 @@ class PreviewBuildFixture {
   private static final Path BUILD_TOOLS =
       ACTIONS.resolve("pack-build/test-fixtures/image-build.mjs");
   private static final Pattern EXPRESSION = Pattern.compile("\\$\\{\\{ ([^}]+) }}");
+
+  /**
+   * A run takes every step and stops at the first failure, so a step cannot use {@code if} or
+   * {@code continue-on-error}.
+   */
+  private static final Set<String> SUPPORTED_STEP_KEYS =
+      Set.of("name", "uses", "with", "run", "env", "shell");
+
   private static final ScriptCommand.Result SUCCESS = new ScriptCommand.Result(0, "");
 
+  private final Path repository;
   private final Path pullRequest;
   private final Path workflowRevision;
   private final Path workspace;
@@ -37,7 +48,8 @@ class PreviewBuildFixture {
   private final Path state;
 
   PreviewBuildFixture(Path directory) throws Exception {
-    pullRequest = Files.createDirectory(directory.resolve("pull-request"));
+    repository = Files.createDirectory(directory.resolve("repository"));
+    pullRequest = directory.resolve("pull-request");
     workflowRevision = Files.createDirectory(directory.resolve("workflow-revision"));
     workspace = Files.createDirectory(directory.resolve("workspace"));
     runnerTemp = Files.createDirectory(directory.resolve("runner-temp"));
@@ -47,21 +59,24 @@ class PreviewBuildFixture {
     buildTools =
         Files.copy(
             BUILD_TOOLS, standIns.resolve("build-tools.mjs"), StandardCopyOption.COPY_ATTRIBUTES);
-    for (var tool : List.of("docker", "pack", "sudo")) {
+    for (var tool : List.of("docker", "sudo")) {
       Files.createSymbolicLink(standIns.resolve(tool), buildTools);
     }
 
+    // Hides any Pack on the host until the job installs one.
+    ScriptCommand.writeFake(standIns, "pack", "echo 'pack: command not found' && exit 127\n");
     copyTree(ACTIONS, workflowRevision.resolve(ACTIONS));
     createPullRequest();
   }
 
   private void createPullRequest() throws Exception {
-    copyTree(BUILDPACK, pullRequest.resolve(BUILDPACK));
-    Files.createSymbolicLink(pullRequest.resolve("mvnw"), buildTools);
-    git(pullRequest, "init", "--quiet");
-    commit();
+    copyTree(BUILDPACK, repository.resolve(BUILDPACK));
+    Files.createSymbolicLink(repository.resolve("mvnw"), buildTools);
+    git(repository, "init", "--quiet", "--initial-branch=main");
+    commit(repository);
+    git(repository, "worktree", "add", "--quiet", "-b", "pull-request", pullRequest.toString());
     replaceActionsWithFailingCopies();
-    commit();
+    commit(pullRequest);
   }
 
   private void replaceActionsWithFailingCopies() throws IOException {
@@ -90,24 +105,27 @@ class PreviewBuildFixture {
     return git(pullRequest, "rev-parse", "HEAD");
   }
 
-  String earlierCommit() throws Exception {
-    return git(pullRequest, "rev-parse", "HEAD~1");
+  String defaultBranchHead() throws Exception {
+    return git(repository, "rev-parse", "HEAD");
   }
 
   void changeInPullRequest(Path script, String body) throws Exception {
     var file = pullRequest.resolve(script);
     ScriptCommand.writeFake(file.getParent(), file.getFileName().toString(), body);
-    commit();
+    commit(pullRequest);
   }
 
   Scenario.ScenarioBuilder authorizedHead() throws Exception {
     return Scenario.builder()
         .authorizedRevision(head())
-        .platform("linux/amd64")
+        .runId("123")
+        .runAttempt("2")
         .revisionLabelSuffix("");
   }
 
   ScriptCommand.Result build(Scenario scenario) throws Exception {
+    var job = WorkflowDefinition.job("preview.yml", "build_preview");
+    var runnerPlatform = platformOf(job.get("runs-on").toString());
     Files.writeString(
         state,
         new ObjectMapper()
@@ -118,7 +136,7 @@ class PreviewBuildFixture {
                     "imageStore",
                     "containerd",
                     "platform",
-                    scenario.platform(),
+                    Optional.ofNullable(scenario.imagePlatform()).orElse(runnerPlatform),
                     "revisionLabelSuffix",
                     scenario.revisionLabelSuffix(),
                     "runtimeFailure",
@@ -127,12 +145,11 @@ class PreviewBuildFixture {
                     "0.1.0-SNAPSHOT",
                     "contract",
                     "1.84.0.2")));
-    var job = WorkflowDefinition.job("preview.yml", "build_preview");
     var context = new HashMap<String, String>();
     context.put("needs.authorize_preview.outputs.revision", scenario.authorizedRevision());
     context.put("github.repository", "streamarr/streamarr-transcode-worker");
-    context.put("github.run_id", "123");
-    context.put("github.run_attempt", "2");
+    context.put("github.run_id", scenario.runId());
+    context.put("github.run_attempt", scenario.runAttempt());
     context.put("github.workspace", workspace.toString());
     context.put("runner.temp", runnerTemp.toString());
     var environment = resolve(WorkflowDefinition.map(job.get("env")), context);
@@ -140,8 +157,27 @@ class PreviewBuildFixture {
     return new Runner(scenario, context, environment).run(WorkflowDefinition.steps(job));
   }
 
+  private static String platformOf(String hostedRunner) {
+    assertThat(hostedRunner).as("the GitHub-hosted runner").matches("ubuntu-\\d+\\.\\d+(-arm)?");
+    return hostedRunner.endsWith("-arm") ? "linux/arm64" : "linux/amd64";
+  }
+
   Map<?, ?> builtImages() {
-    return (Map<?, ?>) new ObjectMapper().readValue(state.toFile(), Map.class).get("images");
+    return (Map<?, ?>) buildState().get("images");
+  }
+
+  /** Returns the source directory and buildpacks that Pack used for each image. */
+  List<Object> packInputs() {
+    return List.copyOf(((Map<?, ?>) buildState().get("inputs")).values());
+  }
+
+  /** Returns the {@code JAVA_HOME} of each Maven run. */
+  List<Object> mavenJavaHomes() {
+    return List.copyOf((List<?>) buildState().get("mavenJavaHomes"));
+  }
+
+  private Map<?, ?> buildState() {
+    return new ObjectMapper().readValue(state.toFile(), Map.class);
   }
 
   Path uploads() {
@@ -162,10 +198,10 @@ class PreviewBuildFixture {
     return workspace;
   }
 
-  private void commit() throws Exception {
-    git(pullRequest, "add", "--all");
+  private static void commit(Path checkout) throws Exception {
+    git(checkout, "add", "--all");
     git(
-        pullRequest,
+        checkout,
         "-c",
         "user.name=Preview fixture",
         "-c",
@@ -223,12 +259,17 @@ class PreviewBuildFixture {
     return resolved;
   }
 
-  /** The checkout holds {@code checkedOutRevision} when set, or else the workflow's ref. */
+  /**
+   * The checkout holds {@code checkedOutRevision} when set, or else the workflow's ref. The image
+   * is for {@code imagePlatform} when set, or else for the runner's platform.
+   */
   @Builder
   record Scenario(
       String authorizedRevision,
       String checkedOutRevision,
-      String platform,
+      String runId,
+      String runAttempt,
+      String imagePlatform,
       String revisionLabelSuffix,
       boolean mediaChecksFail) {}
 
@@ -247,6 +288,9 @@ class PreviewBuildFixture {
 
     private ScriptCommand.Result run(List<Map<String, Object>> steps) throws Exception {
       for (var step : steps) {
+        assertThat(SUPPORTED_STEP_KEYS)
+            .as("the step keys that this fixture runs")
+            .containsAll(step.keySet());
         var result = step.containsKey("run") ? runScript(step) : runAction(step);
         if (result.exitCode() != 0) {
           return result;
@@ -287,8 +331,9 @@ class PreviewBuildFixture {
       return switch (action.substring(0, action.indexOf('@'))) {
         case "actions/checkout" -> checkOut(inputs.getOrDefault("ref", ""));
         case "actions/upload-artifact" -> upload(inputs);
-        case "actions/setup-java", "actions/setup-node", "buildpacks/github-actions/setup-pack" ->
-            SUCCESS;
+        case "actions/setup-java" -> setUpJava(inputs);
+        case "actions/setup-node" -> SUCCESS;
+        case "buildpacks/github-actions/setup-pack" -> installPack();
         default -> throw new AssertionError("The build job runs an unexpected action: " + action);
       };
     }
@@ -303,18 +348,35 @@ class PreviewBuildFixture {
     }
 
     private ScriptCommand.Result checkOut(String ref) throws Exception {
-      // The action checks out the default branch when the ref is empty.
-      var requested = ref.isEmpty() ? earlierCommit() : ref;
-      var override = scenario.checkedOutRevision();
-      git(workspace, "clone", "--quiet", pullRequest.toString(), ".");
-      git(workspace, "checkout", "--quiet", override == null ? requested : override);
+      // The action checks out the default branch when the ref is empty, and fetches one commit.
+      var requested = ref.isEmpty() ? "HEAD" : ref;
+      var revision = Optional.ofNullable(scenario.checkedOutRevision()).orElse(requested);
+      git(workspace, "init", "--quiet");
+      git(workspace, "fetch", "--quiet", "--depth=1", repository.toUri().toString(), revision);
+      git(workspace, "checkout", "--quiet", "--detach", "FETCH_HEAD");
+      return SUCCESS;
+    }
+
+    private ScriptCommand.Result setUpJava(Map<String, String> inputs) {
+      environment.put("JAVA_HOME", inputs.get("distribution") + "-" + inputs.get("java-version"));
+      return SUCCESS;
+    }
+
+    private ScriptCommand.Result installPack() throws IOException {
+      var pack = standIns.resolve("pack");
+      Files.delete(pack);
+      Files.createSymbolicLink(pack, buildTools);
       return SUCCESS;
     }
 
     private ScriptCommand.Result upload(Map<String, String> inputs) throws IOException {
       var file = Path.of(inputs.get("path"));
       assertThat(file).as("the uploaded file").isRegularFile();
-      var artifact = Files.createDirectory(artifacts.resolve(inputs.get("name")));
+      // The action names an artifact after its file, not its name input, when it uploads the file
+      // without an archive.
+      var archived = !"false".equals(inputs.get("archive"));
+      var name = archived ? inputs.get("name") : file.getFileName().toString();
+      var artifact = Files.createDirectory(artifacts.resolve(name));
       Files.copy(file, artifact.resolve(file.getFileName()));
       return SUCCESS;
     }
