@@ -9,7 +9,7 @@ expected_source="${3:?Usage: verify-ffmpeg-image.sh <image> <version> <source> <
 expected_revision="${4:?Usage: verify-ffmpeg-image.sh <image> <version> <source> <revision> <contract>}"
 expected_contract="${5:?Usage: verify-ffmpeg-image.sh <image> <version> <source> <revision> <contract>}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repository_root="$(cd "${script_dir}/../../.." && pwd)"
+repository_root="$(cd "${WORKER_CHECKOUT:-${script_dir}/../../..}" && pwd)"
 lock_file="${repository_root}/buildpacks/ffmpeg/ffmpeg.lock"
 # shellcheck source=../../../buildpacks/ffmpeg/lib/lock.sh
 . "${repository_root}/buildpacks/ffmpeg/lib/lock.sh"

@@ -1,555 +1,347 @@
 package com.streamarr.transcode.config;
 
+import static com.streamarr.transcode.config.WorkflowDefinition.actionSteps;
+import static com.streamarr.transcode.config.WorkflowDefinition.inputs;
+import static com.streamarr.transcode.config.WorkflowDefinition.job;
+import static com.streamarr.transcode.config.WorkflowDefinition.map;
+import static com.streamarr.transcode.config.WorkflowDefinition.steps;
+import static com.streamarr.transcode.config.WorkflowDefinition.workflow;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.entry;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import lombok.Builder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.yaml.snakeyaml.Yaml;
-import tools.jackson.databind.ObjectMapper;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("UnitTest")
+@Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 @DisplayName("Preview Image Workflow Tests")
 class PreviewImageWorkflowTest {
 
-  private static final String PREVIEW_WORKFLOW = ".github/workflows/preview.yml";
-  private static final String CLEANUP_WORKFLOW = ".github/workflows/preview-cleanup.yml";
+  private static final String PREVIEW = "preview.yml";
+  private static final String CLEANUP = "preview-cleanup.yml";
   private static final String AUTHORIZE_JOB = "authorize_preview";
   private static final String BUILD_JOB = "build_preview";
   private static final String PUBLISH_JOB = "publish_preview";
   private static final String CLEANUP_JOB = "delete_preview_tag";
-  private static final String CURRENT_HEAD_CHECK =
-      "Require the authorized revision of an open pull request";
-  private static final String PULL_REQUEST = "42";
-  private static final String REPOSITORY = "streamarr/streamarr-transcode-worker";
-  private static final String BUILT_IMAGE = "streamarr-worker:preview-amd64";
-  private static final String PREVIEW_TAG =
-      "index.docker.io/streamarr/streamarr-transcode-worker:pr-" + PULL_REQUEST;
-  private static final String HEAD_REVISION = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-  private static final String HUB_TAG_URL =
-      "https://hub.docker.com/v2/repositories/streamarr/streamarr-transcode-worker/tags/pr-"
-          + PULL_REQUEST;
-  private static final Pattern PINNED_ACTION =
-      Pattern.compile("[\\w.-]+/[\\w.-]+(/[\\w.-]+)*@[0-9a-f]{40}");
-  private static final Pattern EXPRESSION = Pattern.compile("\\$\\{\\{ ([^}]+) }}");
-
-  @TempDir Path directory;
+  private static final Map<String, String> DOCKER_HUB_SECRETS =
+      Map.of(
+          "dockerhub-username", "${{ secrets.DOCKERHUB_USERNAME }}",
+          "dockerhub-token", "${{ secrets.DOCKERHUB_TOKEN }}");
 
   @Test
-  @DisplayName("Should build a preview only when a trusted collaborator comments the exact command")
-  void shouldBuildPreviewOnlyWhenTrustedCollaboratorCommentsTheExactCommand() throws IOException {
-    var workflow = yaml(PREVIEW_WORKFLOW);
+  @DisplayName("Should ask for shared authorization when a trusted comment requests a preview")
+  void shouldAskForSharedAuthorizationWhenATrustedCommentRequestsAPreview() throws IOException {
+    var workflow = workflow(PREVIEW);
+    var authorize = job(PREVIEW, AUTHORIZE_JOB);
 
-    assertThat(map(workflow.get(true)))
-        .containsOnly(entry("issue_comment", Map.of("types", List.of("created"))));
-    assertThat(workflow).containsEntry("permissions", Map.of());
-    assertThat(job(workflow, AUTHORIZE_JOB).get("if").toString().strip())
-        .isEqualTo(
-            "github.event.issue.pull_request"
-                + " && github.event.comment.body == '/deploy-preview'"
-                + " && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'),"
-                + " github.event.comment.author_association)");
+    // YAML 1.1 reads the unquoted key "on" as true.
+    assertThat(workflow)
+        .containsEntry(true, Map.of("issue_comment", Map.of("types", List.of("created"))))
+        .containsEntry("permissions", Map.of());
+    assertThat(authorize)
+        .containsOnlyKeys("if", "permissions", "uses")
+        .containsEntry("permissions", Map.of("pull-requests", "read"));
+    assertThat(authorize.get("if").toString())
+        .isEqualToNormalizingWhitespace(
+            """
+            github.event.issue.pull_request
+            && github.event.comment.body == '/deploy-preview'
+            && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+            """);
   }
 
   @Test
-  @DisplayName("Should authorize with pinned actions and no repository code when a command arrives")
-  void shouldAuthorizeWithPinnedActionsAndNoRepositoryCodeWhenACommandArrives() throws IOException {
-    var authorize = job(yaml(PREVIEW_WORKFLOW), AUTHORIZE_JOB);
+  @DisplayName("Should hold no secret or write access when building pull request code")
+  void shouldHoldNoSecretOrWriteAccessWhenBuildingPullRequestCode() throws IOException {
+    var build = job(PREVIEW, BUILD_JOB);
 
-    assertThat(authorize).containsEntry("permissions", Map.of("pull-requests", "read"));
-    assertThat(map(authorize.get("outputs")))
-        .containsOnly(entry("revision", "${{ steps.authorize.outputs.revision }}"));
-    assertThat(steps(authorize))
-        .allSatisfy(step -> assertThat(step.get("uses").toString()).matches(PINNED_ACTION));
-    assertThat(authorize.toString()).doesNotContain("actions/checkout", "secrets.");
-  }
-
-  @ParameterizedTest(name = "{0} access, {1} pull request from {2}")
-  @CsvSource({
-    "admin, open, " + REPOSITORY + ", 0, output revision=" + HEAD_REVISION,
-    "write, open, " + REPOSITORY + ", 0, output revision=" + HEAD_REVISION,
-    "read, open, " + REPOSITORY + ", 1, needs write access",
-    "none, open, " + REPOSITORY + ", 1, needs write access",
-    "write, closed, " + REPOSITORY + ", 1, only for open pull requests",
-    "write, open, someone/streamarr-transcode-worker, 1, only for branches of this repository",
-    "write, open, '', 1, only for branches of this repository"
-  })
-  @DisplayName("Should build only an open branch of this repository when a writer comments")
-  void shouldBuildOnlyAnOpenBranchOfThisRepositoryWhenAWriterComments(
-      String permission, String state, String headRepository, int exitCode, String outcome)
-      throws Exception {
-    var authorize = job(yaml(PREVIEW_WORKFLOW), AUTHORIZE_JOB);
-
-    var result =
-        runScript(
-            stepNamed(
-                steps(authorize),
-                "Require write access and an open pull request from this repository"),
-            GitHubState.openBranchByWriter()
-                .permission(permission)
-                .state(state)
-                .headRepository(headRepository)
-                .build(),
-            Map.of());
-
-    assertThat(result.exitCode()).as(result.output()).isEqualTo(exitCode);
-    assertThat(result.output()).contains(outcome);
-  }
-
-  @Test
-  @DisplayName(
-      "Should check out the authorized revision without credentials when building a preview")
-  void shouldCheckOutTheAuthorizedRevisionWithoutCredentialsWhenBuildingAPreview()
-      throws IOException {
-    var build = job(yaml(PREVIEW_WORKFLOW), BUILD_JOB);
-    var checkout = steps(build).getFirst();
-
+    assertThat(String.valueOf(workflow(PREVIEW).get("env"))).doesNotContainIgnoringCase("secrets");
+    assertThat(build.keySet())
+        .isSubsetOf("needs", "runs-on", "timeout-minutes", "permissions", "env", "steps");
     assertThat(build)
         .containsEntry("needs", AUTHORIZE_JOB)
-        .containsEntry("permissions", Map.of("contents", "read"))
-        .containsEntry("runs-on", "ubuntu-26.04");
-    assertThat(checkout.get("uses").toString()).startsWith("actions/checkout@");
-    assertThat(map(checkout.get("with")))
-        .containsOnly(
-            entry("ref", "${{ needs.authorize_preview.outputs.revision }}"),
-            entry("persist-credentials", false));
-    assertThat(build.toString()).doesNotContain("secrets.");
+        .containsEntry("permissions", Map.of("contents", "read"));
+    assertThat(build.toString()).doesNotContainIgnoringCase("secrets", "token");
+    assertThat(steps(build))
+        .filteredOn(step -> usesOf(step).startsWith("actions/checkout@"))
+        .singleElement()
+        .extracting(step -> inputs(step).get("persist-credentials"))
+        .isEqualTo(false);
   }
 
   @Test
-  @DisplayName("Should leave the default branch cache untouched when building pull request code")
-  void shouldLeaveTheDefaultBranchCacheUntouchedWhenBuildingPullRequestCode() throws IOException {
-    var steps = steps(job(yaml(PREVIEW_WORKFLOW), BUILD_JOB));
-
-    assertThat(steps)
-        .allSatisfy(step -> assertThat(map(step.get("with"))).doesNotContainKey("cache"));
-    assertThat(steps.toString()).doesNotContain("actions/cache");
+  @DisplayName("Should stop the build after thirty minutes when a preview hangs")
+  void shouldStopTheBuildAfterThirtyMinutesWhenAPreviewHangs() throws IOException {
+    assertThat(job(PREVIEW, BUILD_JOB)).containsEntry("timeout-minutes", 30);
   }
 
   @Test
-  @DisplayName("Should verify the media runtime of the pull request head when building a preview")
-  void shouldVerifyTheMediaRuntimeOfThePullRequestHeadWhenBuildingAPreview() throws IOException {
-    var workflow = yaml(PREVIEW_WORKFLOW);
-    var steps = steps(job(workflow, BUILD_JOB));
-    var build =
-        stepNamed(steps, "Build the unpublished preview image and verify its media runtime");
-
-    assertThat(map(workflow.get("env"))).containsEntry("WORKER_IMAGE", BUILT_IMAGE);
-    assertThat(steps)
-        .anySatisfy(
-            step -> assertThat(step).containsEntry("uses", "./.github/actions/prepare-ffmpeg"));
-    assertThat(build)
-        .containsEntry(
-            "run",
-            ".github/actions/pack-build/build-worker-image.sh \"$WORKER_IMAGE\" \"$PREVIEW_REVISION\"");
-    assertThat(map(build.get("env")))
-        .containsOnly(entry("PREVIEW_REVISION", "${{ needs.authorize_preview.outputs.revision }}"));
+  @DisplayName("Should load only pinned or bundled actions when building pull request code")
+  void shouldLoadOnlyPinnedOrBundledActionsWhenBuildingPullRequestCode() throws IOException {
+    assertThat(buildActions())
+        .isNotEmpty()
+        .extracting(PreviewImageWorkflowTest::usesOf)
+        .allMatch(action ->
+            action.startsWith("$/") || action.matches("[\\w.-]+(/[\\w.-]+)+@[0-9a-f]{40}"));
   }
 
   @Test
-  @DisplayName("Should run only pinned actions and inline steps when publishing with credentials")
-  void shouldRunOnlyPinnedActionsAndInlineStepsWhenPublishingWithCredentials() throws IOException {
-    var publish = job(yaml(PREVIEW_WORKFLOW), PUBLISH_JOB);
-    var steps = steps(publish);
+  @DisplayName("Should use no Actions cache when building pull request code")
+  void shouldUseNoActionsCacheWhenBuildingPullRequestCode() throws IOException {
+    var actions = buildActions();
 
-    assertThat(publish)
-        .containsEntry("needs", List.of(AUTHORIZE_JOB, BUILD_JOB))
-        .containsEntry("permissions", Map.of("pull-requests", "write"));
-    assertThat(steps)
-        .allSatisfy(step -> {
-          if (step.get("uses") instanceof String action) {
-            assertThat(action).matches(PINNED_ACTION).doesNotStartWith("actions/checkout@");
-          }
-        })
-        .allSatisfy(
-            step -> assertThat(String.valueOf(step.get("run"))).doesNotContain("./", ".github/"));
-    assertThat(steps.indexOf(stepNamed(steps, "Load preview image")))
-        .isLessThan(steps.indexOf(stepNamed(steps, CURRENT_HEAD_CHECK)));
-    assertThat(steps.indexOf(stepNamed(steps, CURRENT_HEAD_CHECK)))
-        .isLessThan(steps.indexOf(stepNamed(steps, "Login to Docker Hub")));
+    assertThat(actions)
+        .extracting(PreviewImageWorkflowTest::usesOf)
+        .noneMatch(action -> action.contains("cache") || action.contains("setup-maven"));
+    assertThat(actions)
+        .flatExtracting(step -> inputs(step).keySet())
+        .noneMatch(input -> input.startsWith("cache"));
+    // setup-node restores a package manager's cache unless this input turns that off.
+    assertThat(actions)
+        .filteredOn(step -> usesOf(step).startsWith("actions/setup-node@"))
+        .isNotEmpty()
+        .extracting(step -> inputs(step).get("package-manager-cache"))
+        .containsOnly(false);
   }
 
-  @ParameterizedTest(name = "{0} pull request at {1}")
-  @CsvSource({
-    "open, " + HEAD_REVISION + ", 0, ''",
-    "closed, " + HEAD_REVISION + ", 1, closed before its preview was published",
-    "open, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, 1, moved to bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-  })
+  @ParameterizedTest(name = "run {0}, attempt {1}")
+  @CsvSource({"123, 2", "9876543210, 1"})
   @DisplayName(
-      "Should publish only the current head of an open pull request when the build finishes")
-  void shouldPublishOnlyTheCurrentHeadOfAnOpenPullRequestWhenTheBuildFinishes(
-      String state, String head, int exitCode, String message) throws Exception {
-    var publish = job(yaml(PREVIEW_WORKFLOW), PUBLISH_JOB);
+      "Should upload this attempt's image of the authorized commit when the build succeeds")
+  void shouldUploadThisAttemptsImageOfTheAuthorizedCommitWhenTheBuildSucceeds(
+      String runId, String runAttempt, @TempDir Path directory) throws Exception {
+    var preview = new PreviewBuildFixture(directory);
 
     var result =
-        runScript(
-            stepNamed(steps(publish), CURRENT_HEAD_CHECK),
-            GitHubState.openBranchByWriter().state(state).head(head).build(),
-            Map.of("needs.authorize_preview.outputs.revision", HEAD_REVISION));
-
-    assertThat(result.exitCode()).as(result.output()).isEqualTo(exitCode);
-    assertThat(result.output()).contains(message);
-  }
-
-  @Test
-  @DisplayName("Should hold cleanup until publication ends when a pull request closes mid-publish")
-  void shouldHoldCleanupUntilPublicationEndsWhenAPullRequestClosesMidPublish() throws IOException {
-    var publication = map(job(yaml(PREVIEW_WORKFLOW), PUBLISH_JOB).get("concurrency"));
-    var cleanup = map(job(yaml(CLEANUP_WORKFLOW), CLEANUP_JOB).get("concurrency"));
-
-    assertThat(resolve(publication, Map.of("github.event.issue.number", PULL_REQUEST)))
-        .containsOnly(
-            entry("group", "preview-image-42"),
-            entry("cancel-in-progress", "false"),
-            entry("queue", "max"));
-    assertThat(resolve(cleanup, Map.of("github.event.pull_request.number", PULL_REQUEST)))
-        .containsOnly(
-            entry("group", "preview-image-42"),
-            entry("cancel-in-progress", "false"),
-            entry("queue", "max"));
-  }
-
-  @Test
-  @DisplayName("Should push only the pull request tag when publishing a built preview")
-  void shouldPushOnlyThePullRequestTagWhenPublishingABuiltPreview() throws Exception {
-    var registry = fakeDocker();
-    var archive = Files.createDirectories(directory.resolve("runner/preview-image"));
-    Files.writeString(archive.resolve("preview-image.tar"), BUILT_IMAGE + " sha256:built\n");
-
-    var result = runPublication();
+        preview.build(preview.authorizedHead().runId(runId).runAttempt(runAttempt).build());
 
     assertThat(result.exitCode()).as(result.output()).isZero();
-    assertThat(images(registry.resolve("registry")))
-        .containsOnly(entry(PREVIEW_TAG, "sha256:built"));
+    var archive = preview.uploadedArchive("preview-image", "preview-image.tar");
+    var expectedImage =
+        "index.docker.io/streamarr/streamarr-transcode-worker:build-%s-%s-x86_64"
+            .formatted(runId, runAttempt);
+    assertThat(archive.keySet()).isEqualTo(Set.of(expectedImage));
+    var image = map(archive.get(expectedImage));
+    assertThat(image).containsEntry("platform", "linux/amd64");
+    assertThat(map(image.get("labels")))
+        .containsEntry("org.opencontainers.image.revision", preview.head())
+        .containsEntry("org.opencontainers.image.version", preview.head());
   }
 
   @Test
-  @DisplayName("Should push nothing when the built preview archive is missing")
-  void shouldPushNothingWhenTheBuiltPreviewArchiveIsMissing() throws Exception {
-    var registry = fakeDocker();
-    Files.createDirectories(directory.resolve("runner/preview-image"));
+  @DisplayName("Should build the authorized commit when the branch advances before the checkout")
+  void shouldBuildTheAuthorizedCommitWhenTheBranchAdvancesBeforeTheCheckout(@TempDir Path directory)
+      throws Exception {
+    var preview = new PreviewBuildFixture(directory);
+    var scenario = preview.authorizedHead().build();
+    preview.advanceBranch();
 
-    var result = runPublication();
+    var result = preview.build(scenario);
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    assertThat(preview.builtImages().values())
+        .singleElement()
+        .extracting(labels -> map(labels).get("org.opencontainers.image.revision"))
+        .isEqualTo(scenario.authorizedRevision());
+  }
+
+  @Test
+  @DisplayName("Should build the checkout with its FFmpeg buildpack when building a preview")
+  void shouldBuildTheCheckoutWithItsFfmpegBuildpackWhenBuildingAPreview(@TempDir Path directory)
+      throws Exception {
+    var preview = new PreviewBuildFixture(directory);
+
+    var result = preview.build(preview.authorizedHead().build());
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    var checkout = preview.buildDirectory();
+    assertThat(preview.packInputs())
+        .containsOnly(
+            Map.of(
+                "source",
+                checkout,
+                "buildpacks",
+                List.of("paketo-buildpacks/java", checkout + "/buildpacks/ffmpeg")));
+  }
+
+  @Test
+  @DisplayName("Should run Maven on Zulu Java 25 when building a preview")
+  void shouldRunMavenOnZuluJava25WhenBuildingAPreview(@TempDir Path directory) throws Exception {
+    var preview = new PreviewBuildFixture(directory);
+
+    var result = preview.build(preview.authorizedHead().build());
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    assertThat(preview.mavenJavaHomes()).containsOnly("zulu-25");
+  }
+
+  @ParameterizedTest(name = "authorized revision {0}")
+  @ValueSource(
+      strings = {
+        "",
+        "main",
+        "refs/pull/42/head",
+        "aaaaaaa",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      })
+  @DisplayName("Should check nothing out when authorization supplies no full commit")
+  void shouldCheckNothingOutWhenAuthorizationSuppliesNoFullCommit(
+      String revision, @TempDir Path directory) throws Exception {
+    var preview = new PreviewBuildFixture(directory);
+
+    var result = preview.build(preview.authorizedHead().authorizedRevision(revision).build());
 
     assertThat(result.exitCode()).isNotZero();
-    assertThat(result.output()).contains("Preview image archive is missing");
-    assertThat(images(registry.resolve("registry"))).isEmpty();
+    assertThat(preview.workspace()).isEmptyDirectory();
   }
 
   @Test
-  @DisplayName("Should name the pulled tag and built commit when reporting a published preview")
-  void shouldNameThePulledTagAndBuiltCommitWhenReportingAPublishedPreview() throws Exception {
-    var report = stepNamed(steps(job(yaml(PREVIEW_WORKFLOW), PUBLISH_JOB)), "Comment on PR");
+  @DisplayName("Should build nothing when the checkout is not the authorized commit")
+  void shouldBuildNothingWhenTheCheckoutIsNotTheAuthorizedCommit(@TempDir Path directory)
+      throws Exception {
+    var preview = new PreviewBuildFixture(directory);
 
     var result =
-        runScript(
-            report,
-            GitHubState.openBranchByWriter().build(),
-            Map.of("needs.authorize_preview.outputs.revision", HEAD_REVISION));
-
-    assertThat(result.exitCode()).as(result.output()).isZero();
-    assertThat(result.output())
-        .contains("comment on 42:")
-        .contains("docker pull streamarr/streamarr-transcode-worker:pr-42")
-        .contains(HEAD_REVISION);
-  }
-
-  @Test
-  @DisplayName("Should clean up with read-only access when a pull request closes")
-  void shouldCleanUpWithReadOnlyAccessWhenAPullRequestCloses() throws IOException {
-    var workflow = yaml(CLEANUP_WORKFLOW);
-
-    assertThat(map(workflow.get(true)))
-        .containsOnly(entry("pull_request", Map.of("types", List.of("closed"))));
-    assertThat(workflow).containsEntry("permissions", Map.of("contents", "read"));
-    assertThat(job(workflow, CLEANUP_JOB))
-        .containsEntry("if", "github.event.pull_request.head.repo.full_name == github.repository");
-    assertThat(workflow.toString()).doesNotContain("actions/checkout");
-  }
-
-  @ParameterizedTest(name = "tag lookup {0}, deletion {1}")
-  @CsvSource({"200, 204, 0, GET DELETE", "404, 204, 0, GET", "200, 500, 1, GET DELETE"})
-  @DisplayName("Should delete only the pull request tag when a pull request closes")
-  void shouldDeleteOnlyThePullRequestTagWhenAPullRequestCloses(
-      int lookupStatus, int deletionStatus, int exitCode, String expectedMethods) throws Exception {
-    var requests = fakeHub(lookupStatus, deletionStatus);
-
-    var result = runCleanup();
-
-    assertThat(result.exitCode()).as(result.output()).isEqualTo(exitCode);
-    assertThat(Files.readAllLines(requests))
-        .containsExactlyElementsOf(
-            Stream.of(expectedMethods.split(" "))
-                .map(method -> method + " " + HUB_TAG_URL + " Bearer hub-session")
-                .toList());
-  }
-
-  @Test
-  @DisplayName("Should touch no tag when Docker Hub refuses the cleanup credentials")
-  void shouldTouchNoTagWhenDockerHubRefusesTheCleanupCredentials() throws Exception {
-    var requests = fakeHub(200, 204);
-    Files.writeString(directory.resolve("login-refused"), "");
-
-    var result = runCleanup();
+        preview.build(
+            preview.authorizedHead().checkedOutRevision(preview.defaultBranchHead()).build());
 
     assertThat(result.exitCode()).isNotZero();
-    assertThat(result.output()).contains("Failed to authenticate with Docker Hub");
-    assertThat(Files.readAllLines(requests)).isEmpty();
+    assertThat(preview.builtImages()).isEmpty();
+    assertThat(preview.uploads()).isEmptyDirectory();
   }
 
-  private Path fakeDocker() throws IOException {
-    var state = Files.createDirectories(directory.resolve("docker-state"));
-    Files.createDirectories(state.resolve("local"));
-    Files.createDirectories(state.resolve("registry"));
-    ScriptCommand.writeFake(
-        directory,
-        "docker",
-        """
-        state="$FIXTURE_DIRECTORY/docker-state"
-        key() { printf '%s' "${1//[\\/:]/_}"; }
-        case "$1 $2" in
-          'image load')
-            read -r name id < "$4"
-            printf '%s\\n%s\\n' "$name" "$id" > "$state/local/$(key "$name")"
-            ;;
-          'image inspect') test -f "$state/local/$(key "$3")" ;;
-          'image save') exit 81 ;;
-          tag\\ *)
-            id=$(sed -n 2p "$state/local/$(key "$2")")
-            printf '%s\\n%s\\n' "$3" "$id" > "$state/local/$(key "$3")"
-            ;;
-          push\\ *) cp "$state/local/$(key "$2")" "$state/registry/$(key "$2")" ;;
-          *) exit 81 ;;
-        esac
-        """);
-    return state;
-  }
-
-  private Path fakeHub(int lookupStatus, int deletionStatus) throws IOException {
-    Files.writeString(directory.resolve("GET-status"), String.valueOf(lookupStatus));
-    Files.writeString(directory.resolve("DELETE-status"), String.valueOf(deletionStatus));
-    var requests = Files.writeString(directory.resolve("requests"), "");
-    ScriptCommand.writeFake(
-        directory,
-        "curl",
-        """
-        method=GET url= authorization=
-        while (($#)); do
-          case "$1" in
-            -X) method=$2; shift ;;
-            -H) [[ $2 == Authorization:* ]] && authorization=${2#Authorization: }; shift ;;
-            -d|-o|-w) shift ;;
-            https://*) url=$1 ;;
-          esac
-          shift
-        done
-        if [[ $url == https://hub.docker.com/v2/users/login ]]; then
-          [[ ! -e "$FIXTURE_DIRECTORY/login-refused" ]] || exit 22
-          printf '{"token":"hub-session"}'
-          exit 0
-        fi
-        printf '%s %s %s\\n' "$method" "$url" "$authorization" >> "$FIXTURE_DIRECTORY/requests"
-        cat "$FIXTURE_DIRECTORY/$method-status"
-        """);
-    return requests;
-  }
-
-  private ScriptCommand.Result runPublication() throws Exception {
-    var workflow = yaml(PREVIEW_WORKFLOW);
-    var publish = job(workflow, PUBLISH_JOB);
-    var expressions = Map.of("github.event.issue.number", PULL_REQUEST);
-    return runSteps(
-        List.of(map(workflow.get("env")), map(publish.get("env"))),
-        expressions,
-        List.of(
-            stepNamed(steps(publish), "Load preview image"),
-            stepNamed(steps(publish), "Publish preview image")));
-  }
-
-  private ScriptCommand.Result runCleanup() throws Exception {
-    var workflow = yaml(CLEANUP_WORKFLOW);
-    var cleanup = job(workflow, CLEANUP_JOB);
-    var expressions =
-        Map.of(
-            "github.event.pull_request.number", PULL_REQUEST,
-            "secrets.DOCKERHUB_USERNAME", "streamarr",
-            "secrets.DOCKERHUB_TOKEN", "hub-access-token");
-    return runSteps(List.of(map(cleanup.get("env"))), expressions, steps(cleanup));
-  }
-
-  private ScriptCommand.Result runScript(
-      Map<String, Object> step, GitHubState state, Map<String, String> expressions)
+  @Test
+  @DisplayName("Should upload nothing when the build labels the image with another commit")
+  void shouldUploadNothingWhenTheBuildLabelsTheImageWithAnotherCommit(@TempDir Path directory)
       throws Exception {
-    var harness =
-        """
-        const state = JSON.parse(process.env['FAKE_GITHUB']);
-        const context = {
-          repo: { owner: 'streamarr', repo: 'streamarr-transcode-worker' },
-          issue: { number: 42 },
-          payload: { comment: { id: 7, user: { login: 'commenter' } } },
-        };
-        const github = { rest: {
-          repos: { getCollaboratorPermissionLevel: async ({ username }) =>
-            ({ data: { permission: username === 'commenter' ? state.permission : 'none' } }) },
-          pulls: { get: async ({ pull_number }) => ({ data: pull_number === 42 ? {
-            state: state.state,
-            head: { sha: state.head, repo: state.headRepository ? { full_name: state.headRepository } : null },
-          } : null }) },
-          issues: { createComment: async (comment) =>
-            console.log(`comment on ${comment.issue_number}:\n${comment.body}`) },
-        } };
-        const core = { setOutput: (name, value) => console.log(`output ${name}=${value}`) };
-        (async () => {
-        %s
-        })().catch((error) => { console.error(error.message); process.exitCode = 1; });
-        """
-            .formatted(map(step.get("with")).get("script"));
-    var script = Files.writeString(directory.resolve("github-script.cjs"), harness);
-    var command = new ProcessBuilder("node", script.toString());
-    command.environment().putAll(resolve(map(step.get("env")), expressions));
-    command
-        .environment()
-        .put(
-            "FAKE_GITHUB",
-            new ObjectMapper()
-                .writeValueAsString(
-                    Map.of(
-                        "permission", state.permission(),
-                        "state", state.state(),
-                        "head", state.head(),
-                        "headRepository", state.headRepository())));
-    return run(command);
+    var preview = new PreviewBuildFixture(directory);
+    preview.commitDuringPreparation();
+
+    var result = preview.build(preview.authorizedHead().build());
+
+    assertThat(result.exitCode()).isNotZero();
+    assertThat(preview.builtImages()).as("an image to refuse").isNotEmpty();
+    assertThat(preview.uploads()).isEmptyDirectory();
   }
 
-  @Builder
-  private record GitHubState(String permission, String state, String head, String headRepository) {
-    static GitHubStateBuilder openBranchByWriter() {
-      return builder()
-          .permission("write")
-          .state("open")
-          .head(HEAD_REVISION)
-          .headRepository(REPOSITORY);
-    }
-  }
-
-  private ScriptCommand.Result runSteps(
-      List<Map<String, Object>> environments,
-      Map<String, String> expressions,
-      List<Map<String, Object>> steps)
+  @Test
+  @DisplayName("Should upload nothing when a line feed follows the commit in the revision label")
+  void shouldUploadNothingWhenALineFeedFollowsTheCommitInTheRevisionLabel(@TempDir Path directory)
       throws Exception {
-    var runner = Files.createDirectories(directory.resolve("runner"));
-    var outputs = new HashMap<>(expressions);
+    var preview = new PreviewBuildFixture(directory);
+
+    var result = preview.build(preview.authorizedHead().revisionLabelSuffix("\n").build());
+
+    assertThat(result.exitCode()).isNotZero();
+    assertThat(preview.builtImages()).as("an image to refuse").isNotEmpty();
+    assertThat(preview.uploads()).isEmptyDirectory();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"linux/arm64", "windows/amd64"})
+  @DisplayName("Should upload nothing when the image is not for linux/amd64")
+  void shouldUploadNothingWhenTheImageIsNotForLinuxAmd64(String platform, @TempDir Path directory)
+      throws Exception {
+    var preview = new PreviewBuildFixture(directory);
+
+    var result = preview.build(preview.authorizedHead().imagePlatform(platform).build());
+
+    assertThat(result.exitCode()).isNotZero();
+    assertThat(preview.builtImages()).as("an image to refuse").isNotEmpty();
+    assertThat(preview.uploads()).isEmptyDirectory();
+  }
+
+  @Test
+  @DisplayName("Should upload nothing when the image fails its media checks")
+  void shouldUploadNothingWhenTheImageFailsItsMediaChecks(@TempDir Path directory)
+      throws Exception {
+    var preview = new PreviewBuildFixture(directory);
+
+    var result = preview.build(preview.authorizedHead().mediaChecksFail(true).build());
+
+    assertThat(result.exitCode()).isNotZero();
+    assertThat(preview.builtImages()).as("an image to refuse").isNotEmpty();
+    assertThat(preview.uploads()).isEmptyDirectory();
+  }
+
+  @Test
+  @DisplayName("Should publish with only pull request write access when the build succeeds")
+  void shouldPublishWithOnlyPullRequestWriteAccessWhenTheBuildSucceeds() throws IOException {
+    assertThat(map(workflow(PREVIEW).get("jobs")))
+        .containsOnlyKeys(AUTHORIZE_JOB, BUILD_JOB, PUBLISH_JOB);
+    assertThat(job(PREVIEW, PUBLISH_JOB))
+        .containsOnlyKeys("needs", "permissions", "uses", "secrets")
+        .containsEntry("needs", BUILD_JOB)
+        .containsEntry("permissions", Map.of("pull-requests", "write"))
+        .containsEntry("secrets", DOCKER_HUB_SECRETS);
+  }
+
+  @Test
+  @DisplayName(
+      "Should clean up without GitHub access when a pull request of this repository closes")
+  void shouldCleanUpWithoutGithubAccessWhenAPullRequestOfThisRepositoryCloses() throws IOException {
+    var workflow = workflow(CLEANUP);
+
+    assertThat(workflow)
+        .containsEntry(true, Map.of("pull_request", Map.of("types", List.of("closed"))))
+        .containsEntry("permissions", Map.of());
+    assertThat(map(workflow.get("jobs"))).containsOnlyKeys(CLEANUP_JOB);
+    assertThat(job(CLEANUP, CLEANUP_JOB))
+        .containsOnlyKeys("if", "uses", "secrets")
+        .containsEntry("if", "github.event.pull_request.head.repo.full_name == github.repository")
+        .containsEntry("secrets", DOCKER_HUB_SECRETS);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {PREVIEW, CLEANUP})
+  @DisplayName("Should leave queueing to the shared workflows when publication and cleanup overlap")
+  void shouldLeaveQueueingToTheSharedWorkflowsWhenPublicationAndCleanupOverlap(String fileName)
+      throws IOException {
+    var workflow = workflow(fileName);
+
+    // The shared jobs queue in one group for each pull request. A caller that held that group would
+    // block the shared job that it waits for.
+    assertThat(workflow).doesNotContainKey("concurrency");
+    assertThat(map(workflow.get("jobs")).values())
+        .extracting(WorkflowDefinition::map)
+        .noneMatch(job -> job.containsKey("concurrency"));
+  }
+
+  private static List<Map<String, Object>> buildActions() throws IOException {
+    return actionsOf(steps(job(PREVIEW, BUILD_JOB))).toList();
+  }
+
+  private static Stream<Map<String, Object>> actionsOf(List<Map<String, Object>> steps)
+      throws IOException {
+    var actions = Stream.<Map<String, Object>>empty();
     for (var step : steps) {
-      var output = Files.writeString(directory.resolve("step-output"), "");
-      var command =
-          new ProcessBuilder(
-              "bash", "--noprofile", "--norc", "-e", "-c", step.get("run").toString());
-      var environment = command.environment();
-      for (var variables : environments) {
-        environment.putAll(resolve(variables, outputs));
-      }
-      environment.putAll(resolve(map(step.get("env")), outputs));
-      environment.put("PATH", directory + ":" + System.getenv("PATH"));
-      environment.put("FIXTURE_DIRECTORY", directory.toString());
-      environment.put("RUNNER_TEMP", runner.toString());
-      environment.put("GITHUB_OUTPUT", output.toString());
-      var result = run(command);
-      if (result.exitCode() != 0) {
-        return result;
+      if (!step.containsKey("uses")) {
+        continue;
       }
 
-      collectOutputs(step, output, outputs);
-    }
-
-    return new ScriptCommand.Result(0, "");
-  }
-
-  private static void collectOutputs(
-      Map<String, Object> step, Path output, Map<String, String> outputs) throws IOException {
-    for (var line : Files.readAllLines(output)) {
-      var separator = line.indexOf('=');
-      outputs.put(
-          "steps." + step.get("id") + ".outputs." + line.substring(0, separator),
-          line.substring(separator + 1));
-    }
-  }
-
-  private static Map<String, String> resolve(
-      Map<String, Object> variables, Map<String, String> expressions) {
-    var resolved = new HashMap<String, String>();
-    variables.forEach((name, value) ->
-        resolved.put(
-            name,
-            EXPRESSION
-                .matcher(value.toString())
-                .replaceAll(match -> {
-                  assertThat(expressions).containsKey(match.group(1));
-                  return expressions.get(match.group(1));
-                })));
-    return resolved;
-  }
-
-  private ScriptCommand.Result run(ProcessBuilder command) throws Exception {
-    var output = directory.resolve("command-output");
-    var process =
-        command
-            .directory(directory.toFile())
-            .redirectErrorStream(true)
-            .redirectOutput(output.toFile())
-            .start();
-    try {
-      assertThat(process.waitFor(10, TimeUnit.SECONDS)).as("Workflow step must finish").isTrue();
-      return new ScriptCommand.Result(process.exitValue(), Files.readString(output));
-    } finally {
-      process.destroyForcibly();
-    }
-  }
-
-  private static Map<String, String> images(Path images) throws IOException {
-    try (var files = Files.list(images)) {
-      var result = new HashMap<String, String>();
-      for (var file : files.toList()) {
-        var lines = Files.readAllLines(file);
-        result.put(lines.get(0), lines.get(1));
+      actions = Stream.concat(actions, Stream.of(step));
+      if (usesOf(step).matches("[$.]/.*")) {
+        actions =
+            Stream.concat(actions, actionsOf(actionSteps(Path.of(usesOf(step).substring(2)))));
       }
-
-      return result;
     }
+
+    return actions;
   }
 
-  private static Map<String, Object> yaml(String path) throws IOException {
-    return new Yaml().load(Files.readString(Path.of(path)));
-  }
-
-  private static Map<String, Object> job(Map<String, Object> workflow, String name) {
-    return map(map(workflow.get("jobs")).get(name));
-  }
-
-  @SuppressWarnings("unchecked")
-  private static List<Map<String, Object>> steps(Map<String, Object> job) {
-    return (List<Map<String, Object>>) job.get("steps");
-  }
-
-  private static Map<String, Object> stepNamed(List<Map<String, Object>> steps, String name) {
-    return steps.stream().filter(step -> name.equals(step.get("name"))).findFirst().orElseThrow();
-  }
-
-  @SuppressWarnings("unchecked")
-  private static Map<String, Object> map(Object value) {
-    return value == null ? Map.of() : (Map<String, Object>) value;
+  private static String usesOf(Map<String, Object> step) {
+    return String.valueOf(step.get("uses"));
   }
 }

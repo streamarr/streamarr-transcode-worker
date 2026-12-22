@@ -7,83 +7,78 @@ on:
 
 permissions: {}
 
-env:
-  WORKER_IMAGE: streamarr-worker:preview-amd64
-
 jobs:
+  # GitHub compares these strings without regard to case. The shared workflow requires the exact
+  # command, write access and an open pull request from this repository.
   authorize_preview:
     if: >
       github.event.issue.pull_request
       && github.event.comment.body == '/deploy-preview'
       && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
     permissions:
       pull-requests: read
-    outputs:
-      revision: ${{ steps.authorize.outputs.revision }}
+    uses: streamarr/streamarr-workflows/.github/workflows/authorize-preview.yml@f680a89af0248644a043afa8a421eebd9785fc04 # main
 
-    steps:
-      # Author association admits organization members and collaborators with read access, and a
-      # fork's head can change after the command. Write access and a branch of this repository
-      # limit the built code to people who can already push here.
-      - name: Require write access and an open pull request from this repository
-        id: authorize
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const username = context.payload.comment.user.login;
-            const { data: access } = await github.rest.repos.getCollaboratorPermissionLevel({
-              owner, repo, username
-            });
-            if (!['admin', 'write'].includes(access.permission)) {
-              throw new Error(`${username} needs write access to publish a preview.`);
-            }
-            const { data: pull } = await github.rest.pulls.get({
-              owner, repo, pull_number: context.issue.number
-            });
-            if (pull.state !== 'open') {
-              throw new Error('Previews are published only for open pull requests.');
-            }
-            if (pull.head.repo?.full_name !== `${owner}/${repo}`) {
-              throw new Error('Previews are published only for branches of this repository.');
-            }
-            core.setOutput('revision', pull.head.sha);
-
+  # This job runs pull request code in the default branch's context. It holds no secrets and uses no
+  # Actions cache, because main's builds would restore an entry saved here. Its $/ actions come from
+  # the workflow's own revision, never from the pull request.
   build_preview:
     needs: authorize_preview
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      PREVIEW_REVISION: ${{ needs.authorize_preview.outputs.revision }}
+      # The shared publisher loads only the image that this run attempt built for linux/amd64.
+      PREVIEW_IMAGE: index.docker.io/${{ github.repository }}:build-${{ github.run_id }}-${{ github.run_attempt }}-x86_64
 
-    # This job runs pull request code in the default branch's context, so it holds no secrets and
-    # writes no cache: a cache entry saved here would be restored by main's builds.
     steps:
+      - name: Require an authorized commit before checkout
+        run: |
+          if [[ ! "$PREVIEW_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::The preview request has no authorized commit'
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.authorize_preview.outputs.revision }}
           persist-credentials: false
 
+      - name: Require the authorized commit in the checkout
+        run: |
+          revision=$(git rev-parse HEAD)
+          if [[ "$revision" != "$PREVIEW_REVISION" ]]; then
+            echo "::error::Checked out $revision instead of the authorized $PREVIEW_REVISION"
+            exit 1
+          fi
+
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: zulu
           java-version: '25'
-      - uses: ./.github/actions/prepare-ffmpeg
-      - name: Use Docker's classic image store
-        run: .github/actions/pack-build/use-classic-image-store.sh /etc/docker/daemon.json
-      - uses: buildpacks/github-actions/setup-pack@3d42c111a89b2059e8983a62f5c8203d02fe172e # v6.3.0
-      - name: Build the unpublished preview image and verify its media runtime
-        env:
-          PREVIEW_REVISION: ${{ needs.authorize_preview.outputs.revision }}
-        run: .github/actions/pack-build/build-worker-image.sh "$WORKER_IMAGE" "$PREVIEW_REVISION"
 
-      - name: Archive preview image
+      - uses: $/.github/actions/prepare-ffmpeg
+
+      - name: Build the unpublished preview image and verify its media runtime
+        uses: $/.github/actions/pack-build
+        with:
+          image: ${{ env.PREVIEW_IMAGE }}
+          version: ${{ env.PREVIEW_REVISION }}
+
+      - name: Archive the verified image
         run: |
-          set -euo pipefail
-          docker image inspect "${WORKER_IMAGE}" >/dev/null
-          docker image save --output "${RUNNER_TEMP}/preview-image.tar" "${WORKER_IMAGE}"
+          # jq compares the whole label. Bash would drop a trailing line feed from it.
+          if ! docker image inspect "$PREVIEW_IMAGE" |
+            jq -e --arg revision "$PREVIEW_REVISION" '
+              .[0] | .Os == "linux" and .Architecture == "amd64" and
+              .Config.Labels["org.opencontainers.image.revision"] == $revision' >/dev/null; then
+            echo "::error::The built image is not a linux/amd64 image of $PREVIEW_REVISION"
+            exit 1
+          fi
+
+          docker image save --output "$RUNNER_TEMP/preview-image.tar" "$PREVIEW_IMAGE"
 
       - name: Upload preview image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -95,89 +90,10 @@ jobs:
           retention-days: 1
 
   publish_preview:
-    needs: [authorize_preview, build_preview]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    needs: build_preview
     permissions:
       pull-requests: write
-    # Shared with the cleanup workflow, so a pull request closed during publication loses its tag
-    # after the push instead of before it. The default queue keeps one pending job and cancels the
-    # rest, which would let a later publication cancel a waiting cleanup.
-    concurrency:
-      group: preview-image-${{ github.event.issue.number }}
-      cancel-in-progress: false
-      queue: max
-    env:
-      PREVIEW_IMAGE: index.docker.io/streamarr/streamarr-transcode-worker:pr-${{ github.event.issue.number }}
-
-    steps:
-      - name: React to command
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        with:
-          script: |
-            await github.rest.reactions.createForIssueComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              comment_id: context.payload.comment.id,
-              content: 'rocket'
-            });
-
-      - name: Download preview image
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: preview-image
-          path: ${{ runner.temp }}/preview-image
-
-      - name: Load preview image
-        run: |
-          set -euo pipefail
-          archive="${RUNNER_TEMP}/preview-image/preview-image.tar"
-          [[ -f "${archive}" ]] || { echo "Preview image archive is missing" >&2; exit 1; }
-          docker image load --input "${archive}"
-          docker image inspect "${WORKER_IMAGE}" >/dev/null
-
-      # Builds can finish out of order, so a later command's image may already be published.
-      - name: Require the authorized revision of an open pull request
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          PREVIEW_REVISION: ${{ needs.authorize_preview.outputs.revision }}
-        with:
-          script: |
-            const { data: pull } = await github.rest.pulls.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: context.issue.number
-            });
-            if (pull.state !== 'open') {
-              throw new Error('The pull request closed before its preview was published.');
-            }
-            if (pull.head.sha !== process.env.PREVIEW_REVISION) {
-              throw new Error(`The pull request moved to ${pull.head.sha}; comment /deploy-preview again.`);
-            }
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Publish preview image
-        run: |
-          set -euo pipefail
-          docker tag "${WORKER_IMAGE}" "${PREVIEW_IMAGE}"
-          docker push "${PREVIEW_IMAGE}"
-
-      - name: Comment on PR
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          PREVIEW_REVISION: ${{ needs.authorize_preview.outputs.revision }}
-        with:
-          script: |
-            const revision = process.env.PREVIEW_REVISION;
-            const tag = `streamarr/streamarr-transcode-worker:pr-${context.issue.number}`;
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: `Preview image published from ${revision}:\n\n\`\`\`\ndocker pull ${tag}\n\`\`\``
-            });
+    uses: streamarr/streamarr-workflows/.github/workflows/publish-preview.yml@f680a89af0248644a043afa8a421eebd9785fc04 # main
+    secrets:
+      dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}

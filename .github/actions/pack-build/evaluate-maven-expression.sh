@@ -2,8 +2,7 @@
 set -euo pipefail
 
 expression=${1:?Usage: evaluate-maven-expression.sh <expression>}
-repository=$(cd "$(dirname "$0")/../../.." && pwd)
-cd "$repository"
+cd "${WORKER_CHECKOUT:-$(dirname "$0")/../../..}"
 
 # Maven prints its errors on stdout, which callers capture with $(...), so a
 # failed evaluation sends that output to stderr to reach the job log.

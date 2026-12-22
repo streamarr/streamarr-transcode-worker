@@ -2,11 +2,14 @@
 set -euo pipefail
 
 image=${1:?Supply the local image name}
-repository=$(cd "$(dirname "$0")/../../.." && pwd)
-cd "$repository"
+scripts=$(cd "$(dirname "$0")" && pwd)
+# A preview runs the default branch's copy of these scripts on a pull request's checkout.
+WORKER_CHECKOUT=$(cd "${WORKER_CHECKOUT:-$scripts/../../..}" && pwd)
+export WORKER_CHECKOUT
+cd "$WORKER_CHECKOUT"
 revision=$(git rev-parse HEAD)
-version=${2:-$(.github/actions/pack-build/evaluate-maven-expression.sh project.version)}
-contract=$(.github/actions/pack-build/evaluate-maven-expression.sh buf.sdk.version)
+version=${2:-$("$scripts/evaluate-maven-expression.sh" project.version)}
+contract=$("$scripts/evaluate-maven-expression.sh" buf.sdk.version)
 buildpacks/ffmpeg/bin/prepare
 
 pack_args=(--path .)
@@ -37,5 +40,5 @@ pack build "$image" \
   --env BPE_DEFAULT_LANG=C.UTF-8 \
   "${pack_args[@]}"
 
-.github/actions/pack-build/verify-ffmpeg-image.sh "$image" "$version" \
+"$scripts/verify-ffmpeg-image.sh" "$image" "$version" \
   https://github.com/streamarr/streamarr-transcode-worker "$revision" "$contract"
