@@ -109,9 +109,21 @@ class PreviewBuildFixture {
     return git(repository, "rev-parse", "HEAD");
   }
 
-  void changeInPullRequest(Path script, String body) throws Exception {
-    var file = pullRequest.resolve(script);
-    ScriptCommand.writeFake(file.getParent(), file.getFileName().toString(), body);
+  /** Pushes another commit to the pull request's branch. */
+  void advanceBranch() throws Exception {
+    Files.writeString(pullRequest.resolve("later-change.txt"), "later");
+    commit(pullRequest);
+  }
+
+  /** Makes the pull request's preparation script add a commit to the checkout before Pack runs. */
+  void commitDuringPreparation() throws Exception {
+    ScriptCommand.writeFake(
+        pullRequest.resolve(BUILDPACK).resolve("bin"),
+        "prepare",
+        """
+        git -c user.name=Preview -c user.email=preview@example.test -c commit.gpgsign=false \\
+          commit --quiet --allow-empty --message='A commit that nobody authorized'
+        """);
     commit(pullRequest);
   }
 
@@ -319,7 +331,7 @@ class PreviewBuildFixture {
 
     private ScriptCommand.Result runAction(Map<String, Object> step) throws Exception {
       var action = step.get("uses").toString();
-      var inputs = resolve(WorkflowDefinition.map(step.get("with")), context);
+      var inputs = resolve(WorkflowDefinition.inputs(step), context);
       if (action.startsWith("$/")) {
         return runComposite(workflowRevision.resolve(action.substring(2)), inputs);
       }

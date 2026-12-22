@@ -6,7 +6,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.yaml.snakeyaml.Yaml;
 
 /** Reads this repository's workflow and composite action files. */
@@ -36,6 +38,14 @@ final class WorkflowDefinition {
   static List<Map<String, Object>> steps(Map<String, Object> definition) {
     var steps = (List<Map<String, Object>>) definition.get("steps");
     return steps == null ? List.of() : steps;
+  }
+
+  /** Returns a step's inputs under lowercase names, because GitHub ignores the case of a name. */
+  static Map<String, Object> inputs(Map<String, Object> step) {
+    return map(step.get("with")).entrySet().stream()
+        .collect(
+            Collectors.toMap(
+                input -> input.getKey().toLowerCase(Locale.ROOT), Map.Entry::getValue));
   }
 
   @SuppressWarnings("unchecked")

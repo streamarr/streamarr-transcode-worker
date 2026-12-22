@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 
 const path = process.env.FAKE_BUILD_STATE;
 const state = JSON.parse(readFileSync(path, 'utf8'));
 const args = process.argv.slice(2);
 const output = (value) => process.stdout.write(`${value}\n`);
-const valuesOf = (option) => args.flatMap((arg, i) => (arg === option ? [args[i + 1]] : []));
 
 switch (basename(process.argv[1])) {
   case 'mvnw':
@@ -30,26 +30,38 @@ switch (basename(process.argv[1])) {
       process.stderr.write('failed to fetch base layers\n');
       process.exit(1);
     }
-    state.volumes = valuesOf('--volume').map((volume) => {
+    // Strict parsing refuses every other Pack option.
+    const { values: options, positionals: [image] } = parseArgs({
+      args: args.slice(1),
+      allowPositionals: true,
+      options: {
+        builder: { type: 'string' },
+        buildpack: { type: 'string', multiple: true },
+        env: { type: 'string', multiple: true },
+        path: { type: 'string', default: '.' },
+        platform: { type: 'string', default: state.platform },
+        volume: { type: 'string', multiple: true, default: [] },
+      },
+    });
+    state.platform = options.platform;
+    state.volumes = options.volume.map((volume) => {
       const [source, target, mode] = volume.split(':');
       return { target, mode, contents: readdirSync(source, { recursive: true }).sort() };
     });
-    const environment = Object.fromEntries(valuesOf('--env').map((assignment) => {
+    const environment = Object.fromEntries(options.env.map((assignment) => {
       const separator = assignment.indexOf('=');
       return [assignment.slice(0, separator), assignment.slice(separator + 1)];
     }));
-    state.images[args[1]] = {
+    state.images[image] = {
       'org.opencontainers.image.version': environment.BP_OCI_VERSION,
       'org.opencontainers.image.source': environment.BP_OCI_SOURCE,
       'org.opencontainers.image.revision': environment.BP_OCI_REVISION + (state.revisionLabelSuffix ?? ''),
       ...Object.fromEntries(environment.BP_IMAGE_LABELS.split(' ').map((label) => label.split('='))),
     };
-    state.environments = { ...state.environments, [args[1]]: environment };
-    // Pack builds the current directory unless --path names another. A buildpack is a local
-    // directory or a registry name.
-    const source = resolve(valuesOf('--path')[0] ?? '.');
-    const buildpacks = valuesOf('--buildpack').map((name) => (/^[./]/.test(name) ? resolve(name) : name));
-    state.inputs = { ...state.inputs, [args[1]]: { source, buildpacks } };
+    state.environments = { ...state.environments, [image]: environment };
+    // A buildpack is a local directory or a registry name.
+    const buildpacks = options.buildpack.map((name) => (/^[./]/.test(name) ? resolve(name) : name));
+    state.inputs = { ...state.inputs, [image]: { source: resolve(options.path), buildpacks } };
     writeFileSync(path, JSON.stringify(state));
     break;
   }
@@ -78,7 +90,7 @@ switch (basename(process.argv[1])) {
       output(JSON.stringify([{ Os: os, Architecture: architecture, Config: { Labels: labels } }]));
       break;
     }
-    output(args[args.indexOf('--format') + 1].replace(/\{\{([^}]+)\}\}/g, (_, expression) => {
+    output(args[args.indexOf('--format') + 1].replace(/\{\{([^{}]+)\}\}/g, (_, expression) => {
       const field = expression.trim();
       if (field === '.Os') return os;
       if (field === '.Architecture') return architecture;

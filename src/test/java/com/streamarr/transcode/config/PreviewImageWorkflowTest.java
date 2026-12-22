@@ -1,6 +1,7 @@
 package com.streamarr.transcode.config;
 
 import static com.streamarr.transcode.config.WorkflowDefinition.actionSteps;
+import static com.streamarr.transcode.config.WorkflowDefinition.inputs;
 import static com.streamarr.transcode.config.WorkflowDefinition.job;
 import static com.streamarr.transcode.config.WorkflowDefinition.map;
 import static com.streamarr.transcode.config.WorkflowDefinition.steps;
@@ -76,7 +77,7 @@ class PreviewImageWorkflowTest {
     assertThat(steps(build))
         .filteredOn(step -> usesOf(step).startsWith("actions/checkout@"))
         .singleElement()
-        .extracting(step -> map(step.get("with")).get("persist-credentials"))
+        .extracting(step -> inputs(step).get("persist-credentials"))
         .isEqualTo(false);
   }
 
@@ -105,13 +106,13 @@ class PreviewImageWorkflowTest {
         .extracting(PreviewImageWorkflowTest::usesOf)
         .noneMatch(action -> action.contains("cache") || action.contains("setup-maven"));
     assertThat(actions)
-        .flatExtracting(step -> map(step.get("with")).keySet())
+        .flatExtracting(step -> inputs(step).keySet())
         .noneMatch(input -> input.startsWith("cache"));
     // setup-node restores a package manager's cache unless this input turns that off.
     assertThat(actions)
         .filteredOn(step -> usesOf(step).startsWith("actions/setup-node@"))
         .isNotEmpty()
-        .extracting(step -> map(step.get("with")).get("package-manager-cache"))
+        .extracting(step -> inputs(step).get("package-manager-cache"))
         .containsOnly(false);
   }
 
@@ -137,6 +138,23 @@ class PreviewImageWorkflowTest {
     assertThat(map(image.get("labels")))
         .containsEntry("org.opencontainers.image.revision", preview.head())
         .containsEntry("org.opencontainers.image.version", preview.head());
+  }
+
+  @Test
+  @DisplayName("Should build the authorized commit when the branch advances before the checkout")
+  void shouldBuildTheAuthorizedCommitWhenTheBranchAdvancesBeforeTheCheckout(@TempDir Path directory)
+      throws Exception {
+    var preview = new PreviewBuildFixture(directory);
+    var scenario = preview.authorizedHead().build();
+    preview.advanceBranch();
+
+    var result = preview.build(scenario);
+
+    assertThat(result.exitCode()).as(result.output()).isZero();
+    assertThat(preview.builtImages().values())
+        .singleElement()
+        .extracting(labels -> map(labels).get("org.opencontainers.image.revision"))
+        .isEqualTo(scenario.authorizedRevision());
   }
 
   @Test
@@ -209,12 +227,7 @@ class PreviewImageWorkflowTest {
   void shouldUploadNothingWhenTheBuildLabelsTheImageWithAnotherCommit(@TempDir Path directory)
       throws Exception {
     var preview = new PreviewBuildFixture(directory);
-    preview.changeInPullRequest(
-        Path.of("buildpacks/ffmpeg/bin/prepare"),
-        """
-        git -c user.name=Preview -c user.email=preview@example.test -c commit.gpgsign=false \\
-          commit --quiet --allow-empty --message='A commit that nobody authorized'
-        """);
+    preview.commitDuringPreparation();
 
     var result = preview.build(preview.authorizedHead().build());
 
