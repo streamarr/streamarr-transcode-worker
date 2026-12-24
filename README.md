@@ -43,7 +43,7 @@ To build and run the worker from source, see [Developer Setup](docs/dev-setup.md
 
 ## Capacity
 
-Each worker grants the server a separate capacity for each kind of work, as [ADR 0032](https://github.com/streamarr/streamarr-adr/blob/main/adr/0032-media-file-probe-results-are-persisted.adoc#probe-capacity) decides. The server never sends work beyond a granted capacity.
+Each worker grants the server a separate capacity for each kind of work, as [ADR 0074](https://github.com/streamarr/streamarr-adr/blob/main/adr/0074-workers-grant-probe-capacities-and-playback-probes-go-first.adoc) decides. The server never sends work beyond a granted capacity.
 
 | Capacity | Work | Value |
 | --- | --- | --- |

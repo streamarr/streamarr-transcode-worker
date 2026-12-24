@@ -20,7 +20,7 @@ import lombok.Builder;
 import lombok.NonNull;
 
 /**
- * The probe capacities that the worker grants, and the probes that run against them, as ADR 0032
+ * The probe capacities that the worker grants, and the probes that run against them, as ADR 0074
  * decides. A playback probe can use a free background unit, and no probe holds a particular unit:
  * the background units in use are the background probes plus the playback probes beyond the
  * playback probe capacity, the formula that the server also uses. The server counts a probe until
