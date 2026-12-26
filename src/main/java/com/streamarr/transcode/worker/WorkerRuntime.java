@@ -22,6 +22,12 @@ public interface WorkerRuntime {
    */
   ScheduledExecutorService newLookupTimer();
 
+  /**
+   * The timer that ends the wait of each start for the room that a left variant makes. Nothing else
+   * runs on it, so no other task delays a refusal.
+   */
+  ScheduledExecutorService newRoomTimer();
+
   ManagedChannel openChannel(TranscodeWorkerConfiguration configuration, InetSocketAddress address);
 
   ExecutorService newProbeScope();

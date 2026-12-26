@@ -30,22 +30,26 @@ public class FfmpegTranscodeEngine {
   private final TranscodeCapabilityService capabilityService;
   private final ProcessLauncher launcher;
   private final Duration encoderStallTimeout;
+  private final MonotonicClock clock;
   private final ProducerPauses producerPauses = new ProducerPauses();
 
   /**
    * @param encoderStallTimeout how long FFmpeg may write nothing to its standard output while its
    *     producer reads it before the producer fails the attempt
+   * @param clock the clock that times each producer's work and pauses; the system's when null
    */
   @Builder
   private FfmpegTranscodeEngine(
       @NonNull FfmpegCommandBuilder commandBuilder,
       @NonNull TranscodeCapabilityService capabilityService,
       @NonNull ProcessLauncher launcher,
-      @NonNull Duration encoderStallTimeout) {
+      @NonNull Duration encoderStallTimeout,
+      MonotonicClock clock) {
     this.commandBuilder = commandBuilder;
     this.capabilityService = capabilityService;
     this.launcher = launcher;
     this.encoderStallTimeout = encoderStallTimeout;
+    this.clock = clock == null ? MonotonicClock.system() : clock;
   }
 
   /** The pauses and holds of every producer that this engine started. */
@@ -110,7 +114,7 @@ public class FfmpegTranscodeEngine {
             .memoryBudget(memoryBudget)
             .pauses(producerPauses)
             .sink(sink)
-            .clock(MonotonicClock.system())
+            .clock(clock)
             .readsFromAKeyframeSeek(request.seekPosition().filter(Duration::isPositive).isPresent())
             .start();
     log.info(

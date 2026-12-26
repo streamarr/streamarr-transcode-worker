@@ -39,6 +39,12 @@ final class GrpcWorkerRuntime implements WorkerRuntime {
   }
 
   @Override
+  public ScheduledExecutorService newRoomTimer() {
+    return Executors.newSingleThreadScheduledExecutor(
+        Thread.ofVirtual().name("room-limits").factory());
+  }
+
+  @Override
   public ManagedChannel openChannel(
       TranscodeWorkerConfiguration configuration, InetSocketAddress address) {
     var headers = new Metadata();

@@ -1510,6 +1510,11 @@ class TranscodeWorkerControlPlaneIT {
     }
 
     @Override
+    public ScheduledExecutorService newRoomTimer() {
+      return GRPC.newRoomTimer();
+    }
+
+    @Override
     public ManagedChannel openChannel(
         TranscodeWorkerConfiguration configuration, InetSocketAddress address) {
       return GRPC.openChannel(configuration, address);

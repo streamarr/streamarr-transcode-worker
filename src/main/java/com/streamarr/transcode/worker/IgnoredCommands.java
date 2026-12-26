@@ -31,10 +31,12 @@ final class IgnoredCommands {
     PAUSE_WITHOUT_JOB_ATTEMPTS(Command.YIELD_TO_SEEK, "no_job_attempts"),
     PAUSE_WITHOUT_POSITIVE_HOLD_LIMIT(Command.YIELD_TO_SEEK, "hold_limit_not_positive"),
     PAUSE_WITH_TOO_LONG_HOLD_LIMIT(Command.YIELD_TO_SEEK, "hold_limit_too_long"),
+    YIELD_WHEN_WORKER_CHOOSES(Command.YIELD_TO_SEEK, "worker_chooses_pauses"),
     HOLD_BACK_WITHOUT_ACTION(Command.HOLD_BACK, "no_action"),
     HOLD_WITHOUT_JOB_ATTEMPTS(Command.HOLD_BACK, "no_job_attempts"),
     HOLD_WITHOUT_POSITIVE_RELEASE_TIME(Command.HOLD_BACK, "release_time_not_positive"),
-    HOLD_WITH_TOO_LONG_RELEASE_TIME(Command.HOLD_BACK, "release_time_too_long");
+    HOLD_WITH_TOO_LONG_RELEASE_TIME(Command.HOLD_BACK, "release_time_too_long"),
+    HOLD_BACK_WHEN_WORKER_CHOOSES(Command.HOLD_BACK, "worker_chooses_pauses");
 
     private final Command command;
     private final String tag;

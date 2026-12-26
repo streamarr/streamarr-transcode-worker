@@ -92,6 +92,9 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   // The latest connection to each address, and the latest of all.
   private final Map<InetSocketAddress, Connection> connections = new ConcurrentHashMap<>();
   private final Set<InetSocketAddress> withheldAcceptances = ConcurrentHashMap.newKeySet();
+  // What the server instance at an address states when it accepts, where a test scripts it.
+  private final Map<InetSocketAddress, WorkerSessionAccepted> acceptances =
+      new ConcurrentHashMap<>();
   private volatile Connection connection;
   private QueuedProbeExecutor probes;
   // Empty until a test scripts the lookup: each lookup then finds the host and port it looks up.
@@ -100,6 +103,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   // Guarded by this monitor.
   private int lookups;
   private volatile ManualScheduledExecutor lookupTimer;
+  private volatile ManualScheduledExecutor roomTimer;
 
   /** A runtime whose server accepts the worker session and states no limit. */
   public ScriptedWorkerRuntime() {
@@ -153,9 +157,17 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   }
 
   @Override
+  public ScheduledExecutorService newRoomTimer() {
+    roomTimer = new ManualScheduledExecutor();
+    return roomTimer;
+  }
+
+  @Override
   public ManagedChannel openChannel(
       TranscodeWorkerConfiguration configuration, InetSocketAddress address) {
-    var opened = new Connection(limits, !withheldAcceptances.contains(address));
+    var opened =
+        new Connection(
+            acceptances.getOrDefault(address, limits), !withheldAcceptances.contains(address));
     connections.put(address, opened);
     connection = opened;
     return opened;
@@ -210,6 +222,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     withheldAcceptances.add(address);
   }
 
+  /**
+   * The server instance at this address states this when it accepts each session that the worker
+   * opens from now on.
+   */
+  public void acceptAt(InetSocketAddress address, WorkerSessionAccepted.Builder acceptance) {
+    acceptances.put(address, acceptance.build());
+  }
+
   /** Waits until the worker has looked the server's host name up this many times. */
   public synchronized void awaitLookups(int count) throws InterruptedException {
     while (lookups < count) {
@@ -221,6 +241,12 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   public ManualScheduledExecutor lookupTimer() {
     assertThat(lookupTimer).as("the worker has started its lookups").isNotNull();
     return lookupTimer;
+  }
+
+  /** The timer that ends each start's wait for room. */
+  public ManualScheduledExecutor roomTimer() {
+    assertThat(roomTimer).as("the worker has started").isNotNull();
+    return roomTimer;
   }
 
   public QueuedProbeExecutor probes() {
@@ -281,6 +307,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     private volatile boolean subtitleReportAnswersWithheld;
     private volatile boolean subtitleReportCallsFailAfterTheirAnswers;
     private volatile Optional<Status> nextSubtitleReportRefusal = Optional.empty();
+    private volatile Runnable atShutdown = () -> {};
     private boolean shutdown;
 
     // The worker's upload calls and report calls run on gRPC's in-process transport, against a
@@ -434,7 +461,16 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
      */
     public void deliverWhenTheWorkerSends(
         Predicate<EstablishWorkerSessionRequest> event, EstablishWorkerSessionResponse command) {
-      call.answers.add(new EventAnswer(event, command));
+      runWhenTheWorkerSends(event, () -> call.responses.onMessage(command));
+    }
+
+    /**
+     * Runs the action when the worker sends its next event that matches, on the thread that sends
+     * the event and before the send returns, so while the worker holds its monitor.
+     */
+    public void runWhenTheWorkerSends(
+        Predicate<EstablishWorkerSessionRequest> event, Runnable action) {
+      call.answers.add(new EventAnswer(event, action));
     }
 
     /** Every segment upload the worker has opened, in order. */
@@ -471,6 +507,49 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     /** Acknowledges every upload that awaits its acknowledgement now, and withholds later ones. */
     public void acknowledgeAwaitingUploads() {
       uploads.forEach(UploadCall::acknowledgeWhenAwaited);
+    }
+
+    /**
+     * Acknowledges the job attempt's next uploads one after another, this many, while the test
+     * withholds the acknowledgements. Returns once the worker has sent the upload that follows
+     * them, so the worker has counted each acknowledged segment as stored.
+     */
+    public void acknowledgeNextUploads(Uuid jobAttemptId, int count) throws InterruptedException {
+      for (var acknowledged = 0; acknowledged < count; acknowledged++) {
+        acknowledgeNextUpload(jobAttemptId);
+      }
+
+      awaitUploadToAcknowledge(jobAttemptId);
+    }
+
+    /**
+     * Acknowledges the job attempt's next upload once the worker has sent it, while the test
+     * withholds the acknowledgements.
+     */
+    public void acknowledgeNextUpload(Uuid jobAttemptId) throws InterruptedException {
+      awaitUploadToAcknowledge(jobAttemptId).acknowledgeWhenAwaited();
+    }
+
+    private UploadCall awaitUploadToAcknowledge(Uuid jobAttemptId) throws InterruptedException {
+      synchronized (uploads) {
+        var next = nextUploadToAcknowledge(jobAttemptId);
+        while (next.isEmpty()) {
+          uploads.wait();
+          next = nextUploadToAcknowledge(jobAttemptId);
+        }
+
+        return next.get();
+      }
+    }
+
+    private Optional<UploadCall> nextUploadToAcknowledge(Uuid jobAttemptId) {
+      return uploadsOf(jobAttemptId).stream().filter(UploadCall::awaitsAcknowledgement).findFirst();
+    }
+
+    private void uploadSentWhole() {
+      synchronized (uploads) {
+        uploads.notifyAll();
+      }
     }
 
     /** Fails each later upload as a broken transport does once the server has answered it. */
@@ -775,6 +854,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       call.responses.onClose(Status.UNAVAILABLE.withDescription(description), new Metadata());
     }
 
+    /**
+     * Runs the action when the worker shuts this connection down, so while the worker holds its
+     * monitor and before it claims the job attempts of the session that ends.
+     */
+    public void runWhenTheWorkerShutsDown(Runnable action) {
+      atShutdown = action;
+    }
+
     /** From now on the session stream refuses every message, as a cancelled call does. */
     public void refuseMessages() {
       call.refusing = true;
@@ -794,6 +881,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
 
     private UploadCall newUploadCall() {
       var upload = new UploadCall(readiness, openUploads, () -> acknowledgementsWithheld);
+      upload.whenSentWhole(this::uploadSentWhole);
       nextRefusal().ifPresent(upload::refuseOnTheFirstMessage);
       if (uploadsFailAfterTheirAnswers) {
         upload.failAfterItsAnswer();
@@ -961,6 +1049,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     // ends as the test scripts it.
     @Override
     public ManagedChannel shutdown() {
+      atShutdown.run();
       shutdown = true;
       uploadChannel.shutdown();
       server.shutdown();
@@ -1030,7 +1119,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
           .filter(answer -> answer.event().test(message))
           .findFirst()
           .filter(answers::remove)
-          .ifPresent(answer -> responses.onMessage(answer.command()));
+          .ifPresent(answer -> answer.action().run());
     }
 
     private void register(WorkerRegistration sent) {
@@ -1074,9 +1163,8 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     }
   }
 
-  // A command that the scripted server delivers at once when the worker sends a matching event.
-  private record EventAnswer(
-      Predicate<EstablishWorkerSessionRequest> event, EstablishWorkerSessionResponse command) {}
+  // What the scripted server does at once when the worker sends a matching event.
+  private record EventAnswer(Predicate<EstablishWorkerSessionRequest> event, Runnable action) {}
 
   // The threads that send the worker's probe reports, or that run its subtitle extraction attempts
   // and send their reports: one virtual thread for each task, counted so that a test can wait until

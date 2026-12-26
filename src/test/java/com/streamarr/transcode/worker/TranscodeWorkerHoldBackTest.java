@@ -98,25 +98,22 @@ class TranscodeWorkerHoldBackTest {
 
   @Test
   @DisplayName(
-      "Should resume a job attempt that another worker session held back when that session ends")
-  void shouldResumeAJobAttemptThatAnotherWorkerSessionHeldBackWhenThatSessionEnds()
+      "Should hold back only the job attempts of its own server instance when a hold-back also"
+          + " names another one's")
+  void shouldHoldBackOnlyTheJobAttemptsOfItsOwnServerInstanceWhenAHoldBackAlsoNamesAnotherOnes()
       throws Exception {
     runtime.resolveTo(serverInstance(1), serverInstance(2));
 
     try (var worker = worker()) {
       worker.start("localhost", 1);
-      var holding = runtime.connection(serverInstance(1));
-      var dispatching = runtime.connection(serverInstance(2));
-      startThreeAttemptsOn(dispatching);
-      holdBack(holding, Map.of(ahead, LONG_HOLD));
-      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+      startVariant(runtime.connection(serverInstance(1)), ahead);
+      startVariant(runtime.connection(serverInstance(2)), fartherAhead);
 
-      holding.fail("the server instance went away");
+      holdBack(
+          runtime.connection(serverInstance(1)), Map.of(ahead, LONG_HOLD, fartherAhead, LONG_HOLD));
 
-      promptly().until(() -> heldAttempts().isEmpty());
-      assertThat(eventsOf(dispatching)).doesNotContain(EventCase.JOB_ATTEMPT_STOPPED);
-      assertThat(List.of(ahead, fartherAhead, behind)).allMatch(job -> processOf(job).isAlive());
-      exitAll();
+      assertThat(processOf(ahead).isPausedBySignal()).isTrue();
+      assertThat(processOf(fartherAhead).isPausedBySignal()).isFalse();
     }
   }
 

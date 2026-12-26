@@ -273,6 +273,60 @@ class TranscodeWorkerSettingsTest {
   }
 
   @Test
+  @DisplayName("Should pause as the server does today when no pause setting is configured")
+  void shouldPauseAsTheServerDoesTodayWhenNoPauseSettingIsConfigured() {
+    var settings = TranscodeWorkerSettings.fromEnvironment(requiredEnvironment());
+
+    assertThat(settings.workerConfiguration().pauseSettings())
+        .isEqualTo(
+            PauseSettings.builder()
+                .seekPriorityHoldLimit(Duration.ofSeconds(3))
+                .seekPriorityPositionMargin(Duration.ofSeconds(3))
+                .holdBackHighWater(Duration.ofSeconds(60))
+                .holdBackLowWater(Duration.ofSeconds(30))
+                .build());
+  }
+
+  @Test
+  @DisplayName("Should read each pause setting when the environment sets it")
+  void shouldReadEachPauseSettingWhenTheEnvironmentSetsIt() {
+    var environment = new HashMap<>(requiredEnvironment());
+    environment.put("TRANSCODE_WORKER_SEEK_PRIORITY_HOLD_LIMIT", "1500ms");
+    environment.put("TRANSCODE_WORKER_SEEK_PRIORITY_POSITION_MARGIN", "0s");
+    environment.put("TRANSCODE_WORKER_HOLD_BACK_HIGH_WATER", "3m");
+    environment.put("TRANSCODE_WORKER_HOLD_BACK_LOW_WATER", "1500ms");
+
+    var settings = TranscodeWorkerSettings.fromEnvironment(environment);
+
+    assertThat(settings.workerConfiguration().pauseSettings())
+        .isEqualTo(
+            PauseSettings.builder()
+                .seekPriorityHoldLimit(Duration.ofMillis(1500))
+                .seekPriorityPositionMargin(Duration.ZERO)
+                .holdBackHighWater(Duration.ofMinutes(3))
+                .holdBackLowWater(Duration.ofMillis(1500))
+                .build());
+  }
+
+  @ParameterizedTest(name = "{0}={1}")
+  @CsvSource(
+      delimiter = '|',
+      textBlock =
+          """
+          SEEK_PRIORITY_HOLD_LIMIT      | 0s   | TRANSCODE_WORKER_SEEK_PRIORITY_HOLD_LIMIT must be positive
+          SEEK_PRIORITY_POSITION_MARGIN | -1ms | TRANSCODE_WORKER_SEEK_PRIORITY_POSITION_MARGIN must not be negative
+          SEEK_PRIORITY_POSITION_MARGIN | 3    | TRANSCODE_WORKER_SEEK_PRIORITY_POSITION_MARGIN must be a duration such as 1s or 500ms
+          HOLD_BACK_LOW_WATER           | 60s  | The hold-back high water must exceed the low water
+          HOLD_BACK_HIGH_WATER          | 30s  | The hold-back high water must exceed the low water
+          HOLD_BACK_LOW_WATER           | 5999ms | The hold-back low water must cover the seek priority hold limit and position margin
+          """)
+  @DisplayName("Should refuse a pause setting that the worker cannot keep when loading settings")
+  void shouldRefuseAPauseSettingThatTheWorkerCannotKeepWhenLoadingSettings(
+      String setting, String value, String expectedMessage) {
+    assertInvalidSetting("TRANSCODE_WORKER_" + setting, value, expectedMessage);
+  }
+
+  @Test
   @DisplayName("Should default to ffprobe on PATH when its executable is not configured")
   void shouldDefaultToFfprobeOnPathWhenItsExecutableIsNotConfigured() {
     var settings = TranscodeWorkerSettings.fromEnvironment(requiredEnvironment());

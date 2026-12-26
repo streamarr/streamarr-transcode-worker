@@ -344,4 +344,40 @@ class SegmentIntervalsTest {
     assertThatIllegalArgumentException()
         .isThrownBy(() -> SegmentIntervals.onPlainGrid(periodSeconds));
   }
+
+  @ParameterizedTest(name = "from segment {0}: {1} ms")
+  @CsvSource({"0, 6000", "2, 6000", "3, 2500", "4, 0"})
+  @DisplayName(
+      "Should give the longest interval that is left, or zero once none is, when the plain grid's"
+          + " last segment is shorter")
+  void shouldGiveTheLongestIntervalThatIsLeftWhenThePlainGridsLastSegmentIsShorter(
+      int number, long millis) {
+    var intervals =
+        SegmentIntervals.onPlainGrid(6).withAdvertisedEnd(Duration.ofMillis(3 * 6000 + 2500));
+
+    assertThat(intervals.longestIntervalFrom(number, 4)).isEqualTo(Duration.ofMillis(millis));
+  }
+
+  @ParameterizedTest(name = "from segment {0}: {1} ms")
+  @CsvSource({"0, 9500", "1, 9500", "2, 4000", "3, 4000", "4, 0"})
+  @DisplayName("Should give the longest interval that is left when the segments are listed")
+  void shouldGiveTheLongestIntervalThatIsLeftWhenTheSegmentsAreListed(int number, long millis) {
+    var halfSeconds = new ExactSegmentStarts(List.of(0L, 6L, 25L, 28L), 1, 2);
+    var intervals =
+        SegmentIntervals.onExactStarts(3, halfSeconds).withAdvertisedEnd(Duration.ofSeconds(18));
+
+    assertThat(intervals.longestIntervalFrom(number, 4)).isEqualTo(Duration.ofMillis(millis));
+  }
+
+  @Test
+  @DisplayName(
+      "Should count the last segment as one period when the listed segments run to the end of the"
+          + " media")
+  void shouldCountTheLastSegmentAsOnePeriodWhenTheListedSegmentsRunToTheEndOfTheMedia() {
+    var intervals =
+        SegmentIntervals.onExactStarts(3, new ExactSegmentStarts(List.of(0L, 2L, 4L), 1, 1));
+
+    assertThat(intervals.longestIntervalFrom(0, 3)).isEqualTo(Duration.ofSeconds(3));
+    assertThat(intervals.longestIntervalFrom(2, 3)).isEqualTo(Duration.ofSeconds(3));
+  }
 }

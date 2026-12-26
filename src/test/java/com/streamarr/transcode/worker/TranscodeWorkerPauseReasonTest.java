@@ -15,18 +15,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
-import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
-import build.buf.gen.streamarr.transcode.v1.HoldBackCommand;
-import build.buf.gen.streamarr.transcode.v1.HoldBackJobAttempts;
-import build.buf.gen.streamarr.transcode.v1.PauseJobAttempts;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
-import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
-import build.buf.gen.streamarr.transcode.v1.YieldToSeekCommand;
 import com.streamarr.transcode.engine.PausedProcess;
 import com.streamarr.transcode.engine.ProcessLauncher;
 import com.streamarr.transcode.fakes.ManualScheduledExecutor;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
+import com.streamarr.transcode.worker.support.Gate;
+import com.streamarr.transcode.worker.support.ListedReason;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime.Connection;
 import java.io.IOException;
@@ -41,11 +37,9 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -98,12 +92,12 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Reason.class)
+  @EnumSource(ListedReason.class)
   @DisplayName(
       "Should keep a server instance's job attempt paused until its own time limit when another"
           + " server instance's worker session ends")
   void shouldKeepAServerInstancesJobAttemptPausedUntilItsLimitWhenAnotherOnesWorkerSessionEnds(
-      Reason reason) throws Exception {
+      ListedReason reason) throws Exception {
     try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       startVariant(second(), ofSecond);
@@ -122,12 +116,12 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Reason.class)
+  @EnumSource(ListedReason.class)
   @DisplayName(
       "Should keep a server instance's job attempt paused when another server instance's new list"
           + " leaves it out")
   void shouldKeepAServerInstancesJobAttemptPausedWhenAnotherServerInstancesNewListLeavesItOut(
-      Reason reason) throws Exception {
+      ListedReason reason) throws Exception {
     try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       startVariant(second(), ofSecond);
@@ -141,12 +135,12 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Reason.class)
+  @EnumSource(ListedReason.class)
   @DisplayName(
       "Should run a job attempt that is paused for both reasons only after the second time limit"
           + " when each reason has its own")
   void shouldRunAJobAttemptPausedForBothReasonsOnlyAfterTheSecondLimitWhenEachReasonHasItsOwn(
-      Reason endingFirst) throws Exception {
+      ListedReason endingFirst) throws Exception {
     try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       endingFirst.pause(first(), LIMIT, ofFirst);
@@ -168,9 +162,9 @@ class TranscodeWorkerPauseReasonTest {
       throws Exception {
     try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
-      Reason.SEEK_WAITS.pause(first(), LONGER_LIMIT, ofFirst);
+      ListedReason.SEEK_WAITS.pause(first(), LONGER_LIMIT, ofFirst);
 
-      Reason.SEEK_WAITS.pause(first(), LIMIT, ofFirst);
+      ListedReason.SEEK_WAITS.pause(first(), LIMIT, ofFirst);
 
       timeLimits.advance(LONGER_LIMIT.minus(ONE_NANOSECOND));
       assertThat(isPaused(ofFirst)).isTrue();
@@ -180,12 +174,12 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Reason.class)
+  @EnumSource(ListedReason.class)
   @DisplayName(
       "Should end a pause at its time limit when a start of another server instance holds the"
           + " worker")
-  void shouldEndAPauseAtItsTimeLimitWhenAStartOfAnotherServerInstanceHoldsTheWorker(Reason reason)
-      throws Exception {
+  void shouldEndAPauseAtItsTimeLimitWhenAStartOfAnotherServerInstanceHoldsTheWorker(
+      ListedReason reason) throws Exception {
     try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       reason.pause(first(), LIMIT, ofFirst);
@@ -205,12 +199,12 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Reason.class)
+  @EnumSource(ListedReason.class)
   @DisplayName(
       "Should end a pause at its time limit when the count of the bytes that another server"
           + " instance's FFmpeg has read is stuck")
   void shouldEndAPauseAtItsTimeLimitWhenTheCountOfAnotherServerInstancesReadBytesIsStuck(
-      Reason reason) throws Exception {
+      ListedReason reason) throws Exception {
     try (var _ = startedWorker(new SlowLauncher(launcher, Gate.standingOpen(), slowCount))) {
       startVariant(first(), ofFirst);
       reason.pause(first(), LIMIT, ofFirst);
@@ -247,7 +241,7 @@ class TranscodeWorkerPauseReasonTest {
       startVariant(first(), readingAhead);
       slowCount.awaitArrival();
       processOf(readingAhead).startReading();
-      Reason.SEEK_WAITS.pause(first(), LIMIT, readingAhead);
+      ListedReason.SEEK_WAITS.pause(first(), LIMIT, readingAhead);
       timeLimits.advance(LIMIT);
       startVariant(second(), ofSecond);
       second().awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptFailed);
@@ -261,10 +255,10 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Reason.class)
+  @EnumSource(ListedReason.class)
   @DisplayName(
       "Should stop a job attempt when the server stops it while a time limit ends its pause")
-  void shouldStopAJobAttemptWhenTheServerStopsItWhileATimeLimitEndsItsPause(Reason reason)
+  void shouldStopAJobAttemptWhenTheServerStopsItWhileATimeLimitEndsItsPause(ListedReason reason)
       throws Exception {
     try (var _ = startedWorker(new SlowLauncher(launcher, slowResume, Gate.standingOpen()))) {
       startVariant(first(), ofFirst);
@@ -278,12 +272,12 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Reason.class)
+  @EnumSource(ListedReason.class)
   @DisplayName(
       "Should stop only the ended worker session's job attempts when it ends while a time limit"
           + " ends a pause of another one")
   void shouldStopOnlyTheEndedSessionsJobAttemptsWhenItEndsWhileALimitEndsAPauseOfAnotherOne(
-      Reason reason) throws Exception {
+      ListedReason reason) throws Exception {
     try (var _ = startedWorker(new SlowLauncher(launcher, slowResume, Gate.standingOpen()))) {
       startVariant(first(), ofFirst);
       startVariant(second(), ofSecond);
@@ -299,11 +293,11 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Reason.class)
+  @EnumSource(ListedReason.class)
   @DisplayName(
       "Should pause the job attempts of a new list when it arrives while a time limit ends a pause")
-  void shouldPauseTheJobAttemptsOfANewListWhenItArrivesWhileATimeLimitEndsAPause(Reason reason)
-      throws Exception {
+  void shouldPauseTheJobAttemptsOfANewListWhenItArrivesWhileATimeLimitEndsAPause(
+      ListedReason reason) throws Exception {
     try (var _ = startedWorker(new SlowLauncher(launcher, slowResume, Gate.standingOpen()))) {
       startVariant(second(), ofSecond);
       startVariant(second(), otherOfSecond);
@@ -327,11 +321,11 @@ class TranscodeWorkerPauseReasonTest {
     try (var _ = started(workerBuilderFor(launcher).pauseReleases(() -> releases))) {
       startVariant(first(), ofFirst);
       startVariant(first(), otherOfFirst);
-      Reason.FAR_AHEAD.pause(first(), ONE_NANOSECOND, ofFirst);
+      ListedReason.FAR_AHEAD.pause(first(), ONE_NANOSECOND, ofFirst);
       late.awaitArrival();
-      Reason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, otherOfFirst);
+      ListedReason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, otherOfFirst);
       assertThat(isPaused(ofFirst)).isFalse();
-      Reason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, ofFirst);
+      ListedReason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, ofFirst);
 
       late.open();
 
@@ -349,8 +343,8 @@ class TranscodeWorkerPauseReasonTest {
     var releases = JobAttemptPauses.releaseThread();
     try (var _ = started(workerBuilderFor(launcher).pauseReleases(() -> releases))) {
       startVariant(first(), ofFirst);
-      Reason.SEEK_WAITS.pause(first(), FAR_OFF_LIMIT, ofFirst);
-      Reason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, ofFirst);
+      ListedReason.SEEK_WAITS.pause(first(), FAR_OFF_LIMIT, ofFirst);
+      ListedReason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, ofFirst);
       assertThat(releases.getQueue()).hasSize(2);
 
       end.trigger(first(), ofFirst, processOf(ofFirst));
@@ -360,10 +354,10 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Reason.class)
+  @EnumSource(ListedReason.class)
   @DisplayName(
       "Should pause a job attempt that starts again when the server stopped it during a pause")
-  void shouldPauseAJobAttemptThatStartsAgainWhenTheServerStoppedItDuringAPause(Reason reason)
+  void shouldPauseAJobAttemptThatStartsAgainWhenTheServerStoppedItDuringAPause(ListedReason reason)
       throws Exception {
     try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
@@ -386,12 +380,12 @@ class TranscodeWorkerPauseReasonTest {
     try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       startVariant(second(), ofSecond);
-      Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
+      ListedReason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
       assertThat(isPaused(ofFirst)).isTrue();
       timeLimits.advance(LIMIT);
       stopVariant(second(), ofSecond);
 
-      Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
+      ListedReason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
 
       assertThat(isPaused(ofFirst)).isFalse();
     }
@@ -405,12 +399,12 @@ class TranscodeWorkerPauseReasonTest {
       throws Exception {
     try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
-      Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
+      ListedReason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
       timeLimits.advance(LIMIT);
       stopVariant(first(), ofFirst);
       startVariant(first(), ofFirst);
 
-      Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
+      ListedReason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
 
       assertThat(isPaused(ofFirst)).isTrue();
     }
@@ -485,49 +479,6 @@ class TranscodeWorkerPauseReasonTest {
     return launcher.process(fromProto(job.getJobAttemptId()));
   }
 
-  /** Why the worker pauses a job attempt, and the command with which a server instance says so. */
-  private enum Reason {
-    SEEK_WAITS {
-      @Override
-      EstablishWorkerSessionResponse command(
-          WorkerIdentity target, Duration limit, List<VariantJob> listed) {
-        var pause = PauseJobAttempts.newBuilder();
-        listed.stream().map(VariantJob::getJobAttemptId).forEach(pause::addJobAttemptIds);
-        pause.getHoldLimitBuilder().setSeconds(limit.toSeconds()).setNanos(limit.getNano());
-        return EstablishWorkerSessionResponse.newBuilder()
-            .setYieldToSeek(YieldToSeekCommand.newBuilder().setTarget(target).setPause(pause))
-            .build();
-      }
-    },
-    FAR_AHEAD {
-      @Override
-      EstablishWorkerSessionResponse command(
-          WorkerIdentity target, Duration limit, List<VariantJob> listed) {
-        var hold = HoldBackJobAttempts.newBuilder();
-        listed.forEach(job ->
-            hold.addJobAttemptsBuilder()
-                .setJobAttemptId(job.getJobAttemptId())
-                .getReleaseAfterBuilder()
-                .setSeconds(limit.toSeconds())
-                .setNanos(limit.getNano()));
-        return EstablishWorkerSessionResponse.newBuilder()
-            .setHoldBack(HoldBackCommand.newBuilder().setTarget(target).setHold(hold))
-            .build();
-      }
-    };
-
-    abstract EstablishWorkerSessionResponse command(
-        WorkerIdentity target, Duration limit, List<VariantJob> listed);
-
-    void pause(Connection connection, Duration limit, VariantJob... listed) {
-      connection.deliver(command(connection.registration().getWorker(), limit, List.of(listed)));
-    }
-
-    Reason other() {
-      return this == SEEK_WAITS ? FAR_AHEAD : SEEK_WAITS;
-    }
-  }
-
   /** How a job attempt of a server instance ends, once the worker no longer runs it. */
   private enum AttemptEnd {
     THE_SERVER_STOPS_IT {
@@ -553,44 +504,6 @@ class TranscodeWorkerPauseReasonTest {
 
     abstract void trigger(Connection connection, VariantJob job, ScriptedProcess ffmpeg)
         throws InterruptedException;
-  }
-
-  /** A place where the first thread that arrives waits until the test opens it. */
-  private static final class Gate {
-
-    private final AtomicBoolean passed = new AtomicBoolean();
-    private final CountDownLatch arrived = new CountDownLatch(1);
-    private final CountDownLatch opened = new CountDownLatch(1);
-
-    static Gate standingOpen() {
-      var gate = new Gate();
-      gate.open();
-      return gate;
-    }
-
-    void pass() {
-      if (passed.getAndSet(true)) {
-        return;
-      }
-
-      arrived.countDown();
-      try {
-        opened.await();
-      } catch (InterruptedException interruption) {
-        Thread.currentThread().interrupt();
-        throw new AssertionError("Interrupted at the closed gate", interruption);
-      }
-    }
-
-    void awaitArrival() throws InterruptedException {
-      assertThat(arrived.await(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS))
-          .as("a thread reached the gate")
-          .isTrue();
-    }
-
-    void open() {
-      opened.countDown();
-    }
   }
 
   /**
