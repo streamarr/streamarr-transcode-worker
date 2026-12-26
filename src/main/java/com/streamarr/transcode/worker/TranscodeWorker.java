@@ -531,19 +531,28 @@ public final class TranscodeWorker implements AutoCloseable {
       return beginInItsPlace(start);
     }
 
-    return leftVariantThatMakesRoomFor(start)
-        .map(leaving -> waitForItsRoom(start, leaving))
+    return roomFor(start)
+        .map(room -> waitForRoom(start, room))
         .orElseGet(() -> refuseForWantOfAPlace(start));
+  }
+
+  // Guarded by this monitor. A player that seeks twice at once stops the start that waits and sends
+  // another, which takes the room that is already on its way instead of a second left variant's.
+  private Optional<Room> roomFor(VariantStart start) {
+    if (!start.mayStopLeftVariant() || !isOpen(start.session())) {
+      return Optional.empty();
+    }
+
+    return rooms.stream()
+        .filter(room -> room.isFreeFor(start))
+        .findAny()
+        .or(() -> leftVariantThatMakesRoomFor(start).map(this::beginToMakeRoom));
   }
 
   // Guarded by this monitor. Of the left variants that do the work that the start needs, the one of
   // the start's own stream session goes first. Another stream session keeps its left variant until
   // the variant that its player asks for runs.
   private Optional<ActiveAttempt> leftVariantThatMakesRoomFor(VariantStart start) {
-    if (!start.mayStopLeftVariant() || !isOpen(start.session())) {
-      return Optional.empty();
-    }
-
     var candidates =
         activeAttempts.values().stream().filter(attempt -> attempt.canMakeRoomFor(start)).toList();
     return candidates.stream()
@@ -553,21 +562,28 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   // Guarded by this monitor. The left variant's place passes to its room in the step that chooses
-  // the left variant, so no other start can get it. A seek can wait for the start from now on.
-  private AttemptStart waitForItsRoom(VariantStart start, ActiveAttempt leaving) {
-    log.info(
-        "Stopping left variant job attempt {} to make room for job attempt {}",
-        leaving.start().jobAttemptId(),
-        start.jobAttemptId());
-    var room = new Room(leaving, start);
+  // the left variant, so no other start can get it.
+  private Room beginToMakeRoom(ActiveAttempt leaving) {
+    log.info("Stopping left variant job attempt {} to make room", leaving.start().jobAttemptId());
+    var room = new Room(leaving);
     rooms.add(room);
     claim(leaving);
+    runBeforeClose("make-room-" + leaving.start().jobAttemptId(), () -> makeRoom(room));
+    return room;
+  }
+
+  // Guarded by this monitor. A seek can wait for the start from now on.
+  private AttemptStart waitForRoom(VariantStart start, Room room) {
+    log.info(
+        "Job attempt {} waits until left variant job attempt {} has made room",
+        start.jobAttemptId(),
+        room.leaving().start().jobAttemptId());
+    room.waiting = Optional.of(start);
     start.described().ifPresent(pauses::add);
     roomTimer.schedule(
         () -> refuseAfterTheLongestWait(start),
         LONGEST_WAIT_FOR_ROOM.toNanos(),
         TimeUnit.NANOSECONDS);
-    runBeforeClose("make-room-" + leaving.start().jobAttemptId(), () -> makeRoom(room));
     return new WaitsForRoom();
   }
 
@@ -1992,15 +2008,18 @@ public final class TranscodeWorker implements AutoCloseable {
 
     private final ActiveAttempt leaving;
     // Empty once the start no longer waits.
-    private Optional<VariantStart> waiting;
+    private Optional<VariantStart> waiting = Optional.empty();
 
-    private Room(ActiveAttempt leaving, VariantStart waiting) {
+    private Room(ActiveAttempt leaving) {
       this.leaving = leaving;
-      this.waiting = Optional.of(waiting);
     }
 
     private ActiveAttempt leaving() {
       return leaving;
+    }
+
+    private boolean isFreeFor(VariantStart start) {
+      return waiting.isEmpty() && leaving.start().work() == start.work();
     }
 
     // Returns the start whose wait ended, when one still waited.

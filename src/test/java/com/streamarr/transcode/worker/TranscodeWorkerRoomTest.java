@@ -523,6 +523,47 @@ class TranscodeWorkerRoomTest {
 
   @Test
   @DisplayName(
+      "Should give the room to the next start when the start that it was made for stops waiting")
+  void shouldGiveTheRoomToTheNextStartWhenTheStartThatItWasMadeForStopsWaiting() throws Exception {
+    try (var _ = startedWorker(2)) {
+      startDescribed(second(), left, neededVariant());
+      startDescribed(second(), slowlyLeft, leftVariant());
+      startThatMayStopALeftVariant(first(), needed);
+      describe(second(), left, leftVariant().setRevision(2));
+      stopVariant(first(), needed);
+
+      startThatMayStopALeftVariant(first(), next);
+
+      processOf(slowlyLeft).exit();
+      awaitStarted(first(), next);
+      assertThat(processOf(left).isAlive()).isTrue();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should let the next start wait 5 s of its own when it takes the room of a start that stopped"
+          + " waiting")
+  void shouldLetTheNextStartWait5SOfItsOwnWhenItTakesTheRoomOfAStartThatStoppedWaiting()
+      throws Exception {
+    try (var _ = startedWorker(1)) {
+      startDescribed(second(), slowlyLeft, leftVariant());
+      startThatMayStopALeftVariant(first(), needed);
+      runtime.roomTimer().advance(Duration.ofSeconds(4));
+      stopVariant(first(), needed);
+      startThatMayStopALeftVariant(first(), next);
+
+      runtime.roomTimer().advance(LONGEST_WAIT.minusNanos(1));
+      assertThat(first().events()).noneMatch(event -> isAbout(event, next));
+      runtime.roomTimer().advance(Duration.ofNanos(1));
+
+      assertRefused(first(), next, ENCODE_CAP_REACHED);
+      processOf(slowlyLeft).exit();
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should have a free place when the server answers the report of a left variant's stop with"
           + " another start")
   void shouldHaveAFreePlaceWhenTheServerAnswersTheReportOfALeftVariantsStopWithAnotherStart()
