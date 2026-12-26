@@ -169,6 +169,50 @@ public final class SegmentIntervals {
     return shortest;
   }
 
+  /**
+   * The longest interval from segment {@code number} to the last of {@code segmentCount} segments;
+   * zero when none is left. A last segment that runs to the end of the media counts as one period,
+   * since the job does not say where it ends.
+   */
+  public Duration longestIntervalFrom(int number, int segmentCount) {
+    var last = segmentCount - 1;
+    if (number > last) {
+      return Duration.ZERO;
+    }
+
+    return longer(lengthOfLastSegment(last), longestIntervalBetween(number, last));
+  }
+
+  private Duration lengthOfLastSegment(int last) {
+    var start = startTimeOf(last).truncatedToNanoseconds();
+    return endTimeOf(last)
+        .map(end -> end.truncatedToNanoseconds().minus(start))
+        .orElseGet(() -> Duration.ofSeconds(periodSeconds));
+  }
+
+  // The longest interval of the segments before the last one, each of which ends where the next one
+  // starts.
+  private Duration longestIntervalBetween(int first, int last) {
+    if (first == last) {
+      return Duration.ZERO;
+    }
+
+    if (isPlainGrid()) {
+      return Duration.ofSeconds(periodSeconds);
+    }
+
+    var longest = 0L;
+    for (var index = first; index < last; index++) {
+      longest = Math.max(longest, starts[index + 1] - starts[index]);
+    }
+
+    return new MediaTime(longest, startTimeBase).truncatedToNanoseconds();
+  }
+
+  private static Duration longer(Duration first, Duration second) {
+    return first.compareTo(second) > 0 ? first : second;
+  }
+
   // Throws ArithmeticException rather than wrap when the tick does not fit a long.
   private static long firstTickAtOrAfter(long start, TimeBase timeBase, long timescale) {
     return new MediaTime(start, timeBase).ceilIn(new TimeBase(1, timescale));
@@ -197,7 +241,7 @@ public final class SegmentIntervals {
    * listed segment, the advertised end, where its media ends; empty when that segment runs to the
    * end of the media, and for a number past the list.
    */
-  Optional<MediaTime> endTimeOf(long number) {
+  public Optional<MediaTime> endTimeOf(long number) {
     if (isPlainGrid() || number + 1 < starts.length) {
       return Optional.of(limitToAdvertisedEnd(startTimeOf(number + 1)));
     }
