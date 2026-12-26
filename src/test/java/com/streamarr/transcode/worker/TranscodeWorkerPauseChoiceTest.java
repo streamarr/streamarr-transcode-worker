@@ -372,6 +372,7 @@ class TranscodeWorkerPauseChoiceTest {
     return Stream.of(
         Arguments.of("no position", neededVariant()),
         Arguments.of("no description", JobAttemptDescription.newBuilder()),
+        Arguments.of("revision 0", pausedAt(Duration.ZERO).setRevision(0)),
         Arguments.of(
             "no purpose",
             pausedAt(Duration.ZERO).setPurpose(JobAttemptPurpose.JOB_ATTEMPT_PURPOSE_UNSPECIFIED)),

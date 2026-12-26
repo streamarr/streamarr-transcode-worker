@@ -24,7 +24,19 @@ record AttemptDescription(
   private static final long LONGEST_SECONDS = 315_576_000_000L;
   private static final int NANOS_PER_SECOND = 1_000_000_000;
 
+  // Every description that counts has a higher revision.
+  private static final AttemptDescription NOTHING_DESCRIBED =
+      AttemptDescription.builder()
+          .purpose(JobAttemptPurpose.JOB_ATTEMPT_PURPOSE_UNSPECIFIED)
+          .viewerPosition(Optional.empty())
+          .build();
+
+  /** A description with revision 0 says nothing, like a start without one. */
   static AttemptDescription of(@NonNull JobAttemptDescription described, long receivedAtNanos) {
+    if (described.getRevision() == 0) {
+      return NOTHING_DESCRIBED;
+    }
+
     return AttemptDescription.builder()
         .revision(described.getRevision())
         .purpose(described.getPurpose())

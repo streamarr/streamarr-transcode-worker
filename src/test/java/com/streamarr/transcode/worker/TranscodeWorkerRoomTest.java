@@ -333,6 +333,35 @@ class TranscodeWorkerRoomTest {
   }
 
   @Test
+  @DisplayName("Should keep a job attempt running when its description has revision 0")
+  void shouldKeepAJobAttemptRunningWhenItsDescriptionHasRevision0() throws Exception {
+    try (var _ = startedWorker(1)) {
+      startDescribed(second(), left, leftVariant().setRevision(0));
+
+      startThatMayStopALeftVariant(first(), needed);
+
+      assertRefused(first(), needed, ENCODE_CAP_REACHED);
+      assertThat(processOf(left).isAlive()).isTrue();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should stop a left variant when a description with a positive revision follows one with"
+          + " revision 0")
+  void shouldStopALeftVariantWhenADescriptionWithAPositiveRevisionFollowsOneWithRevision0()
+      throws Exception {
+    try (var _ = startedWorker(1)) {
+      startDescribed(second(), left, neededVariant().setRevision(0));
+      describe(second(), left, leftVariant().setRevision(1));
+
+      startThatMayStopALeftVariant(first(), needed);
+
+      assertThat(awaitStopReason(second(), left)).isEqualTo(MADE_ROOM);
+    }
+  }
+
+  @Test
   @DisplayName(
       "Should keep a job attempt running when its server instance does not describe its job"
           + " attempts")
