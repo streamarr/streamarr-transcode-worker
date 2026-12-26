@@ -228,8 +228,8 @@ class TranscodeWorkerRoomTest {
   void shouldStopTheLeftVariantOfTheStartsOwnStreamSessionWhenAnotherOneCouldMakeRoomToo(
       boolean ownIdComesFirst) throws Exception {
     // The worker may look at its job attempts in the order of their ids, so each comes first once.
-    var own = ownIdComesFirst ? withId(1) : withId(2);
-    var another = ownIdComesFirst ? withId(2) : withId(1);
+    var own = withId(ownIdComesFirst ? 1 : 2);
+    var another = withId(ownIdComesFirst ? 2 : 1);
     try (var _ = startedWorker(2)) {
       startWithViewerStatus(first(), own, leftVariant());
       startWithViewerStatus(second(), another, leftVariant());
@@ -627,6 +627,7 @@ class TranscodeWorkerRoomTest {
       processOf(slowlyLeft).exit();
 
       awaitStarted(second(), next);
+      assertThat(processOf(next).isAlive()).isTrue();
     }
   }
 

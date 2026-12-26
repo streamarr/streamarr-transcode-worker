@@ -4,6 +4,7 @@ import com.streamarr.transcode.engine.Producer;
 import com.streamarr.transcode.worker.StoredMedia.Lead;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.Getter;
 import lombok.NonNull;
 import lombok.experimental.Accessors;
@@ -18,8 +19,8 @@ final class TrackedAttempt {
 
   private final UUID jobAttemptId;
   private final PauseSource source;
-  // Volatile, so that the worker reads it without the pauses' monitor when it makes room.
-  private volatile ReceivedViewerStatus viewerStatus;
+  // Atomic, because the worker reads it without the pauses' monitor when it makes room.
+  private final AtomicReference<ReceivedViewerStatus> viewerStatus;
   // Empty until the job attempt has started FFmpeg.
   private Optional<RunningAttempt> running = Optional.empty();
 
@@ -29,11 +30,15 @@ final class TrackedAttempt {
       @NonNull ReceivedViewerStatus viewerStatus) {
     this.jobAttemptId = jobAttemptId;
     this.source = source;
-    this.viewerStatus = viewerStatus;
+    this.viewerStatus = new AtomicReference<>(viewerStatus);
+  }
+
+  ReceivedViewerStatus viewerStatus() {
+    return viewerStatus.get();
   }
 
   void updateViewerStatus(ReceivedViewerStatus next) {
-    viewerStatus = next;
+    viewerStatus.set(next);
   }
 
   void run(RunningAttempt started) {
@@ -46,12 +51,13 @@ final class TrackedAttempt {
    * the viewer is or what the job attempt is for.
    */
   Optional<Lead> leadAt(long nowNanos) {
-    if (viewerStatus.seekWaits() || !viewerStatus.hasKnownPurpose()) {
+    var status = viewerStatus();
+    if (status.seekWaits() || !status.hasKnownPurpose()) {
       return Optional.empty();
     }
 
     return running.flatMap(attempt ->
-        viewerStatus
+        status
             .viewerPosition()
             .flatMap(position -> attempt.storedMedia().leadOver(position, nowNanos)));
   }

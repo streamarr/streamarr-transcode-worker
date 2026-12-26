@@ -886,20 +886,6 @@ public final class TranscodeWorker implements AutoCloseable {
         failure);
   }
 
-  // Opens the upload call, with the worker session and the worker named in the metadata, while
-  // the metadata's attempt is still active in this session.
-  private synchronized BlockingClientCall<UploadSegmentRequest, UploadSegmentResponse> openUpload(
-      WorkerSession uploading, SegmentUploadMetadata.Builder metadata, Context stop) {
-    if (uploading.requests == null
-        || !activeAttempts.containsKey(fromProto(metadata.getJobAttemptId()))) {
-      throw new WorkerJobException("Job attempt is no longer active");
-    }
-
-    metadata.setWorkerSessionId(uploading.accepted.getWorkerSessionId()).setWorker(identity());
-    return uploading.openWithTheUploadDeadline(
-        stop, TranscodeWorkerServiceBlockingV2Stub::uploadSegment);
-  }
-
   // Reports how far each active attempt's output has reached since its previous report, so the
   // server sees progress inside a long merged segment before it closes. An attempt leaves the
   // active attempts under this monitor before its outcome is reported, so no report follows it.
@@ -1542,12 +1528,9 @@ public final class TranscodeWorker implements AutoCloseable {
 
     private ServerDelivery(VariantStart start) {
       this.start = start;
-      var dispatching = start.session();
       uploader =
           new SegmentUploader(
-              configuration.uploadDeadline(),
-              dispatching.uploadLimit::get,
-              (metadata, stop) -> openUpload(dispatching, metadata, stop));
+              configuration.uploadDeadline(), start.session().uploadLimit::get, this::openUpload);
     }
 
     @Override
@@ -1563,6 +1546,23 @@ public final class TranscodeWorker implements AutoCloseable {
     public void delivered(ProducedSegment segment) {
       if (segment instanceof ProducedSegment.Media media) {
         start.trackedAttempt().ifPresent(tracked -> pauses.stored(tracked, media.sequenceNumber()));
+      }
+    }
+
+    // Opens the upload call, with the worker session and the worker named in the metadata, while
+    // the metadata's attempt is still active in this session.
+    private BlockingClientCall<UploadSegmentRequest, UploadSegmentResponse> openUpload(
+        SegmentUploadMetadata.Builder metadata, Context stop) {
+      var uploading = start.session();
+      synchronized (TranscodeWorker.this) {
+        if (uploading.requests == null
+            || !activeAttempts.containsKey(fromProto(metadata.getJobAttemptId()))) {
+          throw new WorkerJobException("Job attempt is no longer active");
+        }
+
+        metadata.setWorkerSessionId(uploading.accepted.getWorkerSessionId()).setWorker(identity());
+        return uploading.openWithTheUploadDeadline(
+            stop, TranscodeWorkerServiceBlockingV2Stub::uploadSegment);
       }
     }
   }
