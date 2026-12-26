@@ -78,9 +78,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The pauses that the worker chooses itself, for two server instances that send viewer status. The
- * same clock moves the worker, its producers and their time limits, and each media segment of a job
- * attempt lasts 6 s. The timeout abandons the test's thread, because an interrupt ends no wait for
- * a monitor.
+ * same clock moves the worker, its producers and their time limits. A media segment lasts 6 s
+ * unless a test chooses another length. The timeout abandons the test's thread, because an
+ * interrupt ends no wait for a monitor.
  */
 @Tag("UnitTest")
 @DisplayName("Transcode Worker Pause Choice Tests")
@@ -635,6 +635,80 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
+      "Should leave a held job attempt's viewer the hold limit, the margin and a target segment when"
+          + " the low mark is shorter")
+  void shouldLeaveAHeldJobAttemptsViewerTheLimitTheMarginAndATargetSegmentWhenTheLowMarkIsShorter()
+      throws Exception {
+    var longSegments = withTargetSegmentDuration(ofFirst, 12);
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startAndStore(first(), longSegments, 2);
+
+      storeWhatPauses(first(), longSegments);
+
+      assertPausedForExactly(Duration.ofSeconds(36 - (3 + 3 + 12)), ofFirst);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should add the excess of a longer media segment to the low mark when the mark covers a target"
+          + " segment")
+  void shouldAddTheExcessOfALongerMediaSegmentToTheLowMarkWhenTheMarkCoversATargetSegment()
+      throws Exception {
+    var merged =
+        withSegmentStarts(withTargetSegmentDuration(ofFirst, 12), List.of(0L, 12L, 24L, 36L, 42L));
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startAndStore(first(), merged, 3);
+      assertThat(isPaused(ofFirst)).as("a lead of 36 s does not exceed 30 + 6 s").isFalse();
+
+      storeWhatPauses(first(), merged);
+
+      assertPausedForExactly(Duration.ofSeconds(42 - (3 + 3 + 12 + 6)), ofFirst);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should run a held job attempt when its viewer stands still at the low mark that applies to"
+          + " it")
+  void shouldRunAHeldJobAttemptWhenItsViewerStandsStillAtTheLowMarkThatAppliesToIt()
+      throws Exception {
+    var longSegments = withTargetSegmentDuration(ofFirst, 12);
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startAndStore(first(), longSegments, 2);
+      storeWhatPauses(first(), longSegments);
+
+      updateViewerStatus(
+          first(), longSegments, pausedAt(Duration.ofSeconds(36 - (3 + 3 + 12))).setRevision(2));
+
+      assertThat(isPaused(ofFirst)).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold a job attempt back only above the low mark that applies to it when the high mark"
+          + " is lower")
+  void shouldHoldAJobAttemptBackOnlyAboveTheLowMarkThatAppliesToItWhenTheHighMarkIsLower()
+      throws Exception {
+    var longSegments = withTargetSegmentDuration(ofFirst, 24);
+    var lowerMarks =
+        PauseSettings.builder()
+            .holdBackHighWater(Duration.ofSeconds(20))
+            .holdBackLowWater(Duration.ofSeconds(12))
+            .build();
+    try (var _ = startedWorker(lowerMarks)) {
+      startAndStore(first(), longSegments, 1);
+      assertThat(isPaused(ofFirst)).as("a lead of 24 s does not exceed 3 + 3 + 24 s").isFalse();
+
+      storeWhatPauses(first(), longSegments);
+
+      assertPausedForExactly(Duration.ofSeconds(48 - (3 + 3 + 24)), ofFirst);
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should hold a job attempt back until its viewer plays on when the viewer stands still")
   void shouldHoldAJobAttemptBackUntilItsViewerPlaysOnWhenTheViewerStandsStill() throws Exception {
     try (var _ = startedWorker(LOW_MARKS)) {
@@ -906,7 +980,7 @@ class TranscodeWorkerPauseChoiceTest {
     return worker.toBuilder().setBootId(toProto(UUID.randomUUID()));
   }
 
-  // The viewer plays from the start, so each stored media segment adds 6 s to the lead.
+  // The viewer plays from the start, so each stored media segment adds its length to the lead.
   private void startAndStore(Connection connection, VariantJob job, int mediaSegments)
       throws InterruptedException {
     startWithViewerStatus(connection, job, playingFrom(Duration.ZERO));
@@ -943,6 +1017,15 @@ class TranscodeWorkerPauseChoiceTest {
         .addAllSegmentStartTicks(starts)
         .setSegmentStartTimeBase(WHOLE_SECONDS)
         .setAdvertisedEnd(ProtoDuration.protoDuration(Duration.ofSeconds(60)));
+    return job.build();
+  }
+
+  // A copy of 60 s whose media segments each last this many seconds, except a shorter last one.
+  private static VariantJob withTargetSegmentDuration(VariantJob copy, int seconds) {
+    var job = copy.toBuilder();
+    job.getExecutionBuilder()
+        .setTargetSegmentDurationSeconds(seconds)
+        .setMediaSegmentCount(Math.ceilDiv(60, seconds));
     return job.build();
   }
 
