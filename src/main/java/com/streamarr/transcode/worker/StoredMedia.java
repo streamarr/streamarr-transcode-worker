@@ -4,6 +4,7 @@ import com.streamarr.transcode.engine.SegmentIntervals;
 import com.streamarr.transcode.engine.TranscodeRequest;
 import java.time.Duration;
 import java.util.Optional;
+import lombok.Builder;
 import lombok.NonNull;
 
 /**
@@ -14,6 +15,7 @@ final class StoredMedia {
 
   private final SegmentIntervals intervals;
   private final int mediaSegmentCount;
+  private final Duration targetSegmentDuration;
   private final Duration start;
   private Duration end;
   private Duration longestSegmentAhead;
@@ -21,6 +23,7 @@ final class StoredMedia {
   StoredMedia(@NonNull TranscodeRequest request) {
     intervals = request.segmentIntervals();
     mediaSegmentCount = request.mediaSegmentCount();
+    targetSegmentDuration = Duration.ofSeconds(request.targetSegmentDuration());
     var firstSegment = request.startSequenceNumber();
     start = intervals.startTimeOf(firstSegment).truncatedToNanoseconds();
     end = start;
@@ -48,7 +51,12 @@ final class StoredMedia {
       return Optional.empty();
     }
 
-    return Optional.of(new Lead(end.minus(position), longestSegmentAhead));
+    return Optional.of(
+        Lead.builder()
+            .stored(end.minus(position))
+            .longestSegmentAhead(longestSegmentAhead)
+            .targetSegmentDuration(targetSegmentDuration)
+            .build());
   }
 
   /**
@@ -56,5 +64,16 @@ final class StoredMedia {
    * viewer is past it, and the longest media segment that the job attempt has still to store, zero
    * once none is left.
    */
-  record Lead(@NonNull Duration stored, @NonNull Duration longestSegmentAhead) {}
+  @Builder
+  record Lead(
+      @NonNull Duration stored,
+      @NonNull Duration longestSegmentAhead,
+      @NonNull Duration targetSegmentDuration) {
+
+    /** What the longest media segment ahead lasts longer than the target; zero when none does. */
+    Duration longerThanTheTarget() {
+      var longer = longestSegmentAhead.minus(targetSegmentDuration);
+      return longer.isPositive() ? longer : Duration.ZERO;
+    }
+  }
 }

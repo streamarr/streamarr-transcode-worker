@@ -62,6 +62,10 @@ record AttemptDescription(
     return Long.compareUnsigned(revision, other.revision) > 0;
   }
 
+  boolean saysThatTheViewerPlaysOn() {
+    return viewerPosition.filter(position -> position.movement() == Movement.ADVANCES).isPresent();
+  }
+
   /** Whether the server said what the job attempt is for, in words that this worker knows. */
   boolean hasKnownPurpose() {
     return switch (purpose) {

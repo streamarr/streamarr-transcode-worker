@@ -128,7 +128,12 @@ final class JobAttemptPauses implements AutoCloseable {
         described.values().stream()
             .map(DescribedAttempt::description)
             .anyMatch(AttemptDescription::seekWaits);
-    described.values().forEach(attempt -> chooseForASeek(attempt, seekWaits));
+    described
+        .values()
+        .forEach(attempt -> {
+          chooseForASeek(attempt, seekWaits);
+          chooseToHoldBack(attempt);
+        });
   }
 
   // Guarded by this monitor. A job attempt that already pauses needs only the lead for what is left
@@ -137,13 +142,26 @@ final class JobAttemptPauses implements AutoCloseable {
     var own = new ListedAttempt(ownChoice, PauseReason.SEEK_WAITS, attempt.jobAttemptId());
     var current = Optional.ofNullable(pauses.get(own));
     var pause = current.flatMap(Pause::remaining).orElseGet(leadRules::longestPauseForASeek);
-    var givesWay = seekWaits && !attempt.description().seekWaits();
-    if (givesWay && leadRules.canPauseForASeek(attempt, pause, clock.nanoTime())) {
+    if (seekWaits && leadRules.canPauseForASeek(attempt, pause, clock.nanoTime())) {
       pauseUntil(own, pause);
       return;
     }
 
     current.ifPresent(_ -> end(own));
+  }
+
+  // Guarded by this monitor.
+  private void chooseToHoldBack(DescribedAttempt attempt) {
+    var own = new ListedAttempt(ownChoice, PauseReason.FAR_AHEAD, attempt.jobAttemptId());
+    var current = pauses.get(own);
+    if (current == null) {
+      leadRules.holdBack(attempt, clock.nanoTime()).ifPresent(limit -> pauseUntil(own, limit));
+      return;
+    }
+
+    leadRules
+        .keepHoldingBack(attempt, clock.nanoTime())
+        .ifPresentOrElse(limit -> moveTimeLimit(own, current, limit), () -> end(own));
   }
 
   // Guarded by this monitor.
@@ -246,6 +264,11 @@ final class JobAttemptPauses implements AutoCloseable {
       return;
     }
 
+    moveTimeLimit(listed, current, limit);
+  }
+
+  // Guarded by this monitor.
+  private void moveTimeLimit(ListedAttempt listed, Pause current, ReleaseDelay limit) {
     current.release().cancel(false);
     schedule(listed, current.producer(), limit);
   }

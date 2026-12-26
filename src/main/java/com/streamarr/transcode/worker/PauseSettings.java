@@ -10,18 +10,27 @@ import lombok.NonNull;
  * @param seekPriorityHoldLimit how long a job attempt pauses for a seek at most
  * @param seekPriorityPositionMargin the lead that a job attempt keeps after such a pause and its
  *     next media segment, because a viewer can be further than the worker knows
+ * @param holdBackHighWater the lead above which the worker holds a job attempt back
+ * @param holdBackLowWater the lead down to which the worker keeps a held job attempt back
  */
 @Builder
 public record PauseSettings(
-    @NonNull Duration seekPriorityHoldLimit, @NonNull Duration seekPriorityPositionMargin) {
+    @NonNull Duration seekPriorityHoldLimit,
+    @NonNull Duration seekPriorityPositionMargin,
+    @NonNull Duration holdBackHighWater,
+    @NonNull Duration holdBackLowWater) {
 
   static final Duration DEFAULT_SEEK_PRIORITY_HOLD_LIMIT = Duration.ofSeconds(3);
   static final Duration DEFAULT_SEEK_PRIORITY_POSITION_MARGIN = Duration.ofSeconds(3);
+  static final Duration DEFAULT_HOLD_BACK_HIGH_WATER = Duration.ofSeconds(60);
+  static final Duration DEFAULT_HOLD_BACK_LOW_WATER = Duration.ofSeconds(30);
 
   /** A builder that keeps each default that the caller does not change. */
   public static PauseSettingsBuilder builder() {
     return new PauseSettingsBuilder()
         .seekPriorityHoldLimit(DEFAULT_SEEK_PRIORITY_HOLD_LIMIT)
-        .seekPriorityPositionMargin(DEFAULT_SEEK_PRIORITY_POSITION_MARGIN);
+        .seekPriorityPositionMargin(DEFAULT_SEEK_PRIORITY_POSITION_MARGIN)
+        .holdBackHighWater(DEFAULT_HOLD_BACK_HIGH_WATER)
+        .holdBackLowWater(DEFAULT_HOLD_BACK_LOW_WATER);
   }
 }

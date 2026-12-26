@@ -41,11 +41,11 @@ final class DescribedAttempt {
 
   /**
    * The job attempt's lead over its viewer at this reading of the clock. Empty while the job
-   * attempt does not run, and when its server instance does not say where the viewer is or what the
-   * job attempt is for.
+   * attempt does not run or a seek waits for it, and when its server instance does not say where
+   * the viewer is or what the job attempt is for.
    */
   Optional<Lead> leadAt(long nowNanos) {
-    if (!description.hasKnownPurpose()) {
+    if (description.seekWaits() || !description.hasKnownPurpose()) {
       return Optional.empty();
     }
 

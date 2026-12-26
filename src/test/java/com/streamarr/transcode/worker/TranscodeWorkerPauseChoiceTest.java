@@ -61,6 +61,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -73,13 +74,19 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 @Tag("UnitTest")
 @DisplayName("Transcode Worker Pause Choice Tests")
-@Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+@Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class TranscodeWorkerPauseChoiceTest {
 
   private static final InetSocketAddress FIRST_INSTANCE = serverInstance(1);
   private static final InetSocketAddress SECOND_INSTANCE = serverInstance(2);
   private static final Duration HOLD_LIMIT = Duration.ofSeconds(3);
   private static final Duration FAR_POSITION = Duration.ofMinutes(30);
+  // Marks that the recording's ten whole media segments can pass.
+  private static final PauseSettings LOW_MARKS =
+      PauseSettings.builder()
+          .holdBackHighWater(Duration.ofSeconds(30))
+          .holdBackLowWater(Duration.ofSeconds(12))
+          .build();
   private static final Fraction WHOLE_SECONDS =
       Fraction.newBuilder().setNumerator(1).setDenominator(1).build();
 
@@ -137,9 +144,7 @@ class TranscodeWorkerPauseChoiceTest {
       store(second(), ofSecond, 2);
       assertThat(isPaused(ofSecond)).as("a lead of 12 s is not longer than 12 s").isFalse();
 
-      second().acknowledgeNextUpload(ofSecond.getJobAttemptId());
-
-      processOf(ofSecond).awaitPauseBySignal();
+      storeWhatPauses(second(), ofSecond);
     }
   }
 
@@ -174,8 +179,7 @@ class TranscodeWorkerPauseChoiceTest {
       assertPausedForExactly(HOLD_LIMIT, ofSecond);
       time.advance(HOLD_LIMIT);
       storeTheUploadThatBeganBeforeThePauseEnded(second(), ofSecond);
-      second().acknowledgeNextUpload(ofSecond.getJobAttemptId());
-      processOf(ofSecond).awaitPauseBySignal();
+      storeWhatPauses(second(), ofSecond);
       time.advance(Duration.ofSeconds(2));
       assertThat(isPaused(ofSecond)).isTrue();
       describe(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(2));
@@ -292,10 +296,11 @@ class TranscodeWorkerPauseChoiceTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("descriptionsWithoutALead")
-  @DisplayName("Should never pause a job attempt for a seek when its viewer's lead is unknown")
-  void shouldNeverPauseAJobAttemptForASeekWhenItsViewersLeadIsUnknown(
+  @DisplayName(
+      "Should neither pause a job attempt for a seek nor hold it back when its lead is unknown")
+  void shouldNeitherPauseAJobAttemptForASeekNorHoldItBackWhenItsLeadIsUnknown(
       String missing, JobAttemptDescription.Builder description) throws Exception {
-    try (var _ = startedWorker()) {
+    try (var _ = startedWorker(LOW_MARKS)) {
       startDescribed(second(), ofSecond, description);
       store(second(), ofSecond, 6);
 
@@ -346,22 +351,15 @@ class TranscodeWorkerPauseChoiceTest {
   @DisplayName(
       "Should keep a job attempt's next long media segment in its lead when it pauses for a seek")
   void shouldKeepAJobAttemptsNextLongMediaSegmentInItsLeadWhenItPausesForASeek() throws Exception {
-    var merged = ofSecond.toBuilder();
-    merged
-        .getExecutionBuilder()
-        .setMediaSegmentCount(6)
-        .addAllSegmentStartTicks(List.of(0L, 6L, 12L, 18L, 24L, 36L))
-        .setSegmentStartTimeBase(WHOLE_SECONDS)
-        .setAdvertisedEnd(ProtoDuration.protoDuration(Duration.ofSeconds(42)));
+    var merged = withSegmentStarts(ofSecond, List.of(0L, 6L, 12L, 18L, 24L, 36L, 42L, 48L, 54L));
     try (var _ = startedWorker()) {
       startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
-      startDescribed(second(), merged.build(), pausedAt(Duration.ZERO));
+      startDescribed(second(), merged, pausedAt(Duration.ZERO));
 
-      store(second(), merged.build(), 3);
+      store(second(), merged, 3);
 
       assertThat(isPaused(ofSecond)).as("18 s of lead before a segment of 12 s").isFalse();
-      second().acknowledgeNextUpload(ofSecond.getJobAttemptId());
-      processOf(ofSecond).awaitPauseBySignal();
+      storeWhatPauses(second(), ofSecond);
     }
   }
 
@@ -472,14 +470,154 @@ class TranscodeWorkerPauseChoiceTest {
       storeTheUploadThatBeganBeforeThePauseEnded(second(), ofSecond);
       store(second(), ofSecond, 1);
       assertThat(isPaused(ofSecond)).as("it has run for 1 s after a pause of 3 s").isFalse();
-      first().acknowledgeNextUpload(otherOfFirst.getJobAttemptId());
-      processOf(otherOfFirst).awaitPauseBySignal();
+      storeWhatPauses(first(), otherOfFirst);
 
       time.advance(HOLD_LIMIT);
 
       assertThat(isPaused(otherOfFirst)).isFalse();
       assertThat(isPaused(ofSecond)).isTrue();
     }
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold a job attempt back until its viewer is at the low mark when its lead exceeds the"
+          + " high mark")
+  void shouldHoldAJobAttemptBackUntilItsViewerIsAtTheLowMarkWhenItsLeadExceedsTheHighMark()
+      throws Exception {
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startAndStore(first(), ofFirst, 5);
+      assertThat(isPaused(ofFirst)).as("a lead of 30 s does not exceed 30 s").isFalse();
+
+      storeWhatPauses(first(), ofFirst);
+      assertPausedForExactly(Duration.ofSeconds(36 - 12), ofFirst);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold a job attempt back again when its lead exceeds the high mark after an earlier"
+          + " hold ended")
+  void shouldHoldAJobAttemptBackAgainWhenItsLeadExceedsTheHighMarkAfterAnEarlierHoldEnded()
+      throws Exception {
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startHeldBack(first(), ofFirst);
+      time.advance(Duration.ofSeconds(36 - 12));
+      assertThat(isPaused(ofFirst)).isFalse();
+      store(first(), ofFirst, 3);
+      assertThat(isPaused(ofFirst)).as("a lead of 30 s does not exceed 30 s").isFalse();
+
+      storeWhatPauses(first(), ofFirst);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should raise both marks by what a media segment ahead lasts longer than the target when it"
+          + " holds a job attempt back")
+  void shouldRaiseBothMarksByWhatAMediaSegmentAheadLastsLongerThanTheTargetWhenItHoldsBack()
+      throws Exception {
+    var merged = withSegmentStarts(ofFirst, List.of(0L, 6L, 12L, 18L, 24L, 30L, 36L, 42L, 54L));
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startAndStore(first(), merged, 6);
+      assertThat(isPaused(ofFirst)).as("a lead of 36 s does not exceed 36 s").isFalse();
+
+      storeWhatPauses(first(), ofFirst);
+      assertPausedForExactly(Duration.ofSeconds(42 - (12 + 6)), ofFirst);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold a job attempt back until its viewer plays on when the viewer stands still")
+  void shouldHoldAJobAttemptBackUntilItsViewerPlaysOnWhenTheViewerStandsStill() throws Exception {
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startHeldBack(first(), ofFirst);
+      // A lead of 26 s, which would not hold the job attempt back if it ran.
+      describe(first(), ofFirst, pausedAt(Duration.ofSeconds(10)).setRevision(2));
+
+      time.advance(Duration.ofHours(1));
+
+      assertThat(isPaused(ofFirst)).isTrue();
+      describe(first(), ofFirst, playingFrom(Duration.ofSeconds(10)).setRevision(3));
+      assertPausedForExactly(Duration.ofSeconds(26 - 12), ofFirst);
+    }
+  }
+
+  @ParameterizedTest(name = "at {0} s: {1} s more")
+  @CsvSource({"20, 4", "4, 20", "10, 14"})
+  @DisplayName("Should move the end of a hold when a description corrects the viewer's position")
+  void shouldMoveTheEndOfAHoldWhenADescriptionCorrectsTheViewersPosition(
+      long position, long secondsUntilTheLowMark) throws Exception {
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startHeldBack(first(), ofFirst);
+      time.advance(Duration.ofSeconds(10));
+
+      describe(first(), ofFirst, playingFrom(Duration.ofSeconds(position)).setRevision(2));
+
+      assertPausedForExactly(Duration.ofSeconds(secondsUntilTheLowMark), ofFirst);
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("descriptionsThatEndAHold")
+  @DisplayName(
+      "Should run a held job attempt as soon as a description says that its viewer needs it")
+  void shouldRunAHeldJobAttemptAsSoonAsADescriptionSaysThatItsViewerNeedsIt(
+      String need, JobAttemptDescription.Builder description) throws Exception {
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startHeldBack(first(), ofFirst);
+
+      describe(first(), ofFirst, description.setRevision(2));
+
+      assertThat(isPaused(ofFirst)).isFalse();
+    }
+  }
+
+  static Stream<Arguments> descriptionsThatEndAHold() {
+    return Stream.of(
+        Arguments.of("at the low mark", pausedAt(Duration.ofSeconds(36 - 12))),
+        Arguments.of("past the stored media", playingFrom(Duration.ofSeconds(40))),
+        Arguments.of("without a position", neededVariant()),
+        Arguments.of("with a seek that waits", seekingTo(Duration.ZERO)));
+  }
+
+  @Test
+  @DisplayName(
+      "Should run a job attempt that is held back and pauses for a seek when the hold ends last")
+  void shouldRunAJobAttemptThatIsHeldBackAndPausesForASeekWhenTheHoldEndsLast() throws Exception {
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startHeldBack(first(), ofFirst);
+
+      startDescribed(second(), ofSecond, seekingTo(FAR_POSITION));
+
+      time.advance(HOLD_LIMIT);
+      describe(second(), ofSecond, playingFrom(FAR_POSITION).setRevision(2));
+      assertPausedForExactly(Duration.ofSeconds(36 - 12).minus(HOLD_LIMIT), ofFirst);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should run a job attempt that is held back and pauses for a seek when the pause for the seek"
+          + " ends last")
+  void shouldRunAJobAttemptThatIsHeldBackAndPausesForASeekWhenThePauseForTheSeekEndsLast()
+      throws Exception {
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startHeldBack(first(), ofFirst);
+      startDescribed(second(), ofSecond, seekingTo(FAR_POSITION));
+      time.advance(Duration.ofSeconds(1));
+
+      describe(first(), ofFirst, pausedAt(Duration.ofSeconds(36 - 12)).setRevision(2));
+
+      assertPausedForExactly(HOLD_LIMIT.minusSeconds(1), ofFirst);
+    }
+  }
+
+  // The viewer plays from the start, and the job attempt is held back at a lead of 36 s.
+  private void startHeldBack(Connection connection, VariantJob job) throws InterruptedException {
+    startAndStore(connection, job, 5);
+    storeWhatPauses(connection, job);
   }
 
   private void assertPausedForExactly(Duration limit, VariantJob job) {
@@ -500,6 +638,14 @@ class TranscodeWorkerPauseChoiceTest {
     store(connection, job, mediaSegments);
   }
 
+  // Stores the media segment that lets the job attempt pause. The worker already knows the
+  // description, which waits until the worker has made its whole choice and changes nothing.
+  private void storeWhatPauses(Connection connection, VariantJob job) throws InterruptedException {
+    connection.acknowledgeNextUpload(job.getJobAttemptId());
+    processOf(job).awaitPauseBySignal();
+    describe(connection, job, neededVariant());
+  }
+
   // Such a media segment does not let the job attempt pause again yet.
   private void storeTheUploadThatBeganBeforeThePauseEnded(Connection connection, VariantJob job)
       throws InterruptedException {
@@ -512,6 +658,17 @@ class TranscodeWorkerPauseChoiceTest {
     var initializationSegments = initialized.add(job.getJobAttemptId()) ? 1 : 0;
     connection.acknowledgeNextUploads(
         job.getJobAttemptId(), initializationSegments + mediaSegments);
+  }
+
+  // A copy with a media segment from each of these seconds to the next, and the last one to 60 s.
+  private static VariantJob withSegmentStarts(VariantJob copy, List<Long> starts) {
+    var job = copy.toBuilder();
+    job.getExecutionBuilder()
+        .setMediaSegmentCount(starts.size())
+        .addAllSegmentStartTicks(starts)
+        .setSegmentStartTimeBase(WHOLE_SECONDS)
+        .setAdvertisedEnd(ProtoDuration.protoDuration(Duration.ofSeconds(60)));
+    return job.build();
   }
 
   // Encodes its audio in a layout that it names, so the worker reads the source's audio first.
@@ -552,11 +709,16 @@ class TranscodeWorkerPauseChoiceTest {
   }
 
   private TranscodeWorker startedWorker() throws Exception {
+    return startedWorker(PauseSettings.builder().build());
+  }
+
+  private TranscodeWorker startedWorker(PauseSettings pauseSettings) throws Exception {
     var worker =
         workerBuilder(tempDir)
             .configuration(
                 workerConfigurationBuilder()
                     .availableSlots(4)
+                    .pauseSettings(pauseSettings)
                     .sourceNamespaces(Map.of(SOURCE_NAMESPACE_ID, tempDir))
                     .build())
             .runtime(runtime)
