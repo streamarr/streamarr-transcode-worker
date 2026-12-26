@@ -379,6 +379,25 @@ class TranscodeWorkerPauseReasonTest {
 
   @Test
   @DisplayName(
+      "Should keep a job attempt whose hold ended at its time limit running when a late list names"
+          + " it after another server instance's job attempt stopped")
+  void shouldKeepAJobAttemptWhoseHoldEndedRunningWhenALateListNamesItAfterAnotherOneStopped()
+      throws Exception {
+    try (var _ = startedWorker(launcher)) {
+      startVariant(first(), ofFirst);
+      startVariant(second(), ofSecond);
+      Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
+      timeLimits.advance(LIMIT);
+      stopVariant(second(), ofSecond);
+
+      Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
+
+      assertThat(isPaused(ofFirst)).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should hold back a job attempt that starts again when its earlier hold had ended at its time"
           + " limit")
   void shouldHoldBackAJobAttemptThatStartsAgainWhenItsEarlierHoldHadEndedAtItsTimeLimit()
