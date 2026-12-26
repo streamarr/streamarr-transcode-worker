@@ -307,6 +307,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     private volatile boolean subtitleReportAnswersWithheld;
     private volatile boolean subtitleReportCallsFailAfterTheirAnswers;
     private volatile Optional<Status> nextSubtitleReportRefusal = Optional.empty();
+    private volatile Runnable atShutdown = () -> {};
     private boolean shutdown;
 
     // The worker's upload calls and report calls run on gRPC's in-process transport, against a
@@ -853,6 +854,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       call.responses.onClose(Status.UNAVAILABLE.withDescription(description), new Metadata());
     }
 
+    /**
+     * Runs the action when the worker shuts this connection down, so while the worker holds its
+     * monitor and before it claims the job attempts of the session that ends.
+     */
+    public void runWhenTheWorkerShutsDown(Runnable action) {
+      atShutdown = action;
+    }
+
     /** From now on the session stream refuses every message, as a cancelled call does. */
     public void refuseMessages() {
       call.refusing = true;
@@ -1040,6 +1049,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     // ends as the test scripts it.
     @Override
     public ManagedChannel shutdown() {
+      atShutdown.run();
       shutdown = true;
       uploadChannel.shutdown();
       server.shutdown();
