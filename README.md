@@ -55,13 +55,29 @@ Each worker grants the server a separate capacity for each kind of work, as [ADR
 
 A bitrate scan chunk lists the packets of a run of keyframe intervals with ffprobe and reports each video and audio stream's bytes and packets in each interval ([ADR 0054](https://github.com/streamarr/streamarr-adr/blob/main/adr/0054-workers-measure-each-stream-bitrate-and-a-copy-advertises-its-measured-peak.adoc)). The worker advertises the stream measurement version whose chunks it runs, and the server sends chunks only to a worker that lists the server's version.
 
-Probes never take a playback slot, and job attempts never take a probe capacity. A job attempt that copies the video, with or without an audio encode, takes no playback slot either. The worker runs as many copies as its heap holds at up to 256 MiB of FFmpeg's output each, after the encodes' memory and a 512 MiB reserve, and refuses a copy beyond them with `JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED`, so the server can start it on another worker. A worker whose heap holds no copy refuses every copy that way. An encode beyond the slots is refused as a startup failure. The JVM sizes its heap from the container's memory limit, so a worker with more memory runs more copies. A playback probe can also use a free unit of the background probe capacity, so it never waits behind a scan.
+Probes never take a playback slot, and job attempts never take a probe capacity. A job attempt that copies the video, with or without an audio encode, takes no playback slot either. The worker runs as many copies as its heap holds at up to 256 MiB of FFmpeg's output each, after the encodes' memory and a 512 MiB reserve, and refuses a copy beyond them with `JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED`, so the server can start it on another worker. A worker whose heap holds no copy refuses every copy that way. The worker refuses an encode beyond the slots with `JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED`. A left variant can [make room](#pauses-and-room) before a refusal. The JVM sizes its heap from the container's memory limit, so a worker with more memory runs more copies. A playback probe can also use a free unit of the background probe capacity, so it never waits behind a scan.
 
 The background probe capacity grows by 1 when a probe ends while at least half of it is in use. A brake halves it when a job attempt starts, and when a job attempt produces below 2.10× real time over 15 s. A brake also halves it when the server cancels a background or playback probe at the server's probe timeout, so a busy disk lowers it while nothing plays; only a probe that started after the latest brake applies that brake, and a probe that ends at the timeout never grows the capacity. A brake for a slow job attempt or a timed-out probe waits until 15 s have passed since the previous brake. After a brake, the capacity does not grow for 30 s. A probe that started before a brake that a timed-out probe applied, and then times out too, shows congestion, because the two timed out together. From the capacity at that moment upward, the capacity then grows by 1 only once every probe that ran at its previous growth has ended, and never while a background or playback probe has run for a quarter of the probe timeout, which the worker reads from the age of that timed-out probe. The congestion clears when the capacity grows back to its maximum. Each media segment's production time leaves out the time the worker waited for an earlier upload, so the brake measures the encoder.
 
 `TRANSCODE_WORKER_SLOTS` decides how many encodes the worker runs. `TRANSCODE_WORKER_PROBE_CAPACITY` only fixes the background probe capacity and turns the adaptation off. Leave it unset unless the host's disks cannot take as many probes as its cores.
 
 Background probes, keyframe packet scans and bitrate scan chunks run at nice 19, and playback probes at the worker's own priority. While probes run, the worker logs a summary each minute, with each capacity and the brakes since the previous summary. [Developer Setup](docs/dev-setup.md#configuration) lists every setting.
+
+## Pauses and Room
+
+Several server instances can share a worker. Each one describes its job attempts: what a job attempt is for, whether a seek waits for it, and where its viewer is. The worker then chooses for all of them together, as [ADR 0137](https://github.com/streamarr/streamarr-adr/blob/main/adr/0137-the-worker-decides-which-job-attempts-pause-from-what-the-server-says-about-each-viewer.adoc) decides. A job attempt's lead is the media that it stored itself, without a gap, after its viewer's position.
+
+| What the worker does | When | Until |
+| --- | --- | --- |
+| Pauses a job attempt for a seek | A seek of any viewer waits, and the lead outlasts the longest pause, the longest media segment ahead and a margin of 3 s | The seek has its first media segment, the lead no longer suffices, or 3 s have passed |
+| Holds a job attempt back | The lead is longer than 60 s | The lead has fallen to 30 s |
+| Stops a left variant to make room | The worker is full, and a start allows it | |
+
+A job attempt whose viewer's position is unknown never pauses. After a pause for a seek, a job attempt runs for at least as long as it paused and stores a media segment before it can pause for a seek again. [Developer Setup](docs/dev-setup.md#configuration) lists the settings.
+
+A left variant makes room only for the same kind of work: an encode for an encode, and a copy for a copy. The left variant of the start's own stream session goes first. Another stream session keeps its left variant until the variant that its player asks for runs. The start then waits until the left variant's FFmpeg has exited, for at most 5 s. The worker tells the server instance that started the left variant why it stopped. When no left variant can make room, the worker refuses the start at once.
+
+A server instance that does not describe its job attempts lists the ones to pause instead. The worker obeys these lists for that instance's own job attempts and never chooses one of them itself.
 
 ## Probe Reports
 
