@@ -1446,7 +1446,7 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // Claims the attempts that the matching sessions dispatched. An attempt that is still reading its
   // audio stream ends with the read, before any report, and so does one that waits for room.
-  private synchronized List<ActiveAttempt> claimAttempts(Predicate<WorkerSession> dispatchedBy) {
+  private synchronized List<Producer> claimAttempts(Predicate<WorkerSession> dispatchedBy) {
     endWaits(start -> dispatchedBy.test(start.session()));
     var reads =
         pendingReads.entrySet().stream()
@@ -1463,7 +1463,7 @@ public final class TranscodeWorker implements AutoCloseable {
             .filter(attempt -> dispatchedBy.test(attempt.session()))
             .toList();
     attempts.forEach(this::claim);
-    return attempts;
+    return attempts.stream().map(ActiveAttempt::producer).toList();
   }
 
   // The producer records the stop while the worker still holds the attempt, so a delivery that the
@@ -1482,10 +1482,10 @@ public final class TranscodeWorker implements AutoCloseable {
         .whenComplete((outcome, _) -> withdrawFailedEncoder(attempt, outcome));
   }
 
-  // Stops the attempts' producers together and returns once every FFmpeg has exited.
-  private static void stopAll(List<ActiveAttempt> attempts) {
+  // Stops the producers together and returns once every FFmpeg has exited.
+  private static void stopAll(List<Producer> producers) {
     try (var stops = Executors.newVirtualThreadPerTaskExecutor()) {
-      attempts.forEach(attempt -> stops.execute(attempt.producer()::stop));
+      producers.forEach(producer -> stops.execute(producer::stop));
     }
   }
 
@@ -1950,9 +1950,9 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // What a session's end leaves to do without the worker monitor: stopping the session's job
   // attempts, and then the worker's exit when no session remains.
-  private record EndedSession(List<ActiveAttempt> attempts, Runnable afterStops) {}
+  private record EndedSession(List<Producer> attempts, Runnable afterStops) {}
 
-  private record ClosedSessions(List<WorkerSession> sessions, List<ActiveAttempt> attempts) {}
+  private record ClosedSessions(List<WorkerSession> sessions, List<Producer> attempts) {}
 
   // A hold limit or release time as the contract carries it, counted exactly so that none
   // overflows before the worker checks that it makes a release delay.
