@@ -20,6 +20,7 @@ import build.buf.gen.streamarr.transcode.v1.JobAttemptStarted;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptStopReason;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptStopped;
 import build.buf.gen.streamarr.transcode.v1.PauseJobAttempts;
+import build.buf.gen.streamarr.transcode.v1.PreemptionPolicy;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptEndedWithoutReport;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptReportMetadata;
 import build.buf.gen.streamarr.transcode.v1.ProbeCapacityChanged;
@@ -522,7 +523,7 @@ public final class TranscodeWorker implements AutoCloseable {
                 .job(job)
                 .session(dispatching)
                 .trackedAttempt(trackedAttempt)
-                .mayStopLeftVariant(command.getMayStopLeftVariant())
+                .preemptionPolicy(command.getPreemptionPolicy())
                 .build()));
   }
 
@@ -550,7 +551,7 @@ public final class TranscodeWorker implements AutoCloseable {
   // waits for the room. A player that seeks twice at once stops the start that waits and sends
   // another, which takes the room that is already on its way instead of a second left variant's.
   private boolean tryReserveRoomFor(VariantStart start) {
-    if (!start.mayStopLeftVariant()) {
+    if (!start.canPreemptLeftVariant()) {
       return false;
     }
 
@@ -1990,7 +1991,7 @@ public final class TranscodeWorker implements AutoCloseable {
       VariantJob job,
       WorkerSession session,
       Optional<TrackedAttempt> trackedAttempt,
-      boolean mayStopLeftVariant) {
+      PreemptionPolicy preemptionPolicy) {
 
     UUID jobAttemptId() {
       return fromProto(job.getJobAttemptId());
@@ -2003,6 +2004,14 @@ public final class TranscodeWorker implements AutoCloseable {
     boolean readsItsSource() {
       return WorkerVariantJobMapper.readsItsAudio(job)
           || WorkerVariantJobMapper.searchesForItsKeyframe(job);
+    }
+
+    // A policy that this worker does not know allows nothing.
+    boolean canPreemptLeftVariant() {
+      return switch (preemptionPolicy) {
+        case PREEMPTION_POLICY_LEFT_VARIANT -> true;
+        case PREEMPTION_POLICY_NEVER, PREEMPTION_POLICY_UNSPECIFIED, UNRECOGNIZED -> false;
+      };
     }
   }
 

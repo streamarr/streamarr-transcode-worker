@@ -30,6 +30,7 @@ import build.buf.gen.streamarr.transcode.v1.JobAttemptFailure;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptPurpose;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptStopReason;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptStopped;
+import build.buf.gen.streamarr.transcode.v1.PreemptionPolicy;
 import build.buf.gen.streamarr.transcode.v1.StartVariantCommand;
 import build.buf.gen.streamarr.transcode.v1.TranscodeMode;
 import build.buf.gen.streamarr.transcode.v1.Uuid;
@@ -83,6 +84,7 @@ class TranscodeWorkerRoomTest {
   private static final JobAttemptFailure ENCODE_CAP_REACHED =
       JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED;
   private static final int A_LATER_PURPOSE = 99;
+  private static final int A_LATER_POLICY = 99;
   private static final Duration FAR_POSITION = Duration.ofMinutes(30);
   private static final Duration LONGEST_WAIT = Duration.ofSeconds(5);
 
@@ -287,13 +289,24 @@ class TranscodeWorkerRoomTest {
     }
   }
 
-  @Test
+  @ParameterizedTest
+  @ValueSource(
+      ints = {
+        PreemptionPolicy.PREEMPTION_POLICY_NEVER_VALUE,
+        PreemptionPolicy.PREEMPTION_POLICY_UNSPECIFIED_VALUE,
+        A_LATER_POLICY
+      })
   @DisplayName("Should stop no left variant when the start does not allow it")
-  void shouldStopNoLeftVariantWhenTheStartDoesNotAllowIt() throws Exception {
+  void shouldStopNoLeftVariantWhenTheStartDoesNotAllowIt(int policy) throws Exception {
     try (var _ = startedWorker(1)) {
       startWithViewerStatus(second(), left, leftVariant());
 
-      startWithViewerStatus(first(), needed, neededVariant());
+      start(
+          first(),
+          StartVariantCommand.newBuilder()
+              .setJob(needed)
+              .setViewerStatus(neededVariant())
+              .setPreemptionPolicyValue(policy));
 
       assertRefused(first(), needed, ENCODE_CAP_REACHED);
       assertThat(processOf(left).isAlive()).isTrue();
@@ -740,7 +753,7 @@ class TranscodeWorkerRoomTest {
           StartVariantCommand.newBuilder()
               .setJob(needed)
               .setViewerStatus(seekingTo(FAR_POSITION))
-              .setMayStopLeftVariant(true));
+              .setPreemptionPolicy(PreemptionPolicy.PREEMPTION_POLICY_LEFT_VARIANT));
 
       assertThat(processOf(writing).isPausedBySignal()).isTrue();
       stopVariant(first(), needed);

@@ -2,6 +2,7 @@ package com.streamarr.transcode.worker.support;
 
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptPurpose;
+import build.buf.gen.streamarr.transcode.v1.PreemptionPolicy;
 import build.buf.gen.streamarr.transcode.v1.StartVariantCommand;
 import build.buf.gen.streamarr.transcode.v1.UpdateViewerStatusCommand;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
@@ -73,7 +74,7 @@ public final class ViewerStatusFixtures {
         StartVariantCommand.newBuilder()
             .setJob(job)
             .setViewerStatus(neededVariant())
-            .setMayStopLeftVariant(true));
+            .setPreemptionPolicy(PreemptionPolicy.PREEMPTION_POLICY_LEFT_VARIANT));
   }
 
   /** Delivers the start command to the worker of this connection. */

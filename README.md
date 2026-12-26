@@ -71,7 +71,7 @@ Several server instances can share a worker. Each one sends viewer status for it
 | --- | --- | --- |
 | Pauses a job attempt for a seek | A seek of any viewer waits, and the lead outlasts the longest pause, the longest media segment ahead and a margin of 3 s | The seek has its first media segment, the lead no longer suffices, or 3 s have passed |
 | Holds a job attempt back | The lead is longer than 60 s | The lead has fallen to 30 s |
-| Stops a left variant to make room | The worker is full, and a start allows it | |
+| Stops a left variant to make room | The worker is full, and the preemption policy of a start allows it | |
 
 A job attempt whose viewer's position is unknown never pauses. After a pause for a seek, a job attempt runs for at least as long as it paused and stores a media segment before it can pause for a seek again. [Developer Setup](docs/dev-setup.md#configuration) lists the settings.
 
