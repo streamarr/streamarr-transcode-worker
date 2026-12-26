@@ -22,6 +22,32 @@ enum PauseReason {
     void end(Producer producer) {
       producer.resumeFfmpeg();
     }
+  },
+
+  /**
+   * The job attempt runs far ahead of its viewer. Its time limit is the time at which the viewer
+   * needs it again, and a list can arrive late, so a later list never moves that time back.
+   */
+  FAR_AHEAD {
+    @Override
+    boolean tryBegin(Producer producer) {
+      return producer.holdBackFfmpeg();
+    }
+
+    @Override
+    void end(Producer producer) {
+      producer.releaseHeldFfmpeg();
+    }
+
+    @Override
+    boolean canALaterListEndItEarlier() {
+      return true;
+    }
+
+    @Override
+    boolean staysRunningWhileListed() {
+      return true;
+    }
   };
 
   /** Pauses the producer's FFmpeg for this reason, and answers whether the pause began. */
@@ -29,4 +55,17 @@ enum PauseReason {
 
   /** Ends this reason's pause of the producer. */
   abstract void end(Producer producer);
+
+  /** Whether a later list that names a paused job attempt can move its time limit earlier. */
+  boolean canALaterListEndItEarlier() {
+    return false;
+  }
+
+  /**
+   * Whether a job attempt whose pause ended at its time limit keeps running until a list leaves it
+   * out.
+   */
+  boolean staysRunningWhileListed() {
+    return false;
+  }
 }

@@ -129,7 +129,6 @@ public final class TranscodeWorker implements AutoCloseable {
   private final ProbeCapacities probeCapacities;
   private final Semaphore subtitleExtractionUnits;
   private final IgnoredCommands ignoredCommands;
-  private final Supplier<ScheduledExecutorService> pauseReleases;
   private final JobAttemptPauses pauses;
   private final MonotonicClock clock;
   // Changed under this monitor, and concurrent so that copyFullness reads them without it: a start
@@ -172,8 +171,9 @@ public final class TranscodeWorker implements AutoCloseable {
     this.ignoredCommands = ignoredCommands == null ? new IgnoredCommands() : ignoredCommands;
     this.subtitleLostLines =
         subtitleLostLines == null ? new SubtitleLostLines() : subtitleLostLines;
-    this.pauseReleases = pauseReleases == null ? JobAttemptPauses::releaseThread : pauseReleases;
-    pauses = new JobAttemptPauses(this.pauseReleases);
+    pauses =
+        new JobAttemptPauses(
+            pauseReleases == null ? JobAttemptPauses::releaseThread : pauseReleases);
     this.probeCapacities =
         ProbeCapacities.builder()
             .clock(clock)
@@ -1062,25 +1062,20 @@ public final class TranscodeWorker implements AutoCloseable {
       return Optional.of(IgnoredCommands.Reason.HOLD_WITH_TOO_LONG_RELEASE_TIME);
     }
 
-    var releaseAfter =
+    var limits =
         listed.stream()
             .collect(
                 Collectors.toMap(
                     Map.Entry::getKey,
                     entry -> entry.getValue().releaseDelay(),
                     (first, _) -> first));
-    holding.holdBacks.holdBack(releaseAfter, this::runningProducer);
+    pauses.replaceList(holding, PauseReason.FAR_AHEAD, limits);
     return Optional.empty();
   }
 
-  private static Optional<IgnoredCommands.Reason> releaseEvery(WorkerSession holding) {
-    holding.holdBacks.releaseEvery();
+  private Optional<IgnoredCommands.Reason> releaseEvery(WorkerSession holding) {
+    pauses.clearList(holding, PauseReason.FAR_AHEAD);
     return Optional.empty();
-  }
-
-  // Guarded by this monitor.
-  private Optional<Producer> runningProducer(UUID attemptId) {
-    return Optional.ofNullable(activeAttempts.get(attemptId)).map(ActiveAttempt::producer);
   }
 
   // An attempt that is still reading its audio stream has no producer, so its stop is settled at
@@ -1396,7 +1391,6 @@ public final class TranscodeWorker implements AutoCloseable {
     private final ManagedChannel channel;
     private final WorkerProbeSession probes;
     private final WorkerSubtitleExtractionSession subtitles;
-    private final HoldBacks holdBacks = new HoldBacks(pauseReleases.get());
     private final AtomicReference<SegmentUploadLimit> uploadLimit =
         new AtomicReference<>(new SegmentUploadLimit(0, clock));
     private volatile boolean sessionAccepted;
@@ -1510,7 +1504,7 @@ public final class TranscodeWorker implements AutoCloseable {
     // (ADR 0099). The worker relies on that and does not check it.
     @Override
     public Optional<Producer> runningProducer(UUID jobAttemptId) {
-      return TranscodeWorker.this.runningProducer(jobAttemptId);
+      return Optional.ofNullable(activeAttempts.get(jobAttemptId)).map(ActiveAttempt::producer);
     }
 
     // Guarded by the worker monitor, and never waits. The session's work ends, and so does its
@@ -1522,8 +1516,6 @@ public final class TranscodeWorker implements AutoCloseable {
       probes.shutdown();
       subtitles.shutdown();
       pauses.clearEveryList(this);
-      holdBacks.releaseEvery();
-      holdBacks.close();
       try {
         if (requests != null) {
           requests.onCompleted();

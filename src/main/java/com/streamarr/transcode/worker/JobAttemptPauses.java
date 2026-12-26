@@ -1,8 +1,10 @@
 package com.streamarr.transcode.worker;
 
 import com.streamarr.transcode.engine.Producer;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -30,6 +32,7 @@ final class JobAttemptPauses implements AutoCloseable {
 
   // Guarded by this monitor.
   private final Map<ListedAttempt, Pause> pauses = new LinkedHashMap<>();
+  private final Set<ListedAttempt> runningWhileListed = new HashSet<>();
   private long begun;
   // Null until the first pause needs it, and again after close().
   private ScheduledExecutorService releases;
@@ -45,8 +48,8 @@ final class JobAttemptPauses implements AutoCloseable {
 
   /**
    * Replaces the source's list for the reason: ends its pause of each job attempt that the new list
-   * leaves out, and pauses each listed one that runs until its time limit, counted from now. A job
-   * attempt that is still paused keeps the time limit that it has.
+   * leaves out, and pauses each listed one that runs until its time limit, counted from now. The
+   * reason decides what a new list changes for a job attempt that the earlier list paused.
    */
   synchronized void replaceList(
       @NonNull PauseSource source,
@@ -72,6 +75,7 @@ final class JobAttemptPauses implements AutoCloseable {
 
   // Guarded by this monitor.
   private void endEach(Predicate<ListedAttempt> ending) {
+    runningWhileListed.removeIf(ending);
     pauses.keySet().stream().filter(ending).toList().forEach(this::end);
   }
 
@@ -84,7 +88,13 @@ final class JobAttemptPauses implements AutoCloseable {
 
   // Guarded by this monitor.
   private void begin(ListedAttempt listed, ReleaseDelay limit) {
-    if (pauses.containsKey(listed)) {
+    if (runningWhileListed.contains(listed)) {
+      return;
+    }
+
+    var current = pauses.get(listed);
+    if (current != null) {
+      moveTimeLimitEarlier(listed, current, limit);
       return;
     }
 
@@ -93,6 +103,17 @@ final class JobAttemptPauses implements AutoCloseable {
         .runningProducer(listed.jobAttemptId())
         .filter(listed.reason()::tryBegin)
         .ifPresent(producer -> schedule(listed, producer, limit));
+  }
+
+  // Guarded by this monitor.
+  private void moveTimeLimitEarlier(ListedAttempt listed, Pause current, ReleaseDelay limit) {
+    if (!listed.reason().canALaterListEndItEarlier()
+        || limit.nanos() >= current.release().getDelay(TimeUnit.NANOSECONDS)) {
+      return;
+    }
+
+    current.release().cancel(false);
+    schedule(listed, current.producer(), limit);
   }
 
   // Guarded by this monitor.
@@ -108,11 +129,16 @@ final class JobAttemptPauses implements AutoCloseable {
     pauses.put(listed, new Pause(producer, number, release));
   }
 
-  // The time limit of an earlier pause, which ended before it, finds the later pause and leaves it.
+  // A time limit that was cancelled too late, because its pause ended or a list moved it, finds
+  // another number and changes nothing.
   private synchronized void endAtItsTimeLimit(ListedAttempt listed, long number) {
     var pause = pauses.get(listed);
     if (pause == null || pause.number() != number) {
       return;
+    }
+
+    if (listed.reason().staysRunningWhileListed()) {
+      runningWhileListed.add(listed);
     }
 
     end(listed);
