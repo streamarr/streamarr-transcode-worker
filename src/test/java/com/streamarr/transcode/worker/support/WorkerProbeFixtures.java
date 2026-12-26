@@ -195,6 +195,18 @@ public final class WorkerProbeFixtures {
                 .setMediaSegmentCount(11));
   }
 
+  /** A job that copies its video and encodes its audio, whose audio's input reads ahead. */
+  public static VariantJob.Builder copyThatEncodesItsAudioJobBuilder() {
+    var job = variantJobBuilder(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
+    job.getDecisionBuilder()
+        .getAudioBuilder()
+        .setMode(AudioMode.AUDIO_MODE_TRANSCODE)
+        .setCodec("aac")
+        .setChannels(2)
+        .setBitrateBitsPerSecond(128_000);
+    return job;
+  }
+
   /** A stream copy whose video decision names the codec string that the copy recording declares. */
   public static VariantJob.Builder copyJobBuilderFor(Recording recording) {
     var job = variantJobBuilder();
