@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * A scheduled executor whose time moves only when a test advances it. A task runs on the thread
  * that advances time past its delay, in the order of the times its delays end. It schedules
- * one-shot runnables only, which is all that a session's hold-backs schedule.
+ * one-shot runnables only, which is all that the ends of pauses need.
  */
 public final class ManualScheduledExecutor extends AbstractExecutorService
     implements ScheduledExecutorService {

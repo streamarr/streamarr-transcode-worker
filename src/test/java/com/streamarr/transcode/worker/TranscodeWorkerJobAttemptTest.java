@@ -16,6 +16,7 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfig
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.copyJobBuilderFor;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.copyThatEncodesItsAudioJobBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
@@ -2895,18 +2896,6 @@ class TranscodeWorkerJobAttemptTest {
       process.resume();
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
     }
-  }
-
-  // A job that copies its video and encodes its audio, whose audio's input reads ahead.
-  private static VariantJob.Builder copyThatEncodesItsAudioJobBuilder() {
-    var job = variantJobBuilder(TranscodeMode.TRANSCODE_MODE_AUDIO_TRANSCODE);
-    job.getDecisionBuilder()
-        .getAudioBuilder()
-        .setMode(AudioMode.AUDIO_MODE_TRANSCODE)
-        .setCodec("aac")
-        .setChannels(2)
-        .setBitrateBitsPerSecond(128_000);
-    return job;
   }
 
   private static ScriptedProcess readingProcess(byte[] output, int pause) {

@@ -355,18 +355,18 @@ class TranscodeWorkerHoldBackTest {
   void shouldResumeAHeldJobAttemptAtItsOwnReleaseTimeWhenAnIgnoredHoldListsItWithATooLongOne()
       throws Exception {
     var releases = new ManualScheduledExecutor();
-    try (var worker = holdBackWorkerBuilder().holdBackReleases(() -> releases).build()) {
+    try (var worker = holdBackWorkerBuilder().pauseReleases(() -> releases).build()) {
       var connection = startThreeAttempts(worker);
       holdBack(connection, Map.of(ahead, Duration.ofSeconds(1)));
-      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+      assertThat(heldAttempts()).containsExactly(ahead);
       holdBack(connection, Map.of(ahead, Duration.ofSeconds(10_000_000_000L)));
-      promptly().until(() -> ignored("release_time_too_long") == 1);
+      assertThat(ignored("release_time_too_long")).isEqualTo(1);
       releases.advance(Duration.ofSeconds(1).minusNanos(1));
       assertThat(heldAttempts()).containsExactly(ahead);
 
       releases.advance(Duration.ofNanos(1));
 
-      promptly().until(() -> heldAttempts().isEmpty());
+      assertThat(heldAttempts()).isEmpty();
       exitAll();
     }
   }
@@ -558,14 +558,11 @@ class TranscodeWorkerHoldBackTest {
     startVariant(connection, ahead);
     startVariant(connection, fartherAhead);
     startVariant(connection, behind);
-    promptly()
-        .until(() ->
-            eventsOf(connection)
-                .equals(
-                    List.of(
-                        EventCase.JOB_ATTEMPT_STARTED,
-                        EventCase.JOB_ATTEMPT_STARTED,
-                        EventCase.JOB_ATTEMPT_STARTED)));
+    assertThat(eventsOf(connection))
+        .containsExactly(
+            EventCase.JOB_ATTEMPT_STARTED,
+            EventCase.JOB_ATTEMPT_STARTED,
+            EventCase.JOB_ATTEMPT_STARTED);
   }
 
   private static void holdBack(

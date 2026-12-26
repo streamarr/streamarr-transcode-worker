@@ -21,6 +21,10 @@ import java.util.function.Supplier;
  * sample finds reading never stalls sooner than the stall timeout after that sample, even when the
  * system runs the sample late. An FFmpeg that stops reading stalls within the stall timeout plus
  * one sample interval of its last read.
+ *
+ * <p>A sample comes from a file, so the watchdog holds no lock while it reads one, and a pause
+ * never waits for it. The watchdog drops a sample that a pause overlapped and takes another one
+ * once no pause lasts, as if the pause had begun before the sample.
  */
 final class StallWatchdog {
 
@@ -42,6 +46,9 @@ final class StallWatchdog {
   private int pauses;
   private boolean ended;
   private long lastReadNanos = lastOutputNanos;
+  private long nextLookNanos = lastOutputNanos;
+  // Whether a pause began since the latest look at FFmpeg started.
+  private boolean pausedDuringLook;
 
   StallWatchdog(Duration stallTimeout) {
     this(stallTimeout, false, OptionalLong::empty);
@@ -85,6 +92,7 @@ final class StallWatchdog {
 
   synchronized void pause() {
     pauses++;
+    pausedDuringLook = true;
   }
 
   /** Ends one pause, and resumes watching once none lasts, counting the stall timeout afresh. */
@@ -92,6 +100,7 @@ final class StallWatchdog {
     pauses--;
     if (pauses == 0) {
       lastOutputNanos = System.nanoTime();
+      nextLookNanos = lastOutputNanos;
       notifyAll();
     }
   }
@@ -106,54 +115,69 @@ final class StallWatchdog {
    * the stall timeout while the watchdog was neither paused nor ended, and false once it ends.
    * Nothing interrupts the producer's watchdog thread; an interrupt ends the watch.
    */
-  synchronized boolean awaitStall() {
-    while (!ended) {
-      var silence = silence();
-      if (pauses == 0 && silence >= stallTimeout.toNanos()) {
+  boolean awaitStall() {
+    while (tryAwaitNextLook()) {
+      var sampled = bytesRead.get();
+      if (isStalledAt(sampled)) {
         return true;
-      }
-
-      if (!tryAwaitWake(silence)) {
-        return false;
       }
     }
 
     return false;
   }
 
-  // Holds this monitor. How long FFmpeg has neither written nor, as far as the samples show, read.
-  private long silence() {
-    if (watchesReads && pauses == 0) {
-      sampleBytesRead();
-    }
-
-    var now = System.nanoTime();
-    return Math.min(now - lastOutputNanos, now - lastReadNanos);
-  }
-
-  // Holds this monitor.
-  private void sampleBytesRead() {
-    var sampled = bytesRead.get().orElse(sampledBytesRead);
-    if (sampled > sampledBytesRead) {
-      sampledBytesRead = sampled;
-      lastReadNanos = System.nanoTime();
-    }
-  }
-
-  // Holds this monitor. False when interrupted.
-  @SuppressWarnings({"java:S2273", "java:S2274"}) // Called in awaitStall's loop.
-  private boolean tryAwaitWake(long silence) {
+  // Waits until FFmpeg is due for the next look and no pause lasts. False once the watch has ended
+  // or an interrupt ends it.
+  private synchronized boolean tryAwaitNextLook() {
     try {
-      if (pauses > 0) {
-        wait();
-        return true;
+      while (!ended && (pauses > 0 || untilNextLook() > 0)) {
+        awaitChange();
       }
-
-      TimeUnit.NANOSECONDS.timedWait(this, untilTheNextLook(stallTimeout.toNanos() - silence));
-      return true;
     } catch (InterruptedException _) {
       Thread.currentThread().interrupt();
       return false;
+    }
+
+    pausedDuringLook = false;
+    return !ended;
+  }
+
+  // Holds this monitor. Returns once a pause or the watch has ended or the next look is due, and
+  // sometimes sooner.
+  @SuppressWarnings({"java:S2273", "java:S2274"}) // Called in tryAwaitNextLook's loop.
+  private void awaitChange() throws InterruptedException {
+    if (pauses > 0) {
+      wait();
+      return;
+    }
+
+    TimeUnit.NANOSECONDS.timedWait(this, untilNextLook());
+  }
+
+  // Holds this monitor.
+  private long untilNextLook() {
+    return nextLookNanos - System.nanoTime();
+  }
+
+  // Whether FFmpeg has neither written nor, as far as the samples show, read for the stall timeout.
+  // Plans the next look when it has not.
+  private synchronized boolean isStalledAt(OptionalLong sampled) {
+    if (ended || pausedDuringLook) {
+      return false;
+    }
+
+    dateBytesRead(sampled);
+    var now = System.nanoTime();
+    var silence = Math.min(now - lastOutputNanos, now - lastReadNanos);
+    nextLookNanos = now + untilTheNextLook(stallTimeout.toNanos() - silence);
+    return silence >= stallTimeout.toNanos();
+  }
+
+  // Holds this monitor.
+  private void dateBytesRead(OptionalLong sampled) {
+    if (sampled.orElse(sampledBytesRead) > sampledBytesRead) {
+      sampledBytesRead = sampled.getAsLong();
+      lastReadNanos = System.nanoTime();
     }
   }
 

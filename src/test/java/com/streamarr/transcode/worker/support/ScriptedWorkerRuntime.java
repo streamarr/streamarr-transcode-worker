@@ -414,6 +414,20 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
       return subtitleAttemptsEndedWithoutReport();
     }
 
+    /** Waits for the worker's first event that matches, also one that it has sent already. */
+    public EstablishWorkerSessionRequest awaitEvent(Predicate<EstablishWorkerSessionRequest> event)
+        throws InterruptedException {
+      synchronized (call.events) {
+        var sent = call.events.stream().filter(event).findFirst();
+        while (sent.isEmpty()) {
+          call.events.wait();
+          sent = call.events.stream().filter(event).findFirst();
+        }
+
+        return sent.get();
+      }
+    }
+
     /**
      * Delivers this command when the worker sends its next event that matches, on the thread that
      * sends the event and before the send returns, as a server that answers the event at once.
