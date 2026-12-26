@@ -117,6 +117,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private static final Duration PROBE_CAPACITY_REFRESH_INTERVAL = Duration.ofSeconds(1);
   private static final Duration JOB_ATTEMPT_PROGRESS_INTERVAL = Duration.ofSeconds(1);
   private static final Duration SERVER_LOOKUP_INTERVAL = Duration.ofSeconds(5);
+  private static final Duration LONGEST_WAIT_FOR_ROOM = Duration.ofSeconds(5);
 
   private final TranscodeWorkerConfiguration configuration;
   private final FfmpegTranscodeEngine engine;
@@ -149,6 +150,7 @@ public final class TranscodeWorker implements AutoCloseable {
 
   private ScheduledExecutorService sessionTimers;
   private ScheduledExecutorService encoderRecheckTimer;
+  private ScheduledExecutorService roomTimer;
   // Set from start() until close().
   private ServerLookup lookup;
   private CompletableFuture<Void> disconnected;
@@ -306,6 +308,7 @@ public final class TranscodeWorker implements AutoCloseable {
         JOB_ATTEMPT_PROGRESS_INTERVAL.toMillis(),
         JOB_ATTEMPT_PROGRESS_INTERVAL.toMillis(),
         TimeUnit.MILLISECONDS);
+    roomTimer = runtime.newRoomTimer();
     return lookup;
   }
 
@@ -560,6 +563,10 @@ public final class TranscodeWorker implements AutoCloseable {
     rooms.add(room);
     claim(leaving);
     start.described().ifPresent(pauses::add);
+    roomTimer.schedule(
+        () -> refuseAfterTheLongestWait(start),
+        LONGEST_WAIT_FOR_ROOM.toNanos(),
+        TimeUnit.NANOSECONDS);
     runBeforeClose("make-room-" + leaving.start().jobAttemptId(), () -> makeRoom(room));
     return new WaitsForRoom();
   }
@@ -578,6 +585,18 @@ public final class TranscodeWorker implements AutoCloseable {
         reportClaimed(
             room.leaving(), settled, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_MADE_ROOM));
     return room.endWait().map(this::beginInItsPlace);
+  }
+
+  // A start that no longer waits has begun, stopped or lost its session.
+  private synchronized void refuseAfterTheLongestWait(VariantStart waited) {
+    endWaits(start -> start == waited)
+        .forEach(start -> {
+          log.warn(
+              "Refusing job attempt {}: the left variant that stops for it has made no room in {}",
+              start.jobAttemptId(),
+              LONGEST_WAIT_FOR_ROOM);
+          refuse(start, admission.forWork(start.work()).refusal());
+        });
   }
 
   // Guarded by this monitor. The rooms stay taken until their left variants' FFmpegs have exited.
@@ -1477,6 +1496,8 @@ public final class TranscodeWorker implements AutoCloseable {
     sessionTimers = null;
     encoderRecheckTimer.shutdownNow();
     encoderRecheckTimer = null;
+    roomTimer.shutdownNow();
+    roomTimer = null;
     var closed = List.copyOf(sessions.values());
     sessions.clear();
     closed.forEach(WorkerSession::end);

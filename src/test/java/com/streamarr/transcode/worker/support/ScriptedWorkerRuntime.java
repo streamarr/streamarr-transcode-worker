@@ -103,6 +103,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   // Guarded by this monitor.
   private int lookups;
   private volatile ManualScheduledExecutor lookupTimer;
+  private volatile ManualScheduledExecutor roomTimer;
 
   /** A runtime whose server accepts the worker session and states no limit. */
   public ScriptedWorkerRuntime() {
@@ -153,6 +154,12 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   public ScheduledExecutorService newLookupTimer() {
     lookupTimer = new ManualScheduledExecutor();
     return lookupTimer;
+  }
+
+  @Override
+  public ScheduledExecutorService newRoomTimer() {
+    roomTimer = new ManualScheduledExecutor();
+    return roomTimer;
   }
 
   @Override
@@ -234,6 +241,12 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   public ManualScheduledExecutor lookupTimer() {
     assertThat(lookupTimer).as("the worker has started its lookups").isNotNull();
     return lookupTimer;
+  }
+
+  /** The timer that ends each start's wait for room. */
+  public ManualScheduledExecutor roomTimer() {
+    assertThat(roomTimer).as("the worker has started").isNotNull();
+    return roomTimer;
   }
 
   public QueuedProbeExecutor probes() {

@@ -84,6 +84,7 @@ class TranscodeWorkerRoomTest {
       JobAttemptFailure.JOB_ATTEMPT_FAILURE_ENCODE_CAP_REACHED;
   private static final int A_LATER_PURPOSE = 99;
   private static final Duration FAR_POSITION = Duration.ofMinutes(30);
+  private static final Duration LONGEST_WAIT = Duration.ofSeconds(5);
 
   @TempDir Path tempDir;
 
@@ -172,7 +173,7 @@ class TranscodeWorkerRoomTest {
 
       startThatMayStopALeftVariant(second(), next);
 
-      assertRefusedAtOnce(second(), next, ENCODE_CAP_REACHED);
+      assertRefused(second(), next, ENCODE_CAP_REACHED);
       processOf(slowlyLeft).exit();
       awaitStarted(first(), needed);
     }
@@ -189,7 +190,7 @@ class TranscodeWorkerRoomTest {
 
       startThatMayStopALeftVariant(first(), needed);
 
-      assertRefusedAtOnce(first(), needed, ENCODE_CAP_REACHED);
+      assertRefused(first(), needed, ENCODE_CAP_REACHED);
       assertThat(processOf(left).isAlive()).isTrue();
     }
   }
@@ -240,7 +241,7 @@ class TranscodeWorkerRoomTest {
 
       startThatMayStopALeftVariant(first(), needed);
 
-      assertRefusedAtOnce(first(), needed, ENCODE_CAP_REACHED);
+      assertRefused(first(), needed, ENCODE_CAP_REACHED);
       assertThat(processOf(leftCopy).isAlive()).isTrue();
       assertThat(processOf(next).isAlive()).isTrue();
     }
@@ -257,8 +258,7 @@ class TranscodeWorkerRoomTest {
 
       startThatMayStopALeftVariant(first(), neededCopy);
 
-      assertRefusedAtOnce(
-          first(), neededCopy, JobAttemptFailure.JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED);
+      assertRefused(first(), neededCopy, JobAttemptFailure.JOB_ATTEMPT_FAILURE_COPY_CAP_REACHED);
       assertThat(processOf(left).isAlive()).isTrue();
       assertThat(processOf(runningCopy).isAlive()).isTrue();
     }
@@ -287,7 +287,7 @@ class TranscodeWorkerRoomTest {
 
       startDescribed(first(), needed, neededVariant());
 
-      assertRefusedAtOnce(first(), needed, ENCODE_CAP_REACHED);
+      assertRefused(first(), needed, ENCODE_CAP_REACHED);
       assertThat(processOf(left).isAlive()).isTrue();
     }
   }
@@ -319,7 +319,7 @@ class TranscodeWorkerRoomTest {
 
       startThatMayStopALeftVariant(first(), needed);
 
-      assertRefusedAtOnce(first(), needed, ENCODE_CAP_REACHED);
+      assertRefused(first(), needed, ENCODE_CAP_REACHED);
       assertThat(processOf(next).isAlive()).isTrue();
     }
   }
@@ -336,7 +336,7 @@ class TranscodeWorkerRoomTest {
 
       startThatMayStopALeftVariant(first(), needed);
 
-      assertRefusedAtOnce(first(), needed, ENCODE_CAP_REACHED);
+      assertRefused(first(), needed, ENCODE_CAP_REACHED);
       assertThat(processOf(left).isAlive()).isTrue();
     }
   }
@@ -353,7 +353,7 @@ class TranscodeWorkerRoomTest {
 
       startThatMayStopALeftVariant(first(), needed);
 
-      assertRefusedAtOnce(first(), needed, ENCODE_CAP_REACHED);
+      assertRefused(first(), needed, ENCODE_CAP_REACHED);
       assertThat(processOf(left).isAlive()).isTrue();
     }
   }
@@ -467,6 +467,57 @@ class TranscodeWorkerRoomTest {
           .extracting(JobAttemptStopped::getReason)
           .containsExactly(JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED);
       processOf(slowlyLeft).exit();
+    }
+  }
+
+  @Test
+  @DisplayName("Should refuse the waiting start when the left variant has not made room after 5 s")
+  void shouldRefuseTheWaitingStartWhenTheLeftVariantHasNotMadeRoomAfter5S() throws Exception {
+    try (var _ = startedWorker(1)) {
+      startDescribed(second(), slowlyLeft, leftVariant());
+      startThatMayStopALeftVariant(first(), needed);
+
+      runtime.roomTimer().advance(LONGEST_WAIT.minusNanos(1));
+      assertThat(first().events()).noneMatch(event -> isAbout(event, needed));
+      runtime.roomTimer().advance(Duration.ofNanos(1));
+
+      assertRefused(first(), needed, ENCODE_CAP_REACHED);
+      processOf(slowlyLeft).exit();
+      assertThat(awaitStopReason(second(), slowlyLeft)).isEqualTo(MADE_ROOM);
+      assertThat(launcher.hasLaunched(idOf(needed))).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should keep the room taken when the start was refused and the left variant's FFmpeg still"
+          + " runs")
+  void shouldKeepTheRoomTakenWhenTheStartWasRefusedAndTheLeftVariantsFfmpegStillRuns()
+      throws Exception {
+    try (var _ = startedWorker(1)) {
+      startDescribed(second(), slowlyLeft, leftVariant());
+      startThatMayStopALeftVariant(first(), needed);
+      runtime.roomTimer().advance(LONGEST_WAIT);
+
+      startDescribed(second(), next, neededVariant());
+
+      assertRefused(second(), next, ENCODE_CAP_REACHED);
+      processOf(slowlyLeft).exit();
+    }
+  }
+
+  @Test
+  @DisplayName("Should keep a start running past 5 s when its room was free in time")
+  void shouldKeepAStartRunningPast5SWhenItsRoomWasFreeInTime() throws Exception {
+    try (var _ = startedWorker(1)) {
+      startDescribed(second(), left, leftVariant());
+      startThatMayStopALeftVariant(first(), needed);
+      awaitStarted(first(), needed);
+
+      runtime.roomTimer().advance(LONGEST_WAIT);
+
+      assertThat(processOf(needed).isAlive()).isTrue();
+      assertThat(first().events()).noneMatch(EstablishWorkerSessionRequest::hasJobAttemptFailed);
     }
   }
 
@@ -629,9 +680,8 @@ class TranscodeWorkerRoomTest {
     connection.acknowledgeNextUploads(job.getJobAttemptId(), 4);
   }
 
-  // The worker answered before the start command's delivery returned.
-  private void assertRefusedAtOnce(
-      Connection connection, VariantJob job, JobAttemptFailure failure) {
+  // The worker has refused the start already, without a wait.
+  private void assertRefused(Connection connection, VariantJob job, JobAttemptFailure failure) {
     assertThat(connection.events())
         .filteredOn(event -> isAbout(event, job))
         .extracting(event -> event.getJobAttemptFailed().getFailure())
