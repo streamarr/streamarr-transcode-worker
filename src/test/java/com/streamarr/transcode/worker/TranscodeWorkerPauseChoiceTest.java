@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.tuple;
 
 import build.buf.gen.streamarr.transcode.v1.AudioChannelLayout;
 import build.buf.gen.streamarr.transcode.v1.AudioMode;
+import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.Fraction;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptPurpose;
@@ -55,8 +56,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.experimental.Accessors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -92,6 +97,15 @@ class TranscodeWorkerPauseChoiceTest {
           .holdBackHighWater(Duration.ofSeconds(30))
           .holdBackLowWater(Duration.ofSeconds(12))
           .build();
+  // With a lead of 36 s, each time limit is longer than a test may take.
+  private static final PauseSettings LONG_LIMITS =
+      PauseSettings.builder()
+          .seekPriorityHoldLimit(Duration.ofSeconds(15))
+          .seekPriorityPositionMargin(Duration.ZERO)
+          .holdBackHighWater(Duration.ofSeconds(30))
+          .holdBackLowWater(Duration.ofSeconds(15))
+          .build();
+  private static final Duration LOOKUP_INTERVAL = Duration.ofSeconds(5);
   private static final Fraction WHOLE_SECONDS =
       Fraction.newBuilder().setNumerator(1).setDenominator(1).build();
 
@@ -103,6 +117,7 @@ class TranscodeWorkerPauseChoiceTest {
   private final VariantJob otherOfFirst = variantJobBuilder().build();
   private final VariantJob ofSecond = variantJobBuilder().build();
   private final VariantJob slowStart = variantJobBuilder().build();
+  private final VariantJob slowlyEnding = variantJobBuilder().build();
   private final VariantJob failingStart = variantJobBuilder().build();
   private final Gate slowLaunch = new Gate();
   private final Set<Uuid> initialized = new HashSet<>();
@@ -170,6 +185,25 @@ class TranscodeWorkerPauseChoiceTest {
       updateViewerStatus(second(), ofSecond, playingFrom(Duration.ofSeconds(40)).setRevision(2));
 
       assertThat(isPaused(ofSecond)).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should run a paused job attempt before its time limit when its viewer skips ahead and leaves"
+          + " too little lead")
+  void shouldRunAPausedJobAttemptBeforeItsLimitWhenItsViewerSkipsAheadAndLeavesTooLittleLead()
+      throws Exception {
+    try (var _ = startedWorker()) {
+      startAndStore(second(), ofSecond, 3);
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
+      time.advance(Duration.ofSeconds(1));
+      updateViewerStatus(second(), ofSecond, playingFrom(Duration.ofSeconds(6)).setRevision(2));
+      assertThat(isPaused(ofSecond)).as("a lead of 12 s is longer than 2 + 6 + 3 s").isTrue();
+
+      updateViewerStatus(second(), ofSecond, playingFrom(Duration.ofSeconds(7)).setRevision(3));
+
+      assertThat(isPaused(ofSecond)).as("a lead of 11 s is not longer than 2 + 6 + 3 s").isFalse();
     }
   }
 
@@ -688,6 +722,99 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
+      "Should keep a job attempt held back when a viewer status puts another one below the low mark")
+  void shouldKeepAJobAttemptHeldBackWhenAViewerStatusPutsAnotherOneBelowTheLowMark()
+      throws Exception {
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startHeldBack(first(), ofFirst);
+      startHeldBack(second(), ofSecond);
+      // A lead of 26 s, which would not hold a job attempt back that runs.
+      time.advance(Duration.ofSeconds(10));
+
+      updateViewerStatus(first(), ofFirst, playingFrom(Duration.ofSeconds(25)).setRevision(2));
+
+      assertThat(isPaused(ofFirst)).isFalse();
+      assertPausedForExactly(Duration.ofSeconds(26 - 12), ofSecond);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should keep a job attempt held back until its own viewer is at the low mark when another"
+          + " one's viewer gets there first")
+  void shouldKeepAJobAttemptHeldBackUntilItsOwnViewerIsAtTheLowMarkWhenAnotherOnesGetsThereFirst()
+      throws Exception {
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startHeldBack(first(), ofFirst);
+      time.advance(Duration.ofSeconds(10));
+      startHeldBack(second(), ofSecond);
+
+      assertPausedForExactly(Duration.ofSeconds(36 - 12 - 10), ofFirst);
+
+      assertPausedForExactly(Duration.ofSeconds(10), ofSecond);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(AttemptEnd.class)
+  @DisplayName(
+      "Should leave no time limit behind when a job attempt that is held back and pauses for a seek"
+          + " ends")
+  void shouldLeaveNoTimeLimitBehindWhenAJobAttemptThatIsHeldBackAndPausesForASeekEnds(
+      AttemptEnd end) throws Exception {
+    var releases = JobAttemptPauses.releaseThread();
+    try (var _ = started(workerBuilderFor(LONG_LIMITS).pauseReleases(() -> releases))) {
+      startHeldBack(second(), ofSecond);
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
+      assertThat(releases.getQueue()).hasSize(2);
+
+      end.of(second(), ofSecond, processOf(ofSecond));
+
+      assertThat(releases.getQueue()).isEmpty();
+    }
+  }
+
+  @ParameterizedTest(name = "{0}, {1}")
+  @CsvSource({
+    "FOR_A_SEEK, THE_SERVER_STOPS_IT",
+    "FOR_A_SEEK, ITS_WORKER_SESSION_ENDS",
+    "HELD_BACK, THE_SERVER_STOPS_IT",
+    "HELD_BACK, ITS_WORKER_SESSION_ENDS"
+  })
+  @DisplayName(
+      "Should pause a variant's new job attempt only by its own lead and time limit when the upload"
+          + " and the end of the old one arrive late")
+  void shouldPauseANewJobAttemptOnlyByItsOwnLeadAndLimitWhenTheUploadAndEndOfTheOldOneArriveLate(
+      OwnPause pause, LateEnd end) throws Exception {
+    var startedAgain = slowlyEnding.toBuilder().setJobAttemptId(toProto(UUID.randomUUID())).build();
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startWithViewerStatus(second(), slowlyEnding, playingFrom(Duration.ofSeconds(6)));
+      store(second(), slowlyEnding, 6);
+      begin(pause, slowlyEnding);
+      assertThat(isPaused(slowlyEnding)).isTrue();
+      var lateUpload = LateUpload.acceptedOf(second(), slowlyEnding);
+      time.advance(Duration.ofSeconds(1));
+      var ended = end.begin(second(), slowlyEnding);
+      processOf(slowlyEnding).awaitRunning();
+      openMissingWorkerSessions();
+      startWithViewerStatus(second(), startedAgain, playingFrom(Duration.ZERO));
+
+      lateUpload.arrive();
+
+      updateViewerStatus(second(), startedAgain, playingFrom(Duration.ZERO).setRevision(2));
+      assertThat(isPaused(slowlyEnding)).as("no pause of the old one comes back").isFalse();
+      assertThat(isPaused(startedAgain)).as("it has stored nothing itself").isFalse();
+      store(second(), startedAgain, pause.mediaSegments() - 1);
+      assertThat(isPaused(startedAgain)).as("its lead is one media segment short").isFalse();
+      storeWhatPauses(second(), startedAgain);
+      processOf(slowlyEnding).exit();
+      ended.join();
+      assertPausedForExactly(pause.timeLimit(), startedAgain);
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should choose only among the job attempts of the server instance that sends viewer status"
           + " when an older one shares the worker")
   void shouldChooseOnlyAmongTheJobAttemptsOfTheInstanceThatSendsViewerStatusWhenAnOlderOneShares()
@@ -752,6 +879,20 @@ class TranscodeWorkerPauseChoiceTest {
   private void startHeldBack(Connection connection, VariantJob job) throws InterruptedException {
     startAndStore(connection, job, 5);
     storeWhatPauses(connection, job);
+  }
+
+  // The job attempt's viewer is 30 s behind, so it pauses for a seek but is not held back yet.
+  private void begin(OwnPause pause, VariantJob job) {
+    switch (pause) {
+      case FOR_A_SEEK -> startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
+      case HELD_BACK ->
+          updateViewerStatus(second(), job, playingFrom(Duration.ZERO).setRevision(2));
+    }
+  }
+
+  private void openMissingWorkerSessions() {
+    runtime.lookupTimer().advance(LOOKUP_INTERVAL);
+    second().withholdAcknowledgements();
   }
 
   private void assertPausedForExactly(Duration limit, VariantJob job) {
@@ -827,19 +968,22 @@ class TranscodeWorkerPauseChoiceTest {
       slowLaunch.pass();
     }
 
-    return ffmpegThatRunsUntilItQuits();
+    if (jobAttemptId.equals(fromProto(slowlyEnding.getJobAttemptId()))) {
+      return ffmpegThatRunsUntilItQuits().exitTiming(ExitTiming.WHEN_TEST_EXITS).build();
+    }
+
+    return ffmpegThatRunsUntilItQuits().build();
   }
 
   // Writes everything but the last byte of its last media segment, so it stays alive until it is
   // asked to quit.
-  private static ScriptedProcess ffmpegThatRunsUntilItQuits() {
+  private static ScriptedProcess.ScriptedProcessBuilder ffmpegThatRunsUntilItQuits() {
     var output = bytesOf(ENCODED_RECORDING);
     return ScriptedProcess.builder()
         .output(output)
         .pauseAfter(output.length - 1)
         .resumesOnQuit(true)
-        .exitTiming(ExitTiming.AT_QUIT)
-        .build();
+        .exitTiming(ExitTiming.AT_QUIT);
   }
 
   private TranscodeWorker startedWorker() throws Exception {
@@ -847,21 +991,26 @@ class TranscodeWorkerPauseChoiceTest {
   }
 
   private TranscodeWorker startedWorker(PauseSettings pauseSettings) throws Exception {
-    var worker =
-        workerBuilder(tempDir)
-            .configuration(
-                workerConfigurationBuilder()
-                    .availableSlots(4)
-                    .pauseSettings(pauseSettings)
-                    .sourceNamespaces(Map.of(SOURCE_NAMESPACE_ID, tempDir))
-                    .build())
-            .runtime(runtime)
-            .ffprobe(ffprobe.executor())
-            .ignoredCommands(ignoredCommands)
-            .engine(engineBuilder(launcher).clock(time).build())
-            .clock(time)
-            .pauseReleases(() -> time)
-            .build();
+    return started(workerBuilderFor(pauseSettings).pauseReleases(() -> time));
+  }
+
+  private TranscodeWorker.TranscodeWorkerBuilder workerBuilderFor(PauseSettings pauseSettings) {
+    return workerBuilder(tempDir)
+        .configuration(
+            workerConfigurationBuilder()
+                .availableSlots(4)
+                .pauseSettings(pauseSettings)
+                .sourceNamespaces(Map.of(SOURCE_NAMESPACE_ID, tempDir))
+                .build())
+        .runtime(runtime)
+        .ffprobe(ffprobe.executor())
+        .ignoredCommands(ignoredCommands)
+        .engine(engineBuilder(launcher).clock(time).build())
+        .clock(time);
+  }
+
+  private TranscodeWorker started(TranscodeWorker.TranscodeWorkerBuilder builder) throws Exception {
+    var worker = builder.build();
     worker.start("localhost", 1);
     first().withholdAcknowledgements();
     second().withholdAcknowledgements();
@@ -884,7 +1033,7 @@ class TranscodeWorkerPauseChoiceTest {
     return launcher.process(fromProto(job.getJobAttemptId()));
   }
 
-  /** How the job attempt that a seek waits for ends once it runs. */
+  /** How a job attempt ends once it runs. Each returns once the worker has forgotten its pauses. */
   private enum AttemptEnd {
     THE_SERVER_STOPS_IT {
       @Override
@@ -894,10 +1043,12 @@ class TranscodeWorkerPauseChoiceTest {
     },
     ITS_FFMPEG_IS_KILLED {
       @Override
-      void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg) {
+      void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg)
+          throws InterruptedException {
         // The producer reads on, and finds that FFmpeg has ended, once its uploads are accepted.
         connection.releaseAcknowledgements();
         ffmpeg.destroyForcibly();
+        connection.awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptFailed);
       }
     },
     ITS_WORKER_SESSION_ENDS {
@@ -907,7 +1058,77 @@ class TranscodeWorkerPauseChoiceTest {
       }
     };
 
-    abstract void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg);
+    abstract void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg)
+        throws InterruptedException;
+  }
+
+  /** What ends a job attempt whose FFmpeg takes its time to exit. */
+  private enum LateEnd {
+    THE_SERVER_STOPS_IT {
+      @Override
+      CompletableFuture<Void> begin(Connection connection, VariantJob job) {
+        var reported = new CompletableFuture<Void>();
+        connection.runWhenTheWorkerSends(
+            EstablishWorkerSessionRequest::hasJobAttemptStopped, () -> reported.complete(null));
+        stopVariant(connection, job);
+        return reported;
+      }
+    },
+    ITS_WORKER_SESSION_ENDS {
+      @Override
+      CompletableFuture<Void> begin(Connection connection, VariantJob job) {
+        return CompletableFuture.runAsync(
+            () -> connection.fail("the server instance went away"), Thread::startVirtualThread);
+      }
+    };
+
+    // The result completes once FFmpeg has exited and the worker has then reported the stop or
+    // finished the end of the session.
+    abstract CompletableFuture<Void> begin(Connection connection, VariantJob job);
+  }
+
+  /**
+   * Why the worker pauses a job attempt under {@link #LOW_MARKS}.
+   *
+   * @param mediaSegments how many media segments it stores first when its viewer plays from the
+   *     start
+   * @param timeLimit how long it then pauses
+   */
+  @Getter
+  @Accessors(fluent = true)
+  @RequiredArgsConstructor
+  private enum OwnPause {
+    FOR_A_SEEK(3, HOLD_LIMIT),
+    HELD_BACK(6, Duration.ofSeconds(36 - 12));
+
+    private final int mediaSegments;
+    private final Duration timeLimit;
+  }
+
+  /** An upload that the server has accepted, while the worker has not counted it as stored yet. */
+  private record LateUpload(Gate gate, CompletableFuture<Thread> delivery) {
+
+    // Takes the upload that the worker has sent last and that awaits its answer.
+    static LateUpload acceptedOf(Connection connection, VariantJob job)
+        throws InterruptedException {
+      var late = new LateUpload(new Gate(), new CompletableFuture<>());
+      connection
+          .uploadsOf(job.getJobAttemptId())
+          .getLast()
+          .whenTheWorkerLearnsTheCallEnded(() -> {
+            late.delivery().complete(Thread.currentThread());
+            late.gate().pass();
+          });
+      connection.acknowledgeNextUpload(job.getJobAttemptId());
+      late.gate().awaitArrival();
+      return late;
+    }
+
+    /** Returns once the worker has done everything that it does after an upload. */
+    void arrive() throws InterruptedException {
+      gate.open();
+      delivery.join().join();
+    }
   }
 
   /** How the job attempt that a seek waits for ends while it reads its source. */
