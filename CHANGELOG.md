@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.1](https://github.com/streamarr/streamarr-transcode-worker/compare/v0.1.0...v0.1.1) (2026-12-26)
+
+
+### Bug fixes
+
+* **deps:** update dependencies ([#330](https://github.com/streamarr/streamarr-transcode-worker/issues/330)) ([8b97b44](https://github.com/streamarr/streamarr-transcode-worker/commit/8b97b445453a0352422f91bd277a9fff21c410fe))
+
+
+### Changes
+
+* let the worker choose what pauses and which left variant makes room ([#341](https://github.com/streamarr/streamarr-transcode-worker/issues/341)) ([33ce4e9](https://github.com/streamarr/streamarr-transcode-worker/commit/33ce4e96dcb46cba7a4cd95a5709da0b9f62ec3f)), closes [#339](https://github.com/streamarr/streamarr-transcode-worker/issues/339)
+* publish worker previews through the shared workflows and align the release and image pins ([#335](https://github.com/streamarr/streamarr-transcode-worker/issues/335)) ([588dca1](https://github.com/streamarr/streamarr-transcode-worker/commit/588dca191e4bff13b12703a8b6b7cafea742eac8))
+* show the new Streamarr logo in the README ([#337](https://github.com/streamarr/streamarr-transcode-worker/issues/337)) ([760b49f](https://github.com/streamarr/streamarr-transcode-worker/commit/760b49f572d11c65d2c635dcc374e63474e1a3d9))
+
+
+### Refactoring
+
+* cite ADR 0074 for the worker's probe capacities ([8f5c0ca](https://github.com/streamarr/streamarr-transcode-worker/commit/8f5c0ca1613256569549a88acf5509e45d5fea6b))
+* find callers with a text search instead of GitNexus ([#334](https://github.com/streamarr/streamarr-transcode-worker/issues/334)) ([10fa185](https://github.com/streamarr/streamarr-transcode-worker/commit/10fa185c95c5c8f6e24e95d72d78d73d912157fe))
+* give the worker one owner for every reason to pause a job attempt ([#340](https://github.com/streamarr/streamarr-transcode-worker/issues/340)) ([a38f0da](https://github.com/streamarr/streamarr-transcode-worker/commit/a38f0da5ec43b9c1eab7fe7346049000ebfcf951))
+* limit each glossary _Avoid_ list to its own concept ([#342](https://github.com/streamarr/streamarr-transcode-worker/issues/342)) ([b832c6a](https://github.com/streamarr/streamarr-transcode-worker/commit/b832c6a6714f1367cc125cddf0b025684df96a50))
+
 ## 0.1.0 (2026-12-18)
 
 
