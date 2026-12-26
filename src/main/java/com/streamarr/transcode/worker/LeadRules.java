@@ -43,7 +43,8 @@ final class LeadRules {
    * plays on, is at the low mark. Empty when the lead does not exceed the high mark.
    */
   Optional<ReleaseDelay> holdBack(@NonNull Lead lead) {
-    return holdAbove(settings.holdBackHighWater().plus(lead.longerThanTheTarget()), lead);
+    var highMark = settings.holdBackHighWater().plus(lead.longerThanTheTarget());
+    return holdAbove(longerOf(highMark, lowMark(lead)), lead);
   }
 
   /** How much longer the worker holds back a job attempt that it already holds back. */
@@ -51,10 +52,24 @@ final class LeadRules {
     return holdAbove(lowMark(lead), lead);
   }
 
-  // A media segment ahead that outlasts the target takes that much longer to produce at real time,
-  // so both marks rise by the difference.
+  // After the hold, the job attempt can still pause for a seek before it produces its next media
+  // segment, which takes real time at worst. So the mark covers a media segment of the target
+  // duration, and one ahead that lasts longer raises both marks only by the difference.
   private Duration lowMark(Lead lead) {
-    return settings.holdBackLowWater().plus(lead.longerThanTheTarget());
+    var needed =
+        settings
+            .seekPriorityHoldLimit()
+            .plus(settings.seekPriorityPositionMargin())
+            .plus(lead.targetSegmentDuration());
+    return longerOf(settings.holdBackLowWater(), needed).plus(lead.longerThanTheTarget());
+  }
+
+  private static Duration longerOf(Duration first, Duration second) {
+    if (first.compareTo(second) < 0) {
+      return second;
+    }
+
+    return first;
   }
 
   private Optional<ReleaseDelay> holdAbove(Duration mark, Lead lead) {

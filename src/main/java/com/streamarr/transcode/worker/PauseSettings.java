@@ -10,8 +10,10 @@ import lombok.NonNull;
  * @param seekPriorityHoldLimit how long a job attempt pauses for a seek at most
  * @param seekPriorityPositionMargin the lead that a job attempt keeps after such a pause and its
  *     next media segment, because a viewer can be further than the worker knows
- * @param holdBackHighWater the lead above which the worker holds a job attempt back
- * @param holdBackLowWater the lead down to which the worker keeps a held job attempt back
+ * @param holdBackHighWater the lead above which the worker holds a job attempt back, unless the low
+ *     mark that applies to it is higher
+ * @param holdBackLowWater the lead down to which the worker keeps a held job attempt back, unless
+ *     the job's target segment duration needs a longer one
  */
 @Builder
 public record PauseSettings(

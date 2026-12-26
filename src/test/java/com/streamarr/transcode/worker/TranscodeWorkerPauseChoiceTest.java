@@ -635,6 +635,44 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
+      "Should leave a held job attempt's viewer the hold limit, the margin and a target segment when"
+          + " the low mark is shorter")
+  void shouldLeaveAHeldJobAttemptsViewerTheLimitTheMarginAndATargetSegmentWhenTheLowMarkIsShorter()
+      throws Exception {
+    var longSegments = withTargetSegmentDuration(ofFirst, 12);
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startAndStore(first(), longSegments, 2);
+
+      storeWhatPauses(first(), longSegments);
+
+      assertPausedForExactly(Duration.ofSeconds(36 - (3 + 3 + 12)), ofFirst);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold a job attempt back only above the low mark that applies to it when the high mark"
+          + " is lower")
+  void shouldHoldAJobAttemptBackOnlyAboveTheLowMarkThatAppliesToItWhenTheHighMarkIsLower()
+      throws Exception {
+    var longSegments = withTargetSegmentDuration(ofFirst, 24);
+    var lowerMarks =
+        PauseSettings.builder()
+            .holdBackHighWater(Duration.ofSeconds(20))
+            .holdBackLowWater(Duration.ofSeconds(12))
+            .build();
+    try (var _ = startedWorker(lowerMarks)) {
+      startAndStore(first(), longSegments, 1);
+      assertThat(isPaused(ofFirst)).as("a lead of 24 s does not exceed 3 + 3 + 24 s").isFalse();
+
+      storeWhatPauses(first(), longSegments);
+
+      assertPausedForExactly(Duration.ofSeconds(48 - (3 + 3 + 24)), ofFirst);
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should hold a job attempt back until its viewer plays on when the viewer stands still")
   void shouldHoldAJobAttemptBackUntilItsViewerPlaysOnWhenTheViewerStandsStill() throws Exception {
     try (var _ = startedWorker(LOW_MARKS)) {
@@ -943,6 +981,15 @@ class TranscodeWorkerPauseChoiceTest {
         .addAllSegmentStartTicks(starts)
         .setSegmentStartTimeBase(WHOLE_SECONDS)
         .setAdvertisedEnd(ProtoDuration.protoDuration(Duration.ofSeconds(60)));
+    return job.build();
+  }
+
+  // A copy of 60 s whose media segments each last this many seconds, except a shorter last one.
+  private static VariantJob withTargetSegmentDuration(VariantJob copy, int seconds) {
+    var job = copy.toBuilder();
+    job.getExecutionBuilder()
+        .setTargetSegmentDurationSeconds(seconds)
+        .setMediaSegmentCount(Math.ceilDiv(60, seconds));
     return job.build();
   }
 
