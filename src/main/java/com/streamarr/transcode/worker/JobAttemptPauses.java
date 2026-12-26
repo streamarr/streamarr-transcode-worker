@@ -1,9 +1,12 @@
 package com.streamarr.transcode.worker;
 
+import com.streamarr.transcode.engine.MonotonicClock;
 import com.streamarr.transcode.engine.Producer;
+import com.streamarr.transcode.worker.DescribedAttempt.RunningAttempt;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
@@ -12,30 +15,50 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import lombok.Builder;
 import lombok.NonNull;
-import lombok.RequiredArgsConstructor;
 
 /**
  * The one owner of every reason to pause a job attempt, for all worker sessions together (ADR
- * 0137). Each source has one list of job attempts for each reason, and a new list replaces the
- * earlier one. A pause ends at its own time limit at the latest.
+ * 0137). It chooses itself among the job attempts that their server instances describe. A server
+ * instance that describes none lists the job attempts to pause instead: it has one list for each
+ * reason, and a new list replaces the earlier one. A pause ends at its own time limit at the
+ * latest.
  *
  * <p>Locks are taken in one order: the worker's monitor, this monitor, and then a producer's lock.
  * The thread that ends pauses at their time limits starts at this monitor, so it never waits for
  * the worker's. Nothing waits for a process, a file or the network under this monitor.
  */
-@RequiredArgsConstructor
 final class JobAttemptPauses implements AutoCloseable {
 
-  // Each executor that it gives ends pauses at their time limits until close() shuts it down.
-  private final @NonNull Supplier<ScheduledExecutorService> releaseThreads;
+  private final Supplier<ScheduledExecutorService> releaseThreads;
+  private final LeadRules leadRules;
+  private final MonotonicClock clock;
 
+  // The source of the pauses that the worker chooses itself.
+  private final PauseSource ownChoice = this::producerOfDescribed;
   // Guarded by this monitor.
+  private final Map<UUID, DescribedAttempt> described = new LinkedHashMap<>();
   private final Map<ListedAttempt, Pause> pauses = new LinkedHashMap<>();
   private final Set<ListedAttempt> runningWhileListed = new HashSet<>();
   private long begun;
   // Null until the first pause needs it, and again after close().
   private ScheduledExecutorService releases;
+
+  /**
+   * @param releaseThreads each executor that it gives ends pauses at their time limits until {@link
+   *     #close} shuts it down
+   * @param clock the clock that timed the receipt of each viewer's position
+   */
+  @Builder
+  private JobAttemptPauses(
+      @NonNull Supplier<ScheduledExecutorService> releaseThreads,
+      @NonNull LeadRules leadRules,
+      @NonNull MonotonicClock clock) {
+    this.releaseThreads = releaseThreads;
+    this.leadRules = leadRules;
+    this.clock = clock;
+  }
 
   // Its own thread, so that no other task of the worker delays the end of a pause. It lives as long
   // as the worker, so it drops the task of a pause that ended early at once.
@@ -44,6 +67,90 @@ final class JobAttemptPauses implements AutoCloseable {
         new ScheduledThreadPoolExecutor(1, Thread.ofVirtual().name("pause-releases").factory());
     releases.setRemoveOnCancelPolicy(true);
     return releases;
+  }
+
+  /**
+   * Takes the job attempt into the choice from its start command on: a seek can wait for it before
+   * it runs.
+   */
+  synchronized void add(@NonNull DescribedAttempt attempt) {
+    described.put(attempt.jobAttemptId(), attempt);
+    chooseAgain();
+  }
+
+  /**
+   * Takes a later description of a job attempt that the same source described before. One that is
+   * not newer than the last changes nothing, and neither does one of a job attempt that has ended.
+   */
+  synchronized void describe(
+      @NonNull PauseSource describing,
+      @NonNull UUID jobAttemptId,
+      @NonNull AttemptDescription description) {
+    var attempt = described.get(jobAttemptId);
+    if (attempt == null
+        || attempt.describedBy() != describing
+        || !description.isNewerThan(attempt.description())) {
+      return;
+    }
+
+    attempt.describe(description);
+    chooseAgain();
+  }
+
+  /** The job attempt has started FFmpeg, so it can pause from now on. */
+  synchronized void run(@NonNull DescribedAttempt attempt, @NonNull RunningAttempt running) {
+    attempt.run(running);
+  }
+
+  /**
+   * The server accepted a media segment of the job attempt. A segment that a job attempt stores
+   * while it ends changes nothing.
+   */
+  synchronized void stored(@NonNull DescribedAttempt attempt, int sequenceNumber) {
+    if (described.get(attempt.jobAttemptId()) != attempt) {
+      return;
+    }
+
+    attempt.running().ifPresent(running -> running.storedMedia().add(sequenceNumber));
+    chooseAgain();
+  }
+
+  /** Takes a job attempt that never ran out of the choice again. */
+  synchronized void drop(@NonNull DescribedAttempt attempt) {
+    if (described.remove(attempt.jobAttemptId(), attempt)) {
+      chooseAgain();
+    }
+  }
+
+  // Guarded by this monitor.
+  private void chooseAgain() {
+    var seekWaits =
+        described.values().stream()
+            .map(DescribedAttempt::description)
+            .anyMatch(AttemptDescription::seekWaits);
+    described.values().forEach(attempt -> chooseForASeek(attempt, seekWaits));
+  }
+
+  // Guarded by this monitor. A job attempt that already pauses needs only the lead for what is left
+  // of its pause, so the time that passes ends no pause before its time limit.
+  private void chooseForASeek(DescribedAttempt attempt, boolean seekWaits) {
+    var own = new ListedAttempt(ownChoice, PauseReason.SEEK_WAITS, attempt.jobAttemptId());
+    var current = Optional.ofNullable(pauses.get(own));
+    var pause = current.flatMap(Pause::remaining).orElseGet(leadRules::longestPauseForASeek);
+    var givesWay = seekWaits && !attempt.description().seekWaits();
+    if (givesWay && leadRules.canPauseForASeek(attempt, pause, clock.nanoTime())) {
+      pauseUntil(own, pause);
+      return;
+    }
+
+    current.ifPresent(_ -> end(own));
+  }
+
+  // Guarded by this monitor.
+  private Optional<Producer> producerOfDescribed(UUID jobAttemptId) {
+    return Optional.ofNullable(described.get(jobAttemptId))
+        .flatMap(DescribedAttempt::running)
+        .map(RunningAttempt::producer);
   }
 
   /**
@@ -74,10 +181,18 @@ final class JobAttemptPauses implements AutoCloseable {
   }
 
   /**
-   * Forgets every reason to pause a job attempt that stops or has ended, with its time limits. Its
-   * producer continues FFmpeg by itself.
+   * Forgets a job attempt that stops or has ended: what its server instance said about it, and
+   * every reason to pause it with its time limits. Its producer continues FFmpeg by itself.
    */
   synchronized void forget(@NonNull UUID jobAttemptId) {
+    forgetEveryPauseOf(jobAttemptId);
+    if (described.remove(jobAttemptId) != null) {
+      chooseAgain();
+    }
+  }
+
+  // Guarded by this monitor.
+  private void forgetEveryPauseOf(UUID jobAttemptId) {
     runningWhileListed.removeIf(listed -> listed.jobAttemptId().equals(jobAttemptId));
     pauses.entrySet().stream()
         .filter(paused -> paused.getKey().jobAttemptId().equals(jobAttemptId))
@@ -156,6 +271,12 @@ final class JobAttemptPauses implements AutoCloseable {
       return;
     }
 
+    if (listed.source() == ownChoice) {
+      end(listed);
+      chooseAgain();
+      return;
+    }
+
     if (listed.reason().staysRunningWhileListed()) {
       runningWhileListed.add(listed);
     }
@@ -184,5 +305,14 @@ final class JobAttemptPauses implements AutoCloseable {
     }
   }
 
-  private record Pause(Producer producer, long number, ScheduledFuture<?> release) {}
+  private record Pause(Producer producer, long number, ScheduledFuture<?> release) {
+
+    // Empty once the time limit has passed, when the thread that ends the pause waits for the
+    // monitor.
+    Optional<ReleaseDelay> remaining() {
+      return Optional.of(release.getDelay(TimeUnit.NANOSECONDS))
+          .filter(nanos -> nanos > 0)
+          .map(ReleaseDelay::new);
+    }
+  }
 }

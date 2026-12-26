@@ -1,0 +1,60 @@
+package com.streamarr.transcode.worker;
+
+import com.streamarr.transcode.engine.SegmentIntervals;
+import com.streamarr.transcode.engine.TranscodeRequest;
+import java.time.Duration;
+import java.util.Optional;
+import lombok.NonNull;
+
+/**
+ * The media that one job attempt stored itself. It has no gap, because a producer delivers its
+ * media segments in order, and each one only after the server has accepted the one before it.
+ */
+final class StoredMedia {
+
+  private final SegmentIntervals intervals;
+  private final int mediaSegmentCount;
+  private final Duration start;
+  private Duration end;
+  private Duration longestSegmentAhead;
+
+  StoredMedia(@NonNull TranscodeRequest request) {
+    intervals = request.segmentIntervals();
+    mediaSegmentCount = request.mediaSegmentCount();
+    var firstSegment = request.startSequenceNumber();
+    start = intervals.startTimeOf(firstSegment).truncatedToNanoseconds();
+    end = start;
+    longestSegmentAhead = intervals.longestIntervalFrom(firstSegment, mediaSegmentCount);
+  }
+
+  /** The server accepted the job attempt's media segment with this number. */
+  void add(int sequenceNumber) {
+    // The job does not say where a last segment ends that runs to the end of the media. The job
+    // attempt ends with that segment, so no pause needs to know.
+    end =
+        intervals
+            .endTimeOf(sequenceNumber)
+            .orElseGet(() -> intervals.startTimeOf(sequenceNumber))
+            .truncatedToNanoseconds();
+    longestSegmentAhead = intervals.longestIntervalFrom(sequenceNumber + 1, mediaSegmentCount);
+  }
+
+  /**
+   * The job attempt's lead over a viewer at this position; empty when the position lies before the
+   * job attempt's first media segment, because the media between them is not its own.
+   */
+  Optional<Lead> leadOver(@NonNull Duration position) {
+    if (position.compareTo(start) < 0) {
+      return Optional.empty();
+    }
+
+    return Optional.of(new Lead(end.minus(position), longestSegmentAhead));
+  }
+
+  /**
+   * The media that a job attempt stored itself after its viewer's position, negative when the
+   * viewer is past it, and the longest media segment that the job attempt has still to store, zero
+   * once none is left.
+   */
+  record Lead(@NonNull Duration stored, @NonNull Duration longestSegmentAhead) {}
+}

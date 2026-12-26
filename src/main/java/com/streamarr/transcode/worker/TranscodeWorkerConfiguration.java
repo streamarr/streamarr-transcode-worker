@@ -18,7 +18,8 @@ public record TranscodeWorkerConfiguration(
     Duration sessionAcceptanceTimeout,
     Duration audioStreamReadTimeout,
     Duration hardwareEncoderRecheckInterval,
-    Integer subtitleExtractionCapacity) {
+    Integer subtitleExtractionCapacity,
+    PauseSettings pauseSettings) {
 
   static final Duration DEFAULT_UPLOAD_DEADLINE = Duration.ofSeconds(60);
   // Covers a server cold start, database migrations included, when both start together.
@@ -58,6 +59,10 @@ public record TranscodeWorkerConfiguration(
 
     if (subtitleExtractionCapacity < 1) {
       throw new IllegalArgumentException("Subtitle extraction capacity must be positive");
+    }
+
+    if (pauseSettings == null) {
+      pauseSettings = PauseSettings.builder().build();
     }
   }
 }
