@@ -568,9 +568,8 @@ class TranscodeWorkerPauseChoiceTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("descriptionsThatEndAHold")
-  @DisplayName(
-      "Should run a held job attempt as soon as a description says that its viewer needs it")
-  void shouldRunAHeldJobAttemptAsSoonAsADescriptionSaysThatItsViewerNeedsIt(
+  @DisplayName("Should run a held job attempt when a description says that its viewer needs it")
+  void shouldRunAHeldJobAttemptWhenADescriptionSaysThatItsViewerNeedsIt(
       String need, JobAttemptDescription.Builder description) throws Exception {
     try (var _ = startedWorker(LOW_MARKS)) {
       startHeldBack(first(), ofFirst);
