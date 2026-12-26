@@ -526,7 +526,14 @@ public final class TranscodeWorker implements AutoCloseable {
                 .build()));
   }
 
+  // A session's stream can deliver a start after the session has ended. No cleanup of that session
+  // would end the job attempt, so such a start changes nothing.
   private synchronized AttemptStart begin(VariantStart start) {
+    if (!isOpen(start.session())) {
+      log.debug("Ignoring job attempt {}: its worker session has ended", start.jobAttemptId());
+      return new Refused();
+    }
+
     if (hasPlaceFor(start)) {
       start.described().ifPresent(pauses::add);
       return beginInItsPlace(start);
@@ -543,7 +550,7 @@ public final class TranscodeWorker implements AutoCloseable {
   // waits for the room. A player that seeks twice at once stops the start that waits and sends
   // another, which takes the room that is already on its way instead of a second left variant's.
   private boolean tryReserveRoomFor(VariantStart start) {
-    if (!start.mayStopLeftVariant() || !isOpen(start.session())) {
+    if (!start.mayStopLeftVariant()) {
       return false;
     }
 
@@ -650,16 +657,9 @@ public final class TranscodeWorker implements AutoCloseable {
   // Both read on the attempt's own thread, so the control stream keeps delivering commands while
   // they read: a stop for the attempt or the session's end interrupts the read. The attempt counts
   // against the probe capacities from the read's start, since the read loads the host as the
-  // encode does, and it keeps its place while it reads. A start that its session's stream delivers
-  // after the session ended starts no read: no cleanup of that session would end it.
+  // encode does, and it keeps its place while it reads.
   private synchronized AttemptStart startReading(VariantStart start) {
     var jobAttemptId = start.jobAttemptId();
-    if (start.session().requests == null) {
-      log.debug("Ignoring job attempt {}: its worker session has ended", jobAttemptId);
-      start.described().ifPresent(pauses::drop);
-      return new Refused();
-    }
-
     var searchProgress = new KeyframeSearchProgress();
     var reading =
         Thread.ofVirtual()

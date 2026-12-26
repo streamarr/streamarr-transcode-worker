@@ -307,6 +307,25 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
+      "Should pause for a seek when a closed worker session delivered a start for another seek"
+          + " before it")
+  void shouldPauseForASeekWhenAClosedWorkerSessionDeliveredAStartForAnotherSeekBeforeIt()
+      throws Exception {
+    var seeking = variantJobBuilder().build();
+    try (var _ = startedWorker()) {
+      startAndStore(second(), ofSecond, 3);
+      first().fail("the server instance went away");
+      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+
+      startDescribed(second(), seeking, seekingTo(FAR_POSITION));
+
+      assertThat(isPaused(ofSecond)).isTrue();
+      assertThat(launcher.hasLaunched(fromProto(ofFirst.getJobAttemptId()))).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should pause for a seek by the configured hold limit and margin when they are shorter than"
           + " the defaults")
   void shouldPauseForASeekByTheConfiguredLimitAndMarginWhenTheyAreShorterThanTheDefaults()
