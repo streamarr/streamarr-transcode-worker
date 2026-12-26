@@ -532,22 +532,28 @@ public final class TranscodeWorker implements AutoCloseable {
       return beginInItsPlace(start);
     }
 
-    return roomFor(start)
-        .map(room -> waitForRoom(start, room))
-        .orElseGet(() -> refuseForWantOfAPlace(start));
-  }
-
-  // Guarded by this monitor. A player that seeks twice at once stops the start that waits and sends
-  // another, which takes the room that is already on its way instead of a second left variant's.
-  private Optional<Room> roomFor(VariantStart start) {
-    if (!start.mayStopLeftVariant() || !isOpen(start.session())) {
-      return Optional.empty();
+    if (tryReserveRoomFor(start)) {
+      return new Admitted();
     }
 
-    return rooms.stream()
-        .filter(room -> room.isFreeFor(start))
-        .findAny()
-        .or(() -> leftVariantThatMakesRoomFor(start).map(this::beginToMakeRoom));
+    return refuseForWantOfAPlace(start);
+  }
+
+  // Guarded by this monitor. Stops a left variant when that makes room for the start, which then
+  // waits for the room. A player that seeks twice at once stops the start that waits and sends
+  // another, which takes the room that is already on its way instead of a second left variant's.
+  private boolean tryReserveRoomFor(VariantStart start) {
+    if (!start.mayStopLeftVariant() || !isOpen(start.session())) {
+      return false;
+    }
+
+    var room =
+        rooms.stream()
+            .filter(making -> making.isFreeFor(start))
+            .findAny()
+            .or(() -> leftVariantThatMakesRoomFor(start).map(this::stopToMakeRoom));
+    room.ifPresent(reserved -> waitIn(reserved, start));
+    return room.isPresent();
   }
 
   // Guarded by this monitor. Of the left variants that do the work that the start needs, the one of
@@ -564,7 +570,7 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // Guarded by this monitor. The left variant's place passes to its room in the step that chooses
   // the left variant, so no other start can get it.
-  private Room beginToMakeRoom(ActiveAttempt leaving) {
+  private Room stopToMakeRoom(ActiveAttempt leaving) {
     log.info("Stopping left variant job attempt {} to make room", leaving.start().jobAttemptId());
     var room = new Room(leaving);
     rooms.add(room);
@@ -574,7 +580,7 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   // Guarded by this monitor. A seek can wait for the start from now on.
-  private AttemptStart waitForRoom(VariantStart start, Room room) {
+  private void waitIn(Room room, VariantStart start) {
     log.info(
         "Job attempt {} waits until left variant job attempt {} has made room",
         start.jobAttemptId(),
@@ -585,7 +591,6 @@ public final class TranscodeWorker implements AutoCloseable {
         () -> refuseAfterTheLongestWait(start),
         LONGEST_WAIT_FOR_ROOM.toNanos(),
         TimeUnit.NANOSECONDS);
-    return new WaitsForRoom();
   }
 
   private void makeRoom(Room room) {
@@ -662,7 +667,7 @@ public final class TranscodeWorker implements AutoCloseable {
     pendingReads.put(jobAttemptId, new PendingRead(start, reading, searchProgress));
     probeCapacities.jobAttemptStarted(jobAttemptId);
     reading.start();
-    return new Started();
+    return new Admitted();
   }
 
   private void readAndStart(VariantStart start, KeyframeSearchProgress searchProgress) {
@@ -803,7 +808,7 @@ public final class TranscodeWorker implements AutoCloseable {
     }
 
     producer.outcome().thenAccept(outcome -> settleAttempt(attempt, outcome));
-    return new Started();
+    return new Admitted();
   }
 
   // Guarded by this monitor. Pending reads, active attempts and rooms hold places. The server freed
@@ -2092,12 +2097,10 @@ public final class TranscodeWorker implements AutoCloseable {
 
   private sealed interface AttemptStart {}
 
-  private record Started() implements AttemptStart {}
+  // The job attempt runs, reads its source or waits for room.
+  private record Admitted() implements AttemptStart {}
 
   private record Refused() implements AttemptStart {}
-
-  // The start begins once a left variant has made room for it.
-  private record WaitsForRoom() implements AttemptStart {}
 
   // The producer started, but the worker could not report the start and must stop it.
   private record Orphaned(Producer producer) implements AttemptStart {}
