@@ -38,9 +38,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -86,7 +84,7 @@ class TranscodeWorkerPauseReasonTest {
   private final Gate slowLaunch = new Gate();
   private final Gate slowResume = new Gate();
   private final ScriptedProcessLauncher launcher = new ScriptedProcessLauncher(this::launch);
-  private final TimeLimits timeLimits = new TimeLimits();
+  private final ManualScheduledExecutor timeLimits = new ManualScheduledExecutor();
 
   @BeforeEach
   void setUp() throws Exception {
@@ -404,7 +402,7 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   private TranscodeWorker startedWorker(ProcessLauncher processes) throws Exception {
-    return started(workerBuilderFor(processes).pauseReleases(timeLimits::newExecutor));
+    return started(workerBuilderFor(processes).pauseReleases(() -> timeLimits));
   }
 
   private TranscodeWorker.TranscodeWorkerBuilder workerBuilderFor(ProcessLauncher processes) {
@@ -506,22 +504,6 @@ class TranscodeWorkerPauseReasonTest {
     };
 
     abstract void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg);
-  }
-
-  /** The time of every executor that the worker asked for to end pauses, moved together. */
-  private static final class TimeLimits {
-
-    private final List<ManualScheduledExecutor> executors = new CopyOnWriteArrayList<>();
-
-    ScheduledExecutorService newExecutor() {
-      var executor = new ManualScheduledExecutor();
-      executors.add(executor);
-      return executor;
-    }
-
-    void advance(Duration elapsed) {
-      executors.forEach(executor -> executor.advance(elapsed));
-    }
   }
 
   /** A place where the first thread that arrives waits until the test opens it. */
