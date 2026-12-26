@@ -100,10 +100,10 @@ class TranscodeWorkerPauseChoiceTest {
   // With a lead of 36 s, each time limit is longer than a test may take.
   private static final PauseSettings LONG_LIMITS =
       PauseSettings.builder()
-          .seekPriorityHoldLimit(Duration.ofSeconds(20))
+          .seekPriorityHoldLimit(Duration.ofSeconds(15))
           .seekPriorityPositionMargin(Duration.ZERO)
           .holdBackHighWater(Duration.ofSeconds(30))
-          .holdBackLowWater(Duration.ofSeconds(20))
+          .holdBackLowWater(Duration.ofSeconds(15))
           .build();
   private static final Duration LOOKUP_INTERVAL = Duration.ofSeconds(5);
   private static final Fraction WHOLE_SECONDS =
