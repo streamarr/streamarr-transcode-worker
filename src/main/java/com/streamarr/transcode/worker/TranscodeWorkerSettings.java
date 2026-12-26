@@ -21,7 +21,7 @@ record TranscodeWorkerSettings(
 
   private static final String PREFIX = "TRANSCODE_WORKER_";
   private static final String PROBE_CAPACITY = PREFIX + "PROBE_CAPACITY";
-  private static final String DEFAULT_FRAGMENTATION_TARGET = "250ms";
+  private static final Duration DEFAULT_FRAGMENTATION_TARGET = Duration.ofMillis(250);
   private static final Pattern DURATION = Pattern.compile("(-?\\d+)(ns|us|ms|s|m|h)");
   private static final Map<String, ChronoUnit> DURATION_UNITS =
       Map.of(
@@ -67,6 +67,7 @@ record TranscodeWorkerSettings(
                     environment,
                     PREFIX + "SUBTITLE_EXTRACTION_CAPACITY",
                     TranscodeWorkerConfiguration.DEFAULT_SUBTITLE_EXTRACTION_CAPACITY))
+            .pauseSettings(pauseSettings(environment))
             .build();
     return TranscodeWorkerSettings.builder()
         .controlPlaneHost(optional(environment, PREFIX + "CONTROL_PLANE_HOST", "127.0.0.1"))
@@ -80,6 +81,31 @@ record TranscodeWorkerSettings(
                 PREFIX + "ENCODER_STALL_TIMEOUT",
                 FfmpegTranscodeEngine.DEFAULT_ENCODER_STALL_TIMEOUT))
         .workerConfiguration(workerConfiguration)
+        .build();
+  }
+
+  private static PauseSettings pauseSettings(Map<String, String> environment) {
+    return PauseSettings.builder()
+        .seekPriorityHoldLimit(
+            positiveDuration(
+                environment,
+                PREFIX + "SEEK_PRIORITY_HOLD_LIMIT",
+                PauseSettings.DEFAULT_SEEK_PRIORITY_HOLD_LIMIT))
+        .seekPriorityPositionMargin(
+            nonNegativeDuration(
+                environment,
+                PREFIX + "SEEK_PRIORITY_POSITION_MARGIN",
+                PauseSettings.DEFAULT_SEEK_PRIORITY_POSITION_MARGIN))
+        .holdBackHighWater(
+            positiveDuration(
+                environment,
+                PREFIX + "HOLD_BACK_HIGH_WATER",
+                PauseSettings.DEFAULT_HOLD_BACK_HIGH_WATER))
+        .holdBackLowWater(
+            positiveDuration(
+                environment,
+                PREFIX + "HOLD_BACK_LOW_WATER",
+                PauseSettings.DEFAULT_HOLD_BACK_LOW_WATER))
         .build();
   }
 
@@ -133,12 +159,7 @@ record TranscodeWorkerSettings(
 
   private static Duration positiveDuration(
       Map<String, String> environment, String key, Duration defaultValue) {
-    var configured = environment.get(key);
-    if (configured == null || configured.isBlank()) {
-      return defaultValue;
-    }
-
-    var value = parseDuration(key, configured);
+    var value = duration(environment, key, defaultValue);
     if (!value.isPositive()) {
       throw new IllegalArgumentException(key + " must be positive");
     }
@@ -146,9 +167,24 @@ record TranscodeWorkerSettings(
     return value;
   }
 
+  private static Duration nonNegativeDuration(
+      Map<String, String> environment, String key, Duration defaultValue) {
+    var value = duration(environment, key, defaultValue);
+    if (value.isNegative()) {
+      throw new IllegalArgumentException(key + " must not be negative");
+    }
+
+    return value;
+  }
+
   private static Duration duration(
-      Map<String, String> environment, String key, String defaultValue) {
-    return parseDuration(key, optional(environment, key, defaultValue));
+      Map<String, String> environment, String key, Duration defaultValue) {
+    var configured = environment.get(key);
+    if (configured == null || configured.isBlank()) {
+      return defaultValue;
+    }
+
+    return parseDuration(key, configured);
   }
 
   // A whole number of one unit, from nanoseconds to hours, such as 1s or 500ms.

@@ -3,20 +3,24 @@ package com.streamarr.transcode.worker;
 import java.time.Duration;
 import java.util.Optional;
 import lombok.NonNull;
-import lombok.RequiredArgsConstructor;
 
 /** When a described job attempt's lead over its viewer lets it pause (ADR 0137). */
-@RequiredArgsConstructor
 final class LeadRules {
 
   // A viewer who stands still never comes nearer, so only a description ends the hold.
   private static final ReleaseDelay UNTIL_THE_VIEWER_MOVES = new ReleaseDelay(Long.MAX_VALUE);
 
-  private final @NonNull PauseSettings settings;
+  private final PauseSettings settings;
+  private final ReleaseDelay longestPauseForASeek;
+
+  LeadRules(@NonNull PauseSettings settings) {
+    this.settings = settings;
+    longestPauseForASeek = new ReleaseDelay(settings.seekPriorityHoldLimit().toNanos());
+  }
 
   /** How long a job attempt pauses for a seek at most. */
   ReleaseDelay longestPauseForASeek() {
-    return new ReleaseDelay(settings.seekPriorityHoldLimit().toNanos());
+    return longestPauseForASeek;
   }
 
   /**

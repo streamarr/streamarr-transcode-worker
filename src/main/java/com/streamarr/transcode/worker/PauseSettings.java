@@ -25,6 +25,26 @@ public record PauseSettings(
   static final Duration DEFAULT_HOLD_BACK_HIGH_WATER = Duration.ofSeconds(60);
   static final Duration DEFAULT_HOLD_BACK_LOW_WATER = Duration.ofSeconds(30);
 
+  public PauseSettings {
+    if (!seekPriorityHoldLimit.isPositive()) {
+      throw new IllegalArgumentException("The seek priority hold limit must be positive");
+    }
+
+    if (seekPriorityPositionMargin.isNegative()) {
+      throw new IllegalArgumentException("The seek priority position margin must not be negative");
+    }
+
+    // A job attempt that runs again at the low mark has the lead for a whole pause for a seek.
+    if (holdBackLowWater.compareTo(seekPriorityHoldLimit.plus(seekPriorityPositionMargin)) < 0) {
+      throw new IllegalArgumentException(
+          "The hold-back low water must cover the seek priority hold limit and position margin");
+    }
+
+    if (holdBackHighWater.compareTo(holdBackLowWater) <= 0) {
+      throw new IllegalArgumentException("The hold-back high water must exceed the low water");
+    }
+  }
+
   /** A builder that keeps each default that the caller does not change. */
   public static PauseSettingsBuilder builder() {
     return new PauseSettingsBuilder()
