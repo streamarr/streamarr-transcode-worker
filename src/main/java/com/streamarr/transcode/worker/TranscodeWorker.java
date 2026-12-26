@@ -129,7 +129,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private final ProbeCapacities probeCapacities;
   private final Semaphore subtitleExtractionUnits;
   private final IgnoredCommands ignoredCommands;
-  private final Supplier<ScheduledExecutorService> holdBackReleases;
+  private final Supplier<ScheduledExecutorService> pauseReleases;
   private final MonotonicClock clock;
   // Changed under this monitor, and concurrent so that copyFullness reads them without it: a start
   // holds the monitor while it resolves the source and launches FFmpeg, which a stalled mount can
@@ -158,7 +158,7 @@ public final class TranscodeWorker implements AutoCloseable {
       ProbeSummary probeSummary,
       IgnoredCommands ignoredCommands,
       SubtitleLostLines subtitleLostLines,
-      Supplier<ScheduledExecutorService> holdBackReleases,
+      Supplier<ScheduledExecutorService> pauseReleases,
       long maximumHeapBytes,
       @NonNull MonotonicClock clock) {
     this.configuration = configuration;
@@ -171,7 +171,7 @@ public final class TranscodeWorker implements AutoCloseable {
     this.ignoredCommands = ignoredCommands == null ? new IgnoredCommands() : ignoredCommands;
     this.subtitleLostLines =
         subtitleLostLines == null ? new SubtitleLostLines() : subtitleLostLines;
-    this.holdBackReleases = holdBackReleases == null ? HoldBacks::releaseThread : holdBackReleases;
+    this.pauseReleases = pauseReleases == null ? HoldBacks::releaseThread : pauseReleases;
     this.probeCapacities =
         ProbeCapacities.builder()
             .clock(clock)
@@ -1389,8 +1389,8 @@ public final class TranscodeWorker implements AutoCloseable {
     private final ManagedChannel channel;
     private final WorkerProbeSession probes;
     private final WorkerSubtitleExtractionSession subtitles;
-    private final SeekYields yields = new SeekYields();
-    private final HoldBacks holdBacks = new HoldBacks(holdBackReleases.get());
+    private final SeekYields yields = new SeekYields(pauseReleases.get());
+    private final HoldBacks holdBacks = new HoldBacks(pauseReleases.get());
     private final AtomicReference<SegmentUploadLimit> uploadLimit =
         new AtomicReference<>(new SegmentUploadLimit(0, clock));
     private volatile boolean sessionAccepted;

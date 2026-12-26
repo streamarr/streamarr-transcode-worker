@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -21,14 +20,16 @@ import lombok.NonNull;
  */
 final class SeekYields implements AutoCloseable {
 
-  // Its own thread, so that no task that waits for the worker's monitor delays a release.
-  private final ScheduledExecutorService releases =
-      Executors.newSingleThreadScheduledExecutor(
-          Thread.ofVirtual().name("seek-yield-releases").factory());
+  private final ScheduledExecutorService releases;
 
   // Guarded by this monitor.
   private final Map<UUID, PausedAttempt> paused = new HashMap<>();
   private long holds;
+
+  /** Schedules each release on {@code releases}, which {@link #close()} shuts down. */
+  SeekYields(@NonNull ScheduledExecutorService releases) {
+    this.releases = releases;
+  }
 
   /**
    * Pauses each listed attempt that runs, and resumes each paused attempt that is not listed. A

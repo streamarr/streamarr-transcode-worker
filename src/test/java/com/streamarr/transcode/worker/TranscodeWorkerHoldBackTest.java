@@ -355,7 +355,7 @@ class TranscodeWorkerHoldBackTest {
   void shouldResumeAHeldJobAttemptAtItsOwnReleaseTimeWhenAnIgnoredHoldListsItWithATooLongOne()
       throws Exception {
     var releases = new ManualScheduledExecutor();
-    try (var worker = holdBackWorkerBuilder().holdBackReleases(() -> releases).build()) {
+    try (var worker = holdBackWorkerBuilder().pauseReleases(() -> releases).build()) {
       var connection = startThreeAttempts(worker);
       holdBack(connection, Map.of(ahead, Duration.ofSeconds(1)));
       promptly().until(() -> heldAttempts().equals(List.of(ahead)));

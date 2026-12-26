@@ -38,7 +38,7 @@ final class HoldBacks implements AutoCloseable {
   // Its own thread, so that no task that waits for the worker's monitor delays a release.
   static ScheduledExecutorService releaseThread() {
     return Executors.newSingleThreadScheduledExecutor(
-        Thread.ofVirtual().name("hold-back-releases").factory());
+        Thread.ofVirtual().name("pause-releases").factory());
   }
 
   /**
