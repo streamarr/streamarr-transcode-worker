@@ -5,7 +5,7 @@ import lombok.Builder;
 import lombok.NonNull;
 
 /**
- * When the worker pauses the job attempts that a server instance describes (ADR 0137).
+ * When the worker pauses a job attempt whose server instance sends viewer status (ADR 0137).
  *
  * @param seekPriorityHoldLimit how long a job attempt pauses for a seek at most
  * @param seekPriorityPositionMargin the lead that a job attempt keeps after such a pause and its

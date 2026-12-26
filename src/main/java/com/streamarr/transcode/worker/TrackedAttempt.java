@@ -9,31 +9,31 @@ import lombok.NonNull;
 import lombok.experimental.Accessors;
 
 /**
- * A job attempt whose server instance describes it, from its start command until it ends. {@link
- * JobAttemptPauses} guards what changes.
+ * A job attempt whose server instance sends viewer status, from its start command until it ends.
+ * {@link JobAttemptPauses} guards what changes.
  */
 @Getter
 @Accessors(fluent = true)
-final class DescribedAttempt {
+final class TrackedAttempt {
 
   private final UUID jobAttemptId;
-  private final PauseSource describedBy;
+  private final PauseSource source;
   // Volatile, so that the worker reads it without the pauses' monitor when it makes room.
-  private volatile AttemptDescription description;
+  private volatile ReceivedViewerStatus viewerStatus;
   // Empty until the job attempt has started FFmpeg.
   private Optional<RunningAttempt> running = Optional.empty();
 
-  DescribedAttempt(
+  TrackedAttempt(
       @NonNull UUID jobAttemptId,
-      @NonNull PauseSource describedBy,
-      @NonNull AttemptDescription description) {
+      @NonNull PauseSource source,
+      @NonNull ReceivedViewerStatus viewerStatus) {
     this.jobAttemptId = jobAttemptId;
-    this.describedBy = describedBy;
-    this.description = description;
+    this.source = source;
+    this.viewerStatus = viewerStatus;
   }
 
-  void describe(AttemptDescription next) {
-    description = next;
+  void updateViewerStatus(ReceivedViewerStatus next) {
+    viewerStatus = next;
   }
 
   void run(RunningAttempt started) {
@@ -46,12 +46,12 @@ final class DescribedAttempt {
    * the viewer is or what the job attempt is for.
    */
   Optional<Lead> leadAt(long nowNanos) {
-    if (description.seekWaits() || !description.hasKnownPurpose()) {
+    if (viewerStatus.seekWaits() || !viewerStatus.hasKnownPurpose()) {
       return Optional.empty();
     }
 
     return running.flatMap(attempt ->
-        description
+        viewerStatus
             .viewerPosition()
             .flatMap(position -> attempt.storedMedia().leadOver(position, nowNanos)));
   }

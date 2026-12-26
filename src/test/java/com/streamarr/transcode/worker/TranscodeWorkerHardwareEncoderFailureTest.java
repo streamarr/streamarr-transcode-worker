@@ -6,11 +6,11 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMES
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.describingAcceptance;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.leftVariant;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.neededVariant;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.startDescribed;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.startThatMayStopALeftVariant;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.acceptanceThatSendsViewerStatus;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.leftVariant;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.neededVariant;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.startThatMayStopALeftVariant;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.startWithViewerStatus;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.fileContentsProducer;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
@@ -167,7 +167,7 @@ class TranscodeWorkerHardwareEncoderFailureTest {
   @TempDir Path tempDir;
 
   private final ScriptedWorkerRuntime runtime =
-      ScriptedWorkerRuntime.accepting(describingAcceptance());
+      ScriptedWorkerRuntime.accepting(acceptanceThatSendsViewerStatus());
   // Whether NVENC passes its test encode, which the worker runs at startup and while NVENC is
   // withdrawn.
   private final AtomicBoolean nvencPassesItsTestEncode = new AtomicBoolean(true);
@@ -550,7 +550,7 @@ class TranscodeWorkerHardwareEncoderFailureTest {
   // whose NVENC encode fails meanwhile cannot settle before the action has run.
   private void onceNvencHasFailed(
       ScriptedProcessLauncher launcher, VariantJob left, Runnable action) {
-    startDescribed(runtime.connection(SECOND_INSTANCE), left, leftVariant());
+    startWithViewerStatus(runtime.connection(SECOND_INSTANCE), left, leftVariant());
     var first = runtime.connection(FIRST_INSTANCE);
     var ran = new AtomicBoolean();
     first.runWhenTheWorkerSends(
@@ -561,7 +561,7 @@ class TranscodeWorkerHardwareEncoderFailureTest {
           ran.set(true);
         });
 
-    startDescribed(first, encodeJob(), neededVariant());
+    startWithViewerStatus(first, encodeJob(), neededVariant());
 
     // The worker takes an exception that the send throws as a failed start.
     assertThat(ran).as("the action ran after NVENC had failed").isTrue();

@@ -8,16 +8,16 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engineBuilde
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.describe;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.describingAcceptance;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.leftVariant;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.neededVariant;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.playingFrom;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.seekingTo;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.start;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.startCommand;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.startDescribed;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.startThatMayStopALeftVariant;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.acceptanceThatSendsViewerStatus;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.leftVariant;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.neededVariant;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.playingFrom;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.seekingTo;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.start;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.startCommand;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.startThatMayStopALeftVariant;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.startWithViewerStatus;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.updateViewerStatus;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
@@ -65,8 +65,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * How a full worker makes room for a start by stopping a left variant, for two server instances
- * that describe their job attempts. The timeout abandons the test's thread, because an interrupt
- * ends no wait for a monitor.
+ * that send viewer status. The timeout abandons the test's thread, because an interrupt ends no
+ * wait for a monitor.
  */
 @Tag("UnitTest")
 @DisplayName("Transcode Worker Room Tests")
@@ -89,7 +89,7 @@ class TranscodeWorkerRoomTest {
   @TempDir Path tempDir;
 
   private final ScriptedWorkerRuntime runtime =
-      ScriptedWorkerRuntime.accepting(describingAcceptance());
+      ScriptedWorkerRuntime.accepting(acceptanceThatSendsViewerStatus());
   private final ScriptedProcessLauncher launcher = new ScriptedProcessLauncher(this::launch);
   private final ManualScheduledExecutor time = new ManualScheduledExecutor();
   private final VariantJob left = encode();
@@ -125,7 +125,7 @@ class TranscodeWorkerRoomTest {
   void shouldStopAnotherServerInstancesLeftVariantAndTellItWhyWhenAStartNeedsTheRoom()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant());
+      startWithViewerStatus(second(), left, leftVariant());
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -145,7 +145,7 @@ class TranscodeWorkerRoomTest {
     var together = new CyclicBarrier(2);
     try (var _ = startedWorker(1);
         var servers = Executors.newVirtualThreadPerTaskExecutor()) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
 
       var starts =
           List.of(
@@ -176,7 +176,7 @@ class TranscodeWorkerRoomTest {
   void shouldRefuseAStartAtOnceWhenAnotherStartAlreadyWaitsForTheOnlyLeftVariantsRoom()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
 
       startThatMayStopALeftVariant(second(), next);
@@ -194,7 +194,7 @@ class TranscodeWorkerRoomTest {
   void shouldKeepALeftVariantRunningWhenItsStreamSessionsRequestedVariantDoesNotRunYet()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant().setRequestedVariantRuns(false));
+      startWithViewerStatus(second(), left, leftVariant().setRequestedVariantRuns(false));
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -210,7 +210,7 @@ class TranscodeWorkerRoomTest {
   void shouldStopTheLeftVariantForItsOwnStreamSessionsRequestedVariantWhenThatOneDoesNotRunYet()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(first(), left, leftVariant().setRequestedVariantRuns(false));
+      startWithViewerStatus(first(), left, leftVariant().setRequestedVariantRuns(false));
 
       startThatMayStopALeftVariant(first(), ofTheStreamSessionOf(left));
 
@@ -229,8 +229,8 @@ class TranscodeWorkerRoomTest {
     var own = ownIdComesFirst ? withId(1) : withId(2);
     var another = ownIdComesFirst ? withId(2) : withId(1);
     try (var _ = startedWorker(2)) {
-      startDescribed(first(), own, leftVariant());
-      startDescribed(second(), another, leftVariant());
+      startWithViewerStatus(first(), own, leftVariant());
+      startWithViewerStatus(second(), another, leftVariant());
 
       startThatMayStopALeftVariant(first(), ofTheStreamSessionOf(own));
 
@@ -244,8 +244,8 @@ class TranscodeWorkerRoomTest {
   void shouldRefuseAnEncodeAndKeepALeftCopyRunningWhenOnlyTheCopyIsLeft() throws Exception {
     var leftCopy = variantJobBuilder().build();
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), leftCopy, leftVariant());
-      startDescribed(second(), next, neededVariant());
+      startWithViewerStatus(second(), leftCopy, leftVariant());
+      startWithViewerStatus(second(), next, neededVariant());
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -261,8 +261,8 @@ class TranscodeWorkerRoomTest {
     var runningCopy = variantJobBuilder().build();
     var neededCopy = variantJobBuilder().build();
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant());
-      startDescribed(second(), runningCopy, neededVariant());
+      startWithViewerStatus(second(), left, leftVariant());
+      startWithViewerStatus(second(), runningCopy, neededVariant());
 
       startThatMayStopALeftVariant(first(), neededCopy);
 
@@ -278,7 +278,7 @@ class TranscodeWorkerRoomTest {
     var leftCopy = variantJobBuilder().build();
     var neededCopy = variantJobBuilder().build();
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), leftCopy, leftVariant());
+      startWithViewerStatus(second(), leftCopy, leftVariant());
 
       startThatMayStopALeftVariant(first(), neededCopy);
 
@@ -291,9 +291,9 @@ class TranscodeWorkerRoomTest {
   @DisplayName("Should stop no left variant when the start does not allow it")
   void shouldStopNoLeftVariantWhenTheStartDoesNotAllowIt() throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant());
+      startWithViewerStatus(second(), left, leftVariant());
 
-      startDescribed(first(), needed, neededVariant());
+      startWithViewerStatus(first(), needed, neededVariant());
 
       assertRefused(first(), needed, ENCODE_CAP_REACHED);
       assertThat(processOf(left).isAlive()).isTrue();
@@ -304,7 +304,7 @@ class TranscodeWorkerRoomTest {
   @DisplayName("Should stop no left variant when a place is free")
   void shouldStopNoLeftVariantWhenAPlaceIsFree() throws Exception {
     try (var _ = startedWorker(2)) {
-      startDescribed(second(), left, leftVariant());
+      startWithViewerStatus(second(), left, leftVariant());
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -323,7 +323,7 @@ class TranscodeWorkerRoomTest {
   @DisplayName("Should refuse the start when no job attempt is said to be a left variant")
   void shouldRefuseTheStartWhenNoJobAttemptIsSaidToBeALeftVariant(int purpose) throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), next, neededVariant().setPurposeValue(purpose));
+      startWithViewerStatus(second(), next, neededVariant().setPurposeValue(purpose));
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -333,10 +333,10 @@ class TranscodeWorkerRoomTest {
   }
 
   @Test
-  @DisplayName("Should keep a job attempt running when its description has revision 0")
-  void shouldKeepAJobAttemptRunningWhenItsDescriptionHasRevision0() throws Exception {
+  @DisplayName("Should keep a job attempt running when its viewer status has revision 0")
+  void shouldKeepAJobAttemptRunningWhenItsViewerStatusHasRevision0() throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant().setRevision(0));
+      startWithViewerStatus(second(), left, leftVariant().setRevision(0));
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -347,13 +347,13 @@ class TranscodeWorkerRoomTest {
 
   @Test
   @DisplayName(
-      "Should stop a left variant when a description with a positive revision follows one with"
+      "Should stop a left variant when a viewer status with a positive revision follows one with"
           + " revision 0")
-  void shouldStopALeftVariantWhenADescriptionWithAPositiveRevisionFollowsOneWithRevision0()
+  void shouldStopALeftVariantWhenAViewerStatusWithAPositiveRevisionFollowsOneWithRevision0()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, neededVariant().setRevision(0));
-      describe(second(), left, leftVariant().setRevision(1));
+      startWithViewerStatus(second(), left, neededVariant().setRevision(0));
+      updateViewerStatus(second(), left, leftVariant().setRevision(1));
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -362,14 +362,11 @@ class TranscodeWorkerRoomTest {
   }
 
   @Test
-  @DisplayName(
-      "Should keep a job attempt running when its server instance does not describe its job"
-          + " attempts")
-  void shouldKeepAJobAttemptRunningWhenItsServerInstanceDoesNotDescribeItsJobAttempts()
-      throws Exception {
+  @DisplayName("Should keep a job attempt running when its server instance sends no viewer status")
+  void shouldKeepAJobAttemptRunningWhenItsServerInstanceSendsNoViewerStatus() throws Exception {
     runtime.acceptAt(SECOND_INSTANCE, WorkerSessionAccepted.newBuilder());
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant());
+      startWithViewerStatus(second(), left, leftVariant());
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -385,8 +382,8 @@ class TranscodeWorkerRoomTest {
   void shouldKeepALeftVariantRunningWhenItsPlayerAskedForItAgainBeforeTheStartArrives()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant());
-      describe(second(), left, neededVariant().setRevision(2));
+      startWithViewerStatus(second(), left, leftVariant());
+      updateViewerStatus(second(), left, neededVariant().setRevision(2));
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -402,10 +399,10 @@ class TranscodeWorkerRoomTest {
   void shouldStillReportThatALeftVariantMadeRoomWhenItsPlayerAsksForItAgainWhileItStops()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
 
-      describe(second(), slowlyLeft, neededVariant().setRevision(2));
+      updateViewerStatus(second(), slowlyLeft, neededVariant().setRevision(2));
 
       processOf(slowlyLeft).exit();
       assertThat(awaitStopReason(second(), slowlyLeft)).isEqualTo(MADE_ROOM);
@@ -418,7 +415,7 @@ class TranscodeWorkerRoomTest {
       "Should report a left variant once when its server instance stops it while it makes room")
   void shouldReportALeftVariantOnceWhenItsServerInstanceStopsItWhileItMakesRoom() throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
 
       stopVariant(second(), slowlyLeft);
@@ -435,7 +432,7 @@ class TranscodeWorkerRoomTest {
   @DisplayName("Should keep the start waiting when the left variant's FFmpeg has not exited yet")
   void shouldKeepTheStartWaitingWhenTheLeftVariantsFfmpegHasNotExitedYet() throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -455,12 +452,12 @@ class TranscodeWorkerRoomTest {
     var copy = variantJobBuilder().build();
     try (var _ = startedWorker(2)) {
       second().withholdAcknowledgements();
-      startDescribed(second(), writing, neededVariant());
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), writing, neededVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
 
       second().acknowledgeNextUploads(writing.getJobAttemptId(), 3);
-      startDescribed(second(), copy, neededVariant());
+      startWithViewerStatus(second(), copy, neededVariant());
 
       assertThat(processOf(copy).isAlive()).isTrue();
       assertThat(launcher.hasLaunched(idOf(needed))).isFalse();
@@ -477,14 +474,14 @@ class TranscodeWorkerRoomTest {
   void shouldFreeTheRoomAndStillSayThatTheLeftVariantMadeItWhenTheStartStopsWaiting(WaitEnd end)
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
 
       end.of(first(), needed);
 
       processOf(slowlyLeft).exit();
       assertThat(awaitStopReason(second(), slowlyLeft)).isEqualTo(MADE_ROOM);
-      startDescribed(second(), next, neededVariant());
+      startWithViewerStatus(second(), next, neededVariant());
       assertThat(processOf(next).isAlive()).isTrue();
       assertThat(launcher.hasLaunched(idOf(needed))).isFalse();
     }
@@ -495,7 +492,7 @@ class TranscodeWorkerRoomTest {
       "Should report a stop without a reason when the server stops a start that waits for room")
   void shouldReportAStopWithoutAReasonWhenTheServerStopsAStartThatWaitsForRoom() throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
 
       stopVariant(first(), needed);
@@ -511,7 +508,7 @@ class TranscodeWorkerRoomTest {
   @DisplayName("Should refuse the waiting start when the left variant has not made room after 5 s")
   void shouldRefuseTheWaitingStartWhenTheLeftVariantHasNotMadeRoomAfter5S() throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
 
       runtime.roomTimer().advance(LONGEST_WAIT.minusNanos(1));
@@ -532,11 +529,11 @@ class TranscodeWorkerRoomTest {
   void shouldKeepTheRoomTakenWhenTheStartWasRefusedAndTheLeftVariantsFfmpegStillRuns()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
       runtime.roomTimer().advance(LONGEST_WAIT);
 
-      startDescribed(second(), next, neededVariant());
+      startWithViewerStatus(second(), next, neededVariant());
 
       assertRefused(second(), next, ENCODE_CAP_REACHED);
       processOf(slowlyLeft).exit();
@@ -547,7 +544,7 @@ class TranscodeWorkerRoomTest {
   @DisplayName("Should keep a start running past 5 s when its room was free in time")
   void shouldKeepAStartRunningPast5SWhenItsRoomWasFreeInTime() throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant());
+      startWithViewerStatus(second(), left, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
       awaitStarted(first(), needed);
 
@@ -563,10 +560,10 @@ class TranscodeWorkerRoomTest {
       "Should give the room to the next start when the start that it was made for stops waiting")
   void shouldGiveTheRoomToTheNextStartWhenTheStartThatItWasMadeForStopsWaiting() throws Exception {
     try (var _ = startedWorker(2)) {
-      startDescribed(second(), left, neededVariant());
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), left, neededVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
-      describe(second(), left, leftVariant().setRevision(2));
+      updateViewerStatus(second(), left, leftVariant().setRevision(2));
       stopVariant(first(), needed);
 
       startThatMayStopALeftVariant(first(), next);
@@ -584,7 +581,7 @@ class TranscodeWorkerRoomTest {
   void shouldLetTheNextStartWait5SOfItsOwnWhenItTakesTheRoomOfAStartThatStoppedWaiting()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
       runtime.roomTimer().advance(Duration.ofSeconds(4));
       stopVariant(first(), needed);
@@ -606,7 +603,7 @@ class TranscodeWorkerRoomTest {
   void shouldHaveAFreePlaceWhenTheServerAnswersTheReportOfALeftVariantsStopWithAnotherStart()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
       stopVariant(first(), needed);
       second()
@@ -625,7 +622,7 @@ class TranscodeWorkerRoomTest {
       "Should keep a left variant running when the start's worker session has already ended")
   void shouldKeepALeftVariantRunningWhenTheStartsWorkerSessionHasAlreadyEnded() throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant());
+      startWithViewerStatus(second(), left, leftVariant());
       first().fail("the server instance went away");
 
       startThatMayStopALeftVariant(first(), needed);
@@ -639,14 +636,14 @@ class TranscodeWorkerRoomTest {
   @DisplayName("Should free the room when the start that waited for it fails")
   void shouldFreeTheRoomWhenTheStartThatWaitedForItFails() throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), left, leftVariant());
+      startWithViewerStatus(second(), left, leftVariant());
 
       startThatMayStopALeftVariant(first(), failingStart);
 
       assertThat(awaitStopReason(second(), left)).isEqualTo(MADE_ROOM);
       assertThat(awaitFailure(first(), failingStart))
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
-      startDescribed(second(), next, neededVariant());
+      startWithViewerStatus(second(), next, neededVariant());
       assertThat(processOf(next).isAlive()).isTrue();
     }
   }
@@ -657,7 +654,7 @@ class TranscodeWorkerRoomTest {
   void shouldBeginTheWaitingStartWhenTheLeftVariantsWorkerSessionEndsWhileItStops()
       throws Exception {
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
       startThatMayStopALeftVariant(first(), needed);
 
       second().fail("the server instance went away");
@@ -671,8 +668,8 @@ class TranscodeWorkerRoomTest {
   @DisplayName("Should never begin a waiting start when the worker closes")
   void shouldNeverBeginAWaitingStartWhenTheWorkerCloses() throws Exception {
     var worker = startedWorker(2);
-    startDescribed(second(), next, neededVariant());
-    startDescribed(second(), slowlyLeft, leftVariant());
+    startWithViewerStatus(second(), next, neededVariant());
+    startWithViewerStatus(second(), slowlyLeft, leftVariant());
     startThatMayStopALeftVariant(first(), needed);
 
     var closed = CompletableFuture.runAsync(worker::close, Thread.ofVirtual()::start);
@@ -692,7 +689,7 @@ class TranscodeWorkerRoomTest {
       throws Exception {
     stallTimeout = Duration.ofMillis(1);
     try (var _ = startedWorker(1)) {
-      startDescribed(second(), stalled, leftVariant());
+      startWithViewerStatus(second(), stalled, leftVariant());
       // The producer has recorded the stall, and waits for the exit of the FFmpeg that it ends.
       processOf(stalled).exitAwaitedWithinABound().join();
 
@@ -711,12 +708,12 @@ class TranscodeWorkerRoomTest {
   void shouldStopALeftVariantThatIsPausedWhenAStartNeedsItsRoom() throws Exception {
     try (var _ = startedWorker(2)) {
       second().withholdAcknowledgements();
-      startDescribed(
+      startWithViewerStatus(
           second(),
           writing,
           leftVariant().setAdvancingMediaTime(ProtoDuration.protoDuration(Duration.ZERO)));
       storeThreeMediaSegments(second(), writing);
-      startDescribed(first(), next, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), next, seekingTo(FAR_POSITION));
       assertThat(processOf(writing).isPausedBySignal()).isTrue();
 
       startThatMayStopALeftVariant(first(), needed);
@@ -734,15 +731,15 @@ class TranscodeWorkerRoomTest {
       throws Exception {
     try (var _ = startedWorker(2)) {
       second().withholdAcknowledgements();
-      startDescribed(second(), writing, playingFrom(Duration.ZERO));
+      startWithViewerStatus(second(), writing, playingFrom(Duration.ZERO));
       storeThreeMediaSegments(second(), writing);
-      startDescribed(second(), slowlyLeft, leftVariant());
+      startWithViewerStatus(second(), slowlyLeft, leftVariant());
 
       start(
           first(),
           StartVariantCommand.newBuilder()
               .setJob(needed)
-              .setDescription(seekingTo(FAR_POSITION))
+              .setViewerStatus(seekingTo(FAR_POSITION))
               .setMayStopLeftVariant(true));
 
       assertThat(processOf(writing).isPausedBySignal()).isTrue();

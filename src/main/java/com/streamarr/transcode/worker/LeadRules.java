@@ -5,10 +5,10 @@ import java.time.Duration;
 import java.util.Optional;
 import lombok.NonNull;
 
-/** When a described job attempt's lead over its viewer lets it pause (ADR 0137). */
+/** When a tracked job attempt's lead over its viewer lets it pause (ADR 0137). */
 final class LeadRules {
 
-  // A viewer who stands still never comes nearer, so only a description ends the hold.
+  // A viewer who stands still never comes nearer, so only a new viewer status ends the hold.
   private static final ReleaseDelay UNTIL_THE_VIEWER_MOVES = new ReleaseDelay(Long.MAX_VALUE);
 
   private final PauseSettings settings;

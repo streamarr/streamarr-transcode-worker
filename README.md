@@ -65,7 +65,7 @@ Background probes, keyframe packet scans and bitrate scan chunks run at nice 19,
 
 ## Pauses and Room
 
-Several server instances can share a worker. Each one describes its job attempts: what a job attempt is for, whether a seek waits for it, and where its viewer is. The worker then chooses for all of them together, as [ADR 0137](https://github.com/streamarr/streamarr-adr/blob/main/adr/0137-the-worker-decides-which-job-attempts-pause-from-what-the-server-says-about-each-viewer.adoc) decides. A job attempt's lead is the media that it stored itself, without a gap, after its viewer's position.
+Several server instances can share a worker. Each one sends viewer status for its job attempts: what a job attempt is for, whether a seek waits for it, and where its viewer is. The worker then chooses for all of them together, as [ADR 0137](https://github.com/streamarr/streamarr-adr/blob/main/adr/0137-the-worker-decides-which-job-attempts-pause-from-what-the-server-says-about-each-viewer.adoc) decides. A job attempt's lead is the media that it stored itself, without a gap, after its viewer's position.
 
 | What the worker does | When | Until |
 | --- | --- | --- |
@@ -77,7 +77,7 @@ A job attempt whose viewer's position is unknown never pauses. After a pause for
 
 A left variant makes room only for the same kind of work: an encode for an encode, and a copy for a copy. The left variant of the start's own stream session goes first. Another stream session keeps its left variant until the variant that its player asks for runs. The start then waits until the left variant's FFmpeg has exited, for at most 5 s. The worker tells the server instance that started the left variant why it stopped. When no left variant can make room, the worker refuses the start at once.
 
-A server instance that does not describe its job attempts lists the ones to pause instead. The worker obeys these lists for that instance's own job attempts and never chooses one of them itself.
+A server instance that sends no viewer status lists the job attempts to pause instead. The worker obeys these lists for that instance's own job attempts and never chooses one of them itself.
 
 ## Probe Reports
 

@@ -2,8 +2,8 @@ package com.streamarr.transcode.worker;
 
 import com.streamarr.transcode.engine.MonotonicClock;
 import com.streamarr.transcode.engine.Producer;
-import com.streamarr.transcode.worker.DescribedAttempt.RunningAttempt;
 import com.streamarr.transcode.worker.StoredMedia.Lead;
+import com.streamarr.transcode.worker.TrackedAttempt.RunningAttempt;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -21,8 +21,8 @@ import lombok.NonNull;
 
 /**
  * The one owner of every reason to pause a job attempt, for all worker sessions together (ADR
- * 0137). It chooses itself among the job attempts that their server instances describe. A server
- * instance that describes none lists the job attempts to pause instead: it has one list for each
+ * 0137). It chooses itself among the job attempts whose server instances send viewer status. A
+ * server instance that sends none lists the job attempts to pause instead: it has one list for each
  * reason, and a new list replaces the earlier one. A pause ends at its own time limit at the
  * latest.
  *
@@ -37,9 +37,9 @@ final class JobAttemptPauses implements AutoCloseable {
   private final MonotonicClock clock;
 
   // The source of the pauses that the worker chooses itself.
-  private final PauseSource ownChoice = this::producerOfDescribed;
+  private final PauseSource ownChoice = this::trackedProducer;
   // Guarded by this monitor.
-  private final Map<UUID, DescribedAttempt> described = new LinkedHashMap<>();
+  private final Map<UUID, TrackedAttempt> trackedAttempts = new LinkedHashMap<>();
   private final Map<ListedAttempt, Pause> pauses = new LinkedHashMap<>();
   private final Set<ListedAttempt> runningWhileListed = new HashSet<>();
   private long begun;
@@ -74,32 +74,32 @@ final class JobAttemptPauses implements AutoCloseable {
    * Takes the job attempt into the choice from its start command on: a seek can wait for it before
    * it runs.
    */
-  synchronized void add(@NonNull DescribedAttempt attempt) {
-    described.put(attempt.jobAttemptId(), attempt);
+  synchronized void add(@NonNull TrackedAttempt attempt) {
+    trackedAttempts.put(attempt.jobAttemptId(), attempt);
     chooseAgain();
   }
 
   /**
-   * Takes a later description of a job attempt that the same source described before. One that is
-   * not newer than the last changes nothing, and neither does one of a job attempt that has ended.
+   * Takes a later viewer status for a job attempt of the same source. One that is not newer than
+   * the last changes nothing, and neither does one for a job attempt that has ended.
    */
-  synchronized void describe(
-      @NonNull PauseSource describing,
+  synchronized void updateViewerStatus(
+      @NonNull PauseSource source,
       @NonNull UUID jobAttemptId,
-      @NonNull AttemptDescription description) {
-    var attempt = described.get(jobAttemptId);
+      @NonNull ReceivedViewerStatus viewerStatus) {
+    var attempt = trackedAttempts.get(jobAttemptId);
     if (attempt == null
-        || attempt.describedBy() != describing
-        || !description.isNewerThan(attempt.description())) {
+        || attempt.source() != source
+        || !viewerStatus.isNewerThan(attempt.viewerStatus())) {
       return;
     }
 
-    attempt.describe(description);
+    attempt.updateViewerStatus(viewerStatus);
     chooseAgain();
   }
 
   /** The job attempt has started FFmpeg, so it can pause from now on. */
-  synchronized void run(@NonNull DescribedAttempt attempt, @NonNull RunningAttempt running) {
+  synchronized void run(@NonNull TrackedAttempt attempt, @NonNull RunningAttempt running) {
     attempt.run(running);
   }
 
@@ -107,8 +107,8 @@ final class JobAttemptPauses implements AutoCloseable {
    * The server accepted a media segment of the job attempt. A segment that a job attempt stores
    * while it ends changes nothing.
    */
-  synchronized void stored(@NonNull DescribedAttempt attempt, int sequenceNumber) {
-    if (described.get(attempt.jobAttemptId()) != attempt) {
+  synchronized void stored(@NonNull TrackedAttempt attempt, int sequenceNumber) {
+    if (trackedAttempts.get(attempt.jobAttemptId()) != attempt) {
       return;
     }
 
@@ -117,8 +117,8 @@ final class JobAttemptPauses implements AutoCloseable {
   }
 
   /** Takes a job attempt that never ran out of the choice again. */
-  synchronized void drop(@NonNull DescribedAttempt attempt) {
-    if (described.remove(attempt.jobAttemptId(), attempt)) {
+  synchronized void drop(@NonNull TrackedAttempt attempt) {
+    if (trackedAttempts.remove(attempt.jobAttemptId(), attempt)) {
       chooseAgain();
     }
   }
@@ -126,11 +126,11 @@ final class JobAttemptPauses implements AutoCloseable {
   // Guarded by this monitor.
   private void chooseAgain() {
     var seekWaits =
-        described.values().stream()
-            .map(DescribedAttempt::description)
-            .anyMatch(AttemptDescription::seekWaits);
+        trackedAttempts.values().stream()
+            .map(TrackedAttempt::viewerStatus)
+            .anyMatch(ReceivedViewerStatus::seekWaits);
     var now = clock.nanoTime();
-    described
+    trackedAttempts
         .values()
         .forEach(attempt -> {
           var lead = attempt.leadAt(now);
@@ -168,9 +168,9 @@ final class JobAttemptPauses implements AutoCloseable {
   }
 
   // Guarded by this monitor.
-  private Optional<Producer> producerOfDescribed(UUID jobAttemptId) {
-    return Optional.ofNullable(described.get(jobAttemptId))
-        .flatMap(DescribedAttempt::running)
+  private Optional<Producer> trackedProducer(UUID jobAttemptId) {
+    return Optional.ofNullable(trackedAttempts.get(jobAttemptId))
+        .flatMap(TrackedAttempt::running)
         .map(RunningAttempt::producer);
   }
 
@@ -202,12 +202,12 @@ final class JobAttemptPauses implements AutoCloseable {
   }
 
   /**
-   * Forgets a job attempt that stops or has ended: what its server instance said about it, and
-   * every reason to pause it with its time limits. Its producer continues FFmpeg by itself.
+   * Forgets a job attempt that stops or has ended: its viewer status, and every reason to pause it
+   * with its time limits. Its producer continues FFmpeg by itself.
    */
   synchronized void forget(@NonNull UUID jobAttemptId) {
     forgetEveryPauseOf(jobAttemptId);
-    if (described.remove(jobAttemptId) != null) {
+    if (trackedAttempts.remove(jobAttemptId) != null) {
       chooseAgain();
     }
   }

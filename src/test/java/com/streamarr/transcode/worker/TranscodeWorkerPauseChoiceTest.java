@@ -7,13 +7,13 @@ import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engineBuilde
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
 import static com.streamarr.transcode.protocol.ProtoUuid.toProto;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.describe;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.describingAcceptance;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.neededVariant;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.pausedAt;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.playingFrom;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.seekingTo;
-import static com.streamarr.transcode.worker.support.JobAttemptDescriptions.startDescribed;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.acceptanceThatSendsViewerStatus;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.neededVariant;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.pausedAt;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.playingFrom;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.seekingTo;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.startWithViewerStatus;
+import static com.streamarr.transcode.worker.support.ViewerStatusFixtures.updateViewerStatus;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
@@ -24,14 +24,14 @@ import static org.assertj.core.api.Assertions.tuple;
 
 import build.buf.gen.streamarr.transcode.v1.AudioChannelLayout;
 import build.buf.gen.streamarr.transcode.v1.AudioMode;
-import build.buf.gen.streamarr.transcode.v1.DescribeJobAttemptCommand;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.Fraction;
-import build.buf.gen.streamarr.transcode.v1.JobAttemptDescription;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptPurpose;
 import build.buf.gen.streamarr.transcode.v1.TranscodeMode;
+import build.buf.gen.streamarr.transcode.v1.UpdateViewerStatusCommand;
 import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
+import build.buf.gen.streamarr.transcode.v1.ViewerStatus;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
 import build.buf.gen.streamarr.transcode.v1.WorkerSessionAccepted;
 import com.streamarr.transcode.fakes.ManualScheduledExecutor;
@@ -72,10 +72,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * The pauses that the worker chooses itself, for two server instances that describe their job
- * attempts. The same clock moves the worker, its producers and their time limits, and each media
- * segment of a job attempt lasts 6 s. The timeout abandons the test's thread, because an interrupt
- * ends no wait for a monitor.
+ * The pauses that the worker chooses itself, for two server instances that send viewer status. The
+ * same clock moves the worker, its producers and their time limits, and each media segment of a job
+ * attempt lasts 6 s. The timeout abandons the test's thread, because an interrupt ends no wait for
+ * a monitor.
  */
 @Tag("UnitTest")
 @DisplayName("Transcode Worker Pause Choice Tests")
@@ -98,7 +98,7 @@ class TranscodeWorkerPauseChoiceTest {
   @TempDir Path tempDir;
 
   private final ScriptedWorkerRuntime runtime =
-      ScriptedWorkerRuntime.accepting(describingAcceptance());
+      ScriptedWorkerRuntime.accepting(acceptanceThatSendsViewerStatus());
   private final VariantJob ofFirst = variantJobBuilder().build();
   private final VariantJob otherOfFirst = variantJobBuilder().build();
   private final VariantJob ofSecond = variantJobBuilder().build();
@@ -133,7 +133,7 @@ class TranscodeWorkerPauseChoiceTest {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
 
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
 
       assertThat(isPaused(ofSecond)).isTrue();
       assertThat(isPaused(ofFirst)).isFalse();
@@ -147,8 +147,8 @@ class TranscodeWorkerPauseChoiceTest {
   void shouldPauseAJobAttemptOnceItHasStoredEnoughLeadWhenItStartedWhileASeekWaits()
       throws Exception {
     try (var _ = startedWorker()) {
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
-      startDescribed(second(), ofSecond, pausedAt(Duration.ZERO));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(second(), ofSecond, pausedAt(Duration.ZERO));
       store(second(), ofSecond, 2);
       assertThat(isPaused(ofSecond)).as("a lead of 12 s is not longer than 12 s").isFalse();
 
@@ -158,16 +158,16 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
-      "Should run a paused job attempt as soon as a description says that its viewer skipped past"
+      "Should run a paused job attempt as soon as a viewer status says that its viewer skipped past"
           + " its lead when the seek still waits")
   void shouldRunAPausedJobAttemptAsSoonAsItsViewerSkippedPastItsLeadWhenTheSeekStillWaits()
       throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       assertThat(isPaused(ofSecond)).isTrue();
 
-      describe(second(), ofSecond, playingFrom(Duration.ofSeconds(40)).setRevision(2));
+      updateViewerStatus(second(), ofSecond, playingFrom(Duration.ofSeconds(40)).setRevision(2));
 
       assertThat(isPaused(ofSecond)).isFalse();
     }
@@ -175,14 +175,14 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
-      "Should end each pause for a seek after 3 s when the description that ends the seek arrives"
+      "Should end each pause for a seek after 3 s when the viewer status that ends the seek arrives"
           + " 8 s late")
-  void shouldEndEachPauseForASeekAfter3SWhenTheDescriptionThatEndsTheSeekArrives8SLate()
+  void shouldEndEachPauseForASeekAfter3SWhenTheViewerStatusThatEndsTheSeekArrives8SLate()
       throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 6);
 
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
 
       assertPausedForExactly(HOLD_LIMIT, ofSecond);
       time.advance(HOLD_LIMIT);
@@ -190,7 +190,7 @@ class TranscodeWorkerPauseChoiceTest {
       storeWhatPauses(second(), ofSecond);
       time.advance(Duration.ofSeconds(2));
       assertThat(isPaused(ofSecond)).isTrue();
-      describe(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(2));
+      updateViewerStatus(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(2));
       assertThat(isPaused(ofSecond)).isFalse();
     }
   }
@@ -202,12 +202,12 @@ class TranscodeWorkerPauseChoiceTest {
   void shouldKeepAJobAttemptPausedUntilItsTimeLimitWhenTheTimeThatPassesShortensItsLead()
       throws Exception {
     try (var _ = startedWorker()) {
-      startDescribed(second(), ofSecond, playingFrom(Duration.ofSeconds(5)));
+      startWithViewerStatus(second(), ofSecond, playingFrom(Duration.ofSeconds(5)));
       store(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       time.advance(Duration.ofSeconds(2));
 
-      describe(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(2));
+      updateViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(2));
 
       assertThat(isPaused(ofSecond)).as("13 s of lead covered the whole pause").isTrue();
       time.advance(Duration.ofSeconds(1));
@@ -217,18 +217,18 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
-      "Should run every paused job attempt at once when a description says that the seek no longer"
-          + " waits")
-  void shouldRunEveryPausedJobAttemptAtOnceWhenADescriptionSaysThatTheSeekNoLongerWaits()
+      "Should run every paused job attempt at once when a viewer status says that the seek no"
+          + " longer waits")
+  void shouldRunEveryPausedJobAttemptAtOnceWhenAViewerStatusSaysThatTheSeekNoLongerWaits()
       throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(first(), otherOfFirst, 3);
       startAndStore(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       assertThat(isPaused(otherOfFirst)).isTrue();
       assertThat(isPaused(ofSecond)).isTrue();
 
-      describe(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(2));
+      updateViewerStatus(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(2));
 
       assertThat(isPaused(otherOfFirst)).isFalse();
       assertThat(isPaused(ofSecond)).isFalse();
@@ -244,7 +244,7 @@ class TranscodeWorkerPauseChoiceTest {
       AttemptEnd end) throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       assertThat(isPaused(ofSecond)).isTrue();
 
       end.of(first(), ofFirst, processOf(ofFirst));
@@ -265,7 +265,7 @@ class TranscodeWorkerPauseChoiceTest {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
 
-      startDescribed(first(), reading, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), reading, seekingTo(FAR_POSITION));
 
       assertThat(isPaused(ofSecond)).isTrue();
       ffprobe.awaitLaunched();
@@ -281,7 +281,7 @@ class TranscodeWorkerPauseChoiceTest {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
 
-      startDescribed(first(), failingStart, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), failingStart, seekingTo(FAR_POSITION));
 
       assertThat(isPaused(ofSecond)).isFalse();
     }
@@ -293,7 +293,7 @@ class TranscodeWorkerPauseChoiceTest {
     var neverPaused = variantJobBuilder().build();
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       assertThat(isPaused(ofSecond)).isTrue();
 
       first().fail("the server instance went away");
@@ -315,9 +315,9 @@ class TranscodeWorkerPauseChoiceTest {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
       first().fail("the server instance went away");
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
 
-      startDescribed(second(), seeking, seekingTo(FAR_POSITION));
+      startWithViewerStatus(second(), seeking, seekingTo(FAR_POSITION));
 
       assertThat(isPaused(ofSecond)).isTrue();
       assertThat(launcher.hasLaunched(fromProto(ofFirst.getJobAttemptId()))).isFalse();
@@ -332,10 +332,10 @@ class TranscodeWorkerPauseChoiceTest {
       throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(0));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(0));
       assertThat(isPaused(ofSecond)).isFalse();
 
-      describe(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(1));
+      updateViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(1));
 
       assertThat(isPaused(ofSecond)).isTrue();
     }
@@ -353,42 +353,42 @@ class TranscodeWorkerPauseChoiceTest {
             .seekPriorityPositionMargin(Duration.ofSeconds(1))
             .build();
     try (var _ = startedWorker(shorter)) {
-      startDescribed(second(), ofSecond, pausedAt(Duration.ofSeconds(3)));
+      startWithViewerStatus(second(), ofSecond, pausedAt(Duration.ofSeconds(3)));
       store(second(), ofSecond, 2);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       assertThat(isPaused(ofSecond)).as("a lead of 9 s is not longer than 2 + 6 + 1 s").isFalse();
 
-      describe(second(), ofSecond, pausedAt(Duration.ofSeconds(2)).setRevision(2));
+      updateViewerStatus(second(), ofSecond, pausedAt(Duration.ofSeconds(2)).setRevision(2));
 
       assertPausedForExactly(Duration.ofSeconds(2), ofSecond);
     }
   }
 
   @ParameterizedTest(name = "{0}")
-  @MethodSource("descriptionsWithoutALead")
+  @MethodSource("viewerStatusesWithoutALead")
   @DisplayName(
       "Should neither pause a job attempt for a seek nor hold it back when its lead is unknown")
   void shouldNeitherPauseAJobAttemptForASeekNorHoldItBackWhenItsLeadIsUnknown(
-      String missing, JobAttemptDescription.Builder description) throws Exception {
+      String missing, ViewerStatus.Builder viewerStatus) throws Exception {
     try (var _ = startedWorker(LOW_MARKS)) {
-      startDescribed(second(), ofSecond, description);
+      startWithViewerStatus(second(), ofSecond, viewerStatus);
       store(second(), ofSecond, 6);
 
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       store(second(), ofSecond, 1);
 
       assertThat(isPaused(ofSecond)).isFalse();
     }
   }
 
-  static Stream<Arguments> descriptionsWithoutALead() {
+  static Stream<Arguments> viewerStatusesWithoutALead() {
     var impossibleNanos = pausedAt(Duration.ZERO);
     impossibleNanos.getStandingMediaTimeBuilder().setNanos(1_000_000_000);
     var impossibleSeconds = playingFrom(Duration.ZERO);
     impossibleSeconds.getAdvancingMediaTimeBuilder().setSeconds(Long.MAX_VALUE);
     return Stream.of(
         Arguments.of("no position", neededVariant()),
-        Arguments.of("no description", JobAttemptDescription.newBuilder()),
+        Arguments.of("no viewer status", ViewerStatus.newBuilder()),
         Arguments.of("revision 0", pausedAt(Duration.ZERO).setRevision(0)),
         Arguments.of(
             "no purpose",
@@ -407,12 +407,12 @@ class TranscodeWorkerPauseChoiceTest {
     var relocated = ofSecond.toBuilder();
     relocated.getExecutionBuilder().setStartSequenceNumber(1);
     try (var _ = startedWorker()) {
-      startDescribed(second(), relocated.build(), pausedAt(Duration.ofMillis(5_999)));
+      startWithViewerStatus(second(), relocated.build(), pausedAt(Duration.ofMillis(5_999)));
       store(second(), relocated.build(), 4);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       assertThat(isPaused(ofSecond)).isFalse();
 
-      describe(second(), ofSecond, pausedAt(Duration.ofSeconds(6)).setRevision(2));
+      updateViewerStatus(second(), ofSecond, pausedAt(Duration.ofSeconds(6)).setRevision(2));
 
       assertThat(isPaused(ofSecond)).isTrue();
     }
@@ -424,8 +424,8 @@ class TranscodeWorkerPauseChoiceTest {
   void shouldKeepAJobAttemptsNextLongMediaSegmentInItsLeadWhenItPausesForASeek() throws Exception {
     var merged = withSegmentStarts(ofSecond, List.of(0L, 6L, 12L, 18L, 24L, 36L, 42L, 48L, 54L));
     try (var _ = startedWorker()) {
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
-      startDescribed(second(), merged, pausedAt(Duration.ZERO));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(second(), merged, pausedAt(Duration.ZERO));
 
       store(second(), merged, 3);
 
@@ -438,10 +438,10 @@ class TranscodeWorkerPauseChoiceTest {
   @DisplayName("Should keep both job attempts running when a seek waits for each of them")
   void shouldKeepBothJobAttemptsRunningWhenASeekWaitsForEachOfThem() throws Exception {
     try (var _ = startedWorker()) {
-      startDescribed(second(), ofSecond, seekingTo(Duration.ZERO));
+      startWithViewerStatus(second(), ofSecond, seekingTo(Duration.ZERO));
       store(second(), ofSecond, 3);
 
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
 
       assertThat(isPaused(ofSecond)).isFalse();
       assertThat(isPaused(ofFirst)).isFalse();
@@ -450,29 +450,30 @@ class TranscodeWorkerPauseChoiceTest {
 
   @ParameterizedTest(name = "revision {0}")
   @ValueSource(longs = {1, 2})
-  @DisplayName("Should change nothing when a description arrives twice or after a newer one")
-  void shouldChangeNothingWhenADescriptionArrivesTwiceOrAfterANewerOne(long revision)
+  @DisplayName("Should change nothing when a viewer status arrives twice or after a newer one")
+  void shouldChangeNothingWhenAViewerStatusArrivesTwiceOrAfterANewerOne(long revision)
       throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, playingFrom(FAR_POSITION));
-      describe(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(2));
+      startWithViewerStatus(first(), ofFirst, playingFrom(FAR_POSITION));
+      updateViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(2));
       assertThat(isPaused(ofSecond)).isTrue();
 
-      describe(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(revision));
+      updateViewerStatus(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(revision));
 
       assertThat(isPaused(ofSecond)).isTrue();
     }
   }
 
   @Test
-  @DisplayName("Should take a description when its revision is past the highest signed number")
-  void shouldTakeADescriptionWhenItsRevisionIsPastTheHighestSignedNumber() throws Exception {
+  @DisplayName("Should take a viewer status when its revision is past the highest signed number")
+  void shouldTakeAViewerStatusWhenItsRevisionIsPastTheHighestSignedNumber() throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(Long.MAX_VALUE));
+      startWithViewerStatus(
+          first(), ofFirst, playingFrom(FAR_POSITION).setRevision(Long.MAX_VALUE));
 
-      describe(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(Long.MAX_VALUE + 1));
+      updateViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(Long.MAX_VALUE + 1));
 
       assertThat(isPaused(ofSecond)).isTrue();
     }
@@ -480,23 +481,23 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
-      "Should ignore a description when it names another server instance's job attempt or another"
+      "Should ignore a viewer status when it names another server instance's job attempt or another"
           + " worker")
-  void shouldIgnoreADescriptionWhenItNamesAnotherInstancesJobAttemptOrAnotherWorker()
+  void shouldIgnoreAViewerStatusWhenItNamesAnotherInstancesJobAttemptOrAnotherWorker()
       throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, playingFrom(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, playingFrom(FAR_POSITION));
 
-      describe(second(), ofFirst, seekingTo(FAR_POSITION).setRevision(9));
+      updateViewerStatus(second(), ofFirst, seekingTo(FAR_POSITION).setRevision(9));
       first()
           .deliver(
               EstablishWorkerSessionResponse.newBuilder()
-                  .setDescribeJobAttempt(
-                      DescribeJobAttemptCommand.newBuilder()
+                  .setUpdateViewerStatus(
+                      UpdateViewerStatusCommand.newBuilder()
                           .setTarget(anotherBootOf(first().registration().getWorker()))
                           .setJobAttemptId(ofFirst.getJobAttemptId())
-                          .setDescription(seekingTo(FAR_POSITION).setRevision(9)))
+                          .setViewerStatus(seekingTo(FAR_POSITION).setRevision(9)))
                   .build());
 
       assertThat(isPaused(ofSecond)).isFalse();
@@ -505,18 +506,18 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
-      "Should run a paused job attempt when its description arrives while another start holds the"
+      "Should run a paused job attempt when its viewer status arrives while another start holds the"
           + " worker")
-  void shouldRunAPausedJobAttemptWhenItsDescriptionArrivesWhileAnotherStartHoldsTheWorker()
+  void shouldRunAPausedJobAttemptWhenItsViewerStatusArrivesWhileAnotherStartHoldsTheWorker()
       throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       var starting = Thread.ofPlatform().start(() -> startVariant(first(), slowStart));
       try {
         slowLaunch.awaitArrival();
 
-        describe(second(), ofSecond, playingFrom(Duration.ofSeconds(40)).setRevision(2));
+        updateViewerStatus(second(), ofSecond, playingFrom(Duration.ofSeconds(40)).setRevision(2));
 
         assertThat(isPaused(ofSecond)).isFalse();
         assertThat(starting.isAlive()).as("the slow start still holds the worker").isTrue();
@@ -533,9 +534,9 @@ class TranscodeWorkerPauseChoiceTest {
   void shouldPauseAnotherJobAttemptWhenATimeLimitEndsAndItHasRunForLongEnough() throws Exception {
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 6);
-      startDescribed(first(), otherOfFirst, pausedAt(Duration.ZERO));
+      startWithViewerStatus(first(), otherOfFirst, pausedAt(Duration.ZERO));
       store(first(), otherOfFirst, 2);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
       time.advance(HOLD_LIMIT);
       time.advance(Duration.ofSeconds(1));
       storeTheUploadThatBeganBeforeThePauseEnded(second(), ofSecond);
@@ -605,46 +606,47 @@ class TranscodeWorkerPauseChoiceTest {
     try (var _ = startedWorker(LOW_MARKS)) {
       startHeldBack(first(), ofFirst);
       // A lead of 26 s, which would not hold the job attempt back if it ran.
-      describe(first(), ofFirst, pausedAt(Duration.ofSeconds(10)).setRevision(2));
+      updateViewerStatus(first(), ofFirst, pausedAt(Duration.ofSeconds(10)).setRevision(2));
 
       time.advance(Duration.ofHours(1));
 
       assertThat(isPaused(ofFirst)).isTrue();
-      describe(first(), ofFirst, playingFrom(Duration.ofSeconds(10)).setRevision(3));
+      updateViewerStatus(first(), ofFirst, playingFrom(Duration.ofSeconds(10)).setRevision(3));
       assertPausedForExactly(Duration.ofSeconds(26 - 12), ofFirst);
     }
   }
 
   @ParameterizedTest(name = "at {0} s: {1} s more")
   @CsvSource({"20, 4", "4, 20", "10, 14"})
-  @DisplayName("Should move the end of a hold when a description corrects the viewer's position")
-  void shouldMoveTheEndOfAHoldWhenADescriptionCorrectsTheViewersPosition(
+  @DisplayName("Should move the end of a hold when a viewer status corrects the viewer's position")
+  void shouldMoveTheEndOfAHoldWhenAViewerStatusCorrectsTheViewersPosition(
       long position, long secondsUntilTheLowMark) throws Exception {
     try (var _ = startedWorker(LOW_MARKS)) {
       startHeldBack(first(), ofFirst);
       time.advance(Duration.ofSeconds(10));
 
-      describe(first(), ofFirst, playingFrom(Duration.ofSeconds(position)).setRevision(2));
+      updateViewerStatus(
+          first(), ofFirst, playingFrom(Duration.ofSeconds(position)).setRevision(2));
 
       assertPausedForExactly(Duration.ofSeconds(secondsUntilTheLowMark), ofFirst);
     }
   }
 
   @ParameterizedTest(name = "{0}")
-  @MethodSource("descriptionsThatEndAHold")
-  @DisplayName("Should run a held job attempt when a description says that its viewer needs it")
-  void shouldRunAHeldJobAttemptWhenADescriptionSaysThatItsViewerNeedsIt(
-      String need, JobAttemptDescription.Builder description) throws Exception {
+  @MethodSource("viewerStatusesThatEndAHold")
+  @DisplayName("Should run a held job attempt when a viewer status says that its viewer needs it")
+  void shouldRunAHeldJobAttemptWhenAViewerStatusSaysThatItsViewerNeedsIt(
+      String need, ViewerStatus.Builder viewerStatus) throws Exception {
     try (var _ = startedWorker(LOW_MARKS)) {
       startHeldBack(first(), ofFirst);
 
-      describe(first(), ofFirst, description.setRevision(2));
+      updateViewerStatus(first(), ofFirst, viewerStatus.setRevision(2));
 
       assertThat(isPaused(ofFirst)).isFalse();
     }
   }
 
-  static Stream<Arguments> descriptionsThatEndAHold() {
+  static Stream<Arguments> viewerStatusesThatEndAHold() {
     return Stream.of(
         Arguments.of("at the low mark", pausedAt(Duration.ofSeconds(36 - 12))),
         Arguments.of("past the stored media", playingFrom(Duration.ofSeconds(40))),
@@ -659,10 +661,10 @@ class TranscodeWorkerPauseChoiceTest {
     try (var _ = startedWorker(LOW_MARKS)) {
       startHeldBack(first(), ofFirst);
 
-      startDescribed(second(), ofSecond, seekingTo(FAR_POSITION));
+      startWithViewerStatus(second(), ofSecond, seekingTo(FAR_POSITION));
 
       time.advance(HOLD_LIMIT);
-      describe(second(), ofSecond, playingFrom(FAR_POSITION).setRevision(2));
+      updateViewerStatus(second(), ofSecond, playingFrom(FAR_POSITION).setRevision(2));
       assertPausedForExactly(Duration.ofSeconds(36 - 12).minus(HOLD_LIMIT), ofFirst);
     }
   }
@@ -675,10 +677,10 @@ class TranscodeWorkerPauseChoiceTest {
       throws Exception {
     try (var _ = startedWorker(LOW_MARKS)) {
       startHeldBack(first(), ofFirst);
-      startDescribed(second(), ofSecond, seekingTo(FAR_POSITION));
+      startWithViewerStatus(second(), ofSecond, seekingTo(FAR_POSITION));
       time.advance(Duration.ofSeconds(1));
 
-      describe(first(), ofFirst, pausedAt(Duration.ofSeconds(36 - 12)).setRevision(2));
+      updateViewerStatus(first(), ofFirst, pausedAt(Duration.ofSeconds(36 - 12)).setRevision(2));
 
       assertPausedForExactly(HOLD_LIMIT.minusSeconds(1), ofFirst);
     }
@@ -686,16 +688,16 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
-      "Should choose only among the job attempts of the server instance that describes them when an"
-          + " older one shares the worker")
-  void shouldChooseOnlyAmongTheJobAttemptsOfTheInstanceThatDescribesThemWhenAnOlderOneShares()
+      "Should choose only among the job attempts of the server instance that sends viewer status"
+          + " when an older one shares the worker")
+  void shouldChooseOnlyAmongTheJobAttemptsOfTheInstanceThatSendsViewerStatusWhenAnOlderOneShares()
       throws Exception {
     runtime.acceptAt(SECOND_INSTANCE, WorkerSessionAccepted.newBuilder());
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
       startAndStore(first(), otherOfFirst, 3);
 
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
 
       assertThat(isPaused(otherOfFirst)).isTrue();
       assertThat(isPaused(ofSecond)).isFalse();
@@ -713,11 +715,11 @@ class TranscodeWorkerPauseChoiceTest {
     try (var _ = startedWorker()) {
       startVariant(second(), ofSecond);
       startAndStore(first(), otherOfFirst, 3);
-      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      startWithViewerStatus(first(), ofFirst, seekingTo(FAR_POSITION));
 
       reason.pause(second(), Duration.ofSeconds(5), ofSecond);
 
-      describe(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(2));
+      updateViewerStatus(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(2));
       assertThat(isPaused(otherOfFirst)).isFalse();
       assertPausedForExactly(Duration.ofSeconds(5), ofSecond);
     }
@@ -726,12 +728,11 @@ class TranscodeWorkerPauseChoiceTest {
   @ParameterizedTest
   @CsvSource({"SEEK_WAITS, yield_to_seek", "FAR_AHEAD, hold_back"})
   @DisplayName(
-      "Should ignore a list and count its command when its server instance describes its job"
-          + " attempts")
-  void shouldIgnoreAListAndCountItsCommandWhenItsServerInstanceDescribesItsJobAttempts(
+      "Should ignore a list and count its command when its server instance sends viewer status")
+  void shouldIgnoreAListAndCountItsCommandWhenItsServerInstanceSendsViewerStatus(
       ListedReason reason, String command) throws Exception {
     try (var _ = startedWorker()) {
-      startDescribed(first(), ofFirst, playingFrom(Duration.ZERO));
+      startWithViewerStatus(first(), ofFirst, playingFrom(Duration.ZERO));
 
       reason.pause(first(), HOLD_LIMIT, ofFirst);
 
@@ -739,7 +740,7 @@ class TranscodeWorkerPauseChoiceTest {
       assertThat(
               meters
                   .get("streamarr.worker.ignored_commands")
-                  .tag("reason", "job_attempts_described")
+                  .tag("reason", "worker_chooses_pauses")
                   .functionCounters())
           .filteredOn(counter -> counter.count() > 0)
           .extracting(counter -> counter.getId().getTag("command"), FunctionCounter::count)
@@ -767,16 +768,16 @@ class TranscodeWorkerPauseChoiceTest {
   // The viewer plays from the start, so each stored media segment adds 6 s to the lead.
   private void startAndStore(Connection connection, VariantJob job, int mediaSegments)
       throws InterruptedException {
-    startDescribed(connection, job, playingFrom(Duration.ZERO));
+    startWithViewerStatus(connection, job, playingFrom(Duration.ZERO));
     store(connection, job, mediaSegments);
   }
 
   // Stores the media segment that lets the job attempt pause. The worker already knows the
-  // description, which waits until the worker has made its whole choice and changes nothing.
+  // viewer status, which waits until the worker has made its whole choice and changes nothing.
   private void storeWhatPauses(Connection connection, VariantJob job) throws InterruptedException {
     connection.acknowledgeNextUpload(job.getJobAttemptId());
     processOf(job).awaitPauseBySignal();
-    describe(connection, job, neededVariant());
+    updateViewerStatus(connection, job, neededVariant());
   }
 
   // Such a media segment does not let the job attempt pause again yet.

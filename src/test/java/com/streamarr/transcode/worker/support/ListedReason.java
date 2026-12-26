@@ -12,8 +12,8 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * Why the worker pauses a job attempt, and the command with which a server instance that does not
- * describe its job attempts says so.
+ * Why the worker pauses a job attempt, and the command with which a server instance that sends no
+ * viewer status says so.
  */
 public enum ListedReason {
   SEEK_WAITS {
