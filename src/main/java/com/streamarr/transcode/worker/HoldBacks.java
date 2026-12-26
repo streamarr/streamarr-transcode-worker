@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -33,12 +32,6 @@ final class HoldBacks implements AutoCloseable {
   /** Schedules each release on {@code releases}, which {@link #close()} shuts down. */
   HoldBacks(@NonNull ScheduledExecutorService releases) {
     this.releases = releases;
-  }
-
-  // Its own thread, so that no task that waits for the worker's monitor delays a release.
-  static ScheduledExecutorService releaseThread() {
-    return Executors.newSingleThreadScheduledExecutor(
-        Thread.ofVirtual().name("pause-releases").factory());
   }
 
   /**

@@ -130,6 +130,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private final Semaphore subtitleExtractionUnits;
   private final IgnoredCommands ignoredCommands;
   private final Supplier<ScheduledExecutorService> pauseReleases;
+  private final JobAttemptPauses pauses;
   private final MonotonicClock clock;
   // Changed under this monitor, and concurrent so that copyFullness reads them without it: a start
   // holds the monitor while it resolves the source and launches FFmpeg, which a stalled mount can
@@ -171,7 +172,8 @@ public final class TranscodeWorker implements AutoCloseable {
     this.ignoredCommands = ignoredCommands == null ? new IgnoredCommands() : ignoredCommands;
     this.subtitleLostLines =
         subtitleLostLines == null ? new SubtitleLostLines() : subtitleLostLines;
-    this.pauseReleases = pauseReleases == null ? HoldBacks::releaseThread : pauseReleases;
+    this.pauseReleases = pauseReleases == null ? JobAttemptPauses::releaseThread : pauseReleases;
+    pauses = new JobAttemptPauses(this.pauseReleases);
     this.probeCapacities =
         ProbeCapacities.builder()
             .clock(clock)
@@ -1009,14 +1011,17 @@ public final class TranscodeWorker implements AutoCloseable {
       return Optional.of(IgnoredCommands.Reason.PAUSE_WITH_TOO_LONG_HOLD_LIMIT);
     }
 
-    var attemptIds =
-        pause.getJobAttemptIdsList().stream().map(ProtoUuid::fromProto).collect(Collectors.toSet());
-    yielding.yields.yieldTo(attemptIds, holdLimit.releaseDelay(), this::runningProducer);
+    var limit = holdLimit.releaseDelay();
+    var limits =
+        pause.getJobAttemptIdsList().stream()
+            .map(ProtoUuid::fromProto)
+            .collect(Collectors.toMap(Function.identity(), _ -> limit, (first, _) -> first));
+    pauses.replaceList(yielding, PauseReason.SEEK_WAITS, limits);
     return Optional.empty();
   }
 
-  private static Optional<IgnoredCommands.Reason> resumeEvery(WorkerSession yielding) {
-    yielding.yields.resumeEvery();
+  private Optional<IgnoredCommands.Reason> resumeEvery(WorkerSession yielding) {
+    pauses.clearList(yielding, PauseReason.SEEK_WAITS);
     return Optional.empty();
   }
 
@@ -1372,6 +1377,7 @@ public final class TranscodeWorker implements AutoCloseable {
     var closed = List.copyOf(sessions.values());
     sessions.clear();
     closed.forEach(WorkerSession::end);
+    pauses.close();
     var attempts = claimAttempts(_ -> true);
     closed.forEach(WorkerSession::awaitTermination);
     closing.firstAcceptance.completeExceptionally(
@@ -1383,13 +1389,13 @@ public final class TranscodeWorker implements AutoCloseable {
   // One worker session, with the server instance at one address: its channel and control stream,
   // and what the server stated when it accepted the session. The worker monitor guards the control
   // stream and the capacities that the session last reported.
-  private final class WorkerSession implements StreamObserver<EstablishWorkerSessionResponse> {
+  private final class WorkerSession
+      implements StreamObserver<EstablishWorkerSessionResponse>, PauseSource {
 
     private final InetSocketAddress address;
     private final ManagedChannel channel;
     private final WorkerProbeSession probes;
     private final WorkerSubtitleExtractionSession subtitles;
-    private final SeekYields yields = new SeekYields(pauseReleases.get());
     private final HoldBacks holdBacks = new HoldBacks(pauseReleases.get());
     private final AtomicReference<SegmentUploadLimit> uploadLimit =
         new AtomicReference<>(new SegmentUploadLimit(0, clock));
@@ -1500,6 +1506,13 @@ public final class TranscodeWorker implements AutoCloseable {
       }
     }
 
+    // Guarded by the worker monitor. A server instance names only the job attempts that it started
+    // (ADR 0099). The worker relies on that and does not check it.
+    @Override
+    public Optional<Producer> runningProducer(UUID jobAttemptId) {
+      return TranscodeWorker.this.runningProducer(jobAttemptId);
+    }
+
     // Guarded by the worker monitor, and never waits. The session's work ends, and so does its
     // control stream: the session sends nothing more. Each job attempt that it paused or held back
     // resumes, since no later command of this session will release it.
@@ -1508,8 +1521,7 @@ public final class TranscodeWorker implements AutoCloseable {
       accepted = null;
       probes.shutdown();
       subtitles.shutdown();
-      yields.resumeEvery();
-      yields.close();
+      pauses.clearEveryList(this);
       holdBacks.releaseEvery();
       holdBacks.close();
       try {
