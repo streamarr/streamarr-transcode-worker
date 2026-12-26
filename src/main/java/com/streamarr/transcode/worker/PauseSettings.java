@@ -34,7 +34,6 @@ public record PauseSettings(
       throw new IllegalArgumentException("The seek priority position margin must not be negative");
     }
 
-    // A job attempt that runs again at the low mark has the lead for a whole pause for a seek.
     if (holdBackLowWater.compareTo(seekPriorityHoldLimit.plus(seekPriorityPositionMargin)) < 0) {
       throw new IllegalArgumentException(
           "The hold-back low water must cover the seek priority hold limit and position margin");
