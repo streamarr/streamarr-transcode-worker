@@ -46,6 +46,11 @@ public final class JobAttemptDescriptions {
     return neededVariant().setStandingMediaTime(mediaTime(position));
   }
 
+  /** A variant that its player leaves while the variant that it asks for runs. */
+  public static JobAttemptDescription.Builder leftVariant() {
+    return neededVariant().setPurpose(JobAttemptPurpose.JOB_ATTEMPT_PURPOSE_LEFT_VARIANT);
+  }
+
   // The contract's Duration shares its simple name with java.time.Duration.
   @SuppressWarnings("checkstyle:fullyQualifiedName")
   private static com.google.protobuf.Duration mediaTime(Duration position) {
@@ -61,12 +66,27 @@ public final class JobAttemptDescriptions {
     start(connection, StartVariantCommand.newBuilder().setJob(job).setDescription(description));
   }
 
+  /** Starts a needed variant that may stop a left variant when the worker is full. */
+  public static void startThatMayStopALeftVariant(Connection connection, VariantJob job) {
+    start(
+        connection,
+        StartVariantCommand.newBuilder()
+            .setJob(job)
+            .setDescription(neededVariant())
+            .setMayStopLeftVariant(true));
+  }
+
   /** Delivers the start command to the worker of this connection. */
   public static void start(Connection connection, StartVariantCommand.Builder command) {
-    connection.deliver(
-        EstablishWorkerSessionResponse.newBuilder()
-            .setStartVariant(command.setTarget(connection.registration().getWorker()))
-            .build());
+    connection.deliver(startCommand(connection, command));
+  }
+
+  /** The start command as the server addresses it to the worker of this connection. */
+  public static EstablishWorkerSessionResponse startCommand(
+      Connection connection, StartVariantCommand.Builder command) {
+    return EstablishWorkerSessionResponse.newBuilder()
+        .setStartVariant(command.setTarget(connection.registration().getWorker()))
+        .build();
   }
 
   /** Describes the running job attempt to the worker of this connection. */

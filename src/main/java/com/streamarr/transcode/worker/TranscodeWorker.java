@@ -19,6 +19,7 @@ import build.buf.gen.streamarr.transcode.v1.JobAttemptFailed;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptFailure;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptProgress;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptStarted;
+import build.buf.gen.streamarr.transcode.v1.JobAttemptStopReason;
 import build.buf.gen.streamarr.transcode.v1.JobAttemptStopped;
 import build.buf.gen.streamarr.transcode.v1.PauseJobAttempts;
 import build.buf.gen.streamarr.transcode.v1.ProbeAttemptEndedWithoutReport;
@@ -139,6 +140,7 @@ public final class TranscodeWorker implements AutoCloseable {
   // block.
   private final Map<UUID, ActiveAttempt> activeAttempts = new ConcurrentHashMap<>();
   private final Map<UUID, PendingRead> pendingReads = new ConcurrentHashMap<>();
+  private final Set<Room> rooms = ConcurrentHashMap.newKeySet();
   private final Set<Thread> stopThreads = new HashSet<>();
 
   // One worker session for each address that the server's host name resolves to. Changed under
@@ -510,16 +512,79 @@ public final class TranscodeWorker implements AutoCloseable {
             .descriptionOf(command.getDescription(), receivedAt)
             .map(description ->
                 new DescribedAttempt(fromProto(job.getJobAttemptId()), dispatching, description));
-    stopWhenOrphaned(begin(new VariantStart(job, dispatching, described)));
+    stopWhenOrphaned(
+        begin(
+            VariantStart.builder()
+                .job(job)
+                .session(dispatching)
+                .described(described)
+                .mayStopLeftVariant(command.getMayStopLeftVariant())
+                .build()));
   }
 
   private synchronized AttemptStart begin(VariantStart start) {
-    if (!hasPlaceFor(start)) {
-      return refuseForWantOfAPlace(start);
+    if (hasPlaceFor(start)) {
+      start.described().ifPresent(pauses::add);
+      return beginInItsPlace(start);
     }
 
+    return leftVariantThatMakesRoomFor(start)
+        .map(leaving -> waitForItsRoom(start, leaving))
+        .orElseGet(() -> refuseForWantOfAPlace(start));
+  }
+
+  // Guarded by this monitor. Of the left variants that do the work that the start needs, the one of
+  // the start's own stream session goes first. Another stream session keeps its left variant until
+  // the variant that its player asks for runs.
+  private Optional<ActiveAttempt> leftVariantThatMakesRoomFor(VariantStart start) {
+    if (!start.mayStopLeftVariant() || !isOpen(start.session())) {
+      return Optional.empty();
+    }
+
+    var candidates =
+        activeAttempts.values().stream().filter(attempt -> attempt.canMakeRoomFor(start)).toList();
+    return candidates.stream()
+        .filter(attempt -> attempt.isOfTheStreamSessionOf(start))
+        .findAny()
+        .or(() -> candidates.stream().findAny());
+  }
+
+  // Guarded by this monitor. The left variant's place passes to its room in the step that chooses
+  // the left variant, so no other start can get it. A seek can wait for the start from now on.
+  private AttemptStart waitForItsRoom(VariantStart start, ActiveAttempt leaving) {
+    log.info(
+        "Stopping left variant job attempt {} to make room for job attempt {}",
+        leaving.start().jobAttemptId(),
+        start.jobAttemptId());
+    var room = new Room(leaving, start);
+    rooms.add(room);
+    claim(leaving);
     start.described().ifPresent(pauses::add);
-    return beginInItsPlace(start);
+    runBeforeClose("make-room-" + leaving.start().jobAttemptId(), () -> makeRoom(room));
+    return new WaitsForRoom();
+  }
+
+  private void makeRoom(Room room) {
+    var outcome = stop(room.leaving());
+    freeRoom(room, outcome).ifPresent(TranscodeWorker::stopWhenOrphaned);
+  }
+
+  // The place passes to the waiting start in the step that frees it, so no other start gets it. A
+  // server that learns of the stop finds the place free unless a start waited for it.
+  private synchronized Optional<AttemptStart> freeRoom(
+      Room room, Optional<AttemptOutcome> outcome) {
+    rooms.remove(room);
+    outcome.ifPresent(settled ->
+        reportClaimed(
+            room.leaving(), settled, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_MADE_ROOM));
+    return room.endWait().map(this::beginInItsPlace);
+  }
+
+  // Guarded by this monitor. The rooms stay taken until their left variants' FFmpegs have exited.
+  private List<VariantStart> endWaits(Predicate<VariantStart> ending) {
+    var ended = rooms.stream().flatMap(room -> room.endWaitIf(ending).stream()).toList();
+    ended.forEach(start -> start.described().ifPresent(pauses::drop));
+    return ended;
   }
 
   // Guarded by this monitor.
@@ -705,8 +770,8 @@ public final class TranscodeWorker implements AutoCloseable {
     return new Started();
   }
 
-  // Guarded by this monitor. Only pending reads and active attempts hold places. The server freed a
-  // stopped attempt's place when it sent the stop, but the budget charges its producer until it
+  // Guarded by this monitor. Pending reads, active attempts and rooms hold places. The server freed
+  // a stopped attempt's place when it sent the stop, but the budget charges its producer until it
   // has released its segments.
   private boolean hasPlaceFor(VariantStart start) {
     return placesInUse(start.work()) < admission.forWork(start.work()).capacity();
@@ -732,7 +797,11 @@ public final class TranscodeWorker implements AutoCloseable {
   private long placesInUse(VideoWork work) {
     var attempts = activeAttempts.values().stream().map(ActiveAttempt::start);
     var reads = pendingReads.values().stream().map(PendingRead::start);
-    return Stream.concat(attempts, reads).filter(start -> start.work() == work).count();
+    var leaving = rooms.stream().map(room -> room.leaving().start());
+    return Stream.of(attempts, reads, leaving)
+        .flatMap(Function.identity())
+        .filter(start -> start.work() == work)
+        .count();
   }
 
   private boolean isRunnableHere(StartVariantCommand command) {
@@ -848,7 +917,7 @@ public final class TranscodeWorker implements AutoCloseable {
     var hardwareFault =
         attempt.encoder().flatMap(encoder -> HardwareEncoderFault.of(encoder, outcome));
     if (hardwareFault.isEmpty()) {
-      tryReport(attempt.session(), reportOf(job, outcome));
+      reportOutcome(attempt, outcome, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED);
       return;
     }
 
@@ -877,13 +946,17 @@ public final class TranscodeWorker implements AutoCloseable {
         JobAttemptFailure.JOB_ATTEMPT_FAILURE_HARDWARE_ENCODER_FAILED);
   }
 
-  private static EstablishWorkerSessionRequest reportOf(VariantJob job, AttemptOutcome outcome) {
-    return switch (outcome) {
-      case Completed(var sourceEnd) -> jobAttemptCompleted(job.getJobAttemptId(), sourceEnd);
-      case Failed(var reason, var detail, _) -> transcodeFailure(job, reason, detail);
-      case StreamsWithoutSamples(var streams) -> streamsWithoutSamplesFailure(job, streams);
-      case Stopped _ -> jobAttemptStopped(job.getJobAttemptId());
-    };
+  private void reportOutcome(
+      ActiveAttempt attempt, AttemptOutcome outcome, JobAttemptStopReason stopReason) {
+    var job = attempt.job();
+    var report =
+        switch (outcome) {
+          case Completed(var sourceEnd) -> jobAttemptCompleted(job.getJobAttemptId(), sourceEnd);
+          case Failed(var reason, var detail, _) -> transcodeFailure(job, reason, detail);
+          case StreamsWithoutSamples(var streams) -> streamsWithoutSamplesFailure(job, streams);
+          case Stopped _ -> jobAttemptStopped(job.getJobAttemptId(), stopReason);
+        };
+    tryReport(attempt.session(), report);
   }
 
   // Every attempt that starts at the same segment reads the same samples, so the server does not
@@ -1097,24 +1170,50 @@ public final class TranscodeWorker implements AutoCloseable {
   private synchronized void stopReading(StopVariantCommand command) {
     var pending = pendingReads.remove(fromProto(command.getJobAttemptId()));
     if (pending == null) {
+      stopWaiting(command);
       return;
     }
 
     pending.thread().interrupt();
     probeCapacities.jobAttemptEnded(fromProto(command.getJobAttemptId()));
     pauses.forget(fromProto(command.getJobAttemptId()));
-    tryReport(pending.session(), jobAttemptStopped(pending.job().getJobAttemptId()));
+    reportStoppedBeforeItRan(pending.start());
   }
 
-  // The producer settles the stop unless it had already recorded another outcome, which the worker
-  // then reports instead: a failure recorded before the stop stays a failure.
+  // Guarded by this monitor. A start that waits for room has no producer, so its stop is settled at
+  // once.
+  private void stopWaiting(StopVariantCommand command) {
+    var jobAttemptId = fromProto(command.getJobAttemptId());
+    endWaits(start -> start.jobAttemptId().equals(jobAttemptId))
+        .forEach(this::reportStoppedBeforeItRan);
+  }
+
+  private void reportStoppedBeforeItRan(VariantStart start) {
+    tryReport(
+        start.session(),
+        jobAttemptStopped(
+            start.job().getJobAttemptId(),
+            JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED));
+  }
+
   private void finishStop(ActiveAttempt attempt) {
+    stop(attempt)
+        .ifPresent(outcome ->
+            reportClaimed(
+                attempt, outcome, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED));
+  }
+
+  // Returns once FFmpeg has exited and its last output is delivered or discarded. The producer
+  // settles the stop unless it had already recorded another outcome, which the worker then reports
+  // instead: a failure recorded before the stop stays a failure.
+  private static Optional<AttemptOutcome> stop(ActiveAttempt attempt) {
     try {
       var producer = attempt.producer();
       producer.stop();
-      reportClaimed(attempt, producer.outcome().join());
+      return Optional.of(producer.outcome().join());
     } catch (RuntimeException e) {
       log.error("Stopping job attempt {} failed", attempt.start().jobAttemptId(), e);
+      return Optional.empty();
     }
   }
 
@@ -1139,12 +1238,13 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   // A stop that outlives its session reports nothing; the server learned of the end on disconnect.
-  private synchronized void reportClaimed(ActiveAttempt attempt, AttemptOutcome outcome) {
+  private synchronized void reportClaimed(
+      ActiveAttempt attempt, AttemptOutcome outcome, JobAttemptStopReason reason) {
     if (attempt.session().requests == null) {
       return;
     }
 
-    tryReport(attempt.session(), reportOf(attempt.job(), outcome));
+    reportOutcome(attempt, outcome, reason);
   }
 
   private void reportFailure(WorkerSession reporting, VariantJob job, JobAttemptFailure failure) {
@@ -1217,9 +1317,11 @@ public final class TranscodeWorker implements AutoCloseable {
         .build();
   }
 
-  private static EstablishWorkerSessionRequest jobAttemptStopped(Uuid jobAttemptId) {
+  private static EstablishWorkerSessionRequest jobAttemptStopped(
+      Uuid jobAttemptId, JobAttemptStopReason reason) {
     return EstablishWorkerSessionRequest.newBuilder()
-        .setJobAttemptStopped(JobAttemptStopped.newBuilder().setJobAttemptId(jobAttemptId))
+        .setJobAttemptStopped(
+            JobAttemptStopped.newBuilder().setJobAttemptId(jobAttemptId).setReason(reason))
         .build();
   }
 
@@ -1310,8 +1412,9 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   // Claims the attempts that the matching sessions dispatched. An attempt that is still reading its
-  // audio stream ends with the read, before any report.
+  // audio stream ends with the read, before any report, and so does one that waits for room.
   private synchronized List<Producer> claimAttempts(Predicate<WorkerSession> dispatchedBy) {
+    endWaits(start -> dispatchedBy.test(start.session()));
     var reads =
         pendingReads.entrySet().stream()
             .filter(read -> dispatchedBy.test(read.getValue().session()))
@@ -1841,8 +1944,12 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // A server instance's command to run a job attempt, with the worker session that carried it and,
   // when the server instance describes its job attempts, what it said about this one.
+  @Builder
   private record VariantStart(
-      VariantJob job, WorkerSession session, Optional<DescribedAttempt> described) {
+      VariantJob job,
+      WorkerSession session,
+      Optional<DescribedAttempt> described,
+      boolean mayStopLeftVariant) {
 
     UUID jobAttemptId() {
       return fromProto(job.getJobAttemptId());
@@ -1858,6 +1965,35 @@ public final class TranscodeWorker implements AutoCloseable {
     }
   }
 
+  // The place of a left variant that stops to make room, until its FFmpeg has exited. The worker
+  // monitor guards the start that waits for it.
+  private static final class Room {
+
+    private final ActiveAttempt leaving;
+    // Empty once the start no longer waits.
+    private Optional<VariantStart> waiting;
+
+    private Room(ActiveAttempt leaving, VariantStart waiting) {
+      this.leaving = leaving;
+      this.waiting = Optional.of(waiting);
+    }
+
+    private ActiveAttempt leaving() {
+      return leaving;
+    }
+
+    // Returns the start whose wait ended, when one still waited.
+    private Optional<VariantStart> endWait() {
+      var ended = waiting;
+      waiting = Optional.empty();
+      return ended;
+    }
+
+    private Optional<VariantStart> endWaitIf(Predicate<VariantStart> ending) {
+      return waiting.filter(ending).flatMap(_ -> endWait());
+    }
+  }
+
   private record ActiveAttempt(
       VariantStart start, Producer producer, Optional<EncoderBackend> encoder) {
 
@@ -1867,6 +2003,25 @@ public final class TranscodeWorker implements AutoCloseable {
 
     WorkerSession session() {
       return start.session();
+    }
+
+    boolean isOfTheStreamSessionOf(VariantStart other) {
+      return job().getStreamSessionId().equals(other.job().getStreamSessionId());
+    }
+
+    // Reads the description once: a later one can arrive at any time.
+    boolean canMakeRoomFor(VariantStart other) {
+      if (start.work() != other.work()) {
+        return false;
+      }
+
+      return start
+          .described()
+          .map(DescribedAttempt::description)
+          .filter(AttemptDescription::isLeftVariant)
+          .filter(
+              description -> description.requestedVariantRuns() || isOfTheStreamSessionOf(other))
+          .isPresent();
     }
   }
 
@@ -1899,6 +2054,9 @@ public final class TranscodeWorker implements AutoCloseable {
   private record Started() implements AttemptStart {}
 
   private record Refused() implements AttemptStart {}
+
+  // The start begins once a left variant has made room for it.
+  private record WaitsForRoom() implements AttemptStart {}
 
   // The producer started, but the worker could not report the start and must stop it.
   private record Orphaned(Producer producer) implements AttemptStart {}

@@ -17,7 +17,8 @@ record AttemptDescription(
     long revision,
     @NonNull JobAttemptPurpose purpose,
     boolean seekWaits,
-    @NonNull Optional<ViewerPosition> viewerPosition) {
+    @NonNull Optional<ViewerPosition> viewerPosition,
+    boolean requestedVariantRuns) {
 
   // The longest time that the contract's Duration may hold, about 10,000 years.
   private static final long LONGEST_SECONDS = 315_576_000_000L;
@@ -29,6 +30,7 @@ record AttemptDescription(
         .purpose(described.getPurpose())
         .seekWaits(described.getSeekWaitsForFirstMediaSegment())
         .viewerPosition(positionOf(described, receivedAtNanos))
+        .requestedVariantRuns(described.getRequestedVariantRuns())
         .build();
   }
 
@@ -64,6 +66,10 @@ record AttemptDescription(
 
   boolean saysThatTheViewerPlaysOn() {
     return viewerPosition.filter(position -> position.movement() == Movement.ADVANCES).isPresent();
+  }
+
+  boolean isLeftVariant() {
+    return purpose == JobAttemptPurpose.JOB_ATTEMPT_PURPOSE_LEFT_VARIANT;
   }
 
   /** Whether the server said what the job attempt is for, in words that this worker knows. */

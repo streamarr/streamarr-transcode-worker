@@ -18,7 +18,8 @@ final class DescribedAttempt {
 
   private final UUID jobAttemptId;
   private final PauseSource describedBy;
-  private AttemptDescription description;
+  // Volatile, so that the worker reads it without the pauses' monitor when it makes room.
+  private volatile AttemptDescription description;
   // Empty until the job attempt has started FFmpeg.
   private Optional<RunningAttempt> running = Optional.empty();
 
