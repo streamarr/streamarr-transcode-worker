@@ -68,6 +68,8 @@ class TranscodeWorkerPauseReasonTest {
   private static final Duration ONE_NANOSECOND = Duration.ofNanos(1);
   private static final Duration LIMIT = Duration.ofSeconds(3);
   private static final Duration LONGER_LIMIT = Duration.ofSeconds(5);
+  // Never passes during a test.
+  private static final Duration FAR_OFF_LIMIT = Duration.ofMinutes(5);
   private static final Duration EVENT_LIMIT = Duration.ofSeconds(10);
 
   @TempDir Path tempDir;
@@ -251,6 +253,63 @@ class TranscodeWorkerPauseReasonTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(AttemptEnd.class)
+  @DisplayName(
+      "Should leave no time limit behind when a job attempt that is paused for both reasons ends")
+  void shouldLeaveNoTimeLimitBehindWhenAJobAttemptThatIsPausedForBothReasonsEnds(AttemptEnd end)
+      throws Exception {
+    var releases = JobAttemptPauses.releaseThread();
+    try (var worker = started(workerBuilderFor(launcher).pauseReleases(() -> releases))) {
+      startVariant(first(), ofFirst);
+      Reason.SEEK_WAITS.pause(first(), FAR_OFF_LIMIT, ofFirst);
+      Reason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, ofFirst);
+      assertThat(releases.getQueue()).hasSize(2);
+
+      end.of(first(), ofFirst, processOf(ofFirst));
+
+      // The worker settles a killed FFmpeg on a thread that offers no hook.
+      await().atMost(EVENT_LIMIT).until(releases.getQueue()::isEmpty);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Reason.class)
+  @DisplayName(
+      "Should pause a job attempt that starts again when the server stopped it during a pause")
+  void shouldPauseAJobAttemptThatStartsAgainWhenTheServerStoppedItDuringAPause(Reason reason)
+      throws Exception {
+    try (var worker = startedWorker(launcher)) {
+      startVariant(first(), ofFirst);
+      reason.pause(first(), LIMIT, ofFirst);
+      stopVariant(first(), ofFirst);
+      startVariant(first(), ofFirst);
+
+      reason.pause(first(), LIMIT, ofFirst);
+
+      assertThat(isPaused(ofFirst)).isTrue();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should hold back a job attempt that starts again when its earlier hold had ended at its time"
+          + " limit")
+  void shouldHoldBackAJobAttemptThatStartsAgainWhenItsEarlierHoldHadEndedAtItsTimeLimit()
+      throws Exception {
+    try (var worker = startedWorker(launcher)) {
+      startVariant(first(), ofFirst);
+      Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
+      timeLimits.advance(LIMIT);
+      stopVariant(first(), ofFirst);
+      startVariant(first(), ofFirst);
+
+      Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
+
+      assertThat(isPaused(ofFirst)).isTrue();
+    }
+  }
+
   // Delivers the command while the thread that ends the pause still continues FFmpeg, and returns
   // once both are done. A thread that waits for a monitor offers no hook but its state.
   private void whileATimeLimitEndsAPause(Runnable command) throws Exception {
@@ -278,17 +337,23 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   private TranscodeWorker startedWorker(ProcessLauncher processes) throws Exception {
-    var worker =
-        workerBuilder(tempDir)
-            .configuration(
-                workerConfigurationBuilder()
-                    .availableSlots(4)
-                    .sourceNamespaces(Map.of(SOURCE_NAMESPACE_ID, tempDir))
-                    .build())
-            .runtime(runtime)
-            .engine(engine(processes))
-            .pauseReleases(timeLimits::newExecutor)
-            .build();
+    return started(workerBuilderFor(processes).pauseReleases(timeLimits::newExecutor));
+  }
+
+  private TranscodeWorker.TranscodeWorkerBuilder workerBuilderFor(ProcessLauncher processes) {
+    return workerBuilder(tempDir)
+        .configuration(
+            workerConfigurationBuilder()
+                .availableSlots(4)
+                .sourceNamespaces(Map.of(SOURCE_NAMESPACE_ID, tempDir))
+                .build())
+        .runtime(runtime)
+        .engine(engine(processes));
+  }
+
+  private static TranscodeWorker started(TranscodeWorker.TranscodeWorkerBuilder builder)
+      throws Exception {
+    var worker = builder.build();
     worker.start("localhost", 1);
     return worker;
   }
@@ -349,6 +414,30 @@ class TranscodeWorkerPauseReasonTest {
     Reason other() {
       return this == SEEK_WAITS ? FAR_AHEAD : SEEK_WAITS;
     }
+  }
+
+  /** How a job attempt of a server instance ends. */
+  private enum AttemptEnd {
+    THE_SERVER_STOPS_IT {
+      @Override
+      void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg) {
+        stopVariant(connection, job);
+      }
+    },
+    ITS_FFMPEG_IS_KILLED {
+      @Override
+      void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg) {
+        ffmpeg.destroyForcibly();
+      }
+    },
+    ITS_WORKER_SESSION_ENDS {
+      @Override
+      void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg) {
+        connection.fail("the server instance went away");
+      }
+    };
+
+    abstract void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg);
   }
 
   /** The time of every executor that the worker asked for to end pauses, moved together. */

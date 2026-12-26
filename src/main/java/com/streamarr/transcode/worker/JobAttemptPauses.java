@@ -73,6 +73,21 @@ final class JobAttemptPauses implements AutoCloseable {
     }
   }
 
+  /**
+   * Forgets every reason to pause a job attempt that stops or has ended, with its time limits. Its
+   * producer continues FFmpeg by itself.
+   */
+  synchronized void forget(@NonNull UUID jobAttemptId) {
+    runningWhileListed.removeIf(listed -> listed.jobAttemptId().equals(jobAttemptId));
+    pauses.entrySet().stream()
+        .filter(paused -> paused.getKey().jobAttemptId().equals(jobAttemptId))
+        .toList()
+        .forEach(paused -> {
+          paused.getValue().release().cancel(false);
+          pauses.remove(paused.getKey());
+        });
+  }
+
   // Guarded by this monitor.
   private void endEach(Predicate<ListedAttempt> ending) {
     runningWhileListed.removeIf(ending);

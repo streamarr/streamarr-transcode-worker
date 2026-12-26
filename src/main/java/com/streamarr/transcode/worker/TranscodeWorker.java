@@ -852,6 +852,7 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
+    pauses.forget(fromProto(job.getJobAttemptId()));
     var hardwareFault =
         attempt.encoder().flatMap(encoder -> HardwareEncoderFault.of(encoder, outcome));
     if (hardwareFault.isEmpty()) {
@@ -1331,8 +1332,10 @@ public final class TranscodeWorker implements AutoCloseable {
   // worker refuses once the attempt is no longer active can only fail after the stop, which the
   // producer then never reports.
   private synchronized void claim(ActiveAttempt attempt) {
+    var jobAttemptId = fromProto(attempt.job().getJobAttemptId());
     attempt.producer().requestStop();
-    activeAttempts.remove(fromProto(attempt.job().getJobAttemptId()));
+    activeAttempts.remove(jobAttemptId);
+    pauses.forget(jobAttemptId);
   }
 
   // Stops the producers together and returns once every FFmpeg has exited.
