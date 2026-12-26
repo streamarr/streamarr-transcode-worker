@@ -2,8 +2,10 @@ package com.streamarr.transcode.worker;
 
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.SOURCE_NAMESPACE_ID;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engine;
+import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.engineBuilder;
 import static com.streamarr.transcode.fixtures.RemoteWorkerFixtures.workerConfigurationBuilder;
 import static com.streamarr.transcode.protocol.ProtoUuid.fromProto;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.copyThatEncodesItsAudioJobBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.serverInstance;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
@@ -12,6 +14,7 @@ import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerB
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest;
 import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionResponse;
 import build.buf.gen.streamarr.transcode.v1.HoldBackCommand;
 import build.buf.gen.streamarr.transcode.v1.HoldBackJobAttempts;
@@ -71,6 +74,7 @@ class TranscodeWorkerPauseReasonTest {
   private static final Duration LONGER_LIMIT = Duration.ofSeconds(5);
   // Never passes during a test.
   private static final Duration FAR_OFF_LIMIT = Duration.ofMinutes(5);
+  private static final Duration STALL_TIMEOUT = Duration.ofMillis(200);
   private static final Duration EVENT_LIMIT = Duration.ofSeconds(10);
 
   @TempDir Path tempDir;
@@ -80,9 +84,11 @@ class TranscodeWorkerPauseReasonTest {
   private final VariantJob otherOfFirst = variantJobBuilder().build();
   private final VariantJob ofSecond = variantJobBuilder().build();
   private final VariantJob otherOfSecond = variantJobBuilder().build();
+  private final VariantJob readingAhead = copyThatEncodesItsAudioJobBuilder().build();
   private final VariantJob slowStart = variantJobBuilder().build();
   private final Gate slowLaunch = new Gate();
   private final Gate slowResume = new Gate();
+  private final Gate slowCount = new Gate();
   private final ScriptedProcessLauncher launcher = new ScriptedProcessLauncher(this::launch);
   private final ManualScheduledExecutor timeLimits = new ManualScheduledExecutor();
 
@@ -202,10 +208,66 @@ class TranscodeWorkerPauseReasonTest {
   @ParameterizedTest
   @EnumSource(Reason.class)
   @DisplayName(
+      "Should end a pause at its time limit when the count of the bytes that another server"
+          + " instance's FFmpeg has read is stuck")
+  void shouldEndAPauseAtItsTimeLimitWhenTheCountOfAnotherServerInstancesReadBytesIsStuck(
+      Reason reason) throws Exception {
+    try (var _ = startedWorker(new SlowLauncher(launcher, Gate.standingOpen(), slowCount))) {
+      startVariant(first(), ofFirst);
+      reason.pause(first(), LIMIT, ofFirst);
+      startVariant(second(), readingAhead);
+      slowCount.awaitArrival();
+      var pausing =
+          Thread.ofPlatform().start(() -> reason.pause(second(), LONGER_LIMIT, readingAhead));
+      try {
+        awaitBlockedOrDone(pausing);
+
+        var ending = Thread.ofPlatform().start(() -> timeLimits.advance(LIMIT));
+
+        assertThat(ending.join(EVENT_LIMIT)).as("the time limit ended the pause").isTrue();
+        assertThat(isPaused(ofFirst)).isFalse();
+        assertThat(isPaused(readingAhead)).isTrue();
+      } finally {
+        slowCount.open();
+        pausing.join();
+      }
+    }
+  }
+
+  // The count finds nothing new, and FFmpeg reads on after the count. A job attempt that starts
+  // after the pause and stalls shows that the stall timeout has passed since the pause.
+  @Test
+  @DisplayName(
+      "Should keep a job attempt running when a count of its read bytes from before a pause arrives"
+          + " later than the stall timeout after that pause")
+  void shouldKeepAJobAttemptRunningWhenACountFromBeforeAPauseArrivesLaterThanTheStallTimeout()
+      throws Exception {
+    var slow = new SlowLauncher(launcher, Gate.standingOpen(), slowCount);
+    var engine = engineBuilder(slow).encoderStallTimeout(STALL_TIMEOUT).build();
+    try (var _ = started(workerBuilderFor(slow).engine(engine).pauseReleases(() -> timeLimits))) {
+      startVariant(first(), readingAhead);
+      slowCount.awaitArrival();
+      processOf(readingAhead).startReading();
+      Reason.SEEK_WAITS.pause(first(), LIMIT, readingAhead);
+      timeLimits.advance(LIMIT);
+      startVariant(second(), ofSecond);
+      second().awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptFailed);
+
+      slowCount.open();
+
+      var next =
+          first().awaitEvent(event -> event.hasJobAttemptProgress() || event.hasJobAttemptFailed());
+      assertThat(next.getJobAttemptProgress().getFfmpegBytesRead()).isPositive();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Reason.class)
+  @DisplayName(
       "Should stop a job attempt when the server stops it while a time limit ends its pause")
   void shouldStopAJobAttemptWhenTheServerStopsItWhileATimeLimitEndsItsPause(Reason reason)
       throws Exception {
-    try (var _ = startedWorker(new SlowlyResumingLauncher(launcher, slowResume))) {
+    try (var _ = startedWorker(new SlowLauncher(launcher, slowResume, Gate.standingOpen()))) {
       startVariant(first(), ofFirst);
       reason.pause(first(), LIMIT, ofFirst);
 
@@ -223,7 +285,7 @@ class TranscodeWorkerPauseReasonTest {
           + " ends a pause of another one")
   void shouldStopOnlyTheEndedSessionsJobAttemptsWhenItEndsWhileALimitEndsAPauseOfAnotherOne(
       Reason reason) throws Exception {
-    try (var _ = startedWorker(new SlowlyResumingLauncher(launcher, slowResume))) {
+    try (var _ = startedWorker(new SlowLauncher(launcher, slowResume, Gate.standingOpen()))) {
       startVariant(first(), ofFirst);
       startVariant(second(), ofSecond);
       reason.pause(second(), LIMIT, ofSecond);
@@ -243,7 +305,7 @@ class TranscodeWorkerPauseReasonTest {
       "Should pause the job attempts of a new list when it arrives while a time limit ends a pause")
   void shouldPauseTheJobAttemptsOfANewListWhenItArrivesWhileATimeLimitEndsAPause(Reason reason)
       throws Exception {
-    try (var _ = startedWorker(new SlowlyResumingLauncher(launcher, slowResume))) {
+    try (var _ = startedWorker(new SlowLauncher(launcher, slowResume, Gate.standingOpen()))) {
       startVariant(second(), ofSecond);
       startVariant(second(), otherOfSecond);
       reason.pause(second(), LIMIT, ofSecond);
@@ -376,21 +438,26 @@ class TranscodeWorkerPauseReasonTest {
   }
 
   // Delivers the command while the thread that ends the pause still continues FFmpeg, and returns
-  // once both are done. A thread that waits for a monitor offers no hook but its state.
+  // once both are done.
   private void whileATimeLimitEndsAPause(Runnable command) throws Exception {
     var ending = Thread.ofPlatform().start(() -> timeLimits.advance(LIMIT));
     slowResume.awaitArrival();
     var delivering = Thread.ofPlatform().start(command);
     try {
-      await()
-          .atMost(EVENT_LIMIT)
-          .until(delivering::getState, Set.of(State.BLOCKED, State.TERMINATED)::contains);
+      awaitBlockedOrDone(delivering);
     } finally {
       slowResume.open();
     }
 
     assertThat(ending.join(EVENT_LIMIT)).as("the time limit ended the pause").isTrue();
     assertThat(delivering.join(EVENT_LIMIT)).as("the worker handled the command").isTrue();
+  }
+
+  // A thread that waits for a monitor offers no hook but its state.
+  private static void awaitBlockedOrDone(Thread thread) {
+    await()
+        .atMost(EVENT_LIMIT)
+        .until(thread::getState, Set.of(State.BLOCKED, State.TERMINATED)::contains);
   }
 
   private ScriptedProcess launch(UUID jobAttemptId) {
@@ -513,6 +580,12 @@ class TranscodeWorkerPauseReasonTest {
     private final CountDownLatch arrived = new CountDownLatch(1);
     private final CountDownLatch opened = new CountDownLatch(1);
 
+    static Gate standingOpen() {
+      var gate = new Gate();
+      gate.open();
+      return gate;
+    }
+
     void pass() {
       if (passed.getAndSet(true)) {
         return;
@@ -563,8 +636,11 @@ class TranscodeWorkerPauseReasonTest {
     }
   }
 
-  /** Continues the first paused FFmpeg only once the gate is open. */
-  private record SlowlyResumingLauncher(ScriptedProcessLauncher launcher, Gate gate)
+  /**
+   * Continues the first paused FFmpeg, and answers the first count of the bytes that an FFmpeg has
+   * read, only once the gate of each is open.
+   */
+  private record SlowLauncher(ScriptedProcessLauncher launcher, Gate resume, Gate count)
       implements ProcessLauncher {
 
     @Override
@@ -578,14 +654,16 @@ class TranscodeWorkerPauseReasonTest {
           .pause(process)
           .map(paused ->
               () -> {
-                gate.pass();
+                resume.pass();
                 paused.resume();
               });
     }
 
     @Override
     public OptionalLong bytesRead(Process process) {
-      return launcher.bytesRead(process);
+      var counted = launcher.bytesRead(process);
+      count.pass();
+      return counted;
     }
   }
 }
