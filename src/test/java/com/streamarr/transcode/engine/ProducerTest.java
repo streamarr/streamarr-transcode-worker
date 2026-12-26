@@ -26,6 +26,7 @@ import com.streamarr.transcode.engine.SourceEnd.StreamWithoutSamples;
 import com.streamarr.transcode.engine.fmp4.HevcCopies;
 import com.streamarr.transcode.engine.fmp4.IsoBoxes;
 import com.streamarr.transcode.engine.fmp4.PlannedCopyOutputs;
+import com.streamarr.transcode.engine.fmp4.ProducedSegment;
 import com.streamarr.transcode.engine.fmp4.SyntheticRpus;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
@@ -56,6 +57,7 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -64,6 +66,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -1547,6 +1550,62 @@ class ProducerTest {
     assertThat(producer.outcome())
         .succeedsWithin(OUTCOME_LIMIT)
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
+  }
+
+  @Test
+  @DisplayName(
+      "Should tell the sink of each delivered segment before the next delivery starts when it"
+          + " delivers a recording")
+  void shouldTellTheSinkOfEachDeliveredSegmentBeforeTheNextDeliveryStartsWhenItDelivers() {
+    var recording = recording(ENCODED_RECORDING);
+    var process = ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
+    var listening = new ListeningSink(sink, _ -> {});
+
+    var producer = producerFor(process, recording).sink(listening).start();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT);
+    assertThat(listening.calls())
+        .isNotEmpty()
+        .isEqualTo(
+            sink.acceptedNames().stream()
+                .flatMap(name -> Stream.of("deliver " + name, "delivered " + name))
+                .toList());
+  }
+
+  @Test
+  @DisplayName(
+      "Should pause FFmpeg when the sink pauses it as it hears of the first media segment after a"
+          + " resume")
+  void shouldPauseFfmpegWhenTheSinkPausesItAsItHearsOfTheFirstMediaSegmentAfterAResume() {
+    var recording = recording(ENCODED_RECORDING);
+    var process =
+        ScriptedProcess.builder()
+            .output(bytesOf(ENCODED_RECORDING))
+            .pauseAfter(insideMediaSegment(recording, 3))
+            .build();
+    var pausing = new AtomicReference<Producer>();
+    var paused = new CompletableFuture<String>();
+    var listening =
+        new ListeningSink(
+            sink.holding(1),
+            segment -> {
+              var attempt = pausing.get();
+              if (attempt != null && attempt.pauseFfmpeg()) {
+                paused.complete(segment.name());
+              }
+            });
+    var producer =
+        producerFor(process, recording).clock(new SteppedClock()).sink(listening).start();
+    sink.awaitHeldDelivery();
+    assertThat(producer.pauseFfmpeg()).isTrue();
+    producer.resumeFfmpeg();
+    pausing.set(producer);
+
+    sink.release();
+
+    assertThat(paused).succeedsWithin(OUTCOME_LIMIT).isEqualTo(sink.startedNames().get(2));
+    assertThat(process.isPausedBySignal()).isTrue();
+    producer.stop();
   }
 
   @Test
@@ -6045,6 +6104,28 @@ class ProducerTest {
 
   @Builder
   private record BurstStart(byte[] output, SegmentMemoryBudget budget, int burst) {}
+
+  /** Hands each segment to another sink, and keeps the calls that the producer made, in order. */
+  private record ListeningSink(
+      RecordingSegmentSink sink, Consumer<ProducedSegment> onDelivered, List<String> calls)
+      implements SegmentSink {
+
+    private ListeningSink(RecordingSegmentSink sink, Consumer<ProducedSegment> onDelivered) {
+      this(sink, onDelivered, new CopyOnWriteArrayList<>());
+    }
+
+    @Override
+    public void deliver(ProducedSegment segment, DeliveryCancellation cancellation) {
+      calls.add("deliver " + segment.name());
+      sink.deliver(segment, cancellation);
+    }
+
+    @Override
+    public void delivered(ProducedSegment segment) {
+      calls.add("delivered " + segment.name());
+      onDelivered.accept(segment);
+    }
+  }
 
   private record HeldStop(ScriptedProcess process, RecordingSegmentSink sink, Producer producer) {}
 

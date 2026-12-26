@@ -1231,39 +1231,39 @@ public final class Producer {
       return;
     }
 
-    var acceptedMediaSegment = OptionalInt.empty();
     if (segment instanceof ProducedSegment.Media media) {
-      acceptedMediaSegment = OptionalInt.of(media.sequenceNumber());
+      countDelivered(media, delivery);
     }
 
-    endDelivery(acceptedMediaSegment);
+    sink.delivered(segment);
+    endDelivery();
+  }
+
+  // A delivery that began before the latest resume may carry a segment stored before the pause, so
+  // only a later one counts as progress since the resume.
+  private void countDelivered(ProducedSegment.Media segment, Delivery delivery) {
+    synchronized (lock) {
+      lastDeliveredMediaSegment = OptionalInt.of(segment.sequenceNumber());
+      deliveredSinceResume |= delivery.resumesAtStart() == resumes;
+    }
   }
 
   // The failure is decided before the delivery ends, so the reader, waiting to hand off its next
   // segment, cannot complete the attempt in between.
   private void failDelivery(Failed failure) {
     var settles = tryDecide();
-    endDelivery(OptionalInt.empty());
+    endDelivery();
     if (settles) {
       ffmpeg.endForcibly();
       settle(failure);
     }
   }
 
-  private void endDelivery(OptionalInt acceptedMediaSegment) {
+  private void endDelivery() {
     long deliveredBytes;
     synchronized (lock) {
       deliveredBytes = deliveryInFlight.map(Delivery::heldBytes).orElse(0L);
-      // A delivery that began before the latest resume may carry a segment stored before the
-      // pause, so only a later one counts as progress since the resume.
-      var beganAfterTheLatestResume =
-          deliveryInFlight.filter(inFlight -> inFlight.resumesAtStart() == resumes).isPresent();
       deliveryInFlight = Optional.empty();
-      if (acceptedMediaSegment.isPresent()) {
-        lastDeliveredMediaSegment = acceptedMediaSegment;
-        deliveredSinceResume |= beganAfterTheLatestResume;
-      }
-
       lock.notifyAll();
     }
 

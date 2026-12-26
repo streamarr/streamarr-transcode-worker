@@ -16,4 +16,10 @@ public interface SegmentSink {
    * nothing further for it, and throws.
    */
   void deliver(ProducedSegment segment, DeliveryCancellation cancellation);
+
+  /**
+   * Hears that the producer counted the segment as delivered, before its next delivery starts and
+   * before the attempt has an outcome. An implementation returns promptly and throws nothing.
+   */
+  default void delivered(ProducedSegment segment) {}
 }
