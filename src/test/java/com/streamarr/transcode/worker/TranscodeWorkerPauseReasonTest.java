@@ -353,10 +353,9 @@ class TranscodeWorkerPauseReasonTest {
       Reason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, ofFirst);
       assertThat(releases.getQueue()).hasSize(2);
 
-      end.of(first(), ofFirst, processOf(ofFirst));
+      end.trigger(first(), ofFirst, processOf(ofFirst));
 
-      // The worker settles a killed FFmpeg on a thread that offers no hook.
-      await().atMost(EVENT_LIMIT).until(releases.getQueue()::isEmpty);
+      assertThat(releases.getQueue()).isEmpty();
     }
   }
 
@@ -509,28 +508,31 @@ class TranscodeWorkerPauseReasonTest {
     }
   }
 
-  /** How a job attempt of a server instance ends. */
+  /** How a job attempt of a server instance ends, once the worker no longer runs it. */
   private enum AttemptEnd {
     THE_SERVER_STOPS_IT {
       @Override
-      void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg) {
+      void trigger(Connection connection, VariantJob job, ScriptedProcess ffmpeg) {
         stopVariant(connection, job);
       }
     },
     ITS_FFMPEG_IS_KILLED {
       @Override
-      void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg) {
+      void trigger(Connection connection, VariantJob job, ScriptedProcess ffmpeg)
+          throws InterruptedException {
         ffmpeg.destroyForcibly();
+        connection.awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptFailed);
       }
     },
     ITS_WORKER_SESSION_ENDS {
       @Override
-      void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg) {
+      void trigger(Connection connection, VariantJob job, ScriptedProcess ffmpeg) {
         connection.fail("the server instance went away");
       }
     };
 
-    abstract void of(Connection connection, VariantJob job, ScriptedProcess ffmpeg);
+    abstract void trigger(Connection connection, VariantJob job, ScriptedProcess ffmpeg)
+        throws InterruptedException;
   }
 
   /** A place where the first thread that arrives waits until the test opens it. */

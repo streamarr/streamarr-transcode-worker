@@ -358,15 +358,15 @@ class TranscodeWorkerHoldBackTest {
     try (var worker = holdBackWorkerBuilder().pauseReleases(() -> releases).build()) {
       var connection = startThreeAttempts(worker);
       holdBack(connection, Map.of(ahead, Duration.ofSeconds(1)));
-      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+      assertThat(heldAttempts()).containsExactly(ahead);
       holdBack(connection, Map.of(ahead, Duration.ofSeconds(10_000_000_000L)));
-      promptly().until(() -> ignored("release_time_too_long") == 1);
+      assertThat(ignored("release_time_too_long")).isEqualTo(1);
       releases.advance(Duration.ofSeconds(1).minusNanos(1));
       assertThat(heldAttempts()).containsExactly(ahead);
 
       releases.advance(Duration.ofNanos(1));
 
-      promptly().until(() -> heldAttempts().isEmpty());
+      assertThat(heldAttempts()).isEmpty();
       exitAll();
     }
   }
