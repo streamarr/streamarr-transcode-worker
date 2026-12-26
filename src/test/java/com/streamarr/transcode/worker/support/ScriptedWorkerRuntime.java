@@ -460,7 +460,16 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
      */
     public void deliverWhenTheWorkerSends(
         Predicate<EstablishWorkerSessionRequest> event, EstablishWorkerSessionResponse command) {
-      call.answers.add(new EventAnswer(event, command));
+      runWhenTheWorkerSends(event, () -> call.responses.onMessage(command));
+    }
+
+    /**
+     * Runs the action when the worker sends its next event that matches, on the thread that sends
+     * the event and before the send returns, so while the worker holds its monitor.
+     */
+    public void runWhenTheWorkerSends(
+        Predicate<EstablishWorkerSessionRequest> event, Runnable action) {
+      call.answers.add(new EventAnswer(event, action));
     }
 
     /** Every segment upload the worker has opened, in order. */
@@ -1100,7 +1109,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
           .filter(answer -> answer.event().test(message))
           .findFirst()
           .filter(answers::remove)
-          .ifPresent(answer -> responses.onMessage(answer.command()));
+          .ifPresent(answer -> answer.action().run());
     }
 
     private void register(WorkerRegistration sent) {
@@ -1144,9 +1153,8 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     }
   }
 
-  // A command that the scripted server delivers at once when the worker sends a matching event.
-  private record EventAnswer(
-      Predicate<EstablishWorkerSessionRequest> event, EstablishWorkerSessionResponse command) {}
+  // What the scripted server does at once when the worker sends a matching event.
+  private record EventAnswer(Predicate<EstablishWorkerSessionRequest> event, Runnable action) {}
 
   // The threads that send the worker's probe reports, or that run its subtitle extraction attempts
   // and send their reports: one virtual thread for each task, counted so that a test can wait until
