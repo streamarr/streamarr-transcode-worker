@@ -27,6 +27,7 @@ import com.streamarr.transcode.engine.ProcessLauncher;
 import com.streamarr.transcode.fakes.ManualScheduledExecutor;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
+import com.streamarr.transcode.worker.support.Gate;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime.Connection;
 import java.io.IOException;
@@ -41,11 +42,9 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -553,44 +552,6 @@ class TranscodeWorkerPauseReasonTest {
 
     abstract void trigger(Connection connection, VariantJob job, ScriptedProcess ffmpeg)
         throws InterruptedException;
-  }
-
-  /** A place where the first thread that arrives waits until the test opens it. */
-  private static final class Gate {
-
-    private final AtomicBoolean passed = new AtomicBoolean();
-    private final CountDownLatch arrived = new CountDownLatch(1);
-    private final CountDownLatch opened = new CountDownLatch(1);
-
-    static Gate standingOpen() {
-      var gate = new Gate();
-      gate.open();
-      return gate;
-    }
-
-    void pass() {
-      if (passed.getAndSet(true)) {
-        return;
-      }
-
-      arrived.countDown();
-      try {
-        opened.await();
-      } catch (InterruptedException interruption) {
-        Thread.currentThread().interrupt();
-        throw new AssertionError("Interrupted at the closed gate", interruption);
-      }
-    }
-
-    void awaitArrival() throws InterruptedException {
-      assertThat(arrived.await(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS))
-          .as("a thread reached the gate")
-          .isTrue();
-    }
-
-    void open() {
-      opened.countDown();
-    }
   }
 
   /**

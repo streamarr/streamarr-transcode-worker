@@ -244,6 +244,13 @@ public final class ScriptedProcess extends Process {
     }
   }
 
+  /** Waits until the process runs, continued by a signal when one had stopped it. */
+  public synchronized void awaitRunning() throws InterruptedException {
+    while (pausedBySignal) {
+      wait();
+    }
+  }
+
   /** Whether {@code q} arrived while the process was stopped, when FFmpeg could not read it. */
   public synchronized boolean quitArrivedWhilePausedBySignal() {
     return quitArrivedWhilePausedBySignal;
