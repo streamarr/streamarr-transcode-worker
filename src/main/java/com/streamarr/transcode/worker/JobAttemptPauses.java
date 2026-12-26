@@ -58,7 +58,7 @@ final class JobAttemptPauses implements AutoCloseable {
     endEach(
         listed -> listed.isListedBy(source, reason) && !limits.containsKey(listed.jobAttemptId()));
     limits.forEach((jobAttemptId, limit) ->
-        applyLimit(new ListedAttempt(source, reason, jobAttemptId), limit));
+        pauseUntil(new ListedAttempt(source, reason, jobAttemptId), limit));
   }
 
   /** Ends each pause that the source's list for the reason began, and drops the list. */
@@ -102,7 +102,7 @@ final class JobAttemptPauses implements AutoCloseable {
   }
 
   // Guarded by this monitor.
-  private void applyLimit(ListedAttempt listed, ReleaseDelay limit) {
+  private void pauseUntil(ListedAttempt listed, ReleaseDelay limit) {
     if (runningWhileListed.contains(listed)) {
       return;
     }
@@ -113,11 +113,15 @@ final class JobAttemptPauses implements AutoCloseable {
       return;
     }
 
-    listed
-        .source()
-        .runningProducer(listed.jobAttemptId())
-        .filter(listed.reason()::tryBegin)
-        .ifPresent(producer -> schedule(listed, producer, limit));
+    var producer = listed.source().runningProducer(listed.jobAttemptId());
+    if (producer.isEmpty()) {
+      return;
+    }
+
+    var began = listed.reason().tryBegin(producer.get());
+    if (began) {
+      schedule(listed, producer.get(), limit);
+    }
   }
 
   // Guarded by this monitor.
