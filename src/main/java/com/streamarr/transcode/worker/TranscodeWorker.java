@@ -611,7 +611,7 @@ public final class TranscodeWorker implements AutoCloseable {
       Room room, Optional<AttemptOutcome> outcome) {
     rooms.remove(room);
     outcome.ifPresent(settled ->
-        reportClaimed(
+        reportOutcome(
             room.leaving(), settled, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_MADE_ROOM));
     return room.endWait().map(this::beginInItsPlace);
   }
@@ -957,14 +957,20 @@ public final class TranscodeWorker implements AutoCloseable {
     }
 
     pauses.forget(fromProto(job.getJobAttemptId()));
-    var hardwareFault =
-        attempt.encoder().flatMap(encoder -> HardwareEncoderFault.of(encoder, outcome));
-    if (hardwareFault.isEmpty()) {
-      reportOutcome(attempt, outcome, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED);
-      return;
-    }
+    reportOutcome(attempt, outcome, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED);
+  }
 
-    reportHardwareEncoderFailure(attempt, hardwareFault.get());
+  // Every job attempt's outcome comes here, whatever ended the attempt. An outcome that outlives
+  // its session is not reported, since the server learned of the end on disconnect, but an encoder
+  // that failed is still withdrawn for the other sessions.
+  private synchronized void reportOutcome(
+      ActiveAttempt attempt, AttemptOutcome outcome, JobAttemptStopReason stopReason) {
+    attempt
+        .encoder()
+        .flatMap(encoder -> HardwareEncoderFault.of(encoder, outcome))
+        .ifPresentOrElse(
+            fault -> reportHardwareEncoderFailure(attempt, fault),
+            () -> tryReport(attempt.session(), reportOf(attempt.job(), outcome, stopReason)));
   }
 
   // A refusal at the session limit, or of the job's source by the hardware decoder, keeps the
@@ -989,17 +995,14 @@ public final class TranscodeWorker implements AutoCloseable {
         JobAttemptFailure.JOB_ATTEMPT_FAILURE_HARDWARE_ENCODER_FAILED);
   }
 
-  private void reportOutcome(
-      ActiveAttempt attempt, AttemptOutcome outcome, JobAttemptStopReason stopReason) {
-    var job = attempt.job();
-    var report =
-        switch (outcome) {
-          case Completed(var sourceEnd) -> jobAttemptCompleted(job.getJobAttemptId(), sourceEnd);
-          case Failed(var reason, var detail, _) -> transcodeFailure(job, reason, detail);
-          case StreamsWithoutSamples(var streams) -> streamsWithoutSamplesFailure(job, streams);
-          case Stopped _ -> jobAttemptStopped(job.getJobAttemptId(), stopReason);
-        };
-    tryReport(attempt.session(), report);
+  private static EstablishWorkerSessionRequest reportOf(
+      VariantJob job, AttemptOutcome outcome, JobAttemptStopReason stopReason) {
+    return switch (outcome) {
+      case Completed(var sourceEnd) -> jobAttemptCompleted(job.getJobAttemptId(), sourceEnd);
+      case Failed(var reason, var detail, _) -> transcodeFailure(job, reason, detail);
+      case StreamsWithoutSamples(var streams) -> streamsWithoutSamplesFailure(job, streams);
+      case Stopped _ -> jobAttemptStopped(job.getJobAttemptId(), stopReason);
+    };
   }
 
   // Every attempt that starts at the same segment reads the same samples, so the server does not
@@ -1243,7 +1246,7 @@ public final class TranscodeWorker implements AutoCloseable {
   private void finishStop(ActiveAttempt attempt) {
     stop(attempt)
         .ifPresent(outcome ->
-            reportClaimed(
+            reportOutcome(
                 attempt, outcome, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED));
   }
 
@@ -1279,16 +1282,6 @@ public final class TranscodeWorker implements AutoCloseable {
     } catch (InterruptedException _) {
       Thread.currentThread().interrupt();
     }
-  }
-
-  // A stop that outlives its session reports nothing; the server learned of the end on disconnect.
-  private synchronized void reportClaimed(
-      ActiveAttempt attempt, AttemptOutcome outcome, JobAttemptStopReason reason) {
-    if (attempt.session().requests == null) {
-      return;
-    }
-
-    reportOutcome(attempt, outcome, reason);
   }
 
   private void reportFailure(WorkerSession reporting, VariantJob job, JobAttemptFailure failure) {
@@ -1390,7 +1383,7 @@ public final class TranscodeWorker implements AutoCloseable {
   // it. The worker exits once no session remains.
   @SuppressWarnings("java:S3398") // Session lifecycle belongs to the worker, not its gRPC observer.
   private void endSession(WorkerSession ending, SessionEnd end) {
-    removeSession(ending, end).ifPresent(TranscodeWorker::finishEnd);
+    removeSession(ending, end).ifPresent(this::finishEnd);
   }
 
   // Runs on the lookup timer once the session acceptance timeout has passed since the session
@@ -1399,7 +1392,7 @@ public final class TranscodeWorker implements AutoCloseable {
     var address = waiting.address;
     var timedOut =
         new SessionAcceptanceTimeoutException(address.getHostString(), address.getPort(), timeout);
-    removeUnaccepted(waiting, timedOut).ifPresent(TranscodeWorker::finishEnd);
+    removeUnaccepted(waiting, timedOut).ifPresent(this::finishEnd);
   }
 
   private synchronized Optional<EndedSession> removeUnaccepted(
@@ -1443,8 +1436,9 @@ public final class TranscodeWorker implements AutoCloseable {
     return () -> end.endTheWorker(firstAcceptance, exit);
   }
 
-  private static void finishEnd(EndedSession ended) {
+  private void finishEnd(EndedSession ended) {
     stopAll(ended.attempts());
+    ended.attempts().forEach(this::finishStop);
     ended.afterStops().run();
   }
 
