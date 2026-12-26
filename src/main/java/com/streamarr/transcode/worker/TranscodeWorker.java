@@ -391,6 +391,7 @@ public final class TranscodeWorker implements AutoCloseable {
     capabilities.addAllBitstreamRewrites(BitstreamRewrites.declared());
     capabilities.addAllVideoCopyFeatures(PlannedCopies.declaredFeatures());
     capabilities.addAudioFeatures(AudioFeature.AUDIO_FEATURE_RENDITIONS);
+    capabilities.setChoosesPausesAndMakesRoom(true);
     capabilities.addAllSubtitleExtractionVersions(
         WorkerSubtitleExtractionMapper.SUBTITLE_EXTRACTION_VERSIONS);
     engine.workerVerifiedEncoders().stream()

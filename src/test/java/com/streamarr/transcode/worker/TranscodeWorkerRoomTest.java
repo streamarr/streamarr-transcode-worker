@@ -111,6 +111,14 @@ class TranscodeWorkerRoomTest {
   }
 
   @Test
+  @DisplayName("Should say that it chooses pauses and makes room when it registers")
+  void shouldSayThatItChoosesPausesAndMakesRoomWhenItRegisters() throws Exception {
+    try (var _ = startedWorker(1)) {
+      assertThat(first().registration().getCapabilities().getChoosesPausesAndMakesRoom()).isTrue();
+    }
+  }
+
+  @Test
   @DisplayName(
       "Should stop another server instance's left variant and tell it why when a start needs the"
           + " room")
