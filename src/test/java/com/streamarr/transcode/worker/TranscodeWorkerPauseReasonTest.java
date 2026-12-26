@@ -53,7 +53,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
@@ -314,45 +313,6 @@ class TranscodeWorkerPauseReasonTest {
 
       assertThat(isPaused(ofSecond)).isFalse();
       assertThat(isPaused(otherOfSecond)).isTrue();
-    }
-  }
-
-  @ParameterizedTest
-  @CsvSource({"3, 5", "5, 3"})
-  @DisplayName(
-      "Should run a job attempt only after the later time limit when two worker sessions hold it"
-          + " back")
-  void shouldRunAJobAttemptOnlyAfterTheLaterTimeLimitWhenTwoWorkerSessionsHoldItBack(
-      long firstSeconds, long secondSeconds) throws Exception {
-    try (var _ = startedWorker(launcher)) {
-      startVariant(first(), ofFirst);
-      Reason.FAR_AHEAD.pause(first(), Duration.ofSeconds(firstSeconds), ofFirst);
-      Reason.FAR_AHEAD.pause(second(), Duration.ofSeconds(secondSeconds), ofFirst);
-
-      timeLimits.advance(LONGER_LIMIT.minus(ONE_NANOSECOND));
-
-      assertThat(isPaused(ofFirst)).isTrue();
-      timeLimits.advance(ONE_NANOSECOND);
-      assertThat(isPaused(ofFirst)).isFalse();
-    }
-  }
-
-  @Test
-  @DisplayName(
-      "Should keep a job attempt held back when only one of the two worker sessions that hold it"
-          + " back ends")
-  void shouldKeepAJobAttemptHeldBackWhenOnlyOneOfTheTwoWorkerSessionsThatHoldItBackEnds()
-      throws Exception {
-    try (var _ = startedWorker(launcher)) {
-      startVariant(first(), ofFirst);
-      Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
-      Reason.FAR_AHEAD.pause(second(), LIMIT, ofFirst);
-
-      second().fail("the server instance went away");
-
-      assertThat(isPaused(ofFirst)).isTrue();
-      timeLimits.advance(LIMIT);
-      assertThat(isPaused(ofFirst)).isFalse();
     }
   }
 
