@@ -43,26 +43,42 @@ final class LeadRules {
    * plays on, is at the low mark. Empty when the lead does not exceed the high mark.
    */
   Optional<ReleaseDelay> holdBack(@NonNull Lead lead) {
-    return holdAbove(settings.holdBackHighWater(), lead);
+    var highMark = settings.holdBackHighWater().plus(lead.longerThanTheTarget());
+    return holdAbove(longerOf(highMark, lowMark(lead)), lead);
   }
 
   /** How much longer the worker holds back a job attempt that it already holds back. */
   Optional<ReleaseDelay> keepHoldingBack(@NonNull Lead lead) {
-    return holdAbove(settings.holdBackLowWater(), lead);
+    return holdAbove(lowMark(lead), lead);
   }
 
-  // A media segment ahead that outlasts the target takes that much longer to produce at real time,
-  // so both marks rise by the difference.
+  // After the hold, the job attempt can still pause for a seek before it produces its next media
+  // segment, which takes real time at worst. So the mark covers a media segment of the target
+  // duration, and one ahead that lasts longer raises both marks only by the difference.
+  private Duration lowMark(Lead lead) {
+    var needed =
+        settings
+            .seekPriorityHoldLimit()
+            .plus(settings.seekPriorityPositionMargin())
+            .plus(lead.targetSegmentDuration());
+    return longerOf(settings.holdBackLowWater(), needed).plus(lead.longerThanTheTarget());
+  }
+
+  private static Duration longerOf(Duration first, Duration second) {
+    if (first.compareTo(second) < 0) {
+      return second;
+    }
+
+    return first;
+  }
+
   private Optional<ReleaseDelay> holdAbove(Duration mark, Lead lead) {
-    if (lead.stored().compareTo(mark.plus(lead.longerThanTheTarget())) <= 0) {
+    if (lead.stored().compareTo(mark) <= 0) {
       return Optional.empty();
     }
 
     return switch (lead.viewerMovement()) {
-      case ADVANCES -> {
-        var lowMark = settings.holdBackLowWater().plus(lead.longerThanTheTarget());
-        yield Optional.of(new ReleaseDelay(lead.stored().minus(lowMark).toNanos()));
-      }
+      case ADVANCES -> Optional.of(new ReleaseDelay(lead.stored().minus(lowMark(lead)).toNanos()));
       case STANDS_STILL -> Optional.of(UNTIL_THE_VIEWER_MOVES);
     };
   }
