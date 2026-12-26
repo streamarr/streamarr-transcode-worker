@@ -99,7 +99,7 @@ class TranscodeWorkerPauseReasonTest {
           + " server instance's worker session ends")
   void shouldKeepAServerInstancesJobAttemptPausedUntilItsLimitWhenAnotherOnesWorkerSessionEnds(
       Reason reason) throws Exception {
-    try (var worker = startedWorker(launcher)) {
+    try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       startVariant(second(), ofSecond);
       reason.pause(first(), LIMIT, ofFirst);
@@ -123,7 +123,7 @@ class TranscodeWorkerPauseReasonTest {
           + " leaves it out")
   void shouldKeepAServerInstancesJobAttemptPausedWhenAnotherServerInstancesNewListLeavesItOut(
       Reason reason) throws Exception {
-    try (var worker = startedWorker(launcher)) {
+    try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       startVariant(second(), ofSecond);
       reason.pause(second(), LIMIT, ofSecond);
@@ -142,7 +142,7 @@ class TranscodeWorkerPauseReasonTest {
           + " when each reason has its own")
   void shouldRunAJobAttemptPausedForBothReasonsOnlyAfterTheSecondLimitWhenEachReasonHasItsOwn(
       Reason endingFirst) throws Exception {
-    try (var worker = startedWorker(launcher)) {
+    try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       endingFirst.pause(first(), LIMIT, ofFirst);
       endingFirst.other().pause(first(), LONGER_LIMIT, ofFirst);
@@ -161,7 +161,7 @@ class TranscodeWorkerPauseReasonTest {
           + " with a shorter one")
   void shouldResumeAJobAttemptAtTheFirstHoldLimitWhenALaterListForTheSeekNamesItWithAShorterOne()
       throws Exception {
-    try (var worker = startedWorker(launcher)) {
+    try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       Reason.SEEK_WAITS.pause(first(), LONGER_LIMIT, ofFirst);
 
@@ -181,7 +181,7 @@ class TranscodeWorkerPauseReasonTest {
           + " worker")
   void shouldEndAPauseAtItsTimeLimitWhenAStartOfAnotherServerInstanceHoldsTheWorker(Reason reason)
       throws Exception {
-    try (var worker = startedWorker(launcher)) {
+    try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       reason.pause(first(), LIMIT, ofFirst);
       var starting = Thread.ofPlatform().start(() -> startVariant(second(), slowStart));
@@ -205,7 +205,7 @@ class TranscodeWorkerPauseReasonTest {
       "Should stop a job attempt when the server stops it while a time limit ends its pause")
   void shouldStopAJobAttemptWhenTheServerStopsItWhileATimeLimitEndsItsPause(Reason reason)
       throws Exception {
-    try (var worker = startedWorker(new SlowlyResumingLauncher(launcher, slowResume))) {
+    try (var _ = startedWorker(new SlowlyResumingLauncher(launcher, slowResume))) {
       startVariant(first(), ofFirst);
       reason.pause(first(), LIMIT, ofFirst);
 
@@ -223,7 +223,7 @@ class TranscodeWorkerPauseReasonTest {
           + " ends a pause of another one")
   void shouldStopOnlyTheEndedSessionsJobAttemptsWhenItEndsWhileALimitEndsAPauseOfAnotherOne(
       Reason reason) throws Exception {
-    try (var worker = startedWorker(new SlowlyResumingLauncher(launcher, slowResume))) {
+    try (var _ = startedWorker(new SlowlyResumingLauncher(launcher, slowResume))) {
       startVariant(first(), ofFirst);
       startVariant(second(), ofSecond);
       reason.pause(second(), LIMIT, ofSecond);
@@ -243,7 +243,7 @@ class TranscodeWorkerPauseReasonTest {
       "Should pause the job attempts of a new list when it arrives while a time limit ends a pause")
   void shouldPauseTheJobAttemptsOfANewListWhenItArrivesWhileATimeLimitEndsAPause(Reason reason)
       throws Exception {
-    try (var worker = startedWorker(new SlowlyResumingLauncher(launcher, slowResume))) {
+    try (var _ = startedWorker(new SlowlyResumingLauncher(launcher, slowResume))) {
       startVariant(second(), ofSecond);
       startVariant(second(), otherOfSecond);
       reason.pause(second(), LIMIT, ofSecond);
@@ -262,7 +262,7 @@ class TranscodeWorkerPauseReasonTest {
           + " back")
   void shouldRunAJobAttemptOnlyAfterTheLaterTimeLimitWhenTwoWorkerSessionsHoldItBack(
       long firstSeconds, long secondSeconds) throws Exception {
-    try (var worker = startedWorker(launcher)) {
+    try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       Reason.FAR_AHEAD.pause(first(), Duration.ofSeconds(firstSeconds), ofFirst);
       Reason.FAR_AHEAD.pause(second(), Duration.ofSeconds(secondSeconds), ofFirst);
@@ -281,7 +281,7 @@ class TranscodeWorkerPauseReasonTest {
           + " back ends")
   void shouldKeepAJobAttemptHeldBackWhenOnlyOneOfTheTwoWorkerSessionsThatHoldItBackEnds()
       throws Exception {
-    try (var worker = startedWorker(launcher)) {
+    try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
       Reason.FAR_AHEAD.pause(second(), LIMIT, ofFirst);
@@ -302,7 +302,7 @@ class TranscodeWorkerPauseReasonTest {
       throws Exception {
     var late = new Gate();
     var releases = new LateReleases(late);
-    try (var worker = started(workerBuilderFor(launcher).pauseReleases(() -> releases))) {
+    try (var _ = started(workerBuilderFor(launcher).pauseReleases(() -> releases))) {
       startVariant(first(), ofFirst);
       startVariant(first(), otherOfFirst);
       Reason.FAR_AHEAD.pause(first(), ONE_NANOSECOND, ofFirst);
@@ -325,7 +325,7 @@ class TranscodeWorkerPauseReasonTest {
   void shouldLeaveNoTimeLimitBehindWhenAJobAttemptThatIsPausedForBothReasonsEnds(AttemptEnd end)
       throws Exception {
     var releases = JobAttemptPauses.releaseThread();
-    try (var worker = started(workerBuilderFor(launcher).pauseReleases(() -> releases))) {
+    try (var _ = started(workerBuilderFor(launcher).pauseReleases(() -> releases))) {
       startVariant(first(), ofFirst);
       Reason.SEEK_WAITS.pause(first(), FAR_OFF_LIMIT, ofFirst);
       Reason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, ofFirst);
@@ -344,7 +344,7 @@ class TranscodeWorkerPauseReasonTest {
       "Should pause a job attempt that starts again when the server stopped it during a pause")
   void shouldPauseAJobAttemptThatStartsAgainWhenTheServerStoppedItDuringAPause(Reason reason)
       throws Exception {
-    try (var worker = startedWorker(launcher)) {
+    try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       reason.pause(first(), LIMIT, ofFirst);
       stopVariant(first(), ofFirst);
@@ -362,7 +362,7 @@ class TranscodeWorkerPauseReasonTest {
           + " limit")
   void shouldHoldBackAJobAttemptThatStartsAgainWhenItsEarlierHoldHadEndedAtItsTimeLimit()
       throws Exception {
-    try (var worker = startedWorker(launcher)) {
+    try (var _ = startedWorker(launcher)) {
       startVariant(first(), ofFirst);
       Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
       timeLimits.advance(LIMIT);
