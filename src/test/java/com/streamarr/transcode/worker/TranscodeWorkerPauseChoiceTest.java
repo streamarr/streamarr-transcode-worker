@@ -326,6 +326,23 @@ class TranscodeWorkerPauseChoiceTest {
 
   @Test
   @DisplayName(
+      "Should pause for a seek only from revision 1 on when the start that says it waits has"
+          + " revision 0")
+  void shouldPauseForASeekOnlyFromRevision1OnWhenTheStartThatSaysItWaitsHasRevision0()
+      throws Exception {
+    try (var _ = startedWorker()) {
+      startAndStore(second(), ofSecond, 3);
+      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(0));
+      assertThat(isPaused(ofSecond)).isFalse();
+
+      describe(first(), ofFirst, seekingTo(FAR_POSITION).setRevision(1));
+
+      assertThat(isPaused(ofSecond)).isTrue();
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Should pause for a seek by the configured hold limit and margin when they are shorter than"
           + " the defaults")
   void shouldPauseForASeekByTheConfiguredLimitAndMarginWhenTheyAreShorterThanTheDefaults()
