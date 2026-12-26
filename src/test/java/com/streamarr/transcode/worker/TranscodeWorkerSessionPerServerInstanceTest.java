@@ -18,7 +18,9 @@ import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest.EventC
 import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import com.streamarr.transcode.fakes.ScriptedProcess;
+import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
+import com.streamarr.transcode.worker.support.Gate;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime.Connection;
 import java.net.InetSocketAddress;
@@ -28,6 +30,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -166,6 +169,50 @@ class TranscodeWorkerSessionPerServerInstanceTest {
       assertThat(processOf(kept).isAlive()).isTrue();
       assertThat(runtime.connection(FIRST_INSTANCE).isShutdown()).isTrue();
       assertThat(worker.hasAcceptedSession()).isTrue();
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should finish the end of a session when FFmpeg launches slowly for another server instance")
+  void shouldFinishTheEndOfASessionWhenFfmpegLaunchesSlowlyForAnotherServerInstance()
+      throws Exception {
+    var ending = variantJobBuilder().build();
+    var slowLaunch = new Gate();
+    var slowExit =
+        ScriptedProcessLauncher.runningProcessBuilder()
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var slowLauncher =
+        new ScriptedProcessLauncher(jobAttemptId -> {
+          if (jobAttemptId.equals(fromProto(ending.getJobAttemptId()))) {
+            return slowExit;
+          }
+
+          slowLaunch.pass();
+          return ScriptedProcessLauncher.runningProcessBuilder().build();
+        });
+    runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
+    try (var worker = worker(slowLauncher)) {
+      worker.start(SERVER, SERVER_PORT);
+      startVariant(runtime.connection(SECOND_INSTANCE), ending);
+      var end =
+          CompletableFuture.runAsync(
+              () -> runtime.connection(SECOND_INSTANCE).fail("the server instance went away"));
+      slowExit.exitAwaited().get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
+      var start =
+          CompletableFuture.runAsync(
+              () -> startVariant(runtime.connection(FIRST_INSTANCE), variantJobBuilder().build()));
+      slowLaunch.awaitArrival();
+
+      slowExit.exit();
+
+      try {
+        assertThat(end).succeedsWithin(EVENT_LIMIT);
+        assertThat(start).isNotDone();
+      } finally {
+        slowLaunch.open();
+      }
     }
   }
 

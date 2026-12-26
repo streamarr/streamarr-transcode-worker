@@ -581,8 +581,8 @@ public final class TranscodeWorker implements AutoCloseable {
     log.info("Stopping left variant job attempt {} to make room", leaving.start().jobAttemptId());
     var room = new Room(leaving);
     rooms.add(room);
-    claim(leaving);
-    runBeforeClose("make-room-" + leaving.start().jobAttemptId(), () -> makeRoom(room));
+    var outcome = claim(leaving);
+    runBeforeClose("make-room-" + leaving.start().jobAttemptId(), () -> makeRoom(room, outcome));
     return room;
   }
 
@@ -600,9 +600,8 @@ public final class TranscodeWorker implements AutoCloseable {
         TimeUnit.NANOSECONDS);
   }
 
-  private void makeRoom(Room room) {
-    var outcome = stop(room.leaving());
-    freeRoom(room, outcome).ifPresent(TranscodeWorker::stopWhenOrphaned);
+  private void makeRoom(Room room, CompletableFuture<AttemptOutcome> outcome) {
+    freeRoom(room, stop(room.leaving(), outcome)).ifPresent(TranscodeWorker::stopWhenOrphaned);
   }
 
   // The place passes to the waiting start in the step that frees it, so no other start gets it. A
@@ -957,46 +956,43 @@ public final class TranscodeWorker implements AutoCloseable {
     }
 
     pauses.forget(fromProto(job.getJobAttemptId()));
+    withdrawFailedEncoder(attempt, outcome);
     reportOutcome(attempt, outcome, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED);
   }
 
-  // Every job attempt's outcome comes here, whatever ended the attempt. An outcome that outlives
-  // its session is not reported, since the server learned of the end on disconnect, but an encoder
-  // that failed is still withdrawn for the other sessions.
-  private synchronized void reportOutcome(
-      ActiveAttempt attempt, AttemptOutcome outcome, JobAttemptStopReason stopReason) {
+  // Runs once for each attempt, before its outcome is reported, so the server already knows the
+  // encoders that the worker offers when it places the fallback (ADR 0044). A refusal at the
+  // session limit, or of the job's source by the hardware decoder, keeps the encoder offered, as
+  // does a GPU out of memory.
+  private void withdrawFailedEncoder(ActiveAttempt attempt, AttemptOutcome outcome) {
     attempt
-        .encoder()
-        .flatMap(encoder -> HardwareEncoderFault.of(encoder, outcome))
-        .ifPresentOrElse(
-            fault -> reportHardwareEncoderFailure(attempt, fault),
-            () -> tryReport(attempt.session(), reportOf(attempt.job(), outcome, stopReason)));
+        .encoderFaultIn(outcome)
+        .ifPresent(fault -> {
+          var encoder = attempt.encoder().orElseThrow();
+          log.warn(
+              "Variant {} of stream session {} lost its hardware encoder {}: {}",
+              attempt.job().getVariant().getVariantLabel(),
+              fromProto(attempt.job().getStreamSessionId()),
+              encoder.encoder(),
+              fault);
+          if (fault == HardwareEncoderFault.FAILED && engine.withdraw(encoder)) {
+            reportVideoEncodersChanged();
+          }
+        });
   }
 
-  // A refusal at the session limit, or of the job's source by the hardware decoder, keeps the
-  // encoder offered, as does a GPU out of memory. A failed encoder is withdrawn first, so the
-  // server already knows the encoders that the worker offers when it places the fallback (ADR
-  // 0044).
-  private void reportHardwareEncoderFailure(ActiveAttempt attempt, HardwareEncoderFault fault) {
-    var encoder = attempt.encoder().orElseThrow();
-    log.warn(
-        "Variant {} of stream session {} lost its hardware encoder {}: {}",
-        attempt.job().getVariant().getVariantLabel(),
-        fromProto(attempt.job().getStreamSessionId()),
-        encoder.encoder(),
-        fault);
-    if (fault == HardwareEncoderFault.FAILED && engine.withdraw(encoder)) {
-      reportVideoEncodersChanged();
-    }
-
-    reportFailure(
-        attempt.session(),
-        attempt.job(),
-        JobAttemptFailure.JOB_ATTEMPT_FAILURE_HARDWARE_ENCODER_FAILED);
+  private void reportOutcome(
+      ActiveAttempt attempt, AttemptOutcome outcome, JobAttemptStopReason stopReason) {
+    tryReport(attempt.session(), reportOf(attempt, outcome, stopReason));
   }
 
   private static EstablishWorkerSessionRequest reportOf(
-      VariantJob job, AttemptOutcome outcome, JobAttemptStopReason stopReason) {
+      ActiveAttempt attempt, AttemptOutcome outcome, JobAttemptStopReason stopReason) {
+    var job = attempt.job();
+    if (attempt.encoderFaultIn(outcome).isPresent()) {
+      return jobAttemptFailed(job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_HARDWARE_ENCODER_FAILED);
+    }
+
     return switch (outcome) {
       case Completed(var sourceEnd) -> jobAttemptCompleted(job.getJobAttemptId(), sourceEnd);
       case Failed(var reason, var detail, _) -> transcodeFailure(job, reason, detail);
@@ -1080,8 +1076,8 @@ public final class TranscodeWorker implements AutoCloseable {
     var jobAttemptId = fromProto(command.getJobAttemptId());
     var attempt = activeAttempts.get(jobAttemptId);
     if (attempt != null) {
-      claim(attempt);
-      runBeforeClose("stop-" + jobAttemptId, () -> finishStop(attempt));
+      var outcome = claim(attempt);
+      runBeforeClose("stop-" + jobAttemptId, () -> finishStop(attempt, outcome));
       return;
     }
 
@@ -1243,21 +1239,21 @@ public final class TranscodeWorker implements AutoCloseable {
             JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED));
   }
 
-  private void finishStop(ActiveAttempt attempt) {
-    stop(attempt)
-        .ifPresent(outcome ->
+  private void finishStop(ActiveAttempt attempt, CompletableFuture<AttemptOutcome> outcome) {
+    stop(attempt, outcome)
+        .ifPresent(settled ->
             reportOutcome(
-                attempt, outcome, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED));
+                attempt, settled, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED));
   }
 
   // Returns once FFmpeg has exited and its last output is delivered or discarded. The producer
   // settles the stop unless it had already recorded another outcome, which the worker then reports
   // instead: a failure recorded before the stop stays a failure.
-  private static Optional<AttemptOutcome> stop(ActiveAttempt attempt) {
+  private static Optional<AttemptOutcome> stop(
+      ActiveAttempt attempt, CompletableFuture<AttemptOutcome> outcome) {
     try {
-      var producer = attempt.producer();
-      producer.stop();
-      return Optional.of(producer.outcome().join());
+      attempt.producer().stop();
+      return Optional.of(outcome.join());
     } catch (RuntimeException e) {
       log.error("Stopping job attempt {} failed", attempt.start().jobAttemptId(), e);
       return Optional.empty();
@@ -1383,7 +1379,7 @@ public final class TranscodeWorker implements AutoCloseable {
   // it. The worker exits once no session remains.
   @SuppressWarnings("java:S3398") // Session lifecycle belongs to the worker, not its gRPC observer.
   private void endSession(WorkerSession ending, SessionEnd end) {
-    removeSession(ending, end).ifPresent(this::finishEnd);
+    removeSession(ending, end).ifPresent(TranscodeWorker::finishEnd);
   }
 
   // Runs on the lookup timer once the session acceptance timeout has passed since the session
@@ -1392,7 +1388,7 @@ public final class TranscodeWorker implements AutoCloseable {
     var address = waiting.address;
     var timedOut =
         new SessionAcceptanceTimeoutException(address.getHostString(), address.getPort(), timeout);
-    removeUnaccepted(waiting, timedOut).ifPresent(this::finishEnd);
+    removeUnaccepted(waiting, timedOut).ifPresent(TranscodeWorker::finishEnd);
   }
 
   private synchronized Optional<EndedSession> removeUnaccepted(
@@ -1436,9 +1432,8 @@ public final class TranscodeWorker implements AutoCloseable {
     return () -> end.endTheWorker(firstAcceptance, exit);
   }
 
-  private void finishEnd(EndedSession ended) {
+  private static void finishEnd(EndedSession ended) {
     stopAll(ended.attempts());
-    ended.attempts().forEach(this::finishStop);
     ended.afterStops().run();
   }
 
@@ -1473,12 +1468,18 @@ public final class TranscodeWorker implements AutoCloseable {
 
   // The producer records the stop while the worker still holds the attempt, so a delivery that the
   // worker refuses once the attempt is no longer active can only fail after the stop, which the
-  // producer then never reports.
-  private synchronized void claim(ActiveAttempt attempt) {
+  // producer then never reports. An encoder that has already failed is withdrawn before another
+  // start can choose it, also when nobody will report the outcome. The returned outcome completes
+  // after that withdrawal, so a report that waits for it comes second.
+  private synchronized CompletableFuture<AttemptOutcome> claim(ActiveAttempt attempt) {
     var jobAttemptId = fromProto(attempt.job().getJobAttemptId());
     attempt.producer().requestStop();
     activeAttempts.remove(jobAttemptId);
     pauses.forget(jobAttemptId);
+    return attempt
+        .producer()
+        .outcome()
+        .whenComplete((outcome, _) -> withdrawFailedEncoder(attempt, outcome));
   }
 
   // Stops the attempts' producers together and returns once every FFmpeg has exited.
@@ -2046,6 +2047,10 @@ public final class TranscodeWorker implements AutoCloseable {
 
     WorkerSession session() {
       return start.session();
+    }
+
+    Optional<HardwareEncoderFault> encoderFaultIn(AttemptOutcome outcome) {
+      return encoder.flatMap(backend -> HardwareEncoderFault.of(backend, outcome));
     }
 
     boolean isOfTheStreamSessionOf(VariantStart other) {

@@ -34,6 +34,7 @@ import com.streamarr.transcode.engine.TranscodeCapabilityService;
 import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import com.streamarr.transcode.fakes.ScriptedKeyframeSource;
 import com.streamarr.transcode.fakes.ScriptedProcess;
+import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.fixtures.FfmpegMuxerHelpFixtures;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
@@ -48,7 +49,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -154,6 +158,9 @@ class TranscodeWorkerHardwareEncoderFailureTest {
       "[hevc @ 0x56489279cf00] decoder->cvdl->cuvidCreateDecoder(&decoder->decoder, params)"
           + " failed -> CUDA_ERROR_UNKNOWN: unknown error";
   private static final Duration EVENT_LIMIT = Duration.ofSeconds(10);
+  private static final Set<State> WAITS_FOR_THE_WORKER = Set.of(State.BLOCKED);
+  private static final Set<State> WAITS_FOR_THE_WORKER_OR_HAS_ENDED =
+      Set.of(State.BLOCKED, State.TERMINATED);
   private static final InetSocketAddress FIRST_INSTANCE = serverInstance(1);
   private static final InetSocketAddress SECOND_INSTANCE = serverInstance(2);
 
@@ -389,7 +396,10 @@ class TranscodeWorkerHardwareEncoderFailureTest {
       assertThat(awaitFailureOf(owner, failed))
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_HARDWARE_ENCODER_FAILED);
       assertThat(eventsOf(owner))
-          .endsWith(EventCase.VIDEO_ENCODERS_CHANGED, EventCase.JOB_ATTEMPT_FAILED);
+          .containsExactly(
+              EventCase.JOB_ATTEMPT_STARTED,
+              EventCase.VIDEO_ENCODERS_CHANGED,
+              EventCase.JOB_ATTEMPT_FAILED);
       assertThat(lastEncodersChange(owner)).contains("libx264").doesNotContain("h264_nvenc");
     }
   }
@@ -424,25 +434,70 @@ class TranscodeWorkerHardwareEncoderFailureTest {
 
   @Test
   @DisplayName(
-      "Should stop offering NVENC when the worker session of the job attempt ends just after NVENC"
-          + " had failed")
-  void shouldStopOfferingNvencWhenTheSessionOfTheJobAttemptEndsJustAfterNvencHadFailed()
+      "Should run the next encode in software when the worker session of the failed one ends while"
+          + " its other FFmpeg still exits")
+  void shouldRunTheNextEncodeInSoftwareWhenTheSessionOfTheFailedOneEndsWhileItsOtherFfmpegExits()
       throws Exception {
     var failed = encodeJob();
+    var slow = encodeJob();
+    var next = encodeJob();
+    var slowFfmpeg = ffmpegThatExitsWhenTold();
+    var launcher =
+        launcherOf(
+            Map.of(attemptIdOf(failed), ffmpegThatLosesNvenc(), attemptIdOf(slow), slowFfmpeg));
+    runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
+
+    try (var worker = worker(launcher, Duration.ofHours(1))) {
+      worker.start("localhost", 1);
+      var owner = runtime.connection(SECOND_INSTANCE);
+      startVariant(owner, failed);
+      startVariant(owner, slow);
+      owner.runWhenTheWorkerShutsDown(
+          () -> failNvenc(launcher.process(attemptIdOf(failed)), WAITS_FOR_THE_WORKER));
+      var ending = CompletableFuture.runAsync(() -> owner.fail("the server instance went away"));
+      slowFfmpeg.exitAwaited().get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
+
+      var other = runtime.connection(FIRST_INSTANCE);
+      startVariant(other, next);
+
+      slowFfmpeg.exit();
+      ending.get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
+      assertThat(started(other, next).getEncoder()).isEqualTo("libx264");
+      assertThat(eventsOf(other))
+          .containsExactly(EventCase.VIDEO_ENCODERS_CHANGED, EventCase.JOB_ATTEMPT_STARTED);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Should run the next encode in software when NVENC failed before the worker could report the"
+          + " start of the failed one")
+  void shouldRunTheNextEncodeInSoftwareWhenNvencFailedBeforeTheWorkerCouldReportTheStart()
+      throws Exception {
+    var failed = encodeJob();
+    var next = encodeJob();
     var launcher = launcherFailingNvencWhenResumed(failed);
     runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
 
     try (var worker = worker(launcher, Duration.ofHours(1))) {
       worker.start("localhost", 1);
-
-      onceNvencHasFailed(
-          launcher,
-          failed,
-          () -> runtime.connection(SECOND_INSTANCE).fail("the server instance went away"));
+      var owner = runtime.connection(SECOND_INSTANCE);
+      owner.runWhenTheWorkerSends(
+          EstablishWorkerSessionRequest::hasJobAttemptStarted,
+          () -> {
+            failNvenc(launcher.process(attemptIdOf(failed)), WAITS_FOR_THE_WORKER_OR_HAS_ENDED);
+            throw new IllegalStateException("call was cancelled");
+          });
+      startVariant(owner, failed);
 
       var other = runtime.connection(FIRST_INSTANCE);
-      other.awaitEvent(EstablishWorkerSessionRequest::hasVideoEncodersChanged);
-      assertThat(lastEncodersChange(other)).contains("libx264").doesNotContain("h264_nvenc");
+      startVariant(other, next);
+
+      assertThat(started(other, next).getEncoder()).isEqualTo("libx264");
+      assertThat(eventsOf(other))
+          .containsExactly(EventCase.VIDEO_ENCODERS_CHANGED, EventCase.JOB_ATTEMPT_STARTED);
+      assertThat(event(owner, EventCase.JOB_ATTEMPT_FAILED).getJobAttemptFailed().getFailure())
+          .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
     }
   }
 
@@ -501,7 +556,7 @@ class TranscodeWorkerHardwareEncoderFailureTest {
     first.runWhenTheWorkerSends(
         EstablishWorkerSessionRequest::hasJobAttemptStarted,
         () -> {
-          failNvenc(launcher.process(fromProto(left.getJobAttemptId())));
+          failNvenc(launcher.process(attemptIdOf(left)), WAITS_FOR_THE_WORKER);
           action.run();
           ran.set(true);
         });
@@ -512,13 +567,14 @@ class TranscodeWorkerHardwareEncoderFailureTest {
     assertThat(ran).as("the action ran after NVENC had failed").isTrue();
   }
 
-  // Returns once the producer's thread waits for the worker's monitor with the failure. A thread
-  // that waits for a monitor offers no hook but its state.
-  private static void failNvenc(ScriptedProcess ffmpeg) {
+  // Returns once the producer has settled the failure. Its thread then waits for the worker's
+  // monitor, or has ended when the worker does not listen yet. A thread that waits for a monitor
+  // offers no hook but its state.
+  private static void failNvenc(ScriptedProcess ffmpeg, Set<State> settled) {
     ffmpeg.resume();
     ffmpeg.onExit().join();
     var producer = ffmpeg.reader().orElseThrow();
-    await().atMost(EVENT_LIMIT).until(producer::getState, State.BLOCKED::equals);
+    await().atMost(EVENT_LIMIT).until(producer::getState, settled::contains);
   }
 
   private static JobAttemptFailure awaitFailureOf(
@@ -601,21 +657,31 @@ class TranscodeWorkerHardwareEncoderFailureTest {
     });
   }
 
-  // The job's NVENC encode fails inside its first box once the test resumes it. Every other encode
-  // runs until it is asked to quit.
   private static ScriptedProcessLauncher launcherFailingNvencWhenResumed(VariantJob job) {
-    return new ScriptedProcessLauncher(jobAttemptId -> {
-      if (jobAttemptId.equals(fromProto(job.getJobAttemptId()))) {
-        return ScriptedProcess.builder()
-            .output(new byte[1])
-            .pauseAfter(0)
-            .exitCode(1)
-            .stderr(DEVICE_LOST)
-            .build();
-      }
+    return launcherOf(Map.of(attemptIdOf(job), ffmpegThatLosesNvenc()));
+  }
 
-      return ScriptedProcessLauncher.runningProcessBuilder().build();
-    });
+  // Every other job attempt's FFmpeg runs until it is asked to quit.
+  private static ScriptedProcessLauncher launcherOf(Map<UUID, ScriptedProcess> scripted) {
+    return new ScriptedProcessLauncher(jobAttemptId ->
+        Optional.ofNullable(scripted.get(jobAttemptId))
+            .orElseGet(() -> ScriptedProcessLauncher.runningProcessBuilder().build()));
+  }
+
+  // NVENC fails inside the first box once the test resumes the process.
+  private static ScriptedProcess ffmpegThatLosesNvenc() {
+    return ScriptedProcess.builder()
+        .output(new byte[1])
+        .pauseAfter(0)
+        .exitCode(1)
+        .stderr(DEVICE_LOST)
+        .build();
+  }
+
+  private static ScriptedProcess ffmpegThatExitsWhenTold() {
+    return ScriptedProcessLauncher.runningProcessBuilder()
+        .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+        .build();
   }
 
   // The first NVENC encode fails with the error output, and every later encode succeeds.
@@ -632,6 +698,10 @@ class TranscodeWorkerHardwareEncoderFailureTest {
 
       return ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
     });
+  }
+
+  private static UUID attemptIdOf(VariantJob job) {
+    return fromProto(job.getJobAttemptId());
   }
 
   private static VariantJob encodeJob() {
