@@ -289,15 +289,18 @@ class TranscodeWorkerPauseChoiceTest {
   @Test
   @DisplayName("Should pause for no seek when its worker session has ended")
   void shouldPauseForNoSeekWhenItsWorkerSessionHasEnded() throws Exception {
+    var neverPaused = variantJobBuilder().build();
     try (var _ = startedWorker()) {
       startAndStore(second(), ofSecond, 3);
       startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
-      first().fail("the server instance went away");
-      time.advance(HOLD_LIMIT);
+      assertThat(isPaused(ofSecond)).isTrue();
 
-      store(second(), ofSecond, 1);
+      first().fail("the server instance went away");
 
       assertThat(isPaused(ofSecond)).isFalse();
+      // Only a seek is missing for this one to pause.
+      startAndStore(second(), neverPaused, 3);
+      assertThat(isPaused(neverPaused)).isFalse();
     }
   }
 
