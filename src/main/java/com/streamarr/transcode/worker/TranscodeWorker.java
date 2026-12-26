@@ -62,7 +62,6 @@ import com.streamarr.transcode.engine.HardwareEncoderFault;
 import com.streamarr.transcode.engine.MonotonicClock;
 import com.streamarr.transcode.engine.Producer;
 import com.streamarr.transcode.engine.ProducerFailure;
-import com.streamarr.transcode.engine.SegmentMemoryBudget;
 import com.streamarr.transcode.engine.SegmentSink;
 import com.streamarr.transcode.engine.SourceEnd;
 import com.streamarr.transcode.engine.TranscodeRequest;
@@ -515,16 +514,21 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   private synchronized AttemptStart begin(VariantStart start) {
+    if (!hasPlaceFor(start)) {
+      return refuseForWantOfAPlace(start);
+    }
+
+    start.described().ifPresent(pauses::add);
+    return beginInItsPlace(start);
+  }
+
+  // Guarded by this monitor.
+  private AttemptStart beginInItsPlace(VariantStart start) {
     if (start.readsItsSource()) {
       return startReading(start);
     }
 
-    var attempt = startAttempt(start, SourceRead.NOTHING_READ);
-    if (attempt instanceof Refused) {
-      start.described().ifPresent(pauses::drop);
-    }
-
-    return attempt;
+    return startAttempt(start, SourceRead.NOTHING_READ);
   }
 
   // The stop waits for FFmpeg to exit, so it runs without the monitor that uploads need.
@@ -539,16 +543,13 @@ public final class TranscodeWorker implements AutoCloseable {
   // Both read on the attempt's own thread, so the control stream keeps delivering commands while
   // they read: a stop for the attempt or the session's end interrupts the read. The attempt counts
   // against the probe capacities from the read's start, since the read loads the host as the
-  // encode does. A start that its session's stream delivers after the session ended starts no
-  // read: no cleanup of that session would end it.
+  // encode does, and it keeps its place while it reads. A start that its session's stream delivers
+  // after the session ended starts no read: no cleanup of that session would end it.
   private synchronized AttemptStart startReading(VariantStart start) {
     var jobAttemptId = start.jobAttemptId();
     if (start.session().requests == null) {
       log.debug("Ignoring job attempt {}: its worker session has ended", jobAttemptId);
-      return new Refused();
-    }
-
-    if (admit(start).isEmpty()) {
+      start.described().ifPresent(pauses::drop);
       return new Refused();
     }
 
@@ -621,7 +622,6 @@ public final class TranscodeWorker implements AutoCloseable {
     var attempt = startAttempt(start, read);
     if (attempt instanceof Refused) {
       probeCapacities.jobAttemptEnded(start.jobAttemptId());
-      start.described().ifPresent(pauses::drop);
     }
 
     return attempt;
@@ -645,18 +645,12 @@ public final class TranscodeWorker implements AutoCloseable {
   private synchronized AttemptStart startAttempt(VariantStart start, SourceRead read) {
     var job = start.job();
     var dispatching = start.session();
-    var budget = admit(start);
-    if (budget.isEmpty()) {
-      return new Refused();
-    }
-
     var chosenAudio = read.chosenAudio();
     if (chosenAudio instanceof ChosenAudio.NotAnAudioStream) {
       log.warn(
           "Refusing job attempt {}: the stream that it names as its audio is not an audio stream",
           fromProto(job.getJobAttemptId()));
-      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
-      return new Refused();
+      return refuse(start, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
     }
 
     if (chosenAudio instanceof ChosenAudio.Unreadable(var failure)) {
@@ -664,8 +658,7 @@ public final class TranscodeWorker implements AutoCloseable {
           "Failed to read the audio stream of job attempt {}",
           fromProto(job.getJobAttemptId()),
           failure);
-      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
-      return new Refused();
+      return refuse(start, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
     }
 
     Optional<EncoderBackend> encoder;
@@ -684,15 +677,17 @@ public final class TranscodeWorker implements AutoCloseable {
       encoder = engine.encoderBackendOf(request);
       storedMedia = new StoredMedia(request);
       producer =
-          engine.startProducer(request, encoder, new ServerDelivery(start), budget.orElseThrow());
+          engine.startProducer(
+              request,
+              encoder,
+              new ServerDelivery(start),
+              admission.forWork(start.work()).memoryBudget());
     } catch (InvalidJobSpecificationException | UnadvertisedCodecFamilyException e) {
       log.warn("Refusing job attempt {}: {}", fromProto(job.getJobAttemptId()), e.getMessage());
-      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
-      return new Refused();
+      return refuse(start, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
     } catch (RuntimeException e) {
       logStartupFailure(job, e);
-      reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
-      return new Refused();
+      return refuse(start, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
     }
 
     var attempt =
@@ -723,24 +718,28 @@ public final class TranscodeWorker implements AutoCloseable {
     return new Started();
   }
 
-  // Holds this monitor. Only pending reads and active attempts hold places. The server freed a
+  // Guarded by this monitor. Only pending reads and active attempts hold places. The server freed a
   // stopped attempt's place when it sent the stop, but the budget charges its producer until it
   // has released its segments.
-  private Optional<SegmentMemoryBudget> admit(VariantStart start) {
-    var work = VideoWork.of(start.job());
-    var limit = admission.forWork(work);
-    if (placesInUse(work) < limit.capacity()) {
-      start.described().ifPresent(pauses::add);
-      return Optional.of(limit.memoryBudget());
-    }
+  private boolean hasPlaceFor(VariantStart start) {
+    return placesInUse(start.work()) < admission.forWork(start.work()).capacity();
+  }
 
+  private AttemptStart refuseForWantOfAPlace(VariantStart start) {
+    var limit = admission.forWork(start.work());
     log.warn(
         "Refusing job attempt {}: the worker already runs the {} {} that it can",
         start.jobAttemptId(),
         limit.capacity(),
-        work.plural());
-    reportFailure(start.session(), start.job(), limit.refusal());
-    return Optional.empty();
+        start.work().plural());
+    return refuse(start, limit.refusal());
+  }
+
+  // Guarded by this monitor.
+  private AttemptStart refuse(VariantStart start, JobAttemptFailure failure) {
+    start.described().ifPresent(pauses::drop);
+    reportFailure(start.session(), start.job(), failure);
+    return new Refused();
   }
 
   private long placesInUse(VideoWork work) {
@@ -1862,6 +1861,10 @@ public final class TranscodeWorker implements AutoCloseable {
 
     UUID jobAttemptId() {
       return fromProto(job.getJobAttemptId());
+    }
+
+    VideoWork work() {
+      return VideoWork.of(job);
     }
 
     boolean readsItsSource() {
