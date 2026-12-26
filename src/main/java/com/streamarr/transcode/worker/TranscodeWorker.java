@@ -965,12 +965,23 @@ public final class TranscodeWorker implements AutoCloseable {
     }
 
     claim(attempt);
-    var stopping =
+    runBeforeClose("stop-" + attempt.start().jobAttemptId(), () -> finishStop(attempt));
+  }
+
+  // Guarded by this monitor. Runs the work on a thread of its own, which close() waits for.
+  private void runBeforeClose(String name, Runnable work) {
+    var thread =
         Thread.ofVirtual()
-            .name("stop-" + fromProto(command.getJobAttemptId()))
-            .unstarted(() -> finishStop(attempt));
-    stopThreads.add(stopping);
-    stopping.start();
+            .name(name)
+            .unstarted(() -> {
+              try {
+                work.run();
+              } finally {
+                releaseStop();
+              }
+            });
+    stopThreads.add(thread);
+    thread.start();
   }
 
   @SuppressWarnings("java:S3398") // Job lifecycle belongs to the worker, not its gRPC observer.
@@ -1103,9 +1114,7 @@ public final class TranscodeWorker implements AutoCloseable {
       producer.stop();
       reportClaimed(attempt, producer.outcome().join());
     } catch (RuntimeException e) {
-      log.error("Stopping job attempt {} failed", fromProto(attempt.job().getJobAttemptId()), e);
-    } finally {
-      releaseStop();
+      log.error("Stopping job attempt {} failed", attempt.start().jobAttemptId(), e);
     }
   }
 
@@ -1297,18 +1306,7 @@ public final class TranscodeWorker implements AutoCloseable {
   // report calls under this monitor, so a thread of their own waits for them; close() waits for
   // that thread.
   private void joinLater(WorkerSession ended) {
-    var joining =
-        Thread.ofVirtual()
-            .name("end-session-" + ended.address)
-            .unstarted(() -> {
-              try {
-                ended.join();
-              } finally {
-                releaseStop();
-              }
-            });
-    stopThreads.add(joining);
-    joining.start();
+    runBeforeClose("end-session-" + ended.address, ended::join);
   }
 
   // Claims the attempts that the matching sessions dispatched. An attempt that is still reading its
