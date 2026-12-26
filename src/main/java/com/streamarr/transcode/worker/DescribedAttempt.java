@@ -53,7 +53,7 @@ final class DescribedAttempt {
     return running.flatMap(attempt ->
         description
             .viewerPosition()
-            .flatMap(position -> attempt.storedMedia().leadOver(position.at(nowNanos))));
+            .flatMap(position -> attempt.storedMedia().leadOver(position, nowNanos)));
   }
 
   /** The producer of a job attempt that has started FFmpeg, and what the server has accepted. */

@@ -2,6 +2,7 @@ package com.streamarr.transcode.worker;
 
 import com.streamarr.transcode.engine.SegmentIntervals;
 import com.streamarr.transcode.engine.TranscodeRequest;
+import com.streamarr.transcode.worker.ViewerPosition.Movement;
 import java.time.Duration;
 import java.util.Optional;
 import lombok.Builder;
@@ -43,10 +44,11 @@ final class StoredMedia {
   }
 
   /**
-   * The job attempt's lead over a viewer at this position; empty when the position lies before the
-   * job attempt's first media segment, because the media between them is not its own.
+   * The job attempt's lead over its viewer at this reading of the clock; empty while the viewer is
+   * before the job attempt's first media segment, because the media between them is not its own.
    */
-  Optional<Lead> leadOver(@NonNull Duration position) {
+  Optional<Lead> leadOver(@NonNull ViewerPosition viewer, long nowNanos) {
+    var position = viewer.at(nowNanos);
     if (position.compareTo(start) < 0) {
       return Optional.empty();
     }
@@ -56,19 +58,21 @@ final class StoredMedia {
             .stored(end.minus(position))
             .longestSegmentAhead(longestSegmentAhead)
             .targetSegmentDuration(targetSegmentDuration)
+            .viewerMovement(viewer.movement())
             .build());
   }
 
   /**
    * The media that a job attempt stored itself after its viewer's position, negative when the
    * viewer is past it, and the longest media segment that the job attempt has still to store, zero
-   * once none is left.
+   * once none is left. A viewer who plays on uses the lead up.
    */
   @Builder
   record Lead(
       @NonNull Duration stored,
       @NonNull Duration longestSegmentAhead,
-      @NonNull Duration targetSegmentDuration) {
+      @NonNull Duration targetSegmentDuration,
+      @NonNull Movement viewerMovement) {
 
     /** What the longest media segment ahead lasts longer than the target; zero when none does. */
     Duration longerThanTheTarget() {

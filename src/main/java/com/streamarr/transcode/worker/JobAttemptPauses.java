@@ -3,6 +3,7 @@ package com.streamarr.transcode.worker;
 import com.streamarr.transcode.engine.MonotonicClock;
 import com.streamarr.transcode.engine.Producer;
 import com.streamarr.transcode.worker.DescribedAttempt.RunningAttempt;
+import com.streamarr.transcode.worker.StoredMedia.Lead;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -128,21 +129,24 @@ final class JobAttemptPauses implements AutoCloseable {
         described.values().stream()
             .map(DescribedAttempt::description)
             .anyMatch(AttemptDescription::seekWaits);
+    var now = clock.nanoTime();
     described
         .values()
         .forEach(attempt -> {
-          chooseForASeek(attempt, seekWaits);
-          chooseToHoldBack(attempt);
+          var lead = attempt.leadAt(now);
+          chooseForASeek(attempt.jobAttemptId(), lead, seekWaits);
+          chooseToHoldBack(attempt.jobAttemptId(), lead);
         });
   }
 
   // Guarded by this monitor. A job attempt that already pauses needs only the lead for what is left
   // of its pause, so the time that passes ends no pause before its time limit.
-  private void chooseForASeek(DescribedAttempt attempt, boolean seekWaits) {
-    var own = new ListedAttempt(ownChoice, PauseReason.SEEK_WAITS, attempt.jobAttemptId());
+  private void chooseForASeek(UUID jobAttemptId, Optional<Lead> lead, boolean seekWaits) {
+    var own = new ListedAttempt(ownChoice, PauseReason.SEEK_WAITS, jobAttemptId);
     var current = Optional.ofNullable(pauses.get(own));
     var pause = current.flatMap(Pause::remaining).orElseGet(leadRules::longestPauseForASeek);
-    if (seekWaits && leadRules.canPauseForASeek(attempt, pause, clock.nanoTime())) {
+    var hasEnoughLead = lead.filter(ahead -> leadRules.canPauseForASeek(ahead, pause)).isPresent();
+    if (seekWaits && hasEnoughLead) {
       pauseUntil(own, pause);
       return;
     }
@@ -151,16 +155,15 @@ final class JobAttemptPauses implements AutoCloseable {
   }
 
   // Guarded by this monitor.
-  private void chooseToHoldBack(DescribedAttempt attempt) {
-    var own = new ListedAttempt(ownChoice, PauseReason.FAR_AHEAD, attempt.jobAttemptId());
+  private void chooseToHoldBack(UUID jobAttemptId, Optional<Lead> lead) {
+    var own = new ListedAttempt(ownChoice, PauseReason.FAR_AHEAD, jobAttemptId);
     var current = pauses.get(own);
     if (current == null) {
-      leadRules.holdBack(attempt, clock.nanoTime()).ifPresent(limit -> pauseUntil(own, limit));
+      lead.flatMap(leadRules::holdBack).ifPresent(limit -> pauseUntil(own, limit));
       return;
     }
 
-    leadRules
-        .keepHoldingBack(attempt, clock.nanoTime())
+    lead.flatMap(leadRules::keepHoldingBack)
         .ifPresentOrElse(limit -> moveTimeLimit(own, current, limit), () -> end(own));
   }
 

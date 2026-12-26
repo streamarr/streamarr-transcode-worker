@@ -64,10 +64,6 @@ record AttemptDescription(
     return Long.compareUnsigned(revision, other.revision) > 0;
   }
 
-  boolean saysThatTheViewerPlaysOn() {
-    return viewerPosition.filter(position -> position.movement() == Movement.ADVANCES).isPresent();
-  }
-
   boolean isLeftVariant() {
     return purpose == JobAttemptPurpose.JOB_ATTEMPT_PURPOSE_LEFT_VARIANT;
   }
