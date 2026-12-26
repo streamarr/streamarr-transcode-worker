@@ -219,11 +219,11 @@ class TranscodeWorkerPauseReasonTest {
       var pausing =
           Thread.ofPlatform().start(() -> reason.pause(second(), LONGER_LIMIT, readingAhead));
       try {
-        awaitBlockedOrDone(pausing);
+        assertThat(pausing.join(EVENT_LIMIT)).as("the pause waited for no count").isTrue();
+        assertThat(isPaused(ofFirst)).isTrue();
 
-        var ending = Thread.ofPlatform().start(() -> timeLimits.advance(LIMIT));
+        timeLimits.advance(LIMIT);
 
-        assertThat(ending.join(EVENT_LIMIT)).as("the time limit ended the pause").isTrue();
         assertThat(isPaused(ofFirst)).isFalse();
         assertThat(isPaused(readingAhead)).isTrue();
       } finally {
@@ -387,6 +387,7 @@ class TranscodeWorkerPauseReasonTest {
       startVariant(first(), ofFirst);
       startVariant(second(), ofSecond);
       Reason.FAR_AHEAD.pause(first(), LIMIT, ofFirst);
+      assertThat(isPaused(ofFirst)).isTrue();
       timeLimits.advance(LIMIT);
       stopVariant(second(), ofSecond);
 

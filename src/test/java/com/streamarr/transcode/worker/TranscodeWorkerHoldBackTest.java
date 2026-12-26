@@ -558,14 +558,11 @@ class TranscodeWorkerHoldBackTest {
     startVariant(connection, ahead);
     startVariant(connection, fartherAhead);
     startVariant(connection, behind);
-    promptly()
-        .until(() ->
-            eventsOf(connection)
-                .equals(
-                    List.of(
-                        EventCase.JOB_ATTEMPT_STARTED,
-                        EventCase.JOB_ATTEMPT_STARTED,
-                        EventCase.JOB_ATTEMPT_STARTED)));
+    assertThat(eventsOf(connection))
+        .containsExactly(
+            EventCase.JOB_ATTEMPT_STARTED,
+            EventCase.JOB_ATTEMPT_STARTED,
+            EventCase.JOB_ATTEMPT_STARTED);
   }
 
   private static void holdBack(
