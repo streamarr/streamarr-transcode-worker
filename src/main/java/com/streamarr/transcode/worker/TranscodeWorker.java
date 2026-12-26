@@ -1072,14 +1072,21 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
-    var attempt = activeAttempts.get(fromProto(command.getJobAttemptId()));
-    if (attempt == null) {
-      stopReading(command);
+    var jobAttemptId = fromProto(command.getJobAttemptId());
+    var attempt = activeAttempts.get(jobAttemptId);
+    if (attempt != null) {
+      claim(attempt);
+      runBeforeClose("stop-" + jobAttemptId, () -> finishStop(attempt));
       return;
     }
 
-    claim(attempt);
-    runBeforeClose("stop-" + attempt.start().jobAttemptId(), () -> finishStop(attempt));
+    var pending = pendingReads.remove(jobAttemptId);
+    if (pending != null) {
+      stopReading(pending);
+      return;
+    }
+
+    stopWaiting(jobAttemptId);
   }
 
   // Guarded by this monitor. Runs the work on a thread of its own, which close() waits for.
@@ -1206,25 +1213,19 @@ public final class TranscodeWorker implements AutoCloseable {
     return Optional.empty();
   }
 
-  // An attempt that is still reading its audio stream has no producer, so its stop is settled at
-  // once; the interrupt ends the read.
-  private synchronized void stopReading(StopVariantCommand command) {
-    var pending = pendingReads.remove(fromProto(command.getJobAttemptId()));
-    if (pending == null) {
-      stopWaiting(command);
-      return;
-    }
-
+  // Guarded by this monitor. An attempt that is still reading its audio stream has no producer, so
+  // its stop is settled at once; the interrupt ends the read.
+  private void stopReading(PendingRead pending) {
+    var jobAttemptId = pending.start().jobAttemptId();
     pending.thread().interrupt();
-    probeCapacities.jobAttemptEnded(fromProto(command.getJobAttemptId()));
-    pauses.forget(fromProto(command.getJobAttemptId()));
+    probeCapacities.jobAttemptEnded(jobAttemptId);
+    pauses.forget(jobAttemptId);
     reportStoppedBeforeItRan(pending.start());
   }
 
   // Guarded by this monitor. A start that waits for room has no producer, so its stop is settled at
   // once.
-  private void stopWaiting(StopVariantCommand command) {
-    var jobAttemptId = fromProto(command.getJobAttemptId());
+  private void stopWaiting(UUID jobAttemptId) {
     endWaits(start -> start.jobAttemptId().equals(jobAttemptId))
         .forEach(this::reportStoppedBeforeItRan);
   }
