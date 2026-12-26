@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/streamarr/streamarr-transcode-worker/compare/v0.1.1...v0.1.2) (2026-12-26)
+
+
+### Refactoring
+
+* test the pause rules with viewer statuses ([#344](https://github.com/streamarr/streamarr-transcode-worker/issues/344)) ([05e2d9c](https://github.com/streamarr/streamarr-transcode-worker/commit/05e2d9c4f27b7950b03b5594def864af03fd24be))
+
 ## [0.1.1](https://github.com/streamarr/streamarr-transcode-worker/compare/v0.1.0...v0.1.1) (2026-12-26)
 
 
