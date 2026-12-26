@@ -304,6 +304,29 @@ class TranscodeWorkerPauseChoiceTest {
     }
   }
 
+  @Test
+  @DisplayName(
+      "Should pause for a seek by the configured hold limit and margin when they are shorter than"
+          + " the defaults")
+  void shouldPauseForASeekByTheConfiguredLimitAndMarginWhenTheyAreShorterThanTheDefaults()
+      throws Exception {
+    var shorter =
+        PauseSettings.builder()
+            .seekPriorityHoldLimit(Duration.ofSeconds(2))
+            .seekPriorityPositionMargin(Duration.ofSeconds(1))
+            .build();
+    try (var _ = startedWorker(shorter)) {
+      startDescribed(second(), ofSecond, pausedAt(Duration.ofSeconds(3)));
+      store(second(), ofSecond, 2);
+      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+      assertThat(isPaused(ofSecond)).as("a lead of 9 s is not longer than 2 + 6 + 1 s").isFalse();
+
+      describe(second(), ofSecond, pausedAt(Duration.ofSeconds(2)).setRevision(2));
+
+      assertPausedForExactly(Duration.ofSeconds(2), ofSecond);
+    }
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("descriptionsWithoutALead")
   @DisplayName(
