@@ -573,7 +573,9 @@ public final class Producer {
   public void stop() {
     requestStop();
     ffmpeg.awaitExitEndingItOnInterrupt();
-    outcome.join();
+    // A thread that joins a future also runs what waits for that future, and that can wait for a
+    // lock. Nothing but this stop waits for the copy.
+    outcome().join();
   }
 
   private void settleStop() {

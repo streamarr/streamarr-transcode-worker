@@ -62,6 +62,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -5367,6 +5368,32 @@ class ProducerTest {
     assertThat(secondStop.join(OUTCOME_LIMIT)).isTrue();
     assertThat(producer.outcome()).isCompletedWithValue(new Stopped());
     assertThat(process.stdinText()).isEqualTo("q");
+  }
+
+  // A thread that joins a future also runs what waits for that future. Two listeners wait here, so
+  // the thread that settles the stop cannot take both from the thread that stops the producer.
+  @Test
+  @DisplayName("Should return from a stop when what listens for the outcome has not finished")
+  void shouldReturnFromAStopWhenWhatListensForTheOutcomeHasNotFinished()
+      throws InterruptedException {
+    var process = ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
+    sink.holdingPastCancellation(0);
+    var producer = producerFor(process, recording(ENCODED_RECORDING)).start();
+    sink.awaitHeldDelivery();
+    var listenersMayFinish = new Semaphore(0);
+    producer.outcome().thenRun(listenersMayFinish::acquireUninterruptibly);
+    producer.outcome().thenRun(listenersMayFinish::acquireUninterruptibly);
+    process.exit();
+    var stopping = Thread.ofVirtual().start(producer::stop);
+    awaiting().until(() -> stopping.getState() == State.WAITING);
+
+    sink.release();
+
+    try {
+      assertThat(stopping.join(OUTCOME_LIMIT)).isTrue();
+    } finally {
+      listenersMayFinish.release(2);
+    }
   }
 
   @Test
