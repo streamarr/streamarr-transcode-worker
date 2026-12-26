@@ -498,19 +498,20 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
-    if (WorkerVariantJobMapper.readsItsAudio(job)
-        || WorkerVariantJobMapper.searchesForItsKeyframe(job)) {
-      startReading(command, dispatching);
-      return;
+    stopWhenOrphaned(begin(new VariantStart(job, dispatching)));
+  }
+
+  private synchronized AttemptStart begin(VariantStart start) {
+    if (start.readsItsSource()) {
+      return startReading(start);
     }
 
-    startWithoutRead(command, dispatching);
+    return startAttempt(start, SourceRead.NOTHING_READ);
   }
 
   // The stop waits for FFmpeg to exit, so it runs without the monitor that uploads need.
-  private void startWithoutRead(StartVariantCommand command, WorkerSession dispatching) {
-    if (startAttempt(command, dispatching, SourceRead.NOTHING_READ)
-        instanceof Orphaned(var producer)) {
+  private static void stopWhenOrphaned(AttemptStart start) {
+    if (start instanceof Orphaned(var producer)) {
       producer.stop();
     }
   }
@@ -522,36 +523,37 @@ public final class TranscodeWorker implements AutoCloseable {
   // against the probe capacities from the read's start, since the read loads the host as the
   // encode does. A start that its session's stream delivers after the session ended starts no
   // read: no cleanup of that session would end it.
-  private synchronized void startReading(StartVariantCommand command, WorkerSession dispatching) {
-    var jobAttemptId = fromProto(command.getJob().getJobAttemptId());
-    if (dispatching.requests == null) {
+  private synchronized AttemptStart startReading(VariantStart start) {
+    var jobAttemptId = start.jobAttemptId();
+    if (start.session().requests == null) {
       log.debug("Ignoring job attempt {}: its worker session has ended", jobAttemptId);
-      return;
+      return new Refused();
     }
 
-    if (admit(dispatching, command.getJob()).isEmpty()) {
-      return;
+    if (admit(start).isEmpty()) {
+      return new Refused();
     }
 
     var searchProgress = new KeyframeSearchProgress();
     var reading =
         Thread.ofVirtual()
             .name("read-source-" + jobAttemptId)
-            .unstarted(() -> readAndStart(command, searchProgress));
+            .unstarted(() -> readAndStart(start, searchProgress));
     pendingReads.put(
         jobAttemptId,
         PendingRead.builder()
-            .job(command.getJob())
-            .session(dispatching)
+            .job(start.job())
+            .session(start.session())
             .thread(reading)
             .searchProgress(searchProgress)
             .build());
     probeCapacities.jobAttemptStarted(jobAttemptId);
     reading.start();
+    return new Started();
   }
 
-  private void readAndStart(StartVariantCommand command, KeyframeSearchProgress searchProgress) {
-    var job = command.getJob();
+  private void readAndStart(VariantStart start, KeyframeSearchProgress searchProgress) {
+    var job = start.job();
     ChosenAudio chosenAudio = new ChosenAudio.NotRead();
     if (WorkerVariantJobMapper.readsItsAudio(job)) {
       chosenAudio = audioReader.readChosenAudio(job);
@@ -568,10 +570,7 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
-    if (startAfterRead(command, new SourceRead(chosenAudio, readPosition))
-        instanceof Orphaned(var producer)) {
-      producer.stop();
-    }
+    stopWhenOrphaned(startAfterRead(start, new SourceRead(chosenAudio, readPosition)));
   }
 
   // A job that the mapper refuses, or whose audio could not be read, is refused when the attempt
@@ -596,19 +595,17 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   // A stop or the session's end that claimed the attempt during the read already settled it.
-  private synchronized AttemptStart startAfterRead(StartVariantCommand command, SourceRead read) {
-    var jobAttemptId = fromProto(command.getJob().getJobAttemptId());
-    var pending = pendingReads.remove(jobAttemptId);
-    if (pending == null) {
+  private synchronized AttemptStart startAfterRead(VariantStart start, SourceRead read) {
+    if (pendingReads.remove(start.jobAttemptId()) == null) {
       return new Refused();
     }
 
-    var start = startAttempt(command, pending.session(), read);
-    if (start instanceof Refused) {
-      probeCapacities.jobAttemptEnded(jobAttemptId);
+    var attempt = startAttempt(start, read);
+    if (attempt instanceof Refused) {
+      probeCapacities.jobAttemptEnded(start.jobAttemptId());
     }
 
-    return start;
+    return attempt;
   }
 
   private synchronized void failAfterRead(
@@ -625,10 +622,10 @@ public final class TranscodeWorker implements AutoCloseable {
     reportFailure(pending.session(), job, failure);
   }
 
-  private synchronized AttemptStart startAttempt(
-      StartVariantCommand command, WorkerSession dispatching, SourceRead read) {
-    var job = command.getJob();
-    var budget = admit(dispatching, job);
+  private synchronized AttemptStart startAttempt(VariantStart start, SourceRead read) {
+    var job = start.job();
+    var dispatching = start.session();
+    var budget = admit(start);
     if (budget.isEmpty()) {
       return new Refused();
     }
@@ -684,7 +681,7 @@ public final class TranscodeWorker implements AutoCloseable {
             .producer(producer)
             .encoder(encoder)
             .build();
-    var jobAttemptId = fromProto(job.getJobAttemptId());
+    var jobAttemptId = start.jobAttemptId();
     activeAttempts.put(jobAttemptId, attempt);
     probeCapacities.jobAttemptStarted(jobAttemptId);
     producer.outcome().whenComplete((_, _) -> probeCapacities.jobAttemptEnded(jobAttemptId));
@@ -704,8 +701,8 @@ public final class TranscodeWorker implements AutoCloseable {
   // Holds this monitor. Only pending reads and active attempts hold places. The server freed a
   // stopped attempt's place when it sent the stop, but the budget charges its producer until it
   // has released its segments.
-  private Optional<SegmentMemoryBudget> admit(WorkerSession dispatching, VariantJob job) {
-    var work = VideoWork.of(job);
+  private Optional<SegmentMemoryBudget> admit(VariantStart start) {
+    var work = VideoWork.of(start.job());
     var limit = admission.forWork(work);
     if (placesInUse(work) < limit.capacity()) {
       return Optional.of(limit.memoryBudget());
@@ -713,10 +710,10 @@ public final class TranscodeWorker implements AutoCloseable {
 
     log.warn(
         "Refusing job attempt {}: the worker already runs the {} {} that it can",
-        fromProto(job.getJobAttemptId()),
+        start.jobAttemptId(),
         limit.capacity(),
         work.plural());
-    reportFailure(dispatching, job, limit.refusal());
+    reportFailure(start.session(), start.job(), limit.refusal());
     return Optional.empty();
   }
 
@@ -1764,6 +1761,19 @@ public final class TranscodeWorker implements AutoCloseable {
 
     ReleaseDelay releaseDelay() {
       return new ReleaseDelay(nanos.longValueExact());
+    }
+  }
+
+  // A server instance's command to run a job attempt, with the worker session that carried it.
+  private record VariantStart(VariantJob job, WorkerSession session) {
+
+    UUID jobAttemptId() {
+      return fromProto(job.getJobAttemptId());
+    }
+
+    boolean readsItsSource() {
+      return WorkerVariantJobMapper.readsItsAudio(job)
+          || WorkerVariantJobMapper.searchesForItsKeyframe(job);
     }
   }
 
