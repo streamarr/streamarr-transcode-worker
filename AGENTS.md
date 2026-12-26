@@ -168,9 +168,11 @@ read is a check-then-act race. Check and act inside one synchronized section, as
 - The shared glossary is [`CONTEXT.md`](https://github.com/streamarr/streamarr-adr/blob/main/CONTEXT.md) in the canonical
   [`streamarr/streamarr-adr`](https://github.com/streamarr/streamarr-adr) repository, next to the ADRs. It is one vocabulary
   for the server, the transcode worker, and the web and Apple clients, so this repository keeps no `CONTEXT.md` of its own.
-- Read it before naming a concept, and use its terms in code, tests, issues, and pull requests; each term's `_Avoid_` list
-  names the words not to use. Read it from the sibling checkout `../streamarr-adr/CONTEXT.md` when one exists; otherwise
-  fetch it from GitHub.
+- Read it before naming a concept. Read it from the sibling checkout `../streamarr-adr/CONTEXT.md` when one exists;
+  otherwise fetch it from GitHub.
+- Use a glossary term when you mean that concept. Its `_Avoid_` list names words that are wrong **for that concept** only.
+  Ordinary words such as `job`, `status` or `task` are fine in their usual software meaning. Most classes need no glossary
+  term. Prefer a plain, common name, and if the glossary forces an odd one, propose changing the glossary.
 - A new or sharpened term is a pull request to `streamarr-adr`, together with an ADR when the term settles a decision. Never
   add a local glossary here: the agent skills treat a root `CONTEXT.md` as the glossary, and a partial local copy would
   become the wrong source of truth.
