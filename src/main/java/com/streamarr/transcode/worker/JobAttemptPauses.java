@@ -58,8 +58,8 @@ final class JobAttemptPauses implements AutoCloseable {
       @NonNull Map<UUID, ReleaseDelay> limits) {
     endEach(
         listed -> listed.isListedBy(source, reason) && !limits.containsKey(listed.jobAttemptId()));
-    limits.forEach(
-        (jobAttemptId, limit) -> begin(new ListedAttempt(source, reason, jobAttemptId), limit));
+    limits.forEach((jobAttemptId, limit) ->
+        applyLimit(new ListedAttempt(source, reason, jobAttemptId), limit));
   }
 
   /** Ends each pause that the source's list for the reason began, and drops the list. */
@@ -106,7 +106,7 @@ final class JobAttemptPauses implements AutoCloseable {
   }
 
   // Guarded by this monitor.
-  private void begin(ListedAttempt listed, ReleaseDelay limit) {
+  private void applyLimit(ListedAttempt listed, ReleaseDelay limit) {
     if (runningWhileListed.contains(listed)) {
       return;
     }
@@ -163,7 +163,10 @@ final class JobAttemptPauses implements AutoCloseable {
     end(listed);
   }
 
-  /** Cancels every time limit that is left; the worker stops the job attempts that it runs. */
+  /**
+   * Ends the thread that ends pauses at their time limits, once every source has cleared its lists.
+   * The next pause starts another.
+   */
   @Override
   public synchronized void close() {
     if (releases == null) {

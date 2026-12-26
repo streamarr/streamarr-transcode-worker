@@ -41,6 +41,8 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
@@ -77,6 +79,7 @@ class TranscodeWorkerPauseReasonTest {
 
   private final ScriptedWorkerRuntime runtime = new ScriptedWorkerRuntime();
   private final VariantJob ofFirst = variantJobBuilder().build();
+  private final VariantJob otherOfFirst = variantJobBuilder().build();
   private final VariantJob ofSecond = variantJobBuilder().build();
   private final VariantJob otherOfSecond = variantJobBuilder().build();
   private final VariantJob slowStart = variantJobBuilder().build();
@@ -293,6 +296,30 @@ class TranscodeWorkerPauseReasonTest {
     }
   }
 
+  @Test
+  @DisplayName(
+      "Should keep a job attempt held back when the time limit of its earlier hold takes effect"
+          + " late")
+  void shouldKeepAJobAttemptHeldBackWhenTheTimeLimitOfItsEarlierHoldTakesEffectLate()
+      throws Exception {
+    var late = new Gate();
+    var releases = new LateReleases(late);
+    try (var worker = started(workerBuilderFor(launcher).pauseReleases(() -> releases))) {
+      startVariant(first(), ofFirst);
+      startVariant(first(), otherOfFirst);
+      Reason.FAR_AHEAD.pause(first(), ONE_NANOSECOND, ofFirst);
+      late.awaitArrival();
+      Reason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, otherOfFirst);
+      assertThat(isPaused(ofFirst)).isFalse();
+      Reason.FAR_AHEAD.pause(first(), FAR_OFF_LIMIT, ofFirst);
+
+      late.open();
+
+      assertThat(releases.submit(() -> {})).succeedsWithin(EVENT_LIMIT);
+      assertThat(isPaused(ofFirst)).isTrue();
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(AttemptEnd.class)
   @DisplayName(
@@ -422,7 +449,7 @@ class TranscodeWorkerPauseReasonTest {
           WorkerIdentity target, Duration limit, List<VariantJob> listed) {
         var pause = PauseJobAttempts.newBuilder();
         listed.stream().map(VariantJob::getJobAttemptId).forEach(pause::addJobAttemptIds);
-        pause.getHoldLimitBuilder().setSeconds(limit.toSeconds());
+        pause.getHoldLimitBuilder().setSeconds(limit.toSeconds()).setNanos(limit.getNano());
         return EstablishWorkerSessionResponse.newBuilder()
             .setYieldToSeek(YieldToSeekCommand.newBuilder().setTarget(target).setPause(pause))
             .build();
@@ -437,7 +464,8 @@ class TranscodeWorkerPauseReasonTest {
             hold.addJobAttemptsBuilder()
                 .setJobAttemptId(job.getJobAttemptId())
                 .getReleaseAfterBuilder()
-                .setSeconds(limit.toSeconds()));
+                .setSeconds(limit.toSeconds())
+                .setNanos(limit.getNano()));
         return EstablishWorkerSessionResponse.newBuilder()
             .setHoldBack(HoldBackCommand.newBuilder().setTarget(target).setHold(hold))
             .build();
@@ -525,6 +553,31 @@ class TranscodeWorkerPauseReasonTest {
 
     void open() {
       opened.countDown();
+    }
+  }
+
+  /**
+   * Ends pauses on one thread, whose first task starts at its time and takes effect only once the
+   * gate is open. A task that has started no longer sees that it is cancelled.
+   */
+  private static final class LateReleases extends ScheduledThreadPoolExecutor {
+
+    private final Gate gate;
+
+    private LateReleases(Gate gate) {
+      super(1);
+      this.gate = gate;
+    }
+
+    @Override
+    public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+      return super.schedule(
+          () -> {
+            gate.pass();
+            command.run();
+          },
+          delay,
+          unit);
     }
   }
 
