@@ -53,6 +53,7 @@ import com.streamarr.transcode.engine.AttemptOutcome.Completed;
 import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import com.streamarr.transcode.engine.AttemptOutcome.Stopped;
 import com.streamarr.transcode.engine.AttemptOutcome.StreamsWithoutSamples;
+import com.streamarr.transcode.engine.DeliveryCancellation;
 import com.streamarr.transcode.engine.EncoderBackend;
 import com.streamarr.transcode.engine.FfmpegTranscodeEngine;
 import com.streamarr.transcode.engine.HardwareEncoderFault;
@@ -662,8 +663,7 @@ public final class TranscodeWorker implements AutoCloseable {
               .orElse(mapped);
       encoder = engine.encoderBackendOf(request);
       producer =
-          engine.startProducer(
-              request, encoder, deliverToServer(dispatching, job), budget.orElseThrow());
+          engine.startProducer(request, encoder, new ServerDelivery(start), budget.orElseThrow());
     } catch (InvalidJobSpecificationException | UnadvertisedCodecFamilyException e) {
       log.warn("Refusing job attempt {}: {}", fromProto(job.getJobAttemptId()), e.getMessage());
       reportFailure(dispatching, job, JobAttemptFailure.JOB_ATTEMPT_FAILURE_INVALID_SPECIFICATION);
@@ -760,23 +760,6 @@ public final class TranscodeWorker implements AutoCloseable {
         job.getVariant().getVariantLabel(),
         fromProto(job.getStreamSessionId()),
         failure);
-  }
-
-  // Capture the session before starting the producer. A delivery can outlive the session while
-  // FFmpeg is stopping, even if the next session has already started the same job attempt id.
-  private SegmentSink deliverToServer(WorkerSession dispatching, VariantJob job) {
-    var uploader =
-        new SegmentUploader(
-            configuration.uploadDeadline(),
-            dispatching.uploadLimit::get,
-            (metadata, stop) -> openUpload(dispatching, metadata, stop));
-    return (segment, cancellation) -> {
-      if (segment instanceof ProducedSegment.Media media) {
-        probeCapacities.mediaSegmentProduced(fromProto(job.getJobAttemptId()), media.timing());
-      }
-
-      uploader.upload(job, segment, cancellation);
-    };
   }
 
   // Opens the upload call, with the worker session and the worker named in the metadata, while
@@ -1379,6 +1362,34 @@ public final class TranscodeWorker implements AutoCloseable {
         new IllegalStateException("Transcode worker closed"));
     disconnected.complete(null);
     return Optional.of(new ClosedSessions(closed, attempts));
+  }
+
+  // Uploads one job attempt's segments. It keeps the worker session that dispatched the job
+  // attempt: a delivery can outlive the session while FFmpeg is stopping, even if the next session
+  // has already started the same job attempt id.
+  private final class ServerDelivery implements SegmentSink {
+
+    private final VariantStart start;
+    private final SegmentUploader uploader;
+
+    private ServerDelivery(VariantStart start) {
+      this.start = start;
+      var dispatching = start.session();
+      uploader =
+          new SegmentUploader(
+              configuration.uploadDeadline(),
+              dispatching.uploadLimit::get,
+              (metadata, stop) -> openUpload(dispatching, metadata, stop));
+    }
+
+    @Override
+    public void deliver(ProducedSegment segment, DeliveryCancellation cancellation) {
+      if (segment instanceof ProducedSegment.Media media) {
+        probeCapacities.mediaSegmentProduced(start.jobAttemptId(), media.timing());
+      }
+
+      uploader.upload(start.job(), segment, cancellation);
+    }
   }
 
   // One worker session, with the server instance at one address: its channel and control stream,
