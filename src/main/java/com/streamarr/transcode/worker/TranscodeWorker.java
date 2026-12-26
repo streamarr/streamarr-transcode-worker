@@ -617,11 +617,12 @@ public final class TranscodeWorker implements AutoCloseable {
               "Refusing job attempt {}: the left variant that stops for it has made no room in {}",
               start.jobAttemptId(),
               LONGEST_WAIT_FOR_ROOM);
-          refuse(start, admission.forWork(start.work()).refusal());
+          reportFailure(start.session(), start.job(), admission.forWork(start.work()).refusal());
         });
   }
 
-  // Guarded by this monitor. The rooms stay taken until their left variants' FFmpegs have exited.
+  // Guarded by this monitor. No seek waits for these starts any more. The rooms stay taken until
+  // their left variants' FFmpegs have exited.
   private List<VariantStart> endWaits(Predicate<VariantStart> ending) {
     var ended = rooms.stream().flatMap(room -> room.endWaitIf(ending).stream()).toList();
     ended.forEach(start -> start.described().ifPresent(pauses::drop));
@@ -825,10 +826,11 @@ public final class TranscodeWorker implements AutoCloseable {
         start.jobAttemptId(),
         limit.capacity(),
         start.work().plural());
-    return refuse(start, limit.refusal());
+    reportFailure(start.session(), start.job(), limit.refusal());
+    return new Refused();
   }
 
-  // Guarded by this monitor.
+  // Guarded by this monitor. Refuses a start that had its place, so a seek could wait for it.
   private AttemptStart refuse(VariantStart start, JobAttemptFailure failure) {
     start.described().ifPresent(pauses::drop);
     reportFailure(start.session(), start.job(), failure);
