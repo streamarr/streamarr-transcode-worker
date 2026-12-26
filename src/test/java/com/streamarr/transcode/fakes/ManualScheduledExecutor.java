@@ -1,5 +1,6 @@
 package com.streamarr.transcode.fakes;
 
+import com.streamarr.transcode.engine.MonotonicClock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -14,12 +15,15 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
- * A scheduled executor whose time moves only when a test advances it. A task runs on the thread
- * that advances time past its delay, in the order of the times its delays end. It schedules
- * one-shot runnables only, which is all that the ends of pauses need.
+ * A scheduled executor whose time moves only when a test advances it, and the clock that reads that
+ * time. A task runs on the thread that advances time past its delay, in the order of the times its
+ * delays end. It schedules one-shot runnables only, which is all that the ends of pauses need.
  */
 public final class ManualScheduledExecutor extends AbstractExecutorService
-    implements ScheduledExecutorService {
+    implements ScheduledExecutorService, MonotonicClock {
+
+  // A reading far from zero, as System.nanoTime() gives, so no code may treat zero as unset.
+  private static final long FIRST_READING = 7_000_000_000_000L;
 
   // Guarded by this monitor.
   private final List<ManualTask> pending = new ArrayList<>();
@@ -40,6 +44,11 @@ public final class ManualScheduledExecutor extends AbstractExecutorService
 
   private synchronized long now() {
     return now;
+  }
+
+  @Override
+  public long nanoTime() {
+    return FIRST_READING + now();
   }
 
   // Removes the earliest task whose delay ends by the given time, and moves time to its end.

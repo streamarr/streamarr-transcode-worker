@@ -200,6 +200,7 @@ public final class ScriptedProcess extends Process {
    */
   public synchronized void pauseBySignal() {
     pausedBySignal = true;
+    notifyAll();
   }
 
   /**
@@ -234,6 +235,13 @@ public final class ScriptedProcess extends Process {
 
   public synchronized boolean isPausedBySignal() {
     return pausedBySignal;
+  }
+
+  /** Waits until a signal has stopped the process. */
+  public synchronized void awaitPauseBySignal() throws InterruptedException {
+    while (!pausedBySignal) {
+      wait();
+    }
   }
 
   /** Whether {@code q} arrived while the process was stopped, when FFmpeg could not read it. */

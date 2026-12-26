@@ -92,6 +92,9 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   // The latest connection to each address, and the latest of all.
   private final Map<InetSocketAddress, Connection> connections = new ConcurrentHashMap<>();
   private final Set<InetSocketAddress> withheldAcceptances = ConcurrentHashMap.newKeySet();
+  // What the server instance at an address states when it accepts, where a test scripts it.
+  private final Map<InetSocketAddress, WorkerSessionAccepted> acceptances =
+      new ConcurrentHashMap<>();
   private volatile Connection connection;
   private QueuedProbeExecutor probes;
   // Empty until a test scripts the lookup: each lookup then finds the host and port it looks up.
@@ -155,7 +158,9 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
   @Override
   public ManagedChannel openChannel(
       TranscodeWorkerConfiguration configuration, InetSocketAddress address) {
-    var opened = new Connection(limits, !withheldAcceptances.contains(address));
+    var opened =
+        new Connection(
+            acceptances.getOrDefault(address, limits), !withheldAcceptances.contains(address));
     connections.put(address, opened);
     connection = opened;
     return opened;
@@ -208,6 +213,14 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
    */
   public void withholdAcceptanceAt(InetSocketAddress address) {
     withheldAcceptances.add(address);
+  }
+
+  /**
+   * The server instance at this address states this when it accepts each session that the worker
+   * opens from now on.
+   */
+  public void acceptAt(InetSocketAddress address, WorkerSessionAccepted.Builder acceptance) {
+    acceptances.put(address, acceptance.build());
   }
 
   /** Waits until the worker has looked the server's host name up this many times. */
@@ -471,6 +484,49 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
     /** Acknowledges every upload that awaits its acknowledgement now, and withholds later ones. */
     public void acknowledgeAwaitingUploads() {
       uploads.forEach(UploadCall::acknowledgeWhenAwaited);
+    }
+
+    /**
+     * Acknowledges the job attempt's next uploads one after another, this many, while the test
+     * withholds the acknowledgements. Returns once the worker has sent the upload that follows
+     * them, so the worker has counted each acknowledged segment as stored.
+     */
+    public void acknowledgeNextUploads(Uuid jobAttemptId, int count) throws InterruptedException {
+      for (var acknowledged = 0; acknowledged < count; acknowledged++) {
+        acknowledgeNextUpload(jobAttemptId);
+      }
+
+      awaitUploadToAcknowledge(jobAttemptId);
+    }
+
+    /**
+     * Acknowledges the job attempt's next upload once the worker has sent it, while the test
+     * withholds the acknowledgements.
+     */
+    public void acknowledgeNextUpload(Uuid jobAttemptId) throws InterruptedException {
+      awaitUploadToAcknowledge(jobAttemptId).acknowledgeWhenAwaited();
+    }
+
+    private UploadCall awaitUploadToAcknowledge(Uuid jobAttemptId) throws InterruptedException {
+      synchronized (uploads) {
+        var next = nextUploadToAcknowledge(jobAttemptId);
+        while (next.isEmpty()) {
+          uploads.wait();
+          next = nextUploadToAcknowledge(jobAttemptId);
+        }
+
+        return next.get();
+      }
+    }
+
+    private Optional<UploadCall> nextUploadToAcknowledge(Uuid jobAttemptId) {
+      return uploadsOf(jobAttemptId).stream().filter(UploadCall::awaitsAcknowledgement).findFirst();
+    }
+
+    private void uploadSentWhole() {
+      synchronized (uploads) {
+        uploads.notifyAll();
+      }
     }
 
     /** Fails each later upload as a broken transport does once the server has answered it. */
@@ -794,6 +850,7 @@ public final class ScriptedWorkerRuntime implements WorkerRuntime {
 
     private UploadCall newUploadCall() {
       var upload = new UploadCall(readiness, openUploads, () -> acknowledgementsWithheld);
+      upload.whenSentWhole(this::uploadSentWhole);
       nextRefusal().ifPresent(upload::refuseOnTheFirstMessage);
       if (uploadsFailAfterTheirAnswers) {
         upload.failAfterItsAnswer();
