@@ -43,26 +43,27 @@ final class LeadRules {
    * plays on, is at the low mark. Empty when the lead does not exceed the high mark.
    */
   Optional<ReleaseDelay> holdBack(@NonNull Lead lead) {
-    return holdAbove(settings.holdBackHighWater(), lead);
+    return holdAbove(settings.holdBackHighWater().plus(lead.longerThanTheTarget()), lead);
   }
 
   /** How much longer the worker holds back a job attempt that it already holds back. */
   Optional<ReleaseDelay> keepHoldingBack(@NonNull Lead lead) {
-    return holdAbove(settings.holdBackLowWater(), lead);
+    return holdAbove(lowMark(lead), lead);
   }
 
   // A media segment ahead that outlasts the target takes that much longer to produce at real time,
   // so both marks rise by the difference.
+  private Duration lowMark(Lead lead) {
+    return settings.holdBackLowWater().plus(lead.longerThanTheTarget());
+  }
+
   private Optional<ReleaseDelay> holdAbove(Duration mark, Lead lead) {
-    if (lead.stored().compareTo(mark.plus(lead.longerThanTheTarget())) <= 0) {
+    if (lead.stored().compareTo(mark) <= 0) {
       return Optional.empty();
     }
 
     return switch (lead.viewerMovement()) {
-      case ADVANCES -> {
-        var lowMark = settings.holdBackLowWater().plus(lead.longerThanTheTarget());
-        yield Optional.of(new ReleaseDelay(lead.stored().minus(lowMark).toNanos()));
-      }
+      case ADVANCES -> Optional.of(new ReleaseDelay(lead.stored().minus(lowMark(lead)).toNanos()));
       case STANDS_STILL -> Optional.of(UNTIL_THE_VIEWER_MOVES);
     };
   }
