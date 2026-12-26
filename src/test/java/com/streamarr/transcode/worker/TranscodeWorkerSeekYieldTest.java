@@ -208,24 +208,21 @@ class TranscodeWorkerSeekYieldTest {
 
   @Test
   @DisplayName(
-      "Should resume a job attempt that another worker session paused when that session ends")
-  void shouldResumeAJobAttemptThatAnotherWorkerSessionPausedWhenThatSessionEnds() throws Exception {
+      "Should pause only the job attempts of its own server instance when a pause also names"
+          + " another one's")
+  void shouldPauseOnlyTheJobAttemptsOfItsOwnServerInstanceWhenAPauseAlsoNamesAnotherOnes()
+      throws Exception {
     runtime.resolveTo(serverInstance(1), serverInstance(2));
 
     try (var worker = worker()) {
       worker.start("localhost", 1);
-      var pausing = runtime.connection(serverInstance(1));
-      var dispatching = runtime.connection(serverInstance(2));
-      startThreeAttemptsOn(dispatching);
-      yieldToSeek(pausing, LONG_HOLD, steady);
-      promptly().until(() -> pausedAttempts().equals(List.of(steady)));
+      startVariant(runtime.connection(serverInstance(1)), steady);
+      startVariant(runtime.connection(serverInstance(2)), otherSteady);
 
-      pausing.fail("the server instance went away");
+      yieldToSeek(runtime.connection(serverInstance(1)), LONG_HOLD, steady, otherSteady);
 
-      promptly().until(() -> pausedAttempts().isEmpty());
-      assertThat(eventsOf(dispatching)).doesNotContain(EventCase.JOB_ATTEMPT_STOPPED);
-      assertThat(List.of(steady, otherSteady, seek)).allMatch(job -> processOf(job).isAlive());
-      exitAll();
+      assertThat(processOf(steady).isPausedBySignal()).isTrue();
+      assertThat(processOf(otherSteady).isPausedBySignal()).isFalse();
     }
   }
 

@@ -1548,11 +1548,13 @@ public final class TranscodeWorker implements AutoCloseable {
       }
     }
 
-    // Guarded by the worker monitor. A server instance names only the job attempts that it started
-    // (ADR 0099). The worker relies on that and does not check it.
+    // Guarded by the worker monitor. A server instance pauses only the job attempts that it started
+    // (ADR 0099).
     @Override
     public Optional<Producer> runningProducer(UUID jobAttemptId) {
-      return Optional.ofNullable(activeAttempts.get(jobAttemptId)).map(ActiveAttempt::producer);
+      return Optional.ofNullable(activeAttempts.get(jobAttemptId))
+          .filter(attempt -> attempt.session() == this)
+          .map(ActiveAttempt::producer);
     }
 
     // Guarded by the worker monitor, and never waits. The session's work ends, and so does its
