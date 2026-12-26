@@ -18,7 +18,8 @@ import lombok.RequiredArgsConstructor;
 /**
  * The one owner of every reason to pause a job attempt, for all worker sessions together (ADR
  * 0137). Each source has one list of job attempts for each reason, and a new list replaces the
- * earlier one. A pause ends at its own time limit at the latest.
+ * earlier one. A pause ends at its own time limit at the latest, and the job attempt runs once no
+ * reason is left.
  *
  * <p>Locks are taken in one order: the worker's monitor, this monitor, and then a producer's lock.
  * The thread that ends pauses at their time limits starts at this monitor, so it never waits for
@@ -94,11 +95,14 @@ final class JobAttemptPauses implements AutoCloseable {
     pauses.keySet().stream().filter(ending).toList().forEach(this::end);
   }
 
-  // Guarded by this monitor.
+  // Guarded by this monitor. A producer keeps one pause for each reason, whichever sources give it,
+  // so that pause ends with the last of them.
   private void end(ListedAttempt listed) {
     var pause = pauses.remove(listed);
     pause.release().cancel(false);
-    listed.reason().end(pause.producer());
+    if (pauses.keySet().stream().noneMatch(listed::hasTheSameReasonAs)) {
+      listed.reason().end(pause.producer());
+    }
   }
 
   // Guarded by this monitor.
@@ -174,6 +178,10 @@ final class JobAttemptPauses implements AutoCloseable {
 
     boolean isListedBy(PauseSource otherSource, PauseReason otherReason) {
       return source == otherSource && reason == otherReason;
+    }
+
+    boolean hasTheSameReasonAs(ListedAttempt other) {
+      return reason == other.reason && jobAttemptId.equals(other.jobAttemptId);
     }
   }
 
