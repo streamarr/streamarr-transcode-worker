@@ -20,6 +20,7 @@ import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVar
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import build.buf.gen.streamarr.transcode.v1.AudioChannelLayout;
 import build.buf.gen.streamarr.transcode.v1.AudioMode;
@@ -653,9 +654,8 @@ class TranscodeWorkerPauseChoiceTest {
   void shouldChooseOnlyAmongTheJobAttemptsOfTheInstanceThatDescribesThemWhenAnOlderOneShares()
       throws Exception {
     runtime.acceptAt(SECOND_INSTANCE, WorkerSessionAccepted.newBuilder());
-    try (var _ = startedWorker(LOW_MARKS)) {
-      startVariant(second(), ofSecond);
-      store(second(), ofSecond, 7);
+    try (var _ = startedWorker()) {
+      startAndStore(second(), ofSecond, 3);
       startAndStore(first(), otherOfFirst, 3);
 
       startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
@@ -687,11 +687,12 @@ class TranscodeWorkerPauseChoiceTest {
   }
 
   @ParameterizedTest
-  @EnumSource(ListedReason.class)
+  @CsvSource({"SEEK_WAITS, yield_to_seek", "FAR_AHEAD, hold_back"})
   @DisplayName(
-      "Should ignore a list and count it when its server instance describes its job attempts")
-  void shouldIgnoreAListAndCountItWhenItsServerInstanceDescribesItsJobAttempts(ListedReason reason)
-      throws Exception {
+      "Should ignore a list and count its command when its server instance describes its job"
+          + " attempts")
+  void shouldIgnoreAListAndCountItsCommandWhenItsServerInstanceDescribesItsJobAttempts(
+      ListedReason reason, String command) throws Exception {
     try (var _ = startedWorker()) {
       startDescribed(first(), ofFirst, playingFrom(Duration.ZERO));
 
@@ -703,8 +704,9 @@ class TranscodeWorkerPauseChoiceTest {
                   .get("streamarr.worker.ignored_commands")
                   .tag("reason", "job_attempts_described")
                   .functionCounters())
-          .extracting(FunctionCounter::count)
-          .containsExactlyInAnyOrder(1.0, 0.0);
+          .filteredOn(counter -> counter.count() > 0)
+          .extracting(counter -> counter.getId().getTag("command"), FunctionCounter::count)
+          .containsExactly(tuple(command, 1.0));
     }
   }
 
