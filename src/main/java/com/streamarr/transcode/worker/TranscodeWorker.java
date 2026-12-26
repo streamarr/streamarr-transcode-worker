@@ -558,14 +558,7 @@ public final class TranscodeWorker implements AutoCloseable {
         Thread.ofVirtual()
             .name("read-source-" + jobAttemptId)
             .unstarted(() -> readAndStart(start, searchProgress));
-    pendingReads.put(
-        jobAttemptId,
-        PendingRead.builder()
-            .job(start.job())
-            .session(start.session())
-            .thread(reading)
-            .searchProgress(searchProgress)
-            .build());
+    pendingReads.put(jobAttemptId, new PendingRead(start, reading, searchProgress));
     probeCapacities.jobAttemptStarted(jobAttemptId);
     reading.start();
     return new Started();
@@ -690,13 +683,7 @@ public final class TranscodeWorker implements AutoCloseable {
       return refuse(start, JobAttemptFailure.JOB_ATTEMPT_FAILURE_STARTUP_FAILED);
     }
 
-    var attempt =
-        ActiveAttempt.builder()
-            .job(job)
-            .session(dispatching)
-            .producer(producer)
-            .encoder(encoder)
-            .build();
+    var attempt = new ActiveAttempt(start, producer, encoder);
     var jobAttemptId = start.jobAttemptId();
     activeAttempts.put(jobAttemptId, attempt);
     start
@@ -743,9 +730,9 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   private long placesInUse(VideoWork work) {
-    var attempts = activeAttempts.values().stream().map(ActiveAttempt::job);
-    var reads = pendingReads.values().stream().map(PendingRead::job);
-    return Stream.concat(attempts, reads).filter(job -> VideoWork.of(job) == work).count();
+    var attempts = activeAttempts.values().stream().map(ActiveAttempt::start);
+    var reads = pendingReads.values().stream().map(PendingRead::start);
+    return Stream.concat(attempts, reads).filter(start -> start.work() == work).count();
   }
 
   private boolean isRunnableHere(StartVariantCommand command) {
@@ -1873,20 +1860,33 @@ public final class TranscodeWorker implements AutoCloseable {
     }
   }
 
-  @Builder
   private record ActiveAttempt(
-      VariantJob job, WorkerSession session, Producer producer, Optional<EncoderBackend> encoder) {}
+      VariantStart start, Producer producer, Optional<EncoderBackend> encoder) {
+
+    VariantJob job() {
+      return start.job();
+    }
+
+    WorkerSession session() {
+      return start.session();
+    }
+  }
 
   /**
    * An attempt whose thread reads the job's audio stream, or searches the source for the keyframe
    * that it reads from, before the attempt starts FFmpeg.
    */
-  @Builder
   private record PendingRead(
-      VariantJob job,
-      WorkerSession session,
-      Thread thread,
-      KeyframeSearchProgress searchProgress) {}
+      VariantStart start, Thread thread, KeyframeSearchProgress searchProgress) {
+
+    VariantJob job() {
+      return start.job();
+    }
+
+    WorkerSession session() {
+      return start.session();
+    }
+  }
 
   // What an attempt read from its source before it starts FFmpeg: the audio stream that its job
   // names, and the position of the keyframe that it reads from.
