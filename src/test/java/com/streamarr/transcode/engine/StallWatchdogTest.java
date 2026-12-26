@@ -13,9 +13,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+/** The timeout abandons the test's thread, because an interrupt ends no wait for a monitor. */
 @Tag("UnitTest")
 @DisplayName("Stall Watchdog Tests")
-@Timeout(value = 1, unit = TimeUnit.MINUTES)
+@Timeout(value = 1, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class StallWatchdogTest {
 
   // Has always passed by the time that another thread has asked for a count.
