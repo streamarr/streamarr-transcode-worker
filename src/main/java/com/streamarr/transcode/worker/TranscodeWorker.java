@@ -994,6 +994,11 @@ public final class TranscodeWorker implements AutoCloseable {
       return;
     }
 
+    if (yielding.describesJobAttempts) {
+      ignoredCommands.ignored(IgnoredCommands.Reason.YIELD_FOR_DESCRIBED_JOB_ATTEMPTS);
+      return;
+    }
+
     var ignored =
         switch (command.getActionCase()) {
           case PAUSE -> pause(command.getPause(), yielding);
@@ -1036,6 +1041,11 @@ public final class TranscodeWorker implements AutoCloseable {
   private synchronized void holdBack(HoldBackCommand command, WorkerSession holding) {
     // A hold-back from a session that has ended touches no job attempt.
     if (!command.getTarget().equals(identity()) || !isOpen(holding)) {
+      return;
+    }
+
+    if (holding.describesJobAttempts) {
+      ignoredCommands.ignored(IgnoredCommands.Reason.HOLD_BACK_FOR_DESCRIBED_JOB_ATTEMPTS);
       return;
     }
 
@@ -1441,6 +1451,8 @@ public final class TranscodeWorker implements AutoCloseable {
     private final AtomicReference<SegmentUploadLimit> uploadLimit =
         new AtomicReference<>(new SegmentUploadLimit(0, clock));
     private volatile boolean sessionAccepted;
+    // Whether the worker chooses the pauses of this server instance's job attempts itself. The
+    // worker then ignores the server instance's lists, so each job attempt has one that chooses.
     private volatile boolean describesJobAttempts;
     // Guarded by the worker monitor.
     private WorkerSessionAccepted accepted;

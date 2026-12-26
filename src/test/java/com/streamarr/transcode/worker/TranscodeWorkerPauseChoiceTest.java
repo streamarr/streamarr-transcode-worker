@@ -32,14 +32,18 @@ import build.buf.gen.streamarr.transcode.v1.TranscodeMode;
 import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import build.buf.gen.streamarr.transcode.v1.WorkerIdentity;
+import build.buf.gen.streamarr.transcode.v1.WorkerSessionAccepted;
 import com.streamarr.transcode.fakes.ManualScheduledExecutor;
 import com.streamarr.transcode.fakes.ScriptedProcess;
 import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.worker.support.Gate;
+import com.streamarr.transcode.worker.support.ListedReason;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime.Connection;
 import com.streamarr.transcode.worker.support.SilentFfprobe;
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
@@ -102,6 +106,8 @@ class TranscodeWorkerPauseChoiceTest {
   private final Gate slowLaunch = new Gate();
   private final Set<Uuid> initialized = new HashSet<>();
   private final SilentFfprobe ffprobe = new SilentFfprobe();
+  private final IgnoredCommands ignoredCommands = new IgnoredCommands();
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
   private final ScriptedProcessLauncher launcher = new ScriptedProcessLauncher(this::launch);
   private final ManualScheduledExecutor time = new ManualScheduledExecutor();
 
@@ -109,6 +115,7 @@ class TranscodeWorkerPauseChoiceTest {
   void setUp() throws Exception {
     Files.writeString(tempDir.resolve("movie.mkv"), "media");
     runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
+    ignoredCommands.bindTo(meters);
   }
 
   @AfterEach
@@ -614,6 +621,68 @@ class TranscodeWorkerPauseChoiceTest {
     }
   }
 
+  @Test
+  @DisplayName(
+      "Should choose only among the job attempts of the server instance that describes them when an"
+          + " older one shares the worker")
+  void shouldChooseOnlyAmongTheJobAttemptsOfTheInstanceThatDescribesThemWhenAnOlderOneShares()
+      throws Exception {
+    runtime.acceptAt(SECOND_INSTANCE, WorkerSessionAccepted.newBuilder());
+    try (var _ = startedWorker(LOW_MARKS)) {
+      startVariant(second(), ofSecond);
+      store(second(), ofSecond, 7);
+      startAndStore(first(), otherOfFirst, 3);
+
+      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+
+      assertThat(isPaused(otherOfFirst)).isTrue();
+      assertThat(isPaused(ofSecond)).isFalse();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(ListedReason.class)
+  @DisplayName(
+      "Should obey the list of an older server instance when the worker also chooses for another"
+          + " one")
+  void shouldObeyTheListOfAnOlderServerInstanceWhenTheWorkerAlsoChoosesForAnotherOne(
+      ListedReason reason) throws Exception {
+    runtime.acceptAt(SECOND_INSTANCE, WorkerSessionAccepted.newBuilder());
+    try (var _ = startedWorker()) {
+      startVariant(second(), ofSecond);
+      startAndStore(first(), otherOfFirst, 3);
+      startDescribed(first(), ofFirst, seekingTo(FAR_POSITION));
+
+      reason.pause(second(), Duration.ofSeconds(5), ofSecond);
+
+      describe(first(), ofFirst, playingFrom(FAR_POSITION).setRevision(2));
+      assertThat(isPaused(otherOfFirst)).isFalse();
+      assertPausedForExactly(Duration.ofSeconds(5), ofSecond);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(ListedReason.class)
+  @DisplayName(
+      "Should ignore a list and count it when its server instance describes its job attempts")
+  void shouldIgnoreAListAndCountItWhenItsServerInstanceDescribesItsJobAttempts(ListedReason reason)
+      throws Exception {
+    try (var _ = startedWorker()) {
+      startDescribed(first(), ofFirst, playingFrom(Duration.ZERO));
+
+      reason.pause(first(), HOLD_LIMIT, ofFirst);
+
+      assertThat(isPaused(ofFirst)).isFalse();
+      assertThat(
+              meters
+                  .get("streamarr.worker.ignored_commands")
+                  .tag("reason", "job_attempts_described")
+                  .functionCounters())
+          .extracting(FunctionCounter::count)
+          .containsExactlyInAnyOrder(1.0, 0.0);
+    }
+  }
+
   // The viewer plays from the start, and the job attempt is held back at a lead of 36 s.
   private void startHeldBack(Connection connection, VariantJob job) throws InterruptedException {
     startAndStore(connection, job, 5);
@@ -723,6 +792,7 @@ class TranscodeWorkerPauseChoiceTest {
                     .build())
             .runtime(runtime)
             .ffprobe(ffprobe.executor())
+            .ignoredCommands(ignoredCommands)
             .engine(engineBuilder(launcher).clock(time).build())
             .clock(time)
             .pauseReleases(() -> time)
