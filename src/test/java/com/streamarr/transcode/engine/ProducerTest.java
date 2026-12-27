@@ -1442,7 +1442,7 @@ class ProducerTest {
     await()
         .during(Duration.ofMillis(500))
         .atMost(OUTCOME_LIMIT)
-        .until(() -> !producer.outcome().isDone() && !process.wasTerminated());
+        .until(() -> !producer.outcome().isDone() && !process.wasDestroyedForcibly());
     producer.resumeFfmpeg();
     process.resume();
     assertThat(producer.outcome())
@@ -4631,31 +4631,29 @@ class ProducerTest {
         .isEqualTo(new Completed(NOTHING_READ_FROM_THE_SOURCE));
   }
 
-  @ParameterizedTest(name = "FFmpeg ignores termination: {0}")
-  @ValueSource(booleans = {false, true})
+  @Test
   @DisplayName(
-      "Should fail the attempt as an encoder stall when FFmpeg writes nothing while the producer"
-          + " reads")
-  void shouldFailTheAttemptAsAnEncoderStallWhenFfmpegWritesNothingWhileTheProducerReads(
-      boolean ignoresTermination) {
+      "Should fail the attempt as an encoder stall and end FFmpeg without waiting for the grace"
+          + " period when FFmpeg writes nothing while the producer reads")
+  void
+      shouldFailTheAttemptAsAnEncoderStallAndEndFfmpegWithoutWaitingForTheGracePeriodWhenFfmpegWritesNothingWhileTheProducerReads() {
     var recording = recording(ENCODED_RECORDING);
     var process =
         ScriptedProcess.builder()
             .output(bytesOf(ENCODED_RECORDING))
             .pauseAfter(insideThirdMediaSegment(recording))
-            .ignoresTermination(ignoresTermination)
+            .ignoresTermination(true)
             .build();
 
     var producer =
         producerFor(process, recording)
             .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
+            .gracePeriod(Duration.ofMinutes(10))
             .start();
 
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
-    assertThat(process.wasTerminated()).isTrue();
-    assertThat(process.wasDestroyedForcibly()).isEqualTo(ignoresTermination);
+    assertThat(process.wasDestroyedForcibly()).isTrue();
     assertThat(sink.acceptedNames()).containsExactly("init.mp4", "segment0.m4s");
   }
 
@@ -4727,8 +4725,7 @@ class ProducerTest {
             "FFmpeg wrote no output, and the worker counted no bytes that it read, for PT2S while"
                 + " the producer read it");
     var fromTheCountThatFoundTheLastRead =
-        Duration.ofNanos(
-            process.terminatedAtNanos().orElseThrow() - process.lastReadCountedAtNanos());
+        Duration.ofNanos(process.killedAtNanos().orElseThrow() - process.lastReadCountedAtNanos());
     assertThat(fromTheCountThatFoundTheLastRead)
         .as("from the count that found FFmpeg's last read to the stall")
         .isGreaterThanOrEqualTo(stallTimeout)
@@ -4910,25 +4907,6 @@ class ProducerTest {
 
   @Test
   @DisplayName(
-      "Should fail the attempt as an encoder stall and terminate FFmpeg when FFmpeg's process has no"
-          + " handle")
-  void shouldFailAsAnEncoderStallAndTerminateFfmpegWhenItsProcessHasNoHandle() {
-    var recording = recording(ENCODED_RECORDING);
-    var process =
-        ScriptedProcess.builder()
-            .output(bytesOf(ENCODED_RECORDING))
-            .pauseAfter(insideThirdMediaSegment(recording))
-            .hasNoHandle(true)
-            .build();
-
-    var producer = producerFor(process, recording).stallTimeout(Duration.ofMillis(200)).start();
-
-    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
-    assertThat(process.wasTerminated()).isTrue();
-  }
-
-  @Test
-  @DisplayName(
       "Should give the bytes that FFmpeg has read once they have grown, and nothing once FFmpeg"
           + " has stopped reading, when its audio's input reads ahead")
   void shouldGiveTheBytesThatFfmpegHasReadOnceTheyHaveGrownWhenItsAudiosInputReadsAhead() {
@@ -4973,15 +4951,11 @@ class ProducerTest {
             .pauseAfter(insideSecondPrerollFragment(recording, recorded))
             .build();
 
-    var producer =
-        producerFor(process, recording)
-            .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
-            .start();
+    var producer = producerFor(process, recording).stallTimeout(Duration.ofMillis(200)).start();
 
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
-    assertThat(process.wasTerminated()).isTrue();
+    assertThat(process.wasDestroyedForcibly()).isTrue();
     assertThat(sink.acceptedNames()).containsExactly("init.mp4");
   }
 
@@ -4996,20 +4970,16 @@ class ProducerTest {
         ScriptedProcess.builder()
             .output(bytesOf(ENCODED_RECORDING))
             .pauseAfter(insideThirdMediaSegment(recording))
-            .ignoresTermination(true)
+            .lingersAfterKill(true)
             .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
     sink.holding(1);
-    var producer =
-        producerFor(process, recording)
-            .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMinutes(10))
-            .start();
+    var producer = producerFor(process, recording).stallTimeout(Duration.ofMillis(200)).start();
 
     awaiting().until(sink::wasCancelled);
 
     assertThat(process.isAlive()).isTrue();
-    awaiting().until(process::wasTerminated);
+    assertThat(process.killed()).succeedsWithin(OUTCOME_LIMIT);
     process.exit();
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
     assertThat(sink.acceptedNames()).containsExactly("init.mp4");
@@ -5053,7 +5023,7 @@ class ProducerTest {
     await()
         .during(Duration.ofMillis(500))
         .atMost(OUTCOME_LIMIT)
-        .until(() -> !producer.outcome().isDone() && !process.wasTerminated());
+        .until(() -> !producer.outcome().isDone() && !process.wasDestroyedForcibly());
     sink.release();
 
     assertThat(producer.outcome())
@@ -5078,7 +5048,7 @@ class ProducerTest {
     await()
         .during(Duration.ofMillis(500))
         .atMost(OUTCOME_LIMIT)
-        .until(() -> !producer.outcome().isDone() && !process.wasTerminated());
+        .until(() -> !producer.outcome().isDone() && !process.wasDestroyedForcibly());
     process.exit();
 
     assertThat(producer.outcome())
@@ -5088,11 +5058,11 @@ class ProducerTest {
 
   @Test
   @DisplayName(
-      "Should fail the attempt, terminate FFmpeg and deliver no media segment that the end of the"
+      "Should fail the attempt, end FFmpeg and deliver no media segment that the end of the"
           + " output leaves open when FFmpeg does not exit within the grace period after its"
           + " output ends")
   void
-      shouldFailTheAttemptTerminateFfmpegAndDeliverNoMediaSegmentThatTheEndOfTheOutputLeavesOpenWhenFfmpegDoesNotExitWithinTheGracePeriodAfterItsOutputEnds() {
+      shouldFailTheAttemptEndFfmpegAndDeliverNoMediaSegmentThatTheEndOfTheOutputLeavesOpenWhenFfmpegDoesNotExitWithinTheGracePeriodAfterItsOutputEnds() {
     var recording = recording(ENCODED_RECORDING);
     var process =
         ScriptedProcess.builder()
@@ -5105,17 +5075,16 @@ class ProducerTest {
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.PROCESS_DID_NOT_EXIT);
     assertThat(failure.detail()).contains("after its output ended");
-    assertThat(process.wasTerminated()).isTrue();
-    assertThat(process.wasDestroyedForcibly()).isFalse();
+    assertThat(process.wasDestroyedForcibly()).isTrue();
     assertThat(sink.acceptedNames()).containsExactlyElementsOf(allButTheLast(recording));
   }
 
   @Test
   @DisplayName(
-      "Should fail the attempt as a truncated output and terminate FFmpeg when FFmpeg does not"
+      "Should fail the attempt as a truncated output and end FFmpeg when FFmpeg does not"
           + " exit within the grace period after its output ends inside a box")
   void
-      shouldFailTheAttemptAsATruncatedOutputAndTerminateFfmpegWhenFfmpegDoesNotExitWithinTheGracePeriodAfterItsOutputEndsInsideABox() {
+      shouldFailTheAttemptAsATruncatedOutputAndEndFfmpegWhenFfmpegDoesNotExitWithinTheGracePeriodAfterItsOutputEndsInsideABox() {
     var recording = recording(ENCODED_RECORDING);
     var process =
         ScriptedProcess.builder()
@@ -5128,29 +5097,26 @@ class ProducerTest {
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.TRUNCATED_OUTPUT);
     assertThat(failure.detail()).contains("END_OF_FILE_IN_BOX_BODY");
-    assertThat(process.wasTerminated()).isTrue();
-    assertThat(process.wasDestroyedForcibly()).isFalse();
+    assertThat(process.wasDestroyedForcibly()).isTrue();
   }
 
   @Test
   @DisplayName(
-      "Should destroy FFmpeg and settle the failure only once it has exited when FFmpeg ignores"
-          + " termination after its output ends")
+      "Should settle the failure only once FFmpeg has exited when FFmpeg outlives the grace period"
+          + " after its output ends")
   void
-      shouldDestroyFfmpegAndSettleTheFailureOnlyOnceItHasExitedWhenFfmpegIgnoresTerminationAfterItsOutputEnds() {
+      shouldSettleTheFailureOnlyOnceFfmpegHasExitedWhenFfmpegOutlivesTheGracePeriodAfterItsOutputEnds() {
     var recording = recording(ENCODED_RECORDING);
     var process =
         ScriptedProcess.builder()
             .output(bytesOf(ENCODED_RECORDING))
-            .ignoresTermination(true)
             .lingersAfterKill(true)
             .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
 
     var producer = producerFor(process, recording).gracePeriod(Duration.ofMillis(100)).start();
 
-    awaiting().until(process::wasDestroyedForcibly);
-    assertThat(process.wasTerminated()).isTrue();
+    assertThat(process.killed()).succeedsWithin(OUTCOME_LIMIT);
     assertThat(producer.outcome()).isNotDone();
     process.exit();
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.PROCESS_DID_NOT_EXIT);

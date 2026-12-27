@@ -16,9 +16,9 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class FfmpegTranscodeEngine {
 
-  // How long FFmpeg may take to exit once its output ends and the segment in delivery is accepted,
-  // and after the producer asks it to terminate, before the producer ends it. A stop ends it at
-  // once.
+  // How long FFmpeg may take to exit before the producer ends it, once its output ends and the
+  // segment in delivery is accepted, and after the producer asks it to terminate at the advertised
+  // end. A stop and a stall end it at once.
   private static final Duration GRACE_PERIOD = Duration.ofSeconds(5);
   // dOps holds its PreSkip in 16 bits, so a PreSkip lowered by this many samples is 0.
   private static final int EVERY_PRIMING_SAMPLE = 0xFFFF;

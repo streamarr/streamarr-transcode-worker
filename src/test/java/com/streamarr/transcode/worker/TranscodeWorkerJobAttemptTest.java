@@ -3941,9 +3941,8 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
-      "Should fail the attempt and terminate FFmpeg when FFmpeg writes nothing for the stall"
-          + " timeout")
-  void shouldFailTheAttemptAndTerminateFfmpegWhenFfmpegWritesNothingForTheStallTimeout()
+      "Should fail the attempt and end FFmpeg when FFmpeg writes nothing for the stall timeout")
+  void shouldFailTheAttemptAndEndFfmpegWhenFfmpegWritesNothingForTheStallTimeout()
       throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = variantJobBuilder().build();
@@ -3957,21 +3956,26 @@ class TranscodeWorkerJobAttemptTest {
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED);
       assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_TRANSCODE_FAILED);
-      assertThat(processOf(launcher, job).wasTerminated()).isTrue();
+      assertThat(processOf(launcher, job).isAlive()).isFalse();
     }
   }
 
   @Test
   @DisplayName(
-      "Should fail the attempt as a transcode failure, terminate FFmpeg and upload no media segment"
-          + " that the end of the output leaves open when FFmpeg does not exit within the grace"
-          + " period after its output ends")
+      "Should fail the attempt as a transcode failure, end FFmpeg and upload no media segment that"
+          + " the end of the output leaves open when FFmpeg does not exit within the grace period"
+          + " after its output ends")
   void
-      shouldFailTheAttemptAsATranscodeFailureTerminateFfmpegAndUploadNoMediaSegmentThatTheEndOfTheOutputLeavesOpenWhenFfmpegDoesNotExitWithinTheGracePeriodAfterItsOutputEnds()
+      shouldFailTheAttemptAsATranscodeFailureEndFfmpegAndUploadNoMediaSegmentThatTheEndOfTheOutputLeavesOpenWhenFfmpegDoesNotExitWithinTheGracePeriodAfterItsOutputEnds()
           throws Exception {
     var recording = recording(ENCODED_RECORDING);
     var namesWithoutTheLastSegment = uploadNames(recording).subList(0, recording.segments().size());
-    var launcher = writingUntilTheTestExits();
+    var launcher =
+        new ScriptedProcessLauncher(_ ->
+            ScriptedProcess.builder()
+                .output(bytesOf(ENCODED_RECORDING))
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+                .build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -3985,9 +3989,7 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(connection.uploads())
           .extracting(upload -> upload.metadata().getSegmentName())
           .containsExactlyElementsOf(namesWithoutTheLastSegment);
-      var process = processOf(launcher, job);
-      assertThat(process.wasTerminated()).isTrue();
-      assertThat(process.wasDestroyedForcibly()).isFalse();
+      assertThat(processOf(launcher, job).isAlive()).isFalse();
     }
   }
 

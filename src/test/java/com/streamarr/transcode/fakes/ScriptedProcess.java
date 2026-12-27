@@ -127,10 +127,10 @@ public final class ScriptedProcess extends Process {
   // How long after the count before it the next count comes at the soonest; 0 for no delay.
   private long nextCountDelayNanos;
   // On System.nanoTime: the latest count, the count that found the last byte read, and the first
-  // request to terminate; 0 until it happens.
+  // kill; 0 until it happens.
   private long countedAtNanos;
   private long lastReadCountedAtNanos;
-  private long terminatedAtNanos;
+  private long killedAtNanos;
   private boolean quitArrivedWhilePausedBySignal;
   private boolean quitPendingUntilResumed;
   private boolean terminationPendingUntilResumed;
@@ -323,13 +323,13 @@ public final class ScriptedProcess extends Process {
     return lastReadCountedAtNanos;
   }
 
-  /** When the process was first asked to terminate, on System.nanoTime. */
-  public synchronized OptionalLong terminatedAtNanos() {
-    if (terminatedAtNanos == 0) {
+  /** When something first ended the process forcibly, on System.nanoTime. */
+  public synchronized OptionalLong killedAtNanos() {
+    if (killedAtNanos == 0) {
       return OptionalLong.empty();
     }
 
-    return OptionalLong.of(terminatedAtNanos);
+    return OptionalLong.of(killedAtNanos);
   }
 
   /** The bytes that the process has read so far: one for each count made while it read. */
@@ -535,10 +535,6 @@ public final class ScriptedProcess extends Process {
   }
 
   private synchronized void terminate() {
-    if (!terminated) {
-      terminatedAtNanos = System.nanoTime();
-    }
-
     terminated = true;
     if (ignoresTermination) {
       return;
@@ -554,6 +550,10 @@ public final class ScriptedProcess extends Process {
   }
 
   private synchronized void kill() {
+    if (!destroyedForcibly) {
+      killedAtNanos = System.nanoTime();
+    }
+
     destroyedForcibly = true;
     killed.complete(null);
     if (lingersAfterKill) {

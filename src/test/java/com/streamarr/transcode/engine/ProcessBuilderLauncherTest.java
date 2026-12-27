@@ -52,6 +52,7 @@ class ProcessBuilderLauncherTest {
       new SourceEnd(List.of(), Optional.empty());
 
   private static final Duration OUTCOME_LIMIT = Duration.ofSeconds(10);
+  private static final Duration LONG_GRACE_PERIOD = Duration.ofMinutes(10);
 
   // Bash runs this loop on one thread, and its builtins read nothing but standard input. Once it
   // has answered a block, it has read everything it reads to start and waits in a read of its
@@ -375,8 +376,9 @@ class ProcessBuilderLauncherTest {
 
   @Test
   @DisplayName(
-      "Should fail the attempt and kill FFmpeg when it stops writing and ignores termination")
-  void shouldFailTheAttemptAndKillFfmpegWhenItStopsWritingAndIgnoresTermination()
+      "Should fail the attempt within the grace period when FFmpeg stops writing and ignores"
+          + " termination")
+  void shouldFailTheAttemptWithinTheGracePeriodWhenFfmpegStopsWritingAndIgnoresTermination()
       throws IOException {
     var recordingFile = Files.write(tempDir.resolve(ENCODED_RECORDING), bytesOf(ENCODED_RECORDING));
     var initializationSegmentLength =
@@ -387,7 +389,7 @@ class ProcessBuilderLauncherTest {
                 "head -c " + initializationSegmentLength + " \"$0\"; trap '' TERM; exec sleep 60",
                 recordingFile.toString())
             .stallTimeout(Duration.ofMillis(300))
-            .gracePeriod(Duration.ofMillis(300))
+            .gracePeriod(LONG_GRACE_PERIOD)
             .start();
 
     assertThat(producer.outcome())
@@ -532,7 +534,7 @@ class ProcessBuilderLauncherTest {
                     List.of("bash", "-c", "trap '' TERM; exec sleep 600"),
                     false))
             .stallTimeout(Duration.ofMillis(300))
-            .gracePeriod(Duration.ofMillis(300))
+            .gracePeriod(LONG_GRACE_PERIOD)
             .start();
 
     assertThat(producer.outcome())
@@ -712,7 +714,7 @@ class ProcessBuilderLauncherTest {
         producerRunning(
                 "trap '' TERM; head -c " + initializationSegmentLength + " \"$0\"; exec sleep 60",
                 recordingFile.toString())
-            .gracePeriod(OUTCOME_LIMIT.multipliedBy(3))
+            .gracePeriod(LONG_GRACE_PERIOD)
             .start();
     await().atMost(OUTCOME_LIMIT).until(() -> sink.acceptedNames().contains("init.mp4"));
     return producer;

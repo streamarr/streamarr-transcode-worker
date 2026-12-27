@@ -100,7 +100,7 @@ class TranscodeWorkerRoomTest {
   private final VariantJob slowlyLeft = encode();
   private final VariantJob failingStart = encode();
   private final VariantJob writing = encode();
-  // Its FFmpeg writes nothing and ignores its termination.
+  // Its FFmpeg writes nothing and exits only when the test says so, also after it was killed.
   private final VariantJob stalled = encode();
 
   private Duration stallTimeout = Duration.ofMinutes(1);
@@ -704,7 +704,7 @@ class TranscodeWorkerRoomTest {
     try (var _ = startedWorker(1)) {
       startWithViewerStatus(second(), stalled, leftVariant());
       // The producer has recorded the stall, and waits for the exit of the FFmpeg that it ends.
-      processOf(stalled).exitAwaitedWithinABound().join();
+      processOf(stalled).killed().join();
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -846,12 +846,8 @@ class TranscodeWorkerRoomTest {
       throw new IOException("FFmpeg cannot start");
     }
 
-    if (jobAttemptId.equals(idOf(slowlyLeft))) {
+    if (jobAttemptId.equals(idOf(slowlyLeft)) || jobAttemptId.equals(idOf(stalled))) {
       return runningProcessBuilder().lingersAfterKill(true).build();
-    }
-
-    if (jobAttemptId.equals(idOf(stalled))) {
-      return runningProcessBuilder().ignoresTermination(true).build();
     }
 
     if (jobAttemptId.equals(idOf(writing))) {

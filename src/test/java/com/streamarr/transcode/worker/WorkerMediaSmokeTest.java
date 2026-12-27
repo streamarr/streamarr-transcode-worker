@@ -407,8 +407,7 @@ class WorkerMediaSmokeTest {
   // The stall timeout of an engine that reads the source with video long after its audio through
   // paced pipes: a sixth of the worker's own, so that the read after the audio's end outlasts it.
   private static final Duration PACED_STALL_TIMEOUT = Duration.ofSeconds(5);
-  // How long FFmpeg may take to exit once the producer has asked it to terminate, after which the
-  // producer destroys it and reports the failure.
+  // The worker's own grace period, which a stopped or stalled FFmpeg does not get.
   private static final Duration FFMPEG_GRACE_PERIOD = Duration.ofSeconds(5);
   // The source with video long after its audio: 51 s of video in seventeen 3 s segments.
   private static final int VIDEO_LONG_AFTER_AUDIO_SEGMENT_COUNT = 17;
@@ -11195,8 +11194,8 @@ class WorkerMediaSmokeTest {
   }
 
   // The attempt's output had not advanced for longer than the stall timeout when the source served
-  // its last byte. The reports stopped soon after that byte, and the worker reported a failure
-  // within the stall timeout and the grace period.
+  // its last byte. The reports stopped soon after that byte, and the worker reported a failure one
+  // stall timeout later, without a grace period for the stalled FFmpeg.
   private static void assertFailureWithinTheStallTimeoutOfTheSourcesLastByte(
       FailedExecution failed, PacedSourcePipes pipes) {
     assertThat(failed.failure().getFailure())
@@ -11211,9 +11210,7 @@ class WorkerMediaSmokeTest {
         .isLessThan(Duration.ofSeconds(3));
     assertThat(Duration.ofNanos(failed.failedAtNanos() - stoppedAt.getAsLong()))
         .as("the failure report, counted from the source's last byte")
-        .isBetween(
-            PACED_STALL_TIMEOUT.minusSeconds(1),
-            PACED_STALL_TIMEOUT.plus(FFMPEG_GRACE_PERIOD).plusSeconds(3));
+        .isBetween(PACED_STALL_TIMEOUT.minusSeconds(1), PACED_STALL_TIMEOUT.plusSeconds(4));
   }
 
   private static long lastAudioPacketOffset(Path source) throws Exception {

@@ -64,8 +64,8 @@ import lombok.extern.slf4j.Slf4j;
  * that writes nothing while its audio's input reads ahead has stalled only once it has not read for
  * the stall timeout either. Once the output ends and the sink has accepted the segment in delivery,
  * FFmpeg must exit within the grace period, or the producer fails the attempt too, as a truncated
- * output when it was one. In both cases it asks FFmpeg to terminate and destroys it after the grace
- * period, because a hung FFmpeg can ignore termination.
+ * output when it was one. In both cases it destroys FFmpeg at once: the failure uses nothing that
+ * FFmpeg writes afterwards, and a hung FFmpeg can ignore termination.
  *
  * <p>The end of the output closes the segments still open, and those awaiting their audio, only
  * once FFmpeg has exited cleanly. The output of an FFmpeg that fails or does not exit ends where
@@ -161,7 +161,8 @@ public final class Producer {
    *
    * @param intervals the media segments' intervals, on which the producer groups the output
    * @param gracePeriod how long FFmpeg may take to exit once its output ends and the sink has
-   *     accepted the segment in delivery, and after the producer asks it to terminate
+   *     accepted the segment in delivery, and after the producer asks it to terminate at the
+   *     advertised end
    * @param stallTimeout how long FFmpeg may write nothing while the reader reads its output
    * @param encodedFrameRate the frame rate an attempt that encodes video forces on its output, so
    *     that the producer fails an output holding a video sample shorter than half a frame; empty
@@ -658,7 +659,7 @@ public final class Producer {
 
   private void watchForStall() {
     if (watchdog.awaitStall()) {
-      failAndTerminateFfmpeg(new Failed(ProducerFailure.ENCODER_STALLED, stallDetail()));
+      tryFailWithProcessEnded(new Failed(ProducerFailure.ENCODER_STALLED, stallDetail()));
     }
   }
 
@@ -670,17 +671,6 @@ public final class Producer {
     }
 
     return "FFmpeg wrote no output for " + stallTimeout + " while the producer read it";
-  }
-
-  private void failAndTerminateFfmpeg(Failed failure) {
-    if (!tryDecide()) {
-      return;
-    }
-
-    cancelDeliveryInFlight();
-    ffmpeg.requestTermination();
-    ffmpeg.awaitExitWithinGracePeriod();
-    settle(failure);
   }
 
   // The reader waits for the producer rather than FFmpeg, so the stall watchdog pauses meanwhile
@@ -720,7 +710,7 @@ public final class Producer {
         switch (ending) {
           case EndOfOutput() -> this::settleCompleteOutputOnceAccepted;
           case EndOfOutputWithFailedExit(var failure) -> () -> settleUnlessDecided(failure);
-          case EndOfOutputWithoutExit() -> () -> failAndTerminateFfmpeg(notExited());
+          case EndOfOutputWithoutExit() -> () -> tryFailWithProcessEnded(notExited());
           case AdvertisedEnd() -> this::completeAtAdvertisedEnd;
           case TruncatedOutput(var failure) -> () -> settleTruncatedOutputAtExit(failure);
           case MissingMovie(var failure) -> () -> settleMissingMovieAtExit(failure);
@@ -779,7 +769,7 @@ public final class Producer {
     }
 
     if (!ffmpeg.tryAwaitExitWithinGracePeriod()) {
-      failAndTerminateFfmpeg(truncation);
+      tryFailWithProcessEnded(truncation);
       return;
     }
 
@@ -916,6 +906,7 @@ public final class Producer {
     return new Failed(ProducerFailure.UNEXPECTED_ERROR, error.toString());
   }
 
+  // The failure is complete, so nothing that FFmpeg writes as it ends could add to it.
   private boolean tryFailWithProcessEnded(Failed failure) {
     if (!tryDecide()) {
       return false;

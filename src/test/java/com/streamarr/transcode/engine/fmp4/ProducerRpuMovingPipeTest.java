@@ -445,26 +445,29 @@ class ProducerRpuMovingPipeTest {
   }
 
   @Test
-  @DisplayName("Should terminate both FFmpegs when the encoding FFmpeg writes nothing for too long")
-  void shouldTerminateBothFfmpegsWhenTheEncodingFfmpegWritesNothingForTooLong() {
+  @DisplayName(
+      "Should end both FFmpegs without waiting for the grace period when the encoding FFmpeg writes"
+          + " nothing for too long")
+  void
+      shouldEndBothFfmpegsWithoutWaitingForTheGracePeriodWhenTheEncodingFfmpegWritesNothingForTooLong() {
     var copy =
         ScriptedProcess.builder()
             .output(COPIED_SOURCE)
             .pauseAfter(COPIED_SOURCE.length / 2)
             .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
-    var encode = encodingFfmpeg().pauseAfter(0).build();
+    var encode = encodingFfmpeg().pauseAfter(0).ignoresTermination(true).build();
 
     var producer =
         producerOf(copy, encode)
             .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
+            .gracePeriod(LONG_GRACE_PERIOD)
             .start();
 
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
-    assertThat(copy.wasTerminated()).isTrue();
-    assertThat(encode.wasTerminated()).isTrue();
+    assertThat(copy.wasDestroyedForcibly()).isTrue();
+    assertThat(encode.wasDestroyedForcibly()).isTrue();
   }
 
   // While the audio trails, the encoding FFmpeg holds the copy back and writes nothing, and the
@@ -525,7 +528,6 @@ class ProducerRpuMovingPipeTest {
         producerOf(copy, encode)
             .pipeline(READING_AHEAD)
             .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
             .start();
 
     var failure = failureOf(producer);
@@ -558,14 +560,13 @@ class ProducerRpuMovingPipeTest {
         producerOf(copy, encode)
             .pipeline(READING_AHEAD)
             .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
             .start();
     assertThat(encode.inputBlocked()).succeedsWithin(OUTCOME_LIMIT);
 
     copy.exit();
 
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
-    assertThat(encode.wasTerminated()).as("the encoding FFmpeg was asked to terminate").isTrue();
+    assertThat(encode.isAlive()).as("the encoding FFmpeg runs").isFalse();
   }
 
   @Test
@@ -910,10 +911,10 @@ class ProducerRpuMovingPipeTest {
 
   @Test
   @DisplayName(
-      "Should fail the attempt as a process that did not exit, and terminate the copying FFmpeg,"
+      "Should fail the attempt as a process that did not exit, and end the copying FFmpeg,"
           + " when it outlives the grace period after the encoding FFmpeg exits")
   void
-      shouldFailTheAttemptAsAProcessThatDidNotExitAndTerminateTheCopyingFfmpegWhenItOutlivesTheGracePeriodAfterTheEncodingFfmpegExits() {
+      shouldFailTheAttemptAsAProcessThatDidNotExitAndEndTheCopyingFfmpegWhenItOutlivesTheGracePeriodAfterTheEncodingFfmpegExits() {
     var copy =
         ScriptedProcess.builder()
             .output(COPIED_SOURCE)
@@ -925,7 +926,7 @@ class ProducerRpuMovingPipeTest {
 
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.PROCESS_DID_NOT_EXIT);
-    assertThat(copy.wasTerminated()).isTrue();
+    assertThat(copy.wasDestroyedForcibly()).isTrue();
   }
 
   @Test
@@ -984,11 +985,7 @@ class ProducerRpuMovingPipeTest {
           return copy;
         };
 
-    var producer =
-        producer(connectingAndStayingOpen)
-            .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
-            .start();
+    var producer = producer(connectingAndStayingOpen).stallTimeout(Duration.ofMillis(200)).start();
 
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
     try (var held = timingConnection.get()) {

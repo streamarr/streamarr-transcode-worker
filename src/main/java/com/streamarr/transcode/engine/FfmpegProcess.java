@@ -21,7 +21,7 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
    * Starts FFmpeg for the job attempt.
    *
    * @param gracePeriod how long FFmpeg may take to exit once its output ends and the sink has
-   *     accepted the segment in delivery, and after the producer asks it to terminate
+   *     accepted the segment in delivery, and after a request to terminate it
    * @throws TranscodeException when FFmpeg cannot be started
    */
   @Builder(buildMethodName = "start")
