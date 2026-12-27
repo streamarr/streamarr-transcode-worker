@@ -412,6 +412,44 @@ class ProducerRpuMovingPipeTest {
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
   }
 
+  // A killed FFmpeg that waits for a file on a mount that hangs exits late. Until then the
+  // transfer's write to it waits, and so does whatever closes its input.
+  @Test
+  @DisplayName(
+      "Should cancel the delivery in flight before the encoding FFmpeg exits when stopped while the"
+          + " transfer waits for that FFmpeg to read")
+  void
+      shouldCancelTheDeliveryInFlightBeforeTheEncodingFfmpegExitsWhenStoppedWhileTheTransferWaitsForThatFfmpegToRead() {
+    var copy =
+        ScriptedProcess.builder()
+            .output(COPIED_SOURCE)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var encode =
+        encodingFfmpeg()
+            .stdinCapacity(0)
+            .pauseAfter(insideTheFirstMediaSegment())
+            .lingersAfterKill(true)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    sink.holding(0);
+    var producer = producerOf(copy, encode).start();
+    sink.awaitHeldDelivery();
+    assertThat(encode.inputBlocked()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+
+    try {
+      assertThat(sink.cancellation()).succeedsWithin(OUTCOME_LIMIT);
+      assertThat(encode.killed()).succeedsWithin(OUTCOME_LIMIT);
+      assertThat(producer.outcome()).isNotDone();
+    } finally {
+      encode.exit();
+    }
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+  }
+
   private static int insideTheFirstMediaSegment() {
     return recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
   }

@@ -225,7 +225,7 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
 
   // Process.destroy closes the process's standard input after signalling it, and that close waits
   // for any write in progress: the transfer's write to an encoding FFmpeg that reads nothing. Its
-  // handle only signals it, so the grace period and the forced end that follow stay reachable.
+  // handle only signals it, so the grace period and the kill that follow stay reachable.
   @Override
   public void requestTermination() {
     copy.destroy();
@@ -250,10 +250,16 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
     return Math.max(0, deadline - System.nanoTime());
   }
 
+  // As in requestTermination, the handle only signals the encoding FFmpeg: closing its input would
+  // wait for the transfer's write until that FFmpeg has exited.
   @Override
-  public void endForcibly() {
+  public void kill() {
     copy.destroyForcibly();
-    encode.destroyForcibly();
+    encode.toHandle().destroyForcibly();
+  }
+
+  @Override
+  public void awaitExit() {
     copy.onExit().join();
     encode.onExit().join();
   }

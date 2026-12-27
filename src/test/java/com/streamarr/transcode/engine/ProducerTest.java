@@ -4466,7 +4466,7 @@ class ProducerTest {
 
     assertThat(requesting.join(OUTCOME_LIMIT)).isTrue();
     assertThat(process.killed()).succeedsWithin(OUTCOME_LIMIT);
-    assertThat(sink.wasCancelled()).isTrue();
+    assertThat(sink.cancellation()).succeedsWithin(OUTCOME_LIMIT);
     assertThat(producer.outcome()).isNotDone();
     process.exit();
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
@@ -4517,6 +4517,62 @@ class ProducerTest {
   void shouldKeepTheRecordedFailureWhenStoppedBeforeTheFailureSettles()
       throws InterruptedException {
     var recording = recording(ENCODED_RECORDING);
+  @Test
+  @DisplayName(
+      "Should end FFmpeg and settle the stop only once the delivery in flight has ended when its"
+          + " cancellation blocks")
+  void
+      shouldEndFfmpegAndSettleTheStopOnlyOnceTheDeliveryInFlightHasEndedWhenItsCancellationBlocks() {
+    var recording = recording(ENCODED_RECORDING);
+    var process =
+        ScriptedProcess.builder()
+            .output(bytesOf(ENCODED_RECORDING))
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var cancellationMayEnd = new Semaphore(0);
+    sink.holding(1).cancellingWith(cancellationMayEnd::acquireUninterruptibly);
+    var producer = producerFor(process, recording).start();
+    sink.awaitHeldDelivery();
+
+    producer.requestStop();
+
+    try {
+      assertThat(process.onExit()).succeedsWithin(OUTCOME_LIMIT);
+      assertThat(sink.cancellation()).succeedsWithin(OUTCOME_LIMIT);
+      assertThat(producer.outcome()).isNotDone();
+    } finally {
+      cancellationMayEnd.release();
+    }
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+  }
+
+  @Test
+  @DisplayName(
+      "Should end FFmpeg and settle the stall when cancelling the delivery in flight throws"
+          + " unexpectedly")
+  void shouldEndFfmpegAndSettleTheStallWhenCancellingTheDeliveryInFlightThrowsUnexpectedly() {
+    var recording = recording(ENCODED_RECORDING);
+    var process =
+        ScriptedProcess.builder()
+            .output(bytesOf(ENCODED_RECORDING))
+            .pauseAfter(insideThirdMediaSegment(recording))
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    sink.holding(1).cancellingWith(ProducerTest::breakTheCancellation);
+    var producer = producerFor(process, recording).stallTimeout(Duration.ofMillis(200)).start();
+
+    assertThat(process.onExit()).succeedsWithin(OUTCOME_LIMIT);
+    assertThat(producer.outcome()).isNotDone();
+    sink.release();
+
+    assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
+  }
+
+  private static void breakTheCancellation() {
+    throw new IllegalStateException("the cancellation broke");
+  }
+
     var process =
         ScriptedProcess.builder()
             .output(bytesOf(ENCODED_RECORDING))

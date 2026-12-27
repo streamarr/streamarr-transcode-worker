@@ -88,8 +88,17 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
   /** False when FFmpeg has not exited within the grace period, or an interrupt ended the wait. */
   boolean tryAwaitExitWithinGracePeriod();
 
-  /** Destroys FFmpeg and returns once it has exited. */
-  void endForcibly();
+  /** Kills FFmpeg and returns at once, before it has exited. */
+  void kill();
+
+  /** Returns once FFmpeg has exited. An interrupt does not end the wait. */
+  void awaitExit();
+
+  /** Kills FFmpeg and returns once it has exited. */
+  default void endForcibly() {
+    kill();
+    awaitExit();
+  }
 
   /**
    * The failure that the exited FFmpeg's exit decides; empty after a clean exit. A non-zero exit

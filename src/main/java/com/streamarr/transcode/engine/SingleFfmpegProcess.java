@@ -83,8 +83,12 @@ final class SingleFfmpegProcess implements FfmpegProcess {
   }
 
   @Override
-  public void endForcibly() {
+  public void kill() {
     process.destroyForcibly();
+  }
+
+  @Override
+  public void awaitExit() {
     process.onExit().join();
   }
 

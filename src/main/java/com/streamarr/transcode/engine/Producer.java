@@ -551,8 +551,8 @@ public final class Producer {
   /**
    * Ends the attempt for good and returns at once. Unless the attempt already has an outcome, the
    * producer records the stop before it returns, so that it never reports a failure observed
-   * afterwards, and starts no further delivery. It then cancels the delivery in flight, destroys
-   * FFmpeg and settles the stop after FFmpeg has exited.
+   * afterwards, and starts no further delivery. It then kills FFmpeg, cancels the delivery in
+   * flight and settles the stop after FFmpeg has exited and that delivery has ended.
    */
   public void requestStop() {
     if (!tryDecide()) {
@@ -561,8 +561,8 @@ public final class Producer {
 
     Thread.ofVirtual()
         .name(threadName + "-stop")
-        .uncaughtExceptionHandler(this::failStopUnexpectedly)
-        .start(this::settleStop);
+        .uncaughtExceptionHandler(Producer::logUnexpectedFailure)
+        .start(() -> killFfmpegAndSettle(new Stopped()));
   }
 
   /** Requests the stop and returns once the attempt has an outcome. */
@@ -573,13 +573,19 @@ public final class Producer {
     outcome().join();
   }
 
-  // The attempt uses nothing that FFmpeg writes after the stop. FFmpeg would take a request to quit
-  // as the end of its source, and an encode that holds its last frame can then go on to encode that
-  // frame up to the advertised end.
-  private void settleStop() {
-    cancelDeliveryInFlight();
-    ffmpeg.endForcibly();
-    settle(new Stopped());
+  // The caller has decided the attempt, which uses nothing that FFmpeg writes from then on. FFmpeg
+  // would take a request to quit as the end of its source, and an encode that holds its last frame
+  // can then go on to encode that frame up to the advertised end. The kill comes first, because the
+  // sink's cancellation can block or throw. No other thread settles a decided attempt, so this one
+  // settles it even then, and the exception reaches the thread's handler afterwards.
+  private void killFfmpegAndSettle(AttemptOutcome decided) {
+    ffmpeg.kill();
+    try {
+      cancelDeliveryInFlight();
+    } finally {
+      ffmpeg.awaitExit();
+      settle(decided);
+    }
   }
 
   // Decides the attempt unless another caller already has; the caller that decides it settles it
@@ -880,13 +886,6 @@ public final class Producer {
     killFfmpegAndFailUnlessDecided(unexpected(error));
   }
 
-  // The stop is already recorded, so it still settles.
-  private void failStopUnexpectedly(Thread stopThread, Throwable error) {
-    logUnexpectedFailure(stopThread, error);
-    ffmpeg.endForcibly();
-    settle(new Stopped());
-  }
-
   private void failDeliveryUnexpectedly(Thread deliveryThread, Throwable error) {
     logUnexpectedFailure(deliveryThread, error);
     failDelivery(unexpected(error));
@@ -902,13 +901,9 @@ public final class Producer {
 
   // The failure is complete, so nothing that FFmpeg writes as it ends could add to it.
   private void killFfmpegAndFailUnlessDecided(Failed failure) {
-    if (!tryDecide()) {
-      return;
+    if (tryDecide()) {
+      killFfmpegAndSettle(failure);
     }
-
-    cancelDeliveryInFlight();
-    ffmpeg.endForcibly();
-    settle(failure);
   }
 
   private ReadingEnding readAndDeliver() {
