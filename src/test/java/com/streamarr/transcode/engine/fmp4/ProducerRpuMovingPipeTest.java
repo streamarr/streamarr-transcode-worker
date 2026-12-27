@@ -61,6 +61,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("UnitTest")
 @DisplayName("Producer RPU Moving Pipe Tests")
@@ -367,6 +368,42 @@ class ProducerRpuMovingPipeTest {
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
     assertBothFfmpegsAndTheTransferHaveEnded(copy, encode);
+  }
+
+  // The transfer waits for the copying FFmpeg. The kill ends the other FFmpeg at once.
+  @ParameterizedTest(name = "the {0} FFmpeg exits last")
+  @ValueSource(strings = {"copying", "encoding"})
+  @DisplayName(
+      "Should settle the stop only once both FFmpegs have exited when one of them outlives its"
+          + " kill")
+  void shouldSettleTheStopOnlyOnceBothFfmpegsHaveExitedWhenOneOfThemOutlivesItsKill(
+      String exitingLast) throws InterruptedException {
+    var copy =
+        ScriptedProcess.builder()
+            .output(COPIED_SOURCE)
+            .pauseAfter(COPIED_SOURCE.length / 2)
+            .lingersAfterKill(exitingLast.equals("copying"))
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var encode =
+        encodingFfmpeg()
+            .pauseAfter(0)
+            .lingersAfterKill(exitingLast.equals("encoding"))
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var producer = producerOf(copy, encode).start();
+    assertThat(copy.pauseReached()).succeedsWithin(OUTCOME_LIMIT);
+
+    var stopping = Thread.ofVirtual().start(producer::stop);
+
+    assertThat(copy.killed()).succeedsWithin(OUTCOME_LIMIT);
+    assertThat(encode.killed()).succeedsWithin(OUTCOME_LIMIT);
+    assertThat(stopping.join(Duration.ofMillis(200))).as("the stop returned").isFalse();
+    assertThat(Stream.of(copy, encode).filter(Process::isAlive)).hasSize(1);
+    copy.exit();
+    encode.exit();
+    assertThat(stopping.join(OUTCOME_LIMIT)).isTrue();
+    assertThat(producer.outcome()).isCompletedWithValue(new Stopped());
   }
 
   // The stop decides the attempt. While its cancellation of the delivery still runs, the encoding
