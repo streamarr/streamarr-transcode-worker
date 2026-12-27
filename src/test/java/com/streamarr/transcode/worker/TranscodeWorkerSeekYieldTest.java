@@ -365,12 +365,13 @@ class TranscodeWorkerSeekYieldTest {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       yieldToSeek(connection, LONG_HOLD, steady);
-      promptly().until(() -> pausedAttempts().equals(List.of(steady)));
+      processOf(steady).awaitPauseBySignal();
 
       stopVariant(connection, steady);
 
-      promptly().until(() -> eventsOf(connection).contains(EventCase.JOB_ATTEMPT_STOPPED));
+      connection.awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptStopped);
       assertThat(processOf(steady).isAlive()).isFalse();
+      assertThat(processOf(steady).wasKilledWhilePausedBySignal()).isFalse();
       exitAll();
     }
   }

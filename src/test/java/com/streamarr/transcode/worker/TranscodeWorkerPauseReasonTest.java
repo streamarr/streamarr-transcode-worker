@@ -267,6 +267,7 @@ class TranscodeWorkerPauseReasonTest {
       whileATimeLimitEndsAPause(() -> stopVariant(first(), ofFirst));
 
       assertThat(processOf(ofFirst).onExit()).succeedsWithin(EVENT_LIMIT);
+      assertThat(processOf(ofFirst).wasKilledWhilePausedBySignal()).isFalse();
     }
   }
 

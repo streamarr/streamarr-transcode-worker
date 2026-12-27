@@ -462,12 +462,13 @@ class TranscodeWorkerHoldBackTest {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       holdBack(connection, Map.of(ahead, LONG_HOLD));
-      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+      processOf(ahead).awaitPauseBySignal();
 
       stopVariant(connection, ahead);
 
-      promptly().until(() -> eventsOf(connection).contains(EventCase.JOB_ATTEMPT_STOPPED));
+      connection.awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptStopped);
       assertThat(processOf(ahead).isAlive()).isFalse();
+      assertThat(processOf(ahead).wasKilledWhilePausedBySignal()).isFalse();
       exitAll();
     }
   }

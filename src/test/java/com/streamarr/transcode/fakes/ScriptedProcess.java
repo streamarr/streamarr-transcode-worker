@@ -120,6 +120,7 @@ public final class ScriptedProcess extends Process {
   private boolean endOfOutputRead;
   private boolean terminated;
   private boolean destroyedForcibly;
+  private boolean killedWhilePausedBySignal;
   private boolean inputEnded;
   private boolean pausedBySignal;
   private boolean reading;
@@ -351,6 +352,11 @@ public final class ScriptedProcess extends Process {
     return destroyedForcibly;
   }
 
+  /** Whether a signal had stopped the process when something first ended it forcibly. */
+  public synchronized boolean wasKilledWhilePausedBySignal() {
+    return killedWhilePausedBySignal;
+  }
+
   /** Completes once something ends the process forcibly, before a process that lingers exits. */
   public CompletableFuture<Void> killed() {
     return killed.copy();
@@ -535,6 +541,7 @@ public final class ScriptedProcess extends Process {
   private synchronized void kill() {
     if (!destroyedForcibly) {
       killedAtNanos = System.nanoTime();
+      killedWhilePausedBySignal = pausedBySignal;
     }
 
     destroyedForcibly = true;
