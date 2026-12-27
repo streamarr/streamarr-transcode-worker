@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.2](https://github.com/streamarr/streamarr-transcode-worker/compare/v0.1.1...v0.1.2) (2026-12-27)
+
+
+### Changes
+
+* end a stopped job attempt's FFmpeg at once ([#347](https://github.com/streamarr/streamarr-transcode-worker/issues/347)) ([cc1388f](https://github.com/streamarr/streamarr-transcode-worker/commit/cc1388f1fcec64658f7c80ef839ab53d179abfab))
+* keep a target segment in the low hold-back mark ([#346](https://github.com/streamarr/streamarr-transcode-worker/issues/346)) ([948d7ef](https://github.com/streamarr/streamarr-transcode-worker/commit/948d7efe62e8c82357a8e328b51512ebdad03b5e))
+
+
+### Refactoring
+
+* test the pause rules with viewer statuses ([#344](https://github.com/streamarr/streamarr-transcode-worker/issues/344)) ([05e2d9c](https://github.com/streamarr/streamarr-transcode-worker/commit/05e2d9c4f27b7950b03b5594def864af03fd24be))
+
 ## [0.1.1](https://github.com/streamarr/streamarr-transcode-worker/compare/v0.1.0...v0.1.1) (2026-12-26)
 
 
