@@ -430,7 +430,7 @@ class ProcessBuilderLauncherTest {
           .isEqualTo(MediaTime.of(Duration.ofMillis(1_040)));
     } finally {
       ffmpeg.endForcibly();
-      ffmpeg.stopDrainingErrorOutput();
+      ffmpeg.closeErrorAndTimingReaders();
     }
   }
 
@@ -471,7 +471,7 @@ class ProcessBuilderLauncherTest {
           .endsWith("Received the termination request");
     } finally {
       ffmpeg.endForcibly();
-      ffmpeg.stopDrainingErrorOutput();
+      ffmpeg.closeErrorAndTimingReaders();
     }
   }
 

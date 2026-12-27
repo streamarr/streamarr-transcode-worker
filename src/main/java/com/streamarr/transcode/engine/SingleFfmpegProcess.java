@@ -104,7 +104,7 @@ final class SingleFfmpegProcess implements FfmpegProcess {
   }
 
   @Override
-  public void stopDrainingErrorOutput() {
+  public void closeErrorAndTimingReaders() {
     errorOutput.close();
   }
 }

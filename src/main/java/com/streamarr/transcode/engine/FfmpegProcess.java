@@ -105,5 +105,10 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
    */
   Optional<ChosenSourceStreams> chosenSourceStreams();
 
-  void stopDrainingErrorOutput();
+  /**
+   * Closes what the worker reads beside FFmpeg's output: its error output and, for a profile 5
+   * source, the copy's video timing. A transfer of the copy that still waits for that timing then
+   * fails, which terminates both FFmpegs.
+   */
+  void closeErrorAndTimingReaders();
 }

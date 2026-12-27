@@ -659,7 +659,7 @@ public final class Producer {
 
   private void watchForStall() {
     if (watchdog.awaitStall()) {
-      failWithProcessEndedUnlessDecided(new Failed(ProducerFailure.ENCODER_STALLED, stallDetail()));
+      killFfmpegAndFailUnlessDecided(new Failed(ProducerFailure.ENCODER_STALLED, stallDetail()));
     }
   }
 
@@ -701,7 +701,7 @@ public final class Producer {
       holdOnlyTheAssemblingSegment();
       conclude(ending);
     } finally {
-      ffmpeg.stopDrainingErrorOutput();
+      ffmpeg.closeErrorAndTimingReaders();
     }
   }
 
@@ -710,7 +710,7 @@ public final class Producer {
         switch (ending) {
           case EndOfOutput() -> this::settleCompleteOutputOnceAccepted;
           case EndOfOutputWithFailedExit(var failure) -> () -> settleUnlessDecided(failure);
-          case EndOfOutputWithoutExit() -> () -> failWithProcessEndedUnlessDecided(notExited());
+          case EndOfOutputWithoutExit() -> () -> killFfmpegAndFailUnlessDecided(notExited());
           case AdvertisedEnd() -> this::completeAtAdvertisedEnd;
           case TruncatedOutput(var failure) -> () -> settleTruncatedOutputAtExit(failure);
           case MissingMovie(var failure) -> () -> settleMissingMovieAtExit(failure);
@@ -769,7 +769,7 @@ public final class Producer {
     }
 
     if (!ffmpeg.tryAwaitExitWithinGracePeriod()) {
-      failWithProcessEndedUnlessDecided(truncation);
+      killFfmpegAndFailUnlessDecided(truncation);
       return;
     }
 
@@ -859,7 +859,7 @@ public final class Producer {
   // failed attempt; a stop or another failure decided meanwhile takes over instead.
   private void abandon(Failed failure) {
     if (tryAwaitAcceptanceOfDeliveryInFlight()) {
-      failWithProcessEndedUnlessDecided(failure);
+      killFfmpegAndFailUnlessDecided(failure);
     }
   }
 
@@ -872,12 +872,12 @@ public final class Producer {
   private void failReaderUnexpectedly(Thread readerThread, Throwable error) {
     logUnexpectedFailure(readerThread, error);
     discardHeldFragments();
-    failWithProcessEndedUnlessDecided(unexpected(error));
+    killFfmpegAndFailUnlessDecided(unexpected(error));
   }
 
   private void failWatchdogUnexpectedly(Thread watchdogThread, Throwable error) {
     logUnexpectedFailure(watchdogThread, error);
-    failWithProcessEndedUnlessDecided(unexpected(error));
+    killFfmpegAndFailUnlessDecided(unexpected(error));
   }
 
   // The stop is already recorded, so it still settles.
@@ -901,7 +901,7 @@ public final class Producer {
   }
 
   // The failure is complete, so nothing that FFmpeg writes as it ends could add to it.
-  private void failWithProcessEndedUnlessDecided(Failed failure) {
+  private void killFfmpegAndFailUnlessDecided(Failed failure) {
     if (!tryDecide()) {
       return;
     }

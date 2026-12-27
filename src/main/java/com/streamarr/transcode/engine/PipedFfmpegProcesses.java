@@ -355,7 +355,7 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
   }
 
   @Override
-  public void stopDrainingErrorOutput() {
+  public void closeErrorAndTimingReaders() {
     copyErrorOutput.close();
     encodeErrorOutput.close();
     videoTimings.close();
