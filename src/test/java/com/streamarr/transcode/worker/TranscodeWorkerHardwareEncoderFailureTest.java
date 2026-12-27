@@ -446,7 +446,8 @@ class TranscodeWorkerHardwareEncoderFailureTest {
             Map.of(attemptIdOf(failed), ffmpegThatLosesNvenc(), attemptIdOf(slow), slowFfmpeg));
     runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
 
-    try (var worker = worker(launcher, Duration.ofHours(1))) {
+    try (var worker = worker(launcher, Duration.ofHours(1));
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var owner = runtime.connection(SECOND_INSTANCE);
       startVariant(owner, failed);

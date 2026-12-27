@@ -98,6 +98,19 @@ public final class ScriptedProcessLauncher implements ProcessLauncher {
     return OptionalLong.of(((ScriptedProcess) process).countBytesRead());
   }
 
+  /**
+   * Lets every FFmpeg launched so far exit once the scope closes. A test opens the scope after its
+   * worker, so that a failed assertion leaves no lingering FFmpeg that the worker's close waits
+   * for.
+   */
+  public ExitScope exitScope() {
+    return () ->
+        launches.values().stream()
+            .flatMap(List::stream)
+            .map(Launch::process)
+            .forEach(ScriptedProcess::exit);
+  }
+
   public boolean hasLaunched(UUID jobAttemptId) {
     return launches.containsKey(jobAttemptId);
   }
@@ -152,6 +165,13 @@ public final class ScriptedProcessLauncher implements ProcessLauncher {
   @FunctionalInterface
   public interface CommandScript {
     ScriptedProcess launch(List<String> command, UUID jobAttemptId) throws IOException;
+  }
+
+  /** Ends with every launched FFmpeg's exit. */
+  @FunctionalInterface
+  public interface ExitScope extends AutoCloseable {
+    @Override
+    void close();
   }
 
   private record Launch(List<String> command, ScriptedProcess process) {}

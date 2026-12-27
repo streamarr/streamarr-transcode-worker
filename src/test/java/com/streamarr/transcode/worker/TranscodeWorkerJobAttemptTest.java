@@ -631,7 +631,8 @@ class TranscodeWorkerJobAttemptTest {
     var running = encodeJobBuilder().build();
     var next = encodeJobBuilder().build();
 
-    try (var worker = worker(launcher)) {
+    try (var worker = worker(launcher);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       startVariant(connection, stopped);
@@ -671,7 +672,8 @@ class TranscodeWorkerJobAttemptTest {
                 .build());
     var started = new ArrayList<VariantJob>();
 
-    try (var worker = worker(launcher)) {
+    try (var worker = worker(launcher);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       connection.withholdAcknowledgements();
@@ -790,7 +792,8 @@ class TranscodeWorkerJobAttemptTest {
     var stopped = variantJobBuilder().build();
     var next = variantJobBuilder().build();
 
-    try (var worker = workerWithHeap(launcher, ONE_COPY_HEAP_MIB)) {
+    try (var worker = workerWithHeap(launcher, ONE_COPY_HEAP_MIB);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       startVariant(connection, stopped);
@@ -3711,7 +3714,8 @@ class TranscodeWorkerJobAttemptTest {
             _ -> ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build());
     var job = variantJobBuilder().build();
 
-    try (var worker = worker(launcher)) {
+    try (var worker = worker(launcher);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       startVariant(connection, job);
@@ -3735,7 +3739,8 @@ class TranscodeWorkerJobAttemptTest {
             _ -> ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build());
     var job = variantJobBuilder().build();
 
-    try (var worker = worker(launcher)) {
+    try (var worker = worker(launcher);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       startVariant(connection, job);
@@ -3761,7 +3766,8 @@ class TranscodeWorkerJobAttemptTest {
     var launcher = writingUntilTheTestExits();
     var job = variantJobBuilder().build();
 
-    try (var worker = worker(launcher)) {
+    try (var worker = worker(launcher);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       connection.withholdUploadReadiness();
@@ -3792,7 +3798,8 @@ class TranscodeWorkerJobAttemptTest {
     var launcher = writingUntilTheTestExits();
     var job = variantJobBuilder().build();
 
-    try (var worker = worker(launcher)) {
+    try (var worker = worker(launcher);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       connection.withholdAcknowledgements();
@@ -4033,7 +4040,8 @@ class TranscodeWorkerJobAttemptTest {
             _ -> ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build());
     var job = variantJobBuilder().build();
 
-    try (var worker = worker(launcher)) {
+    try (var worker = worker(launcher);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var firstSession = runtime.connection();
       startVariant(firstSession, job);
@@ -4072,7 +4080,8 @@ class TranscodeWorkerJobAttemptTest {
                 .build());
     var job = variantJobBuilder().build();
 
-    try (var worker = worker(launcher)) {
+    try (var worker = worker(launcher);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       startVariant(connection, job);
@@ -4109,7 +4118,8 @@ class TranscodeWorkerJobAttemptTest {
                 .build());
     var job = variantJobBuilder().build();
 
-    try (var worker = worker(launcher)) {
+    try (var worker = worker(launcher);
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       startVariant(connection, job);

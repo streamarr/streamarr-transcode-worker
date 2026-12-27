@@ -188,7 +188,8 @@ class TranscodeWorkerSessionPerServerInstanceTest {
           return ScriptedProcessLauncher.runningProcessBuilder().build();
         });
     runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
-    try (var worker = worker(slowLauncher)) {
+    try (var worker = worker(slowLauncher);
+        var _ = slowLauncher.exitScope()) {
       worker.start(SERVER, SERVER_PORT);
       startVariant(runtime.connection(SECOND_INSTANCE), ending);
       var end =

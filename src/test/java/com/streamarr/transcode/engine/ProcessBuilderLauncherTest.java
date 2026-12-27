@@ -537,14 +537,18 @@ class ProcessBuilderLauncherTest {
             .gracePeriod(LONG_GRACE_PERIOD)
             .start();
 
-    assertThat(producer.outcome())
-        .succeedsWithin(OUTCOME_LIMIT)
-        .asInstanceOf(InstanceOfAssertFactories.type(Failed.class))
-        .extracting(Failed::reason)
-        .isEqualTo(ProducerFailure.ENCODER_STALLED);
-    assertThat(launched).hasSize(2);
-    assertThat(launched.getFirst().isAlive()).as("the copying FFmpeg is alive").isFalse();
-    assertThat(launched.getLast().isAlive()).as("the encoding FFmpeg is alive").isFalse();
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .asInstanceOf(InstanceOfAssertFactories.type(Failed.class))
+          .extracting(Failed::reason)
+          .isEqualTo(ProducerFailure.ENCODER_STALLED);
+      assertThat(launched).hasSize(2);
+      assertThat(launched.getFirst().isAlive()).as("the copying FFmpeg is alive").isFalse();
+      assertThat(launched.getLast().isAlive()).as("the encoding FFmpeg is alive").isFalse();
+    } finally {
+      launched.forEach(Process::destroyForcibly);
+    }
   }
 
   // The bytes that a launched BLOCK_READER has read once it has answered its first block.
@@ -702,10 +706,8 @@ class ProcessBuilderLauncherTest {
     assertThat(output.readLine()).isEqualTo("trapped");
   }
 
-  // A producer whose FFmpeg is this bash script, with $0 bound to the argument.
   // Ignoring SIGTERM survives the exec, as a hung FFmpeg ignores it, and sleep reads no command
-  // from
-  // its standard input. The process ignores SIGTERM once it has written its initialization segment.
+  // from its standard input. The process has written its initialization segment by then.
   private Producer startedProducerIgnoringTermination() throws IOException {
     var recordingFile = Files.write(tempDir.resolve(ENCODED_RECORDING), bytesOf(ENCODED_RECORDING));
     var initializationSegmentLength =
@@ -720,6 +722,7 @@ class ProcessBuilderLauncherTest {
     return producer;
   }
 
+  // A producer whose FFmpeg is this bash script, with $0 bound to the argument.
   private Producer.ProducerBuilder producerRunning(String script, String argument) {
     return Producer.builder()
         .launcher(launcher)
