@@ -169,7 +169,7 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
 
   // A failed copy ends the encoding FFmpeg while the producer may still wait on its output, which
   // a hung FFmpeg that ignores termination keeps open. So the copy's failure gives it the grace
-  // period and then ends it forcibly, as the producer does after its own termination.
+  // period and then ends it forcibly, as the producer does at the advertised end.
   private void endTheEncodingFfmpeg() {
     var handle = encode.toHandle();
     handle.destroy();
@@ -223,21 +223,6 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
     return encode.getInputStream();
   }
 
-  // The encoding FFmpeg reads media from its standard input, so only the copying FFmpeg takes q.
-  // FFmpeg treats termination as it treats q, and the attempt discards what follows a stop.
-  @Override
-  public void requestQuit() {
-    try {
-      var input = copy.getOutputStream();
-      input.write('q');
-      input.flush();
-    } catch (IOException _) {
-      // The copying FFmpeg has already closed its input; the exit wait observes it ending.
-    } finally {
-      encode.toHandle().destroy();
-    }
-  }
-
   // Process.destroy closes the process's standard input after signalling it, and that close waits
   // for any write in progress: the transfer's write to an encoding FFmpeg that reads nothing. Its
   // handle only signals it, so the grace period and the forced end that follow stay reachable.
@@ -245,18 +230,6 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
   public void requestTermination() {
     copy.destroy();
     encode.toHandle().destroy();
-  }
-
-  @Override
-  public void awaitExitEndingItOnInterrupt() {
-    try {
-      encode.waitFor();
-      copy.waitFor();
-    } catch (InterruptedException _) {
-      Thread.currentThread().interrupt();
-      copy.destroyForcibly();
-      encode.destroyForcibly();
-    }
   }
 
   // Both FFmpegs and the transfer between them end within one grace period.
@@ -374,15 +347,6 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
         reason,
         "The copy of the source cannot be passed to the FFmpeg that encodes it: "
             + failure.getMessage());
-  }
-
-  @Override
-  public void discardRemainingOutput() {
-    try {
-      encode.getInputStream().transferTo(OutputStream.nullOutputStream());
-    } catch (IOException _) {
-      // Nothing read after the attempt's outcome was decided matters.
-    }
   }
 
   @Override

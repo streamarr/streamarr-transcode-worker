@@ -659,7 +659,7 @@ public final class Producer {
 
   private void watchForStall() {
     if (watchdog.awaitStall()) {
-      tryFailWithProcessEnded(new Failed(ProducerFailure.ENCODER_STALLED, stallDetail()));
+      failWithProcessEndedUnlessDecided(new Failed(ProducerFailure.ENCODER_STALLED, stallDetail()));
     }
   }
 
@@ -710,13 +710,13 @@ public final class Producer {
         switch (ending) {
           case EndOfOutput() -> this::settleCompleteOutputOnceAccepted;
           case EndOfOutputWithFailedExit(var failure) -> () -> settleUnlessDecided(failure);
-          case EndOfOutputWithoutExit() -> () -> tryFailWithProcessEnded(notExited());
+          case EndOfOutputWithoutExit() -> () -> failWithProcessEndedUnlessDecided(notExited());
           case AdvertisedEnd() -> this::completeAtAdvertisedEnd;
           case TruncatedOutput(var failure) -> () -> settleTruncatedOutputAtExit(failure);
           case MissingMovie(var failure) -> () -> settleMissingMovieAtExit(failure);
           case UnsizedBox(var failure) -> () -> settleUnsizedBoxAtExit(failure);
           case Abandoned(var failure) -> () -> abandon(failure);
-          case Decided() -> ffmpeg::discardRemainingOutput;
+          case Decided() -> () -> {};
         };
     conclusion.run();
   }
@@ -769,7 +769,7 @@ public final class Producer {
     }
 
     if (!ffmpeg.tryAwaitExitWithinGracePeriod()) {
-      tryFailWithProcessEnded(truncation);
+      failWithProcessEndedUnlessDecided(truncation);
       return;
     }
 
@@ -858,13 +858,9 @@ public final class Producer {
   // The segment already in delivery is complete, so the reader lets it finish before it ends a
   // failed attempt; a stop or another failure decided meanwhile takes over instead.
   private void abandon(Failed failure) {
-    if (!tryAwaitAcceptanceOfDeliveryInFlight() || !tryDecide()) {
-      ffmpeg.discardRemainingOutput();
-      return;
+    if (tryAwaitAcceptanceOfDeliveryInFlight()) {
+      failWithProcessEndedUnlessDecided(failure);
     }
-
-    ffmpeg.endForcibly();
-    settle(failure);
   }
 
   // False when the attempt was decided while the delivery awaited acceptance.
@@ -876,14 +872,12 @@ public final class Producer {
   private void failReaderUnexpectedly(Thread readerThread, Throwable error) {
     logUnexpectedFailure(readerThread, error);
     discardHeldFragments();
-    if (!tryFailWithProcessEnded(unexpected(error))) {
-      ffmpeg.discardRemainingOutput();
-    }
+    failWithProcessEndedUnlessDecided(unexpected(error));
   }
 
   private void failWatchdogUnexpectedly(Thread watchdogThread, Throwable error) {
     logUnexpectedFailure(watchdogThread, error);
-    tryFailWithProcessEnded(unexpected(error));
+    failWithProcessEndedUnlessDecided(unexpected(error));
   }
 
   // The stop is already recorded, so it still settles.
@@ -907,15 +901,14 @@ public final class Producer {
   }
 
   // The failure is complete, so nothing that FFmpeg writes as it ends could add to it.
-  private boolean tryFailWithProcessEnded(Failed failure) {
+  private void failWithProcessEndedUnlessDecided(Failed failure) {
     if (!tryDecide()) {
-      return false;
+      return;
     }
 
     cancelDeliveryInFlight();
     ffmpeg.endForcibly();
     settle(failure);
-    return true;
   }
 
   private ReadingEnding readAndDeliver() {

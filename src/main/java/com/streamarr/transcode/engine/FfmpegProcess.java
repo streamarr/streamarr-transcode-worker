@@ -11,8 +11,9 @@ import lombok.Builder;
 import lombok.NonNull;
 
 /**
- * One job attempt's FFmpeg. The producer asks it to quit or to terminate and destroys it once it
- * outlives the grace period, because a hung FFmpeg can ignore termination. Its error output is
+ * One job attempt's FFmpeg. The producer destroys it once the attempt uses nothing more that it
+ * writes. Only at the advertised end does the producer first ask it to terminate and give it the
+ * grace period, because the attempt then uses what FFmpeg writes as it ends. Its error output is
  * drained throughout, so that a non-zero exit can be explained.
  */
 sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses {
@@ -77,24 +78,12 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
   /** The fragmented MP4 that the attempt writes. */
   InputStream output();
 
-  void requestQuit();
-
   /**
    * Sends FFmpeg SIGTERM. When FFmpeg's process has a handle, the error output that carries the
    * framecrc stays open until FFmpeg exits, so the drain holds what FFmpeg writes there as it ends.
    * A process without a handle gets {@link Process#destroy}, which also closes that error output.
    */
   void requestTermination();
-
-  /** Waits for FFmpeg to exit; an interrupt of the waiting thread destroys FFmpeg at once. */
-  void awaitExitEndingItOnInterrupt();
-
-  /** Waits for FFmpeg to exit within the grace period, and destroys it when it has not. */
-  default void awaitExitWithinGracePeriod() {
-    if (!tryAwaitExitWithinGracePeriod()) {
-      endForcibly();
-    }
-  }
 
   /** False when FFmpeg has not exited within the grace period, or an interrupt ended the wait. */
   boolean tryAwaitExitWithinGracePeriod();
@@ -108,9 +97,6 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
    * exit.
    */
   Optional<Failed> failureAtExit();
-
-  /** Reads FFmpeg's output to the end, which lets FFmpeg flush its last fragment and exit. */
-  void discardRemainingOutput();
 
   /**
    * What the exited FFmpeg read of the chosen source streams, from the framecrc that the FFmpeg

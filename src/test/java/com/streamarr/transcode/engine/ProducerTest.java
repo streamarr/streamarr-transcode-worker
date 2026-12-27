@@ -743,8 +743,7 @@ class ProducerTest {
         ScriptedProcess.builder()
             .output(bytes)
             .pauseAfter(bytes.length)
-            .exitTiming(ExitTiming.AT_QUIT)
-            .resumesOnQuit(true)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
     var producer = producerEndingAtTwelveSeconds(process, recording).start();
 
@@ -766,7 +765,7 @@ class ProducerTest {
     var process =
         ScriptedProcess.builder()
             .output(bytesOf(recording.file()))
-            .exitTiming(ExitTiming.AT_QUIT)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
     sink.holding(2);
     var producer = producerEndingAtTwelveSeconds(process, recording).start();
@@ -806,7 +805,7 @@ class ProducerTest {
     var process =
         ScriptedProcess.builder()
             .output(bytesOf(recording.file()))
-            .exitTiming(ExitTiming.AT_QUIT)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
     sink.holding(2);
     var producer = producerEndingAtTwelveSeconds(process, recording).start();

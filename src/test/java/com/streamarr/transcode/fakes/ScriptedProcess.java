@@ -131,8 +131,6 @@ public final class ScriptedProcess extends Process {
   private long countedAtNanos;
   private long lastReadCountedAtNanos;
   private long killedAtNanos;
-  private boolean quitArrivedWhilePausedBySignal;
-  private boolean quitPendingUntilResumed;
   private boolean terminationPendingUntilResumed;
   private volatile Thread reader;
 
@@ -197,36 +195,26 @@ public final class ScriptedProcess extends Process {
   }
 
   /**
-   * Stops the process as SIGSTOP does: it writes nothing, and takes neither a {@code q} nor a
-   * termination, until {@link #resumeBySignal}.
+   * Stops the process as SIGSTOP does: it writes nothing, and takes no termination, until {@link
+   * #resumeBySignal}. A kill still ends it.
    */
   public synchronized void pauseBySignal() {
     pausedBySignal = true;
     notifyAll();
   }
 
-  /**
-   * Continues the process as SIGCONT does, and acts on a termination or a {@code q} that arrived
-   * meanwhile.
-   */
+  /** Continues the process as SIGCONT does, and acts on a termination that arrived meanwhile. */
   public void resumeBySignal() {
     boolean terminate;
-    boolean quit;
     synchronized (this) {
       pausedBySignal = false;
       terminate = terminationPendingUntilResumed;
       terminationPendingUntilResumed = false;
-      quit = quitPendingUntilResumed;
-      quitPendingUntilResumed = false;
       notifyAll();
     }
 
     if (terminate) {
       terminate();
-    }
-
-    if (quit) {
-      quit();
     }
   }
 
@@ -251,11 +239,6 @@ public final class ScriptedProcess extends Process {
     while (pausedBySignal) {
       wait();
     }
-  }
-
-  /** Whether {@code q} arrived while the process was stopped, when FFmpeg could not read it. */
-  public synchronized boolean quitArrivedWhilePausedBySignal() {
-    return quitArrivedWhilePausedBySignal;
   }
 
   /**
@@ -867,23 +850,11 @@ public final class ScriptedProcess extends Process {
         writing.unlock();
       }
 
-      if (value != 'q' || readsMediaFromStdin || deferQuitWhilePausedBySignal()) {
+      if (value != 'q' || readsMediaFromStdin) {
         return;
       }
 
       quit();
-    }
-
-    private boolean deferQuitWhilePausedBySignal() {
-      synchronized (ScriptedProcess.this) {
-        if (!pausedBySignal) {
-          return false;
-        }
-
-        quitArrivedWhilePausedBySignal = true;
-        quitPendingUntilResumed = true;
-        return true;
-      }
     }
 
     private void awaitRoom() throws IOException {

@@ -4,7 +4,6 @@ import com.streamarr.transcode.engine.AttemptOutcome.Failed;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -53,17 +52,6 @@ final class SingleFfmpegProcess implements FfmpegProcess {
     return process.getInputStream();
   }
 
-  @Override
-  public void requestQuit() {
-    try {
-      var input = process.getOutputStream();
-      input.write('q');
-      input.flush();
-    } catch (IOException _) {
-      // FFmpeg has already closed its input; the exit wait observes it ending.
-    }
-  }
-
   // Process.destroy closes the worker's end of FFmpeg's error output once it sends SIGTERM, which
   // loses what FFmpeg writes there as it ends: the framecrc records that its muxer still holds,
   // and its last diagnostics. The handle only sends the signal. Closing FFmpeg's input and output,
@@ -81,16 +69,6 @@ final class SingleFfmpegProcess implements FfmpegProcess {
       stream.close();
     } catch (IOException _) {
       // FFmpeg's exit, or the forced end after the grace period, ends the attempt either way.
-    }
-  }
-
-  @Override
-  public void awaitExitEndingItOnInterrupt() {
-    try {
-      process.waitFor();
-    } catch (InterruptedException _) {
-      Thread.currentThread().interrupt();
-      process.destroyForcibly();
     }
   }
 
@@ -118,15 +96,6 @@ final class SingleFfmpegProcess implements FfmpegProcess {
     }
 
     return Optional.of(errorOutput.exitFailure("FFmpeg", exitCode));
-  }
-
-  @Override
-  public void discardRemainingOutput() {
-    try {
-      process.getInputStream().transferTo(OutputStream.nullOutputStream());
-    } catch (IOException _) {
-      // Nothing read after the attempt's outcome was decided matters.
-    }
   }
 
   @Override
