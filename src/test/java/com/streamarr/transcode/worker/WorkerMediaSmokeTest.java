@@ -11010,8 +11010,7 @@ class WorkerMediaSmokeTest {
   // does, so FFmpeg waits in a read of the audio's input. By then the read has outlasted the stall
   // timeout as progress. From then on nothing counts as progress: the reports stop, and the
   // producer fails the attempt once FFmpeg has read nothing for the stall timeout, as it does for
-  // an FFmpeg that writes nothing. FFmpeg ignores the request to terminate while it waits in the
-  // read, so the producer destroys it after the grace period and then reports the failure.
+  // an FFmpeg that writes nothing.
   @ParameterizedTest(name = "{0}")
   @EnumSource(
       value = TranscodeMode.class,
@@ -11079,8 +11078,7 @@ class WorkerMediaSmokeTest {
   // does, so the encoding FFmpeg waits in a read of the audio's input. By then the read has
   // outlasted the stall timeout as progress. From then on nothing counts as progress: the reports
   // stop, and the producer fails the attempt once the encoding FFmpeg has read nothing for the
-  // stall timeout. An FFmpeg that waits in a read ignores the request to terminate, so the producer
-  // destroys both FFmpegs after the grace period and then reports the failure.
+  // stall timeout.
   @Test
   @DisplayName(
       "Should fail the attempt within the stall timeout of the source's last byte when the source"

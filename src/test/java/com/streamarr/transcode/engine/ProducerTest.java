@@ -703,7 +703,9 @@ class ProducerTest {
   @DisplayName(
       "Should deliver each media segment after the audio's end while FFmpeg's output continues when"
           + " the audio ends long before the video")
-  void shouldDeliverEachMediaSegmentAfterTheAudiosEndWhileFfmpegsOutputContinues(String file) {
+  void
+      shouldDeliverEachMediaSegmentAfterTheAudiosEndWhileFfmpegsOutputContinuesWhenTheAudioEndsLongBeforeTheVideo(
+          String file) {
     var recording = recording(file);
     // Inside segment 10's first fragment: the video has reached 60 s, a second past segment 8's end
     // and not yet past segment 9's, and the audio ended at 20 s.
@@ -735,8 +737,8 @@ class ProducerTest {
   }
 
   @Test
-  @DisplayName("Should finish and stop FFmpeg when the advertised end has been delivered")
-  void shouldFinishAndStopFfmpegWhenTheAdvertisedEndHasBeenDelivered() {
+  @DisplayName("Should complete and end FFmpeg when the advertised end has been delivered")
+  void shouldCompleteAndEndFfmpegWhenTheAdvertisedEndHasBeenDelivered() {
     var recording = recording("06-encode-audio-tail.fmp4");
     var bytes = bytesOf(recording.file());
     var process =
@@ -1425,8 +1427,11 @@ class ProducerTest {
   }
 
   @Test
-  @DisplayName("Should not fail the attempt as an encoder stall while the worker pauses FFmpeg")
-  void shouldNotFailTheAttemptAsAnEncoderStallWhileTheWorkerPausesFfmpeg() {
+  @DisplayName(
+      "Should not fail the attempt as an encoder stall when the worker pauses FFmpeg for longer than"
+          + " the stall timeout")
+  void
+      shouldNotFailTheAttemptAsAnEncoderStallWhenTheWorkerPausesFfmpegForLongerThanTheStallTimeout() {
     var recording = recording(ENCODED_RECORDING);
     var process =
         ScriptedProcess.builder()
@@ -4394,7 +4399,7 @@ class ProducerTest {
     var process = ScriptedProcess.builder().output(output).pauseAfter(output.length - 1).build();
     sink.holding(2);
     var producer = producerFor(process, recording).start();
-    awaiting().until(sink::isHolding);
+    sink.awaitHeldDelivery();
 
     producer.requestStop();
 
@@ -4420,7 +4425,7 @@ class ProducerTest {
             .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
     var producer = producerFor(process, recording).start();
-    awaiting().until(process::hasReadToEndOfOutput);
+    assertThat(process.exitAwaitedWithinABound()).succeedsWithin(OUTCOME_LIMIT);
     var stopping = Thread.ofVirtual().start(producer::stop);
     assertThat(process.killed()).succeedsWithin(OUTCOME_LIMIT);
 
@@ -4460,7 +4465,7 @@ class ProducerTest {
             .build();
     sink.holding(2);
     var producer = producerFor(process, recording).start();
-    awaiting().until(sink::isHolding);
+    sink.awaitHeldDelivery();
 
     var requesting = Thread.ofVirtual().start(producer::requestStop);
 
@@ -4512,11 +4517,6 @@ class ProducerTest {
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
   }
 
-  @Test
-  @DisplayName("Should keep the recorded failure when stopped before the failure settles")
-  void shouldKeepTheRecordedFailureWhenStoppedBeforeTheFailureSettles()
-      throws InterruptedException {
-    var recording = recording(ENCODED_RECORDING);
   @Test
   @DisplayName(
       "Should end FFmpeg and settle the stop only once the delivery in flight has ended when its"
@@ -4573,6 +4573,11 @@ class ProducerTest {
     throw new IllegalStateException("the cancellation broke");
   }
 
+  @Test
+  @DisplayName("Should keep the recorded failure when stopped before the failure settles")
+  void shouldKeepTheRecordedFailureWhenStoppedBeforeTheFailureSettles()
+      throws InterruptedException {
+    var recording = recording(ENCODED_RECORDING);
     var process =
         ScriptedProcess.builder()
             .output(bytesOf(ENCODED_RECORDING))
@@ -4581,7 +4586,7 @@ class ProducerTest {
             .build();
     sink.refusing(1);
     var producer = producerFor(process, recording).start();
-    awaiting().until(process::wasDestroyedForcibly);
+    assertThat(process.killed()).succeedsWithin(OUTCOME_LIMIT);
 
     var stopping = Thread.ofVirtual().start(producer::stop);
 
@@ -5031,7 +5036,7 @@ class ProducerTest {
     sink.holding(1);
     var producer = producerFor(process, recording).stallTimeout(Duration.ofMillis(200)).start();
 
-    awaiting().until(sink::wasCancelled);
+    assertThat(sink.cancellation()).succeedsWithin(OUTCOME_LIMIT);
 
     assertThat(process.isAlive()).isTrue();
     assertThat(process.killed()).succeedsWithin(OUTCOME_LIMIT);
@@ -5067,13 +5072,16 @@ class ProducerTest {
   }
 
   @Test
-  @DisplayName("Should not fail the attempt as an encoder stall while a segment awaits acceptance")
-  void shouldNotFailTheAttemptAsAnEncoderStallWhileASegmentAwaitsAcceptance() {
+  @DisplayName(
+      "Should not fail the attempt as an encoder stall when a segment awaits acceptance for longer"
+          + " than the stall timeout")
+  void
+      shouldNotFailTheAttemptAsAnEncoderStallWhenASegmentAwaitsAcceptanceForLongerThanTheStallTimeout() {
     var recording = recording(ENCODED_RECORDING);
     var process = ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
     sink.holding(1);
     var producer = producerFor(process, recording).stallTimeout(Duration.ofMillis(100)).start();
-    awaiting().until(sink::isHolding);
+    sink.awaitHeldDelivery();
 
     await()
         .during(Duration.ofMillis(500))
@@ -5098,7 +5106,7 @@ class ProducerTest {
             .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
     var producer = producerFor(process, recording).stallTimeout(Duration.ofMillis(100)).start();
-    awaiting().until(process::hasReadToEndOfOutput);
+    assertThat(process.exitAwaitedWithinABound()).succeedsWithin(OUTCOME_LIMIT);
 
     await()
         .during(Duration.ofMillis(500))
@@ -5193,7 +5201,7 @@ class ProducerTest {
             .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
     var producer = producerFor(process, recording).gracePeriod(Duration.ofMillis(200)).start();
-    awaiting().until(process::hasReadToEndOfOutput);
+    assertThat(process.exitAwaitedWithinABound()).succeedsWithin(OUTCOME_LIMIT);
 
     producer.requestStop();
 
@@ -5206,8 +5214,10 @@ class ProducerTest {
   }
 
   @Test
-  @DisplayName("Should not fail the attempt as an encoder stall once it is stopped")
-  void shouldNotFailTheAttemptAsAnEncoderStallOnceItIsStopped() {
+  @DisplayName(
+      "Should not fail the attempt as an encoder stall when it is stopped before the stall timeout"
+          + " passes")
+  void shouldNotFailTheAttemptAsAnEncoderStallWhenItIsStoppedBeforeTheStallTimeoutPasses() {
     var recording = recording(ENCODED_RECORDING);
     var process =
         ScriptedProcess.builder()
@@ -5229,8 +5239,9 @@ class ProducerTest {
   }
 
   @Test
-  @DisplayName("Should settle the stop only once FFmpeg has exited after a forced kill")
-  void shouldSettleTheStopOnlyOnceFfmpegHasExitedAfterAForcedKill() throws InterruptedException {
+  @DisplayName("Should settle the stop only once FFmpeg has exited when FFmpeg outlives its kill")
+  void shouldSettleTheStopOnlyOnceFfmpegHasExitedWhenFfmpegOutlivesItsKill()
+      throws InterruptedException {
     var recording = recording(ENCODED_RECORDING);
     var process =
         ScriptedProcess.builder()
@@ -5244,7 +5255,7 @@ class ProducerTest {
 
     var stopping = Thread.ofVirtual().start(producer::stop);
 
-    awaiting().until(process::wasDestroyedForcibly);
+    assertThat(process.killed()).succeedsWithin(OUTCOME_LIMIT);
     assertThat(stopping.join(Duration.ofMillis(200))).isFalse();
     assertThat(producer.outcome()).isNotDone();
     process.exit();
@@ -5314,7 +5325,7 @@ class ProducerTest {
     var process = ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
     sink.holding(recording.segments().size());
     var producer = producerFor(process, recording).start();
-    awaiting().until(sink::isHolding);
+    sink.awaitHeldDelivery();
 
     producer.stop();
     sink.release();

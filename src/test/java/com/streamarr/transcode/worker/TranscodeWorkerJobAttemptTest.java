@@ -622,8 +622,8 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
-      "Should run a job in the slot a stopped attempt freed while its FFmpeg has not exited yet")
-  void shouldRunAJobInTheSlotAStoppedAttemptFreedWhileItsFfmpegHasNotExitedYet() throws Exception {
+      "Should run a job in the slot a stopped attempt freed when its FFmpeg has not exited yet")
+  void shouldRunAJobInTheSlotAStoppedAttemptFreedWhenItsFfmpegHasNotExitedYet() throws Exception {
     var launcher =
         new ScriptedProcessLauncher(
             _ -> ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build());
@@ -650,9 +650,6 @@ class TranscodeWorkerJobAttemptTest {
               EventCase.JOB_ATTEMPT_STARTED,
               EventCase.JOB_ATTEMPT_STARTED);
       assertThat(launcher.hasLaunched(fromProto(next.getJobAttemptId()))).isTrue();
-      ending.exit();
-      processOf(launcher, running).exit();
-      processOf(launcher, next).exit();
     }
   }
 
@@ -783,8 +780,8 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
-      "Should run a copy in the place that a stopped copy freed while its FFmpeg has not exited yet")
-  void shouldRunACopyInThePlaceThatAStoppedCopyFreedWhileItsFfmpegHasNotExitedYet()
+      "Should run a copy in the place that a stopped copy freed when its FFmpeg has not exited yet")
+  void shouldRunACopyInThePlaceThatAStoppedCopyFreedWhenItsFfmpegHasNotExitedYet()
       throws Exception {
     var launcher =
         new ScriptedProcessLauncher(
@@ -807,8 +804,6 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(eventsOf(connection))
           .containsExactly(EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_STARTED);
       assertThat(launcher.hasLaunched(fromProto(next.getJobAttemptId()))).isTrue();
-      ending.exit();
-      processOf(launcher, next).exit();
     }
   }
 
@@ -2355,7 +2350,7 @@ class TranscodeWorkerJobAttemptTest {
       var connection = runtime.connection();
       startVariant(connection, job.build());
 
-      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_COMPLETED);
+      awaitStartAndEnd(connection, EventCase.JOB_ATTEMPT_COMPLETED);
       assertThat(process.isAlive()).isFalse();
       assertThat(uploadsOf(connection, job.build()))
           .extracting(upload -> upload.metadata().getSegmentName())
@@ -3727,7 +3722,7 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(process.killed()).succeedsWithin(EVENT_LIMIT);
       assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
       process.exit();
-      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_STOPPED);
+      awaitStartAndEnd(connection, EventCase.JOB_ATTEMPT_STOPPED);
     }
   }
 
@@ -3804,11 +3799,7 @@ class TranscodeWorkerJobAttemptTest {
       var connection = runtime.connection();
       connection.withholdAcknowledgements();
       startVariant(connection, job);
-      await()
-          .atMost(EVENT_LIMIT)
-          .until(() ->
-              connection.uploads().size() == 1
-                  && connection.uploads().getFirst().awaitsAcknowledgement());
+      connection.acknowledgeNextUploads(job.getJobAttemptId(), 0);
       var process = processOf(launcher, job);
 
       stopVariant(connection, job);
@@ -3960,7 +3951,7 @@ class TranscodeWorkerJobAttemptTest {
       var connection = runtime.connection();
       startVariant(connection, job);
 
-      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED);
+      awaitStartAndEnd(connection, EventCase.JOB_ATTEMPT_FAILED);
       assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_TRANSCODE_FAILED);
       assertThat(processOf(launcher, job).isAlive()).isFalse();
@@ -3990,7 +3981,7 @@ class TranscodeWorkerJobAttemptTest {
       var connection = runtime.connection();
       startVariant(connection, job);
 
-      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED);
+      awaitStartAndEnd(connection, EventCase.JOB_ATTEMPT_FAILED);
       assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_TRANSCODE_FAILED);
       assertThat(connection.uploads())
@@ -4097,7 +4088,7 @@ class TranscodeWorkerJobAttemptTest {
           .atMost(EVENT_LIMIT)
           .until(() -> eventsOf(connection).equals(List.of(EventCase.JOB_ATTEMPT_STARTED)));
       process.exit();
-      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_STOPPED);
+      awaitStartAndEnd(connection, EventCase.JOB_ATTEMPT_STOPPED);
     }
   }
 
@@ -4133,7 +4124,7 @@ class TranscodeWorkerJobAttemptTest {
           .atMost(EVENT_LIMIT)
           .until(() -> eventsOf(connection).equals(List.of(EventCase.JOB_ATTEMPT_STARTED)));
       process.exit();
-      awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED);
+      awaitStartAndEnd(connection, EventCase.JOB_ATTEMPT_FAILED);
       assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_TRANSCODE_FAILED);
     }
@@ -4228,14 +4219,15 @@ class TranscodeWorkerJobAttemptTest {
   // The worker ends FFmpeg, reports nothing while FFmpeg lives, and reports the stop once it has
   // exited.
   private static void assertStopReportedOnlyOnceFfmpegExits(
-      ScriptedWorkerRuntime.Connection connection, ScriptedProcess process) {
+      ScriptedWorkerRuntime.Connection connection, ScriptedProcess process)
+      throws InterruptedException {
     assertThat(process.killed()).succeedsWithin(EVENT_LIMIT);
     await()
         .during(Duration.ofMillis(200))
         .atMost(EVENT_LIMIT)
         .until(() -> eventsOf(connection).equals(List.of(EventCase.JOB_ATTEMPT_STARTED)));
     process.exit();
-    awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_STOPPED);
+    awaitStartAndEnd(connection, EventCase.JOB_ATTEMPT_STOPPED);
   }
 
   // The worker reports the job attempt failed as an invalid specification and never starts FFmpeg.
@@ -4271,8 +4263,22 @@ class TranscodeWorkerJobAttemptTest {
 
   private static EventCase awaitTerminalEvent(
       ScriptedWorkerRuntime.Connection connection, VariantJob job) {
-    promptly().until(() -> !terminalEventsOf(connection, job).isEmpty());
-    return terminalEventsOf(connection, job).getFirst();
+    try {
+      var jobAttemptId = Optional.of(job.getJobAttemptId());
+      return connection
+          .awaitEvent(event -> endedAttemptOf(event).equals(jobAttemptId))
+          .getEventCase();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError("interrupted while waiting for the end of a job attempt", e);
+    }
+  }
+
+  // Waits for the end of the one job attempt, which the worker reports after its start alone.
+  private static void awaitStartAndEnd(ScriptedWorkerRuntime.Connection connection, EventCase end)
+      throws InterruptedException {
+    connection.awaitEvent(event -> endedAttemptOf(event).isPresent());
+    assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED, end);
   }
 
   // How the worker reported the end of the job's attempt: completed, failed or stopped.

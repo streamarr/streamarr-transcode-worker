@@ -823,7 +823,7 @@ class TranscodeWorkerSegmentUploadLimitTest {
         var first = runtime.connection();
         first.withholdAcknowledgements();
         startVariant(first, job);
-        promptly().until(() -> first.uploadsAwaitingAcknowledgement() == 1);
+        first.acknowledgeNextUploads(job.getJobAttemptId(), 0);
         var upload = first.uploads().getFirst();
         upload.whenTheWorkerLearnsTheCallEnded(() -> {
           delivery.complete(Thread.currentThread());
