@@ -30,8 +30,8 @@ import lombok.NonNull;
  * ignores termination, as a hung FFmpeg does. A process that a signal stopped takes the termination
  * only once it continues. A forcible end, like SIGKILL, ends the output and exits with 137. A
  * process that lingers after it, as one that waits for a file on an unresponsive mount does, keeps
- * its output open and exits only when the test says so. A bounded wait for the exit can throw an
- * unchecked exception that the test supplies.
+ * its output open, takes no later signal and exits only when the test says so. A bounded wait for
+ * the exit can throw an unchecked exception that the test supplies.
  *
  * <p>Like the JDK's process on Unix, {@link #destroy()} and {@link #destroyForcibly()} also close
  * the process's standard input, output and error: a read of either output then fails with "Stream
@@ -519,7 +519,7 @@ public final class ScriptedProcess extends Process {
 
   private synchronized void terminate() {
     terminated = true;
-    if (ignoresTermination) {
+    if (ignoresTermination || destroyedForcibly) {
       return;
     }
 

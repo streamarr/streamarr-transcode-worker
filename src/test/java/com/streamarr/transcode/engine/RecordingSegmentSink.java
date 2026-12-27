@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -32,15 +33,17 @@ public final class RecordingSegmentSink implements SegmentSink {
   private final List<String> returnedNames = new CopyOnWriteArrayList<>();
   private final CountDownLatch release = new CountDownLatch(1);
   private final CountDownLatch held = new CountDownLatch(1);
+  private final CompletableFuture<Void> cancellation = new CompletableFuture<>();
   private volatile OptionalInt heldDelivery = OptionalInt.empty();
   private volatile OptionalInt refusedDelivery = OptionalInt.empty();
   private volatile OptionalInt failedDelivery = OptionalInt.empty();
   private volatile Error failure;
+  private volatile Runnable cancelling = () -> {};
   private volatile boolean cancelled;
   private volatile boolean holdsPastCancellation;
 
   /** Holds the delivery at this zero-based position, counting the initialization segment. */
-  RecordingSegmentSink holding(int delivery) {
+  public RecordingSegmentSink holding(int delivery) {
     heldDelivery = OptionalInt.of(delivery);
     return this;
   }
@@ -67,11 +70,26 @@ public final class RecordingSegmentSink implements SegmentSink {
     return holding(delivery);
   }
 
+  /**
+   * Runs this action when the producer cancels the held delivery, on the thread that cancels it.
+   * While the action blocks, and once it throws, the delivery stays held.
+   */
+  public RecordingSegmentSink cancellingWith(Runnable action) {
+    cancelling = action;
+    return this;
+  }
+
+  /** Completes once the producer cancels the held delivery, before the delivery ends. */
+  public CompletableFuture<Void> cancellation() {
+    return cancellation.copy();
+  }
+
   boolean isHolding() {
     return held.getCount() == 0 && release.getCount() > 0;
   }
 
-  void awaitHeldDelivery() {
+  /** Waits until the sink holds the delivery. */
+  public void awaitHeldDelivery() {
     try {
       if (!held.await(HOLD_LIMIT_SECONDS, TimeUnit.SECONDS)) {
         throw new AssertionError("the delivery was never held");
@@ -155,6 +173,8 @@ public final class RecordingSegmentSink implements SegmentSink {
 
   private void noteCancellation() {
     cancelled = true;
+    cancellation.complete(null);
+    cancelling.run();
   }
 
   private void awaitRelease() {

@@ -50,6 +50,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -366,6 +367,53 @@ class ProducerRpuMovingPipeTest {
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
     assertBothFfmpegsAndTheTransferHaveEnded(copy, encode);
+  }
+
+  // The stop decides the attempt. While its cancellation of the delivery still runs, the encoding
+  // FFmpeg writes on, as a killed one can that waits for a file on a mount that hangs.
+  @Test
+  @DisplayName(
+      "Should stop reading FFmpeg's output before its end when stopped while the cancellation of"
+          + " the delivery in flight still runs")
+  void
+      shouldStopReadingFfmpegsOutputBeforeItsEndWhenStoppedWhileTheCancellationOfTheDeliveryInFlightStillRuns()
+          throws InterruptedException {
+    var copy =
+        ScriptedProcess.builder()
+            .output(COPIED_SOURCE)
+            .pauseAfter(COPIED_SOURCE.length / 2)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var encode =
+        encodingFfmpeg()
+            .pauseAfter(insideTheFirstMediaSegment())
+            .lingersAfterKill(true)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var cancellationMayEnd = new Semaphore(0);
+    sink.holding(0).cancellingWith(cancellationMayEnd::acquireUninterruptibly);
+    var producer = producerOf(copy, encode).start();
+    sink.awaitHeldDelivery();
+    assertThat(encode.pauseReached()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+
+    try {
+      assertThat(sink.cancellation()).succeedsWithin(OUTCOME_LIMIT);
+      encode.resume();
+      assertThat(encode.reader().orElseThrow().join(OUTCOME_LIMIT)).as("the reader ended").isTrue();
+      assertThat(encode.hasReadToEndOfOutput()).isFalse();
+      assertThat(producer.outcome()).isNotDone();
+    } finally {
+      cancellationMayEnd.release();
+      encode.exit();
+    }
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+  }
+
+  private static int insideTheFirstMediaSegment() {
+    return recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
   }
 
   // The transfer is the only reader of the copy.
