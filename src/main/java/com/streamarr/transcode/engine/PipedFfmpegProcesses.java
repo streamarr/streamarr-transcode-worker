@@ -25,10 +25,10 @@ import lombok.extern.slf4j.Slf4j;
  * itself. The copying FFmpeg also writes the framecrc of the copy's video packets to a {@link
  * VideoTimingChannel}, from which the mover restores each video sample's duration. The encoding
  * FFmpeg writes the attempt's output and the framecrc of the source's streams. It reads the
- * source's audio up to the source's end whatever happens to the copy, so a stop, a copy that the
- * mover refuses or that ends inside a unit, a copying FFmpeg that exits with an error after a copy
- * of whole units, a failed read of the copy and a transfer that fails unexpectedly terminate it. A
- * stop also asks the copying FFmpeg to quit; termination and destruction end both.
+ * source's audio up to the source's end whatever happens to the copy, so a copy that the mover
+ * refuses or that ends inside a unit, a copying FFmpeg that exits with an error after a copy of
+ * whole units, a failed read of the copy and a transfer that fails unexpectedly terminate it. The
+ * producer's termination and destruction end both.
  */
 @Slf4j
 final class PipedFfmpegProcesses implements FfmpegProcess {

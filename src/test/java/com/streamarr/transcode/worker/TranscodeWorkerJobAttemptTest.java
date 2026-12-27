@@ -420,8 +420,8 @@ class TranscodeWorkerJobAttemptTest {
   }
 
   @Test
-  @DisplayName("Should ask FFmpeg to quit when the worker cannot report that the attempt started")
-  void shouldAskFfmpegToQuitWhenTheWorkerCannotReportThatTheAttemptStarted() throws Exception {
+  @DisplayName("Should end FFmpeg when the worker cannot report that the attempt started")
+  void shouldEndFfmpegWhenTheWorkerCannotReportThatTheAttemptStarted() throws Exception {
     var launcher = ScriptedProcessLauncher.running();
     var job = variantJobBuilder().build();
 
@@ -433,9 +433,7 @@ class TranscodeWorkerJobAttemptTest {
 
       startVariant(connection, job);
 
-      var process = processOf(launcher, job);
-      assertThat(process.isAlive()).isFalse();
-      assertThat(process.stdinText()).isEqualTo("q");
+      assertThat(processOf(launcher, job).isAlive()).isFalse();
       assertThat(eventsOf(connection)).isEmpty();
     }
   }
@@ -624,13 +622,11 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
-      "Should run a job in the slot a stopped attempt freed while its FFmpeg is still quitting")
-  void shouldRunAJobInTheSlotAStoppedAttemptFreedWhileItsFfmpegIsStillQuitting() throws Exception {
+      "Should run a job in the slot a stopped attempt freed while its FFmpeg has not exited yet")
+  void shouldRunAJobInTheSlotAStoppedAttemptFreedWhileItsFfmpegHasNotExitedYet() throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(_ ->
-            ScriptedProcessLauncher.runningProcessBuilder()
-                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                .build());
+        new ScriptedProcessLauncher(
+            _ -> ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build());
     var stopped = encodeJobBuilder().build();
     var running = encodeJobBuilder().build();
     var next = encodeJobBuilder().build();
@@ -640,20 +636,20 @@ class TranscodeWorkerJobAttemptTest {
       var connection = runtime.connection();
       startVariant(connection, stopped);
       startVariant(connection, running);
-      var quitting = processOf(launcher, stopped);
+      var ending = processOf(launcher, stopped);
       stopVariant(connection, stopped);
-      await().atMost(EVENT_LIMIT).until(() -> quitting.stdinText().equals("q"));
+      assertThat(ending.killed()).succeedsWithin(EVENT_LIMIT);
 
       startVariant(connection, next);
 
-      assertThat(quitting.isAlive()).isTrue();
+      assertThat(ending.isAlive()).isTrue();
       assertThat(eventsOf(connection))
           .containsExactly(
               EventCase.JOB_ATTEMPT_STARTED,
               EventCase.JOB_ATTEMPT_STARTED,
               EventCase.JOB_ATTEMPT_STARTED);
       assertThat(launcher.hasLaunched(fromProto(next.getJobAttemptId()))).isTrue();
-      quitting.exit();
+      ending.exit();
       processOf(launcher, running).exit();
       processOf(launcher, next).exit();
     }
@@ -670,6 +666,7 @@ class TranscodeWorkerJobAttemptTest {
         new ScriptedProcessLauncher(_ ->
             ScriptedProcess.builder()
                 .output(Arrays.copyOf(output, endOfFragment(output, firstFragmentOfSegment1 + 2)))
+                .lingersAfterKill(true)
                 .exitTiming(ExitTiming.WHEN_TEST_EXITS)
                 .build());
     var started = new ArrayList<VariantJob>();
@@ -784,14 +781,12 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
-      "Should run a copy in the place that a stopped copy freed while its FFmpeg is still quitting")
-  void shouldRunACopyInThePlaceThatAStoppedCopyFreedWhileItsFfmpegIsStillQuitting()
+      "Should run a copy in the place that a stopped copy freed while its FFmpeg has not exited yet")
+  void shouldRunACopyInThePlaceThatAStoppedCopyFreedWhileItsFfmpegHasNotExitedYet()
       throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(_ ->
-            ScriptedProcessLauncher.runningProcessBuilder()
-                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                .build());
+        new ScriptedProcessLauncher(
+            _ -> ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build());
     var stopped = variantJobBuilder().build();
     var next = variantJobBuilder().build();
 
@@ -799,17 +794,17 @@ class TranscodeWorkerJobAttemptTest {
       worker.start("localhost", 1);
       var connection = runtime.connection();
       startVariant(connection, stopped);
-      var quitting = processOf(launcher, stopped);
+      var ending = processOf(launcher, stopped);
       stopVariant(connection, stopped);
-      await().atMost(EVENT_LIMIT).until(() -> quitting.stdinText().equals("q"));
+      assertThat(ending.killed()).succeedsWithin(EVENT_LIMIT);
 
       startVariant(connection, next);
 
-      assertThat(quitting.isAlive()).isTrue();
+      assertThat(ending.isAlive()).isTrue();
       assertThat(eventsOf(connection))
           .containsExactly(EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_STARTED);
       assertThat(launcher.hasLaunched(fromProto(next.getJobAttemptId()))).isTrue();
-      quitting.exit();
+      ending.exit();
       processOf(launcher, next).exit();
     }
   }
@@ -2332,8 +2327,7 @@ class TranscodeWorkerJobAttemptTest {
         ScriptedProcess.builder()
             .output(bytes)
             .pauseAfter(bytes.length)
-            .exitTiming(ExitTiming.AT_QUIT)
-            .resumesOnQuit(true)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .stderr(
                 """
                 Stream mapping:
@@ -3713,10 +3707,8 @@ class TranscodeWorkerJobAttemptTest {
   void shouldReturnToTheControlStreamAndReportTheStopOnlyAfterFfmpegHasExitedWhenStopped()
       throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(_ ->
-            ScriptedProcessLauncher.runningProcessBuilder()
-                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                .build());
+        new ScriptedProcessLauncher(
+            _ -> ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -3728,11 +3720,10 @@ class TranscodeWorkerJobAttemptTest {
       stopVariant(connection, job);
 
       assertThat(process.isAlive()).isTrue();
-      await().atMost(EVENT_LIMIT).until(() -> process.stdinText().equals("q"));
+      assertThat(process.killed()).succeedsWithin(EVENT_LIMIT);
       assertThat(eventsOf(connection)).containsExactly(EventCase.JOB_ATTEMPT_STARTED);
       process.exit();
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_STOPPED);
-      assertThat(process.wasDestroyedForcibly()).isFalse();
     }
   }
 
@@ -3740,10 +3731,8 @@ class TranscodeWorkerJobAttemptTest {
   @DisplayName("Should wait for a stopping FFmpeg to exit when the worker closes")
   void shouldWaitForAStoppingFfmpegToExitWhenTheWorkerCloses() throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(_ ->
-            ScriptedProcessLauncher.runningProcessBuilder()
-                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                .build());
+        new ScriptedProcessLauncher(
+            _ -> ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -3752,23 +3741,23 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(connection, job);
       var process = processOf(launcher, job);
       stopVariant(connection, job);
-      await().atMost(EVENT_LIMIT).until(() -> process.stdinText().equals("q"));
+      assertThat(process.killed()).succeedsWithin(EVENT_LIMIT);
 
       var closing = CompletableFuture.runAsync(worker::close);
 
       await().during(Duration.ofMillis(200)).atMost(EVENT_LIMIT).until(() -> !closing.isDone());
       process.exit();
       assertThat(closing).succeedsWithin(EVENT_LIMIT);
-      assertThat(process.wasDestroyedForcibly()).isFalse();
     }
   }
 
   @Test
   @DisplayName(
-      "Should let FFmpeg exit and send no further upload message when stopped while an upload"
-          + " awaits readiness")
-  void shouldLetFfmpegExitAndSendNoFurtherUploadMessageWhenStoppedWhileAnUploadAwaitsReadiness()
-      throws Exception {
+      "Should report the stop once FFmpeg has exited and send no further upload message when"
+          + " stopped while an upload awaits readiness")
+  void
+      shouldReportTheStopOnceFfmpegHasExitedAndSendNoFurtherUploadMessageWhenStoppedWhileAnUploadAwaitsReadiness()
+          throws Exception {
     var launcher = writingUntilTheTestExits();
     var job = variantJobBuilder().build();
 
@@ -3791,16 +3780,14 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(connection.uploads())
           .singleElement()
           .satisfies(upload -> assertThat(upload.endsCancelled()).isTrue());
-      assertThat(process.hasReadToEndOfOutput()).isTrue();
-      assertThat(process.wasDestroyedForcibly()).isFalse();
     }
   }
 
   @Test
   @DisplayName(
-      "Should let FFmpeg exit and report the stop when stopped while an upload awaits"
+      "Should report the stop once FFmpeg has exited when stopped while an upload awaits"
           + " acknowledgement")
-  void shouldLetFfmpegExitAndReportTheStopWhenStoppedWhileAnUploadAwaitsAcknowledgement()
+  void shouldReportTheStopOnceFfmpegHasExitedWhenStoppedWhileAnUploadAwaitsAcknowledgement()
       throws Exception {
     var launcher = writingUntilTheTestExits();
     var job = variantJobBuilder().build();
@@ -3823,8 +3810,6 @@ class TranscodeWorkerJobAttemptTest {
       assertThat(connection.uploads())
           .singleElement()
           .satisfies(upload -> assertThat(upload.endsCancelled()).isTrue());
-      assertThat(process.hasReadToEndOfOutput()).isTrue();
-      assertThat(process.wasDestroyedForcibly()).isFalse();
     }
   }
 
@@ -4042,10 +4027,8 @@ class TranscodeWorkerJobAttemptTest {
       "Should report the stop to its own session and not to the next when the worker reconnects")
   void shouldReportTheStopToItsOwnSessionAndNotToTheNextWhenTheWorkerReconnects() throws Exception {
     var launcher =
-        new ScriptedProcessLauncher(_ ->
-            ScriptedProcessLauncher.runningProcessBuilder()
-                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-                .build());
+        new ScriptedProcessLauncher(
+            _ -> ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build());
     var job = variantJobBuilder().build();
 
     try (var worker = worker(launcher)) {
@@ -4054,7 +4037,7 @@ class TranscodeWorkerJobAttemptTest {
       startVariant(firstSession, job);
       var process = processOf(launcher, job);
       stopVariant(firstSession, job);
-      await().atMost(EVENT_LIMIT).until(() -> process.stdinText().equals("q"));
+      assertThat(process.killed()).succeedsWithin(EVENT_LIMIT);
       var closing = CompletableFuture.runAsync(worker::close);
       process.exit();
       assertThat(closing).succeedsWithin(EVENT_LIMIT);
@@ -4063,7 +4046,6 @@ class TranscodeWorkerJobAttemptTest {
       var nextSession = runtime.connection();
       nextSession.registration();
 
-      assertThat(process.wasDestroyedForcibly()).isFalse();
       assertThat(eventsOf(firstSession))
           .containsExactly(EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_STOPPED);
       assertThat(eventsOf(nextSession)).isEmpty();
@@ -4072,8 +4054,10 @@ class TranscodeWorkerJobAttemptTest {
 
   @Test
   @DisplayName(
-      "Should report the stop without a forced kill when FFmpeg's output breaks after the stop")
-  void shouldReportTheStopWithoutAForcedKillWhenFfmpegsOutputBreaksAfterTheStop() throws Exception {
+      "Should report only the stop once FFmpeg has exited when FFmpeg's output breaks after the"
+          + " stop")
+  void shouldReportOnlyTheStopOnceFfmpegHasExitedWhenFfmpegsOutputBreaksAfterTheStop()
+      throws Exception {
     var failureOffset = recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
     var launcher =
         new ScriptedProcessLauncher(_ ->
@@ -4081,6 +4065,7 @@ class TranscodeWorkerJobAttemptTest {
                 .output(bytesOf(ENCODED_RECORDING))
                 .pauseAfter(failureOffset)
                 .failReadAfter(failureOffset)
+                .lingersAfterKill(true)
                 .exitTiming(ExitTiming.WHEN_TEST_EXITS)
                 .build());
     var job = variantJobBuilder().build();
@@ -4092,7 +4077,7 @@ class TranscodeWorkerJobAttemptTest {
       var process = processOf(launcher, job);
       assertThat(process.pauseReached()).succeedsWithin(EVENT_LIMIT);
       stopVariant(connection, job);
-      promptly().until(() -> process.stdinText().equals("q"));
+      assertThat(process.killed()).succeedsWithin(EVENT_LIMIT);
 
       process.resume();
 
@@ -4102,15 +4087,14 @@ class TranscodeWorkerJobAttemptTest {
           .until(() -> eventsOf(connection).equals(List.of(EventCase.JOB_ATTEMPT_STARTED)));
       process.exit();
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_STOPPED);
-      assertThat(process.wasDestroyedForcibly()).isFalse();
     }
   }
 
   @Test
   @DisplayName(
-      "Should report the recorded failure without asking FFmpeg to quit when stopped before the"
-          + " failure settles")
-  void shouldReportTheRecordedFailureWithoutAskingFfmpegToQuitWhenStoppedBeforeTheFailureSettles()
+      "Should report the recorded failure once FFmpeg has exited when stopped before the failure"
+          + " settles")
+  void shouldReportTheRecordedFailureOnceFfmpegHasExitedWhenStoppedBeforeTheFailureSettles()
       throws Exception {
     var failureOffset = recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
     var launcher =
@@ -4128,7 +4112,7 @@ class TranscodeWorkerJobAttemptTest {
       var connection = runtime.connection();
       startVariant(connection, job);
       var process = processOf(launcher, job);
-      promptly().until(process::wasDestroyedForcibly);
+      assertThat(process.killed()).succeedsWithin(EVENT_LIMIT);
 
       stopVariant(connection, job);
 
@@ -4140,17 +4124,13 @@ class TranscodeWorkerJobAttemptTest {
       awaitEvents(connection, EventCase.JOB_ATTEMPT_STARTED, EventCase.JOB_ATTEMPT_FAILED);
       assertThat(lastEvent(connection).getJobAttemptFailed().getFailure())
           .isEqualTo(JobAttemptFailure.JOB_ATTEMPT_FAILURE_TRANSCODE_FAILED);
-      assertThat(process.stdinText()).isEmpty();
     }
   }
 
   @Test
-  @DisplayName(
-      "Should report once as whichever the producer recorded first when a stop races a failure")
-  void shouldReportOnceAsWhicheverTheProducerRecordedFirstWhenAStopRacesAFailure()
-      throws Exception {
-    // FFmpeg's output breaks at this offset once the test lets the reader past its pause, and
-    // FFmpeg exits when asked to quit.
+  @DisplayName("Should report either the stop or the failure once when a stop races a failure")
+  void shouldReportEitherTheStopOrTheFailureOnceWhenAStopRacesAFailure() throws Exception {
+    // FFmpeg's output breaks at this offset once the test lets the reader past its pause.
     var failureOffset = recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
     var launcher =
         new ScriptedProcessLauncher(_ ->
@@ -4158,7 +4138,7 @@ class TranscodeWorkerJobAttemptTest {
                 .output(bytesOf(ENCODED_RECORDING))
                 .pauseAfter(failureOffset)
                 .failReadAfter(failureOffset)
-                .exitTiming(ExitTiming.AT_QUIT)
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
                 .build());
     var jobs = new ArrayList<VariantJob>();
 
@@ -4178,10 +4158,8 @@ class TranscodeWorkerJobAttemptTest {
         stopVariant(connection, job);
 
         assertThat(failing.join(EVENT_LIMIT)).isTrue();
-        var reported = awaitTerminalEvent(connection, job);
-        assertThat(reported == EventCase.JOB_ATTEMPT_STOPPED)
-            .as("the stop was recorded first, so it asked FFmpeg to quit")
-            .isEqualTo(process.stdinText().equals("q"));
+        assertThat(awaitTerminalEvent(connection, job))
+            .isIn(EventCase.JOB_ATTEMPT_STOPPED, EventCase.JOB_ATTEMPT_FAILED);
       }
 
       assertThat(jobs).allSatisfy(job -> assertThat(terminalEventsOf(connection, job)).hasSize(1));
@@ -4195,17 +4173,14 @@ class TranscodeWorkerJobAttemptTest {
   }
 
   @Test
-  @DisplayName(
-      "Should report the stop and let FFmpeg quit when the stop arrives while the first upload"
-          + " opens")
-  void shouldReportTheStopAndLetFfmpegQuitWhenTheStopArrivesWhileTheFirstUploadOpens()
-      throws Exception {
-    // FFmpeg writes at once and exits only when asked to quit, so every attempt ends in its stop.
+  @DisplayName("Should report only the stop when the stop arrives while the first upload opens")
+  void shouldReportOnlyTheStopWhenTheStopArrivesWhileTheFirstUploadOpens() throws Exception {
+    // FFmpeg writes at once and runs until it is ended, so every attempt ends in its stop.
     var launcher =
         new ScriptedProcessLauncher(_ ->
             ScriptedProcess.builder()
                 .output(bytesOf(ENCODED_RECORDING))
-                .exitTiming(ExitTiming.AT_QUIT)
+                .exitTiming(ExitTiming.WHEN_TEST_EXITS)
                 .build());
     var jobs = new ArrayList<VariantJob>();
 
@@ -4221,29 +4196,28 @@ class TranscodeWorkerJobAttemptTest {
       }
 
       assertThat(jobs)
-          .allSatisfy(job -> {
-            assertThat(terminalEventsOf(connection, job))
-                .containsExactly(EventCase.JOB_ATTEMPT_STOPPED);
-            assertThat(processOf(launcher, job).wasDestroyedForcibly()).isFalse();
-          });
+          .allSatisfy(job ->
+              assertThat(terminalEventsOf(connection, job))
+                  .containsExactly(EventCase.JOB_ATTEMPT_STOPPED));
     }
   }
 
-  // FFmpeg that writes the recording at once and exits only when the test lets it.
+  // FFmpeg that writes the recording at once and exits only when the test lets it, also after it
+  // was killed.
   private static ScriptedProcessLauncher writingUntilTheTestExits() {
     return new ScriptedProcessLauncher(_ ->
         ScriptedProcess.builder()
             .output(bytesOf(ENCODED_RECORDING))
+            .lingersAfterKill(true)
             .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build());
   }
 
-  // The worker asks FFmpeg to quit, reports nothing while FFmpeg lives, and reports the stop once
-  // it
-  // has exited.
+  // The worker ends FFmpeg, reports nothing while FFmpeg lives, and reports the stop once it has
+  // exited.
   private static void assertStopReportedOnlyOnceFfmpegExits(
       ScriptedWorkerRuntime.Connection connection, ScriptedProcess process) {
-    promptly().until(() -> process.stdinText().equals("q"));
+    assertThat(process.killed()).succeedsWithin(EVENT_LIMIT);
     await()
         .during(Duration.ofMillis(200))
         .atMost(EVENT_LIMIT)

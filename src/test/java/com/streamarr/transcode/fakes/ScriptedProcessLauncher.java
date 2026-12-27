@@ -43,14 +43,14 @@ public final class ScriptedProcessLauncher implements ProcessLauncher {
     return new ScriptedProcessLauncher(script);
   }
 
-  /** FFmpeg that writes nothing until it is asked to quit, and then exits cleanly. */
+  /** FFmpeg that writes nothing and runs until the worker ends it. */
   public static ScriptedProcessLauncher running() {
     return new ScriptedProcessLauncher(_ -> runningProcessBuilder().build());
   }
 
   /**
-   * FFmpeg that writes nothing until it is asked to quit, and then exits cleanly, but for a read
-   * check, which reads a keyframe at its seek position and shows its picture.
+   * FFmpeg that writes nothing and runs until the worker ends it, but for a read check, which reads
+   * a keyframe at its seek position and shows its picture.
    */
   public static ScriptedProcessLauncher runningFromAKeyframeAtEachSeek() {
     return forCommands((command, _) ->
@@ -65,13 +65,12 @@ public final class ScriptedProcessLauncher implements ProcessLauncher {
         _ -> ScriptedProcess.builder().output(FfmpegRecordings.bytesOf(recording)).build());
   }
 
-  /** A process that holds its whole output back until {@code q} arrives, then exits cleanly. */
+  /** A process that holds its whole output back and runs until the worker or the test ends it. */
   public static ScriptedProcess.ScriptedProcessBuilder runningProcessBuilder() {
     return ScriptedProcess.builder()
         .output(FfmpegRecordings.bytesOf(ENCODED_RECORDING))
         .pauseAfter(0)
-        .resumesOnQuit(true)
-        .exitTiming(ExitTiming.AT_QUIT);
+        .exitTiming(ExitTiming.WHEN_TEST_EXITS);
   }
 
   @Override

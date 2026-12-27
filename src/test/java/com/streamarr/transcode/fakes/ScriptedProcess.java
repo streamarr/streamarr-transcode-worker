@@ -28,9 +28,10 @@ import lombok.NonNull;
  * process exits at the end of its output, at launch, on {@code q}, or when the test says so. A
  * termination, like SIGTERM, ends the output where it stands and exits with 143 unless the process
  * ignores termination, as a hung FFmpeg does. A process that a signal stopped takes the termination
- * only once it continues. A forcible end, like SIGKILL, ends the output and exits with 137, or
- * lingers until the test says it exits. A bounded wait for the exit can throw an unchecked
- * exception that the test supplies.
+ * only once it continues. A forcible end, like SIGKILL, ends the output and exits with 137. A
+ * process that lingers after it, as one that waits for a file on an unresponsive mount does, keeps
+ * its output open and exits only when the test says so. A bounded wait for the exit can throw an
+ * unchecked exception that the test supplies.
  *
  * <p>Like the JDK's process on Unix, {@link #destroy()} and {@link #destroyForcibly()} also close
  * the process's standard input, output and error: a read of either output then fails with "Stream
@@ -103,6 +104,7 @@ public final class ScriptedProcess extends Process {
   private final CompletableFuture<Integer> exit = new CompletableFuture<>();
   private final CompletableFuture<Void> pauseReached = new CompletableFuture<>();
   private final CompletableFuture<Void> inputBlocked = new CompletableFuture<>();
+  private final CompletableFuture<Void> killed = new CompletableFuture<>();
   private final CompletableFuture<Void> exitAwaited = new CompletableFuture<>();
   private final CompletableFuture<Void> exitAwaitedWithinABound = new CompletableFuture<>();
   private final InputStream stdout = new ScriptedOutput();
@@ -256,8 +258,17 @@ public final class ScriptedProcess extends Process {
     return quitArrivedWhilePausedBySignal;
   }
 
-  /** Exits with the scripted exit code; the output keeps whatever the reader has not read. */
+  /**
+   * Exits with the scripted exit code; the output keeps whatever the reader has not read, unless
+   * the process was killed.
+   */
   public void exit() {
+    synchronized (this) {
+      if (destroyedForcibly) {
+        endOutput();
+      }
+    }
+
     exit.complete(exitCode);
   }
 
@@ -355,6 +366,11 @@ public final class ScriptedProcess extends Process {
 
   public synchronized boolean wasDestroyedForcibly() {
     return destroyedForcibly;
+  }
+
+  /** Completes once something ends the process forcibly, before a process that lingers exits. */
+  public CompletableFuture<Void> killed() {
+    return killed.copy();
   }
 
   /** Everything written to standard input, as text. */
@@ -539,10 +555,13 @@ public final class ScriptedProcess extends Process {
 
   private synchronized void kill() {
     destroyedForcibly = true;
-    endOutput();
-    if (!lingersAfterKill) {
-      exit.complete(FORCIBLY_DESTROYED_EXIT_CODE);
+    killed.complete(null);
+    if (lingersAfterKill) {
+      return;
     }
+
+    endOutput();
+    exit.complete(FORCIBLY_DESTROYED_EXIT_CODE);
   }
 
   // Standard input closes first, and its close waits for a write in progress, as the JDK's does.

@@ -22,7 +22,6 @@ import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import com.streamarr.transcode.engine.MonotonicClock;
 import com.streamarr.transcode.fakes.ScriptedProcess;
-import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.fixtures.SteppedClock;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
@@ -809,16 +808,13 @@ class TranscodeWorkerSegmentUploadLimitTest {
   void shouldNeverRetryAnOldUploadWhenANewSessionReusesTheJobAttemptId() throws Exception {
     var runtime = ScriptedWorkerRuntime.withSegmentUploadLimit(1);
     var job = variantJobBuilder().build();
-    // Hold the quit command ahead of delivery cancellation until the old call has been refused.
-    var old =
-        ScriptedProcess.builder()
-            .output(bytesOf(ENCODED_RECORDING))
-            .stdinCapacity(0)
-            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-            .build();
+    var old = ScriptedProcess.builder().output(bytesOf(ENCODED_RECORDING)).build();
     var processes =
         List.of(old, ScriptedProcessLauncher.runningProcessBuilder().build()).iterator();
     var launcher = new ScriptedProcessLauncher(_ -> processes.next());
+    // The old upload acts on its refusal only once the next session runs the job attempt.
+    var delivery = new CompletableFuture<Thread>();
+    var restarted = new CompletableFuture<Void>();
 
     try (var tasks = Executors.newVirtualThreadPerTaskExecutor();
         var worker = worker(WorkerSetup.builder().runtime(runtime).launcher(launcher).build())) {
@@ -829,23 +825,27 @@ class TranscodeWorkerSegmentUploadLimitTest {
         startVariant(first, job);
         promptly().until(() -> first.uploadsAwaitingAcknowledgement() == 1);
         var upload = first.uploads().getFirst();
-        var delivery = new CompletableFuture<Thread>();
-        upload.whenTheWorkerLearnsTheCallEnded(() -> delivery.complete(Thread.currentThread()));
-        var closing = tasks.submit(() -> first.fail("the server went away"));
-        old.inputBlocked().get();
+        upload.whenTheWorkerLearnsTheCallEnded(() -> {
+          delivery.complete(Thread.currentThread());
+          restarted.join();
+        });
+        upload.refuseAtTheWorkersLimit();
+        var oldDelivery = delivery.get();
+        var ending = tasks.submit(() -> first.fail("the server went away"));
+        old.killed().get();
         worker.close();
 
         worker.start("localhost", 1);
         var next = runtime.connection();
         startVariant(next, job);
-        upload.refuseAtTheWorkersLimit();
-        delivery.get().join();
+        restarted.complete(null);
+        oldDelivery.join();
 
+        assertThat(first.uploads()).containsExactly(upload);
         assertThat(next.uploads()).isEmpty();
-        old.exit();
-        closing.get();
+        ending.get();
       } finally {
-        old.exit();
+        restarted.complete(null);
       }
     }
   }

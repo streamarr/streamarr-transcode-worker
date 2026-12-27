@@ -350,23 +350,27 @@ class ProcessBuilderLauncherTest {
 
   @Test
   @DisplayName(
-      "Should settle the stop without destroying the process when a launched process quits on q")
-  void shouldSettleTheStopWithoutDestroyingTheProcessWhenALaunchedProcessQuitsOnQ()
-      throws IOException, InterruptedException {
-    var recordingFile = Files.write(tempDir.resolve(ENCODED_RECORDING), bytesOf(ENCODED_RECORDING));
-    var initializationSegmentLength =
-        recording(ENCODED_RECORDING).initializationSegment().byteLength();
-    var producer =
-        producerRunning(
-                "head -c " + initializationSegmentLength + " \"$0\"; read -r -n 1 quit; exit 0",
-                recordingFile.toString())
-            .gracePeriod(Duration.ofSeconds(30))
-            .start();
+      "Should settle the stop within the grace period when a launched process ignores termination")
+  void shouldSettleTheStopWithinTheGracePeriodWhenALaunchedProcessIgnoresTermination()
+      throws IOException {
+    var producer = startedProducerIgnoringTermination();
 
-    var stopping = Thread.ofVirtual().start(producer::stop);
+    producer.requestStop();
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
-    assertThat(stopping.join(OUTCOME_LIMIT)).isTrue();
+  }
+
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  @DisplayName(
+      "Should settle the stop within the grace period when a launched process is held back")
+  void shouldSettleTheStopWithinTheGracePeriodWhenALaunchedProcessIsHeldBack() throws IOException {
+    var producer = startedProducerIgnoringTermination();
+    assertThat(producer.holdBackFfmpeg()).isTrue();
+
+    producer.requestStop();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
   }
 
   @Test
@@ -697,6 +701,23 @@ class ProcessBuilderLauncherTest {
   }
 
   // A producer whose FFmpeg is this bash script, with $0 bound to the argument.
+  // Ignoring SIGTERM survives the exec, as a hung FFmpeg ignores it, and sleep reads no command
+  // from
+  // its standard input. The process ignores SIGTERM once it has written its initialization segment.
+  private Producer startedProducerIgnoringTermination() throws IOException {
+    var recordingFile = Files.write(tempDir.resolve(ENCODED_RECORDING), bytesOf(ENCODED_RECORDING));
+    var initializationSegmentLength =
+        recording(ENCODED_RECORDING).initializationSegment().byteLength();
+    var producer =
+        producerRunning(
+                "trap '' TERM; head -c " + initializationSegmentLength + " \"$0\"; exec sleep 60",
+                recordingFile.toString())
+            .gracePeriod(OUTCOME_LIMIT.multipliedBy(3))
+            .start();
+    await().atMost(OUTCOME_LIMIT).until(() -> sink.acceptedNames().contains("init.mp4"));
+    return producer;
+  }
+
   private Producer.ProducerBuilder producerRunning(String script, String argument) {
     return Producer.builder()
         .launcher(launcher)

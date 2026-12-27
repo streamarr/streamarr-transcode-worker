@@ -8,6 +8,8 @@ import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.copiedV
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.requestBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.sdrDynamicRange;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.start;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -344,6 +346,7 @@ class WorkerMediaSmokeTest {
 
   // 84 s of audio in 6 s segments; the 64 s of video end inside segment 10.
   private static final int VIDEO_ENDS_BEFORE_AUDIO_SEGMENT_COUNT = 14;
+  private static final int SEGMENTS_IN_TEN_HOURS = 6_000;
   private static final int VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT = 10;
   // The video stream, 0, ends at 64 s and the audio stream, 1, at 84 s.
   private static final int VIDEO_ENDS_BEFORE_AUDIO_AUDIO_INDEX = 1;
@@ -11416,6 +11419,42 @@ class WorkerMediaSmokeTest {
     assertThat(completion.report().hasSourceEndedEarly()).isFalse();
     assertThat(completion.report().getStreamEndsList())
         .containsExactlyInAnyOrderElementsOf(VIDEO_ENDS_BEFORE_AUDIO_STREAM_ENDS);
+  }
+
+  // FFmpeg takes a request to quit as the end of its source. An encode that copies its audio and
+  // holds its last frame then encodes that frame up to the advertised end: here ten hours of
+  // frames, which outlast the grace period on any machine. The server has not acknowledged segment
+  // 0, so the pipe holds FFmpeg back in the middle of the source when the stop arrives.
+  @Test
+  @DisplayName(
+      "Should end FFmpeg well before the grace period when the server stops an encode that copies"
+          + " its audio and holds its last frame")
+  void
+      shouldEndFfmpegWellBeforeTheGracePeriodWhenTheServerStopsAnEncodeThatCopiesItsAudioAndHoldsItsLastFrame()
+          throws Exception {
+    var source = videoEndsBeforeAudioSource();
+    var held = videoEndsBeforeAudioJob(source, TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE);
+    held.getExecutionBuilder().setMediaSegmentCount(SEGMENTS_IN_TEN_HOURS);
+    held.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(SEGMENTS_IN_TEN_HOURS * 6L);
+    held.getDecisionBuilder().getVideoBuilder().setHoldLastFrameToAdvertisedEnd(true);
+    var job = held.build();
+    var runtime = new ScriptedWorkerRuntime();
+    var ffmpegs = new CopyOnWriteArrayList<Process>();
+    var engine = engine(softwareCapabilities(), capturingTheFfmpegThatReadsTheSource(ffmpegs));
+    try (var worker = workerBuilder(source.getParent()).runtime(runtime).engine(engine).build()) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.withholdAcknowledgements();
+      startVariant(connection, job);
+      connection.acknowledgeNextUploads(job.getJobAttemptId(), 1);
+      var ffmpeg = ffmpegs.getFirst();
+      assertThat(ffmpeg.isAlive()).as("FFmpeg runs when the stop arrives").isTrue();
+
+      stopVariant(connection, job);
+
+      assertThat(ffmpeg.onExit()).succeedsWithin(FFMPEG_GRACE_PERIOD.dividedBy(2));
+      connection.awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptStopped);
+    }
   }
 
   @ParameterizedTest(name = "{0}")

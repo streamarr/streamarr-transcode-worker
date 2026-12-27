@@ -18,7 +18,6 @@ import build.buf.gen.streamarr.transcode.v1.EstablishWorkerSessionRequest.EventC
 import build.buf.gen.streamarr.transcode.v1.Uuid;
 import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import com.streamarr.transcode.fakes.ScriptedProcess;
-import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.worker.support.Gate;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
@@ -164,7 +163,6 @@ class TranscodeWorkerSessionPerServerInstanceTest {
 
       end.of(runtime.connection(FIRST_INSTANCE));
 
-      assertThat(processOf(lost).stdinText()).isEqualTo("q");
       assertThat(processOf(lost).isAlive()).isFalse();
       assertThat(processOf(kept).isAlive()).isTrue();
       assertThat(runtime.connection(FIRST_INSTANCE).isShutdown()).isTrue();
@@ -179,10 +177,7 @@ class TranscodeWorkerSessionPerServerInstanceTest {
       throws Exception {
     var ending = variantJobBuilder().build();
     var slowLaunch = new Gate();
-    var slowExit =
-        ScriptedProcessLauncher.runningProcessBuilder()
-            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-            .build();
+    var slowExit = ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build();
     var slowLauncher =
         new ScriptedProcessLauncher(jobAttemptId -> {
           if (jobAttemptId.equals(fromProto(ending.getJobAttemptId()))) {
@@ -199,7 +194,7 @@ class TranscodeWorkerSessionPerServerInstanceTest {
       var end =
           CompletableFuture.runAsync(
               () -> runtime.connection(SECOND_INSTANCE).fail("the server instance went away"));
-      slowExit.exitAwaited().get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
+      slowExit.killed().get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
       var start =
           CompletableFuture.runAsync(
               () -> startVariant(runtime.connection(FIRST_INSTANCE), variantJobBuilder().build()));

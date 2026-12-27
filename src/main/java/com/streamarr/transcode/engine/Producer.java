@@ -161,8 +161,7 @@ public final class Producer {
    *
    * @param intervals the media segments' intervals, on which the producer groups the output
    * @param gracePeriod how long FFmpeg may take to exit once its output ends and the sink has
-   *     accepted the segment in delivery, after a stop asks it to quit, and after the producer asks
-   *     it to terminate
+   *     accepted the segment in delivery, and after the producer asks it to terminate
    * @param stallTimeout how long FFmpeg may write nothing while the reader reads its output
    * @param encodedFrameRate the frame rate an attempt that encodes video forces on its output, so
    *     that the producer fails an output holding a video sample shorter than half a frame; empty
@@ -534,7 +533,7 @@ public final class Producer {
         || restEndsAtNanos.isPresent() && clock.nanoTime() - restEndsAtNanos.getAsLong() < 0;
   }
 
-  // FFmpeg must run to quit, to exit after its output ends and to be terminated.
+  // FFmpeg must run to exit after its output ends and to act on its termination.
   private void endPauses() {
     synchronized (lock) {
       pausesEnded = true;
@@ -551,9 +550,8 @@ public final class Producer {
   /**
    * Ends the attempt for good and returns at once. Unless the attempt already has an outcome, the
    * producer records the stop before it returns, so that it never reports a failure observed
-   * afterwards, and starts no further delivery. It then asks FFmpeg to quit, cancels the delivery
-   * in flight, discards the rest of FFmpeg's output, destroys FFmpeg when it has not exited within
-   * the grace period, and settles the stop after FFmpeg has exited.
+   * afterwards, and starts no further delivery. It then cancels the delivery in flight, destroys
+   * FFmpeg and settles the stop after FFmpeg has exited.
    */
   public void requestStop() {
     if (!tryDecide()) {
@@ -566,22 +564,20 @@ public final class Producer {
         .start(this::settleStop);
   }
 
-  /**
-   * Requests the stop and returns once the attempt has an outcome. An interrupt of the waiting
-   * thread destroys FFmpeg at once instead of waiting out the grace period.
-   */
+  /** Requests the stop and returns once the attempt has an outcome. */
   public void stop() {
     requestStop();
-    ffmpeg.awaitExitEndingItOnInterrupt();
     // A thread that joins a future also runs what waits for that future, and that can wait for a
     // lock. Nothing but this stop waits for the copy.
     outcome().join();
   }
 
+  // The attempt uses nothing that FFmpeg writes after the stop. FFmpeg would take a request to quit
+  // as the end of its source, and an encode that holds its last frame can then go on to encode that
+  // frame up to the advertised end.
   private void settleStop() {
-    ffmpeg.requestQuit();
     cancelDeliveryInFlight();
-    ffmpeg.awaitExitWithinGracePeriod();
+    ffmpeg.endForcibly();
     settle(new Stopped());
   }
 
@@ -900,7 +896,7 @@ public final class Producer {
     tryFailWithProcessEnded(unexpected(error));
   }
 
-  // The stop is already recorded, so it still settles, without waiting for FFmpeg to quit.
+  // The stop is already recorded, so it still settles.
   private void failStopUnexpectedly(Thread stopThread, Throwable error) {
     logUnexpectedFailure(stopThread, error);
     ffmpeg.endForcibly();

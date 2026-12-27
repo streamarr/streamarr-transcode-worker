@@ -1478,7 +1478,8 @@ public final class TranscodeWorker implements AutoCloseable {
 
   @Override
   public void close() {
-    // Stopping first lets FFmpeg quit while the sessions can still carry its uploads.
+    // A stop that a server commanded reports on its session, so every stop ends before the sessions
+    // close.
     stopAll(claimAttempts(_ -> true));
     awaitStopsInProgress();
     // Probe completion needs the worker monitor, so join only after closeSessions releases it.
