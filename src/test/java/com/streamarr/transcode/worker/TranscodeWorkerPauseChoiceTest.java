@@ -1052,21 +1052,20 @@ class TranscodeWorkerPauseChoiceTest {
     }
 
     if (jobAttemptId.equals(fromProto(slowlyEnding.getJobAttemptId()))) {
-      return ffmpegThatRunsUntilItQuits().exitTiming(ExitTiming.WHEN_TEST_EXITS).build();
+      return ffmpegThatRunsUntilItIsEnded().lingersAfterKill(true).build();
     }
 
-    return ffmpegThatRunsUntilItQuits().build();
+    return ffmpegThatRunsUntilItIsEnded().build();
   }
 
-  // Writes everything but the last byte of its last media segment, so it stays alive until it is
-  // asked to quit.
-  private static ScriptedProcess.ScriptedProcessBuilder ffmpegThatRunsUntilItQuits() {
+  // Writes everything but the last byte of its last media segment, so it runs until the worker ends
+  // it.
+  private static ScriptedProcess.ScriptedProcessBuilder ffmpegThatRunsUntilItIsEnded() {
     var output = bytesOf(ENCODED_RECORDING);
     return ScriptedProcess.builder()
         .output(output)
         .pauseAfter(output.length - 1)
-        .resumesOnQuit(true)
-        .exitTiming(ExitTiming.AT_QUIT);
+        .exitTiming(ExitTiming.WHEN_TEST_EXITS);
   }
 
   private TranscodeWorker startedWorker() throws Exception {

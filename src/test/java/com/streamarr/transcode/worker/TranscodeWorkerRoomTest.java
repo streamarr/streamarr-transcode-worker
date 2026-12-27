@@ -38,7 +38,6 @@ import build.buf.gen.streamarr.transcode.v1.VariantJob;
 import build.buf.gen.streamarr.transcode.v1.WorkerSessionAccepted;
 import com.streamarr.transcode.fakes.ManualScheduledExecutor;
 import com.streamarr.transcode.fakes.ScriptedProcess;
-import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime.Connection;
@@ -97,11 +96,11 @@ class TranscodeWorkerRoomTest {
   private final VariantJob left = encode();
   private final VariantJob needed = encode();
   private final VariantJob next = encode();
-  // Its FFmpeg takes the quit command and exits when the test says so.
+  // Its FFmpeg exits only when the test says so, also after it was killed.
   private final VariantJob slowlyLeft = encode();
   private final VariantJob failingStart = encode();
   private final VariantJob writing = encode();
-  // Its FFmpeg writes nothing and ignores its termination.
+  // Its FFmpeg writes nothing and exits only when the test says so, also after it was killed.
   private final VariantJob stalled = encode();
 
   private Duration stallTimeout = Duration.ofMinutes(1);
@@ -687,7 +686,7 @@ class TranscodeWorkerRoomTest {
     startThatMayStopALeftVariant(first(), needed);
 
     var closed = CompletableFuture.runAsync(worker::close, Thread.ofVirtual()::start);
-    // The close has ended every wait before it asks another job attempt's FFmpeg to quit.
+    // The close has ended every wait before it ends another job attempt's FFmpeg.
     processOf(next).onExit().join();
     processOf(slowlyLeft).exit();
 
@@ -705,7 +704,7 @@ class TranscodeWorkerRoomTest {
     try (var _ = startedWorker(1)) {
       startWithViewerStatus(second(), stalled, leftVariant());
       // The producer has recorded the stall, and waits for the exit of the FFmpeg that it ends.
-      processOf(stalled).exitAwaitedWithinABound().join();
+      processOf(stalled).killed().join();
 
       startThatMayStopALeftVariant(first(), needed);
 
@@ -847,27 +846,20 @@ class TranscodeWorkerRoomTest {
       throw new IOException("FFmpeg cannot start");
     }
 
-    if (jobAttemptId.equals(idOf(slowlyLeft))) {
-      return runningProcessBuilder().exitTiming(ExitTiming.WHEN_TEST_EXITS).build();
-    }
-
-    if (jobAttemptId.equals(idOf(stalled))) {
-      return runningProcessBuilder()
-          .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-          .ignoresTermination(true)
-          .build();
+    if (jobAttemptId.equals(idOf(slowlyLeft)) || jobAttemptId.equals(idOf(stalled))) {
+      return runningProcessBuilder().lingersAfterKill(true).build();
     }
 
     if (jobAttemptId.equals(idOf(writing))) {
-      return ffmpegThatWritesUntilItQuits();
+      return ffmpegThatWritesUntilItIsEnded();
     }
 
     return runningProcessBuilder().build();
   }
 
-  // Writes everything but the last byte of its last media segment, so it stays alive until it is
-  // asked to quit.
-  private static ScriptedProcess ffmpegThatWritesUntilItQuits() {
+  // Writes everything but the last byte of its last media segment, so it runs until the worker ends
+  // it.
+  private static ScriptedProcess ffmpegThatWritesUntilItIsEnded() {
     var output = bytesOf(ENCODED_RECORDING);
     return runningProcessBuilder().output(output).pauseAfter(output.length - 1).build();
   }

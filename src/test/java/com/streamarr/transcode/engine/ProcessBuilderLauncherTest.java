@@ -52,6 +52,7 @@ class ProcessBuilderLauncherTest {
       new SourceEnd(List.of(), Optional.empty());
 
   private static final Duration OUTCOME_LIMIT = Duration.ofSeconds(10);
+  private static final Duration LONG_GRACE_PERIOD = Duration.ofMinutes(10);
 
   // Bash runs this loop on one thread, and its builtins read nothing but standard input. Once it
   // has answered a block, it has read everything it reads to start and waits in a read of its
@@ -350,29 +351,34 @@ class ProcessBuilderLauncherTest {
 
   @Test
   @DisplayName(
-      "Should settle the stop without destroying the process when a launched process quits on q")
-  void shouldSettleTheStopWithoutDestroyingTheProcessWhenALaunchedProcessQuitsOnQ()
-      throws IOException, InterruptedException {
-    var recordingFile = Files.write(tempDir.resolve(ENCODED_RECORDING), bytesOf(ENCODED_RECORDING));
-    var initializationSegmentLength =
-        recording(ENCODED_RECORDING).initializationSegment().byteLength();
-    var producer =
-        producerRunning(
-                "head -c " + initializationSegmentLength + " \"$0\"; read -r -n 1 quit; exit 0",
-                recordingFile.toString())
-            .gracePeriod(Duration.ofSeconds(30))
-            .start();
+      "Should settle the stop within the grace period when a launched process ignores termination")
+  void shouldSettleTheStopWithinTheGracePeriodWhenALaunchedProcessIgnoresTermination()
+      throws IOException {
+    var producer = startedProducerIgnoringTermination();
 
-    var stopping = Thread.ofVirtual().start(producer::stop);
+    producer.requestStop();
 
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
-    assertThat(stopping.join(OUTCOME_LIMIT)).isTrue();
+  }
+
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  @DisplayName(
+      "Should settle the stop within the grace period when a launched process is held back")
+  void shouldSettleTheStopWithinTheGracePeriodWhenALaunchedProcessIsHeldBack() throws IOException {
+    var producer = startedProducerIgnoringTermination();
+    assertThat(producer.holdBackFfmpeg()).isTrue();
+
+    producer.requestStop();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
   }
 
   @Test
   @DisplayName(
-      "Should fail the attempt and kill FFmpeg when it stops writing and ignores termination")
-  void shouldFailTheAttemptAndKillFfmpegWhenItStopsWritingAndIgnoresTermination()
+      "Should fail the attempt within the grace period when FFmpeg stops writing and ignores"
+          + " termination")
+  void shouldFailTheAttemptWithinTheGracePeriodWhenFfmpegStopsWritingAndIgnoresTermination()
       throws IOException {
     var recordingFile = Files.write(tempDir.resolve(ENCODED_RECORDING), bytesOf(ENCODED_RECORDING));
     var initializationSegmentLength =
@@ -383,7 +389,7 @@ class ProcessBuilderLauncherTest {
                 "head -c " + initializationSegmentLength + " \"$0\"; trap '' TERM; exec sleep 60",
                 recordingFile.toString())
             .stallTimeout(Duration.ofMillis(300))
-            .gracePeriod(Duration.ofMillis(300))
+            .gracePeriod(LONG_GRACE_PERIOD)
             .start();
 
     assertThat(producer.outcome())
@@ -424,7 +430,7 @@ class ProcessBuilderLauncherTest {
           .isEqualTo(MediaTime.of(Duration.ofMillis(1_040)));
     } finally {
       ffmpeg.endForcibly();
-      ffmpeg.stopDrainingErrorOutput();
+      ffmpeg.closeErrorAndTimingReaders();
     }
   }
 
@@ -465,7 +471,7 @@ class ProcessBuilderLauncherTest {
           .endsWith("Received the termination request");
     } finally {
       ffmpeg.endForcibly();
-      ffmpeg.stopDrainingErrorOutput();
+      ffmpeg.closeErrorAndTimingReaders();
     }
   }
 
@@ -528,17 +534,21 @@ class ProcessBuilderLauncherTest {
                     List.of("bash", "-c", "trap '' TERM; exec sleep 600"),
                     false))
             .stallTimeout(Duration.ofMillis(300))
-            .gracePeriod(Duration.ofMillis(300))
+            .gracePeriod(LONG_GRACE_PERIOD)
             .start();
 
-    assertThat(producer.outcome())
-        .succeedsWithin(OUTCOME_LIMIT)
-        .asInstanceOf(InstanceOfAssertFactories.type(Failed.class))
-        .extracting(Failed::reason)
-        .isEqualTo(ProducerFailure.ENCODER_STALLED);
-    assertThat(launched).hasSize(2);
-    assertThat(launched.getFirst().isAlive()).as("the copying FFmpeg is alive").isFalse();
-    assertThat(launched.getLast().isAlive()).as("the encoding FFmpeg is alive").isFalse();
+    try {
+      assertThat(producer.outcome())
+          .succeedsWithin(OUTCOME_LIMIT)
+          .asInstanceOf(InstanceOfAssertFactories.type(Failed.class))
+          .extracting(Failed::reason)
+          .isEqualTo(ProducerFailure.ENCODER_STALLED);
+      assertThat(launched).hasSize(2);
+      assertThat(launched.getFirst().isAlive()).as("the copying FFmpeg is alive").isFalse();
+      assertThat(launched.getLast().isAlive()).as("the encoding FFmpeg is alive").isFalse();
+    } finally {
+      launched.forEach(Process::destroyForcibly);
+    }
   }
 
   // The bytes that a launched BLOCK_READER has read once it has answered its first block.
@@ -694,6 +704,22 @@ class ProcessBuilderLauncherTest {
   private static void awaitTheTrap(FfmpegProcess ffmpeg) throws IOException {
     var output = new BufferedReader(new InputStreamReader(ffmpeg.output(), StandardCharsets.UTF_8));
     assertThat(output.readLine()).isEqualTo("trapped");
+  }
+
+  // Ignoring SIGTERM survives the exec, as a hung FFmpeg ignores it, and sleep reads no command
+  // from its standard input. The process has written its initialization segment by then.
+  private Producer startedProducerIgnoringTermination() throws IOException {
+    var recordingFile = Files.write(tempDir.resolve(ENCODED_RECORDING), bytesOf(ENCODED_RECORDING));
+    var initializationSegmentLength =
+        recording(ENCODED_RECORDING).initializationSegment().byteLength();
+    var producer =
+        producerRunning(
+                "trap '' TERM; head -c " + initializationSegmentLength + " \"$0\"; exec sleep 60",
+                recordingFile.toString())
+            .gracePeriod(LONG_GRACE_PERIOD)
+            .start();
+    await().atMost(OUTCOME_LIMIT).until(() -> sink.acceptedNames().contains("init.mp4"));
+    return producer;
   }
 
   // A producer whose FFmpeg is this bash script, with $0 bound to the argument.

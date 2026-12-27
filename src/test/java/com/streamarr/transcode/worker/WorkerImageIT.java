@@ -495,19 +495,14 @@ class WorkerImageIT {
   }
 
   @Test
-  @DisplayName("Should stop the media process gracefully when the container receives termination")
-  void shouldStopTheMediaProcessGracefullyWhenTheContainerReceivesTermination() throws Exception {
+  @DisplayName(
+      "Should exit before Docker kills it when the container receives termination while FFmpeg would"
+          + " run on")
+  void shouldExitBeforeDockerKillsItWhenTheContainerReceivesTerminationWhileFfmpegWouldRunOn()
+      throws Exception {
     copyMedia();
-    var script =
-        scriptedFfmpeg(
-            """
-            read -r -n 1 command
-            if [[ $command == q ]]; then
-              printf q > /tmp/worker-image-graceful-stop
-              exit 0
-            fi
-            exit 71
-            """);
+    // Ignoring SIGTERM survives the exec, and sleep reads no command from its standard input.
+    var script = scriptedFfmpeg("trap '' TERM; exec sleep 600");
     try (var image = ImageFixture.builder().media(media).ffmpegPath(script).build()) {
       image.accept();
       var request = fixtureJobBuilder(TranscodeMode.TRANSCODE_MODE_REMUX).build();
@@ -521,9 +516,6 @@ class WorkerImageIT {
           .withTimeout(10)
           .exec();
 
-      var marker = media.resolve("graceful-stop");
-      image.worker.copyFileFromContainer("/tmp/worker-image-graceful-stop", marker.toString());
-      assertThat(Files.readString(marker)).isEqualTo("q");
       assertThat(image.worker.getCurrentContainerInfo().getState().getExitCodeLong())
           .isIn(0L, 143L);
       assertThat(new String(image.command("disconnected", new byte[0]), StandardCharsets.UTF_8))
@@ -533,40 +525,36 @@ class WorkerImageIT {
 
   @Test
   @DisplayName(
-      "Should let FFmpeg exit and report the stop when the image stops a job whose upload awaits"
+      "Should end FFmpeg and report the stop when the image stops a job whose upload awaits"
           + " acknowledgement")
-  void shouldLetFfmpegExitAndReportTheStopWhenTheImageStopsAJobWhoseUploadAwaitsAcknowledgement()
+  void shouldEndFfmpegAndReportTheStopWhenTheImageStopsAJobWhoseUploadAwaitsAcknowledgement()
       throws Exception {
     copyMedia();
     // FFmpeg reads the source at its native rate, so it is still remuxing when the stop arrives. It
-    // runs as this wrapper's child, and the wrapper records its exit status, which a forced kill of
-    // the wrapper would never write.
-    var exitFile = "/tmp/worker-image-ffmpeg-exit";
+    // takes the pid that the script records.
+    var pidFile = "/tmp/worker-image-ffmpeg-pid";
     var script =
         scriptedFfmpeg(
             """
-            ffmpeg -re "$@"
-            status=$?
-            printf '%%s' "$status" > %s
-            exit "$status"
+            printf '%%s' "$$" > %s
+            exec ffmpeg -re "$@"
             """
-                .formatted(exitFile));
+                .formatted(pidFile));
     try (var image = ImageFixture.builder().media(media).ffmpegPath(script).build()) {
       image.accept();
       var request = fixtureJobBuilder(TranscodeMode.TRANSCODE_MODE_REMUX).build();
       image.command("job-awaiting-acknowledgement", request.toByteArray());
-      assertThat(image.worker.execInContainer("test", "-e", exitFile).getExitCode())
-          .as("FFmpeg was still running when the stop was sent")
-          .isNotZero();
+      var ffmpeg = "/proc/" + image.worker.execInContainer("cat", pidFile).getStdout();
+      assertThat(image.worker.execInContainer("test", "-e", ffmpeg).getExitCode())
+          .as("FFmpeg runs when the stop is sent")
+          .isZero();
 
       var stopped = JobAttemptStopped.parseFrom(image.command("stop-job", request.toByteArray()));
 
       assertThat(stopped.getJobAttemptId()).isEqualTo(request.getJobAttemptId());
-      var exitStatus = image.worker.execInContainer("cat", exitFile);
-      assertThat(exitStatus.getExitCode())
-          .as("the wrapper recorded FFmpeg's exit, so no forced kill ended it")
-          .isZero();
-      assertThat(exitStatus.getStdout()).containsPattern("^[0-9]+$");
+      assertThat(image.worker.execInContainer("test", "-e", ffmpeg).getExitCode())
+          .as("FFmpeg has exited when the worker reports the stop")
+          .isNotZero();
       assertThat(image.health("readiness").statusCode()).isEqualTo(200);
     }
   }

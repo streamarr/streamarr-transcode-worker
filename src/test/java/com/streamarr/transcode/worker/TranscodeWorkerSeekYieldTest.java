@@ -360,23 +360,18 @@ class TranscodeWorkerSeekYieldTest {
   }
 
   @Test
-  @DisplayName(
-      "Should resume a paused job attempt before asking its FFmpeg to quit when the server stops it")
-  void shouldResumeAPausedJobAttemptBeforeAskingItsFfmpegToQuitWhenTheServerStopsIt()
-      throws Exception {
+  @DisplayName("Should end a paused job attempt's FFmpeg when the server stops it")
+  void shouldEndAPausedJobAttemptsFfmpegWhenTheServerStopsIt() throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       yieldToSeek(connection, LONG_HOLD, steady);
-      promptly().until(() -> pausedAttempts().equals(List.of(steady)));
+      processOf(steady).awaitPauseBySignal();
 
       stopVariant(connection, steady);
 
-      promptly().until(() -> eventsOf(connection).contains(EventCase.JOB_ATTEMPT_STOPPED));
-      var stopped = processOf(steady);
-      assertThat(stopped.stdinText()).isEqualTo("q");
-      assertThat(stopped.quitArrivedWhilePausedBySignal()).isFalse();
-      assertThat(stopped.wasTerminated()).isFalse();
-      assertThat(stopped.isPausedBySignal()).isFalse();
+      connection.awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptStopped);
+      assertThat(processOf(steady).isAlive()).isFalse();
+      assertThat(processOf(steady).wasKilledWhilePausedBySignal()).isFalse();
       exitAll();
     }
   }

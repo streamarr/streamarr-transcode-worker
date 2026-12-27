@@ -457,22 +457,18 @@ class TranscodeWorkerHoldBackTest {
   }
 
   @Test
-  @DisplayName(
-      "Should resume a held job attempt before asking its FFmpeg to quit when the server stops it")
-  void shouldResumeAHeldJobAttemptBeforeAskingItsFfmpegToQuitWhenTheServerStopsIt()
-      throws Exception {
+  @DisplayName("Should end a held job attempt's FFmpeg when the server stops it")
+  void shouldEndAHeldJobAttemptsFfmpegWhenTheServerStopsIt() throws Exception {
     try (var worker = worker()) {
       var connection = startThreeAttempts(worker);
       holdBack(connection, Map.of(ahead, LONG_HOLD));
-      promptly().until(() -> heldAttempts().equals(List.of(ahead)));
+      processOf(ahead).awaitPauseBySignal();
 
       stopVariant(connection, ahead);
 
-      promptly().until(() -> eventsOf(connection).contains(EventCase.JOB_ATTEMPT_STOPPED));
-      var stopped = processOf(ahead);
-      assertThat(stopped.stdinText()).isEqualTo("q");
-      assertThat(stopped.quitArrivedWhilePausedBySignal()).isFalse();
-      assertThat(stopped.isPausedBySignal()).isFalse();
+      connection.awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptStopped);
+      assertThat(processOf(ahead).isAlive()).isFalse();
+      assertThat(processOf(ahead).wasKilledWhilePausedBySignal()).isFalse();
       exitAll();
     }
   }

@@ -8,6 +8,8 @@ import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.copiedV
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.requestBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.sdrDynamicRange;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.start;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.startVariant;
+import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.stopVariant;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.variantJobBuilder;
 import static com.streamarr.transcode.worker.support.WorkerProbeFixtures.workerBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -344,6 +346,7 @@ class WorkerMediaSmokeTest {
 
   // 84 s of audio in 6 s segments; the 64 s of video end inside segment 10.
   private static final int VIDEO_ENDS_BEFORE_AUDIO_SEGMENT_COUNT = 14;
+  private static final int SEGMENTS_IN_TEN_HOURS = 6_000;
   private static final int VIDEO_ENDS_BEFORE_AUDIO_LAST_VIDEO_SEGMENT = 10;
   // The video stream, 0, ends at 64 s and the audio stream, 1, at 84 s.
   private static final int VIDEO_ENDS_BEFORE_AUDIO_AUDIO_INDEX = 1;
@@ -404,8 +407,7 @@ class WorkerMediaSmokeTest {
   // The stall timeout of an engine that reads the source with video long after its audio through
   // paced pipes: a sixth of the worker's own, so that the read after the audio's end outlasts it.
   private static final Duration PACED_STALL_TIMEOUT = Duration.ofSeconds(5);
-  // How long FFmpeg may take to exit once the producer has asked it to terminate, after which the
-  // producer destroys it and reports the failure.
+  // The worker's own grace period, which a stopped or stalled FFmpeg does not get.
   private static final Duration FFMPEG_GRACE_PERIOD = Duration.ofSeconds(5);
   // The source with video long after its audio: 51 s of video in seventeen 3 s segments.
   private static final int VIDEO_LONG_AFTER_AUDIO_SEGMENT_COUNT = 17;
@@ -11008,8 +11010,7 @@ class WorkerMediaSmokeTest {
   // does, so FFmpeg waits in a read of the audio's input. By then the read has outlasted the stall
   // timeout as progress. From then on nothing counts as progress: the reports stop, and the
   // producer fails the attempt once FFmpeg has read nothing for the stall timeout, as it does for
-  // an FFmpeg that writes nothing. FFmpeg ignores the request to terminate while it waits in the
-  // read, so the producer destroys it after the grace period and then reports the failure.
+  // an FFmpeg that writes nothing.
   @ParameterizedTest(name = "{0}")
   @EnumSource(
       value = TranscodeMode.class,
@@ -11077,8 +11078,7 @@ class WorkerMediaSmokeTest {
   // does, so the encoding FFmpeg waits in a read of the audio's input. By then the read has
   // outlasted the stall timeout as progress. From then on nothing counts as progress: the reports
   // stop, and the producer fails the attempt once the encoding FFmpeg has read nothing for the
-  // stall timeout. An FFmpeg that waits in a read ignores the request to terminate, so the producer
-  // destroys both FFmpegs after the grace period and then reports the failure.
+  // stall timeout.
   @Test
   @DisplayName(
       "Should fail the attempt within the stall timeout of the source's last byte when the source"
@@ -11192,8 +11192,8 @@ class WorkerMediaSmokeTest {
   }
 
   // The attempt's output had not advanced for longer than the stall timeout when the source served
-  // its last byte. The reports stopped soon after that byte, and the worker reported a failure
-  // within the stall timeout and the grace period.
+  // its last byte. The reports stopped soon after that byte, and the worker reported a failure one
+  // stall timeout later, without a grace period for the stalled FFmpeg.
   private static void assertFailureWithinTheStallTimeoutOfTheSourcesLastByte(
       FailedExecution failed, PacedSourcePipes pipes) {
     assertThat(failed.failure().getFailure())
@@ -11208,9 +11208,7 @@ class WorkerMediaSmokeTest {
         .isLessThan(Duration.ofSeconds(3));
     assertThat(Duration.ofNanos(failed.failedAtNanos() - stoppedAt.getAsLong()))
         .as("the failure report, counted from the source's last byte")
-        .isBetween(
-            PACED_STALL_TIMEOUT.minusSeconds(1),
-            PACED_STALL_TIMEOUT.plus(FFMPEG_GRACE_PERIOD).plusSeconds(3));
+        .isBetween(PACED_STALL_TIMEOUT.minusSeconds(1), PACED_STALL_TIMEOUT.plusSeconds(4));
   }
 
   private static long lastAudioPacketOffset(Path source) throws Exception {
@@ -11416,6 +11414,42 @@ class WorkerMediaSmokeTest {
     assertThat(completion.report().hasSourceEndedEarly()).isFalse();
     assertThat(completion.report().getStreamEndsList())
         .containsExactlyInAnyOrderElementsOf(VIDEO_ENDS_BEFORE_AUDIO_STREAM_ENDS);
+  }
+
+  // FFmpeg takes a request to quit as the end of its source. An encode that copies its audio and
+  // holds its last frame then encodes that frame up to the advertised end: here ten hours of
+  // frames, which outlast the grace period on any machine. The server has not acknowledged segment
+  // 0, so the pipe holds FFmpeg back in the middle of the source when the stop arrives.
+  @Test
+  @DisplayName(
+      "Should end FFmpeg well before the grace period when the server stops an encode that copies"
+          + " its audio and holds its last frame")
+  void
+      shouldEndFfmpegWellBeforeTheGracePeriodWhenTheServerStopsAnEncodeThatCopiesItsAudioAndHoldsItsLastFrame()
+          throws Exception {
+    var source = videoEndsBeforeAudioSource();
+    var held = videoEndsBeforeAudioJob(source, TranscodeMode.TRANSCODE_MODE_VIDEO_TRANSCODE);
+    held.getExecutionBuilder().setMediaSegmentCount(SEGMENTS_IN_TEN_HOURS);
+    held.getExecutionBuilder().getAdvertisedEndBuilder().setSeconds(SEGMENTS_IN_TEN_HOURS * 6L);
+    held.getDecisionBuilder().getVideoBuilder().setHoldLastFrameToAdvertisedEnd(true);
+    var job = held.build();
+    var runtime = new ScriptedWorkerRuntime();
+    var ffmpegs = new CopyOnWriteArrayList<Process>();
+    var engine = engine(softwareCapabilities(), capturingTheFfmpegThatReadsTheSource(ffmpegs));
+    try (var worker = workerBuilder(source.getParent()).runtime(runtime).engine(engine).build()) {
+      worker.start("localhost", 1);
+      var connection = runtime.connection();
+      connection.withholdAcknowledgements();
+      startVariant(connection, job);
+      connection.acknowledgeNextUploads(job.getJobAttemptId(), 1);
+      var ffmpeg = ffmpegs.getFirst();
+      assertThat(ffmpeg.isAlive()).as("FFmpeg runs when the stop arrives").isTrue();
+
+      stopVariant(connection, job);
+
+      assertThat(ffmpeg.onExit()).succeedsWithin(FFMPEG_GRACE_PERIOD.dividedBy(2));
+      connection.awaitEvent(EstablishWorkerSessionRequest::hasJobAttemptStopped);
+    }
   }
 
   @ParameterizedTest(name = "{0}")

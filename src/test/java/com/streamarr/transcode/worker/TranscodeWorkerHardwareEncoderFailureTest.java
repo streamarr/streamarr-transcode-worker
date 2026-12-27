@@ -34,7 +34,6 @@ import com.streamarr.transcode.engine.TranscodeCapabilityService;
 import com.streamarr.transcode.engine.command.FfmpegCommandBuilder;
 import com.streamarr.transcode.fakes.ScriptedKeyframeSource;
 import com.streamarr.transcode.fakes.ScriptedProcess;
-import com.streamarr.transcode.fakes.ScriptedProcess.ExitTiming;
 import com.streamarr.transcode.fakes.ScriptedProcessLauncher;
 import com.streamarr.transcode.fixtures.FfmpegMuxerHelpFixtures;
 import com.streamarr.transcode.worker.support.ScriptedWorkerRuntime;
@@ -447,7 +446,8 @@ class TranscodeWorkerHardwareEncoderFailureTest {
             Map.of(attemptIdOf(failed), ffmpegThatLosesNvenc(), attemptIdOf(slow), slowFfmpeg));
     runtime.resolveTo(FIRST_INSTANCE, SECOND_INSTANCE);
 
-    try (var worker = worker(launcher, Duration.ofHours(1))) {
+    try (var worker = worker(launcher, Duration.ofHours(1));
+        var _ = launcher.exitScope()) {
       worker.start("localhost", 1);
       var owner = runtime.connection(SECOND_INSTANCE);
       startVariant(owner, failed);
@@ -455,7 +455,7 @@ class TranscodeWorkerHardwareEncoderFailureTest {
       owner.runWhenTheWorkerShutsDown(
           () -> failNvenc(launcher.process(attemptIdOf(failed)), WAITS_FOR_THE_WORKER));
       var ending = CompletableFuture.runAsync(() -> owner.fail("the server instance went away"));
-      slowFfmpeg.exitAwaited().get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
+      slowFfmpeg.killed().get(EVENT_LIMIT.toSeconds(), TimeUnit.SECONDS);
 
       var other = runtime.connection(FIRST_INSTANCE);
       startVariant(other, next);
@@ -661,7 +661,7 @@ class TranscodeWorkerHardwareEncoderFailureTest {
     return launcherOf(Map.of(attemptIdOf(job), ffmpegThatLosesNvenc()));
   }
 
-  // Every other job attempt's FFmpeg runs until it is asked to quit.
+  // Every other job attempt's FFmpeg runs until the worker ends it.
   private static ScriptedProcessLauncher launcherOf(Map<UUID, ScriptedProcess> scripted) {
     return new ScriptedProcessLauncher(jobAttemptId ->
         Optional.ofNullable(scripted.get(jobAttemptId))
@@ -679,9 +679,7 @@ class TranscodeWorkerHardwareEncoderFailureTest {
   }
 
   private static ScriptedProcess ffmpegThatExitsWhenTold() {
-    return ScriptedProcessLauncher.runningProcessBuilder()
-        .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-        .build();
+    return ScriptedProcessLauncher.runningProcessBuilder().lingersAfterKill(true).build();
   }
 
   // The first NVENC encode fails with the error output, and every later encode succeeds.

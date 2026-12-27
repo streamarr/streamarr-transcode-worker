@@ -28,9 +28,10 @@ import lombok.NonNull;
  * process exits at the end of its output, at launch, on {@code q}, or when the test says so. A
  * termination, like SIGTERM, ends the output where it stands and exits with 143 unless the process
  * ignores termination, as a hung FFmpeg does. A process that a signal stopped takes the termination
- * only once it continues. A forcible end, like SIGKILL, ends the output and exits with 137, or
- * lingers until the test says it exits. A bounded wait for the exit can throw an unchecked
- * exception that the test supplies.
+ * only once it continues. A forcible end, like SIGKILL, ends the output and exits with 137. A
+ * process that lingers after it, as one that waits for a file on an unresponsive mount does, keeps
+ * its output open, takes no later signal and exits only when the test says so. A bounded wait for
+ * the exit can throw an unchecked exception that the test supplies.
  *
  * <p>Like the JDK's process on Unix, {@link #destroy()} and {@link #destroyForcibly()} also close
  * the process's standard input, output and error: a read of either output then fails with "Stream
@@ -103,6 +104,7 @@ public final class ScriptedProcess extends Process {
   private final CompletableFuture<Integer> exit = new CompletableFuture<>();
   private final CompletableFuture<Void> pauseReached = new CompletableFuture<>();
   private final CompletableFuture<Void> inputBlocked = new CompletableFuture<>();
+  private final CompletableFuture<Void> killed = new CompletableFuture<>();
   private final CompletableFuture<Void> exitAwaited = new CompletableFuture<>();
   private final CompletableFuture<Void> exitAwaitedWithinABound = new CompletableFuture<>();
   private final InputStream stdout = new ScriptedOutput();
@@ -118,6 +120,7 @@ public final class ScriptedProcess extends Process {
   private boolean endOfOutputRead;
   private boolean terminated;
   private boolean destroyedForcibly;
+  private boolean killedWhilePausedBySignal;
   private boolean inputEnded;
   private boolean pausedBySignal;
   private boolean reading;
@@ -125,12 +128,10 @@ public final class ScriptedProcess extends Process {
   // How long after the count before it the next count comes at the soonest; 0 for no delay.
   private long nextCountDelayNanos;
   // On System.nanoTime: the latest count, the count that found the last byte read, and the first
-  // request to terminate; 0 until it happens.
+  // kill; 0 until it happens.
   private long countedAtNanos;
   private long lastReadCountedAtNanos;
-  private long terminatedAtNanos;
-  private boolean quitArrivedWhilePausedBySignal;
-  private boolean quitPendingUntilResumed;
+  private long killedAtNanos;
   private boolean terminationPendingUntilResumed;
   private volatile Thread reader;
 
@@ -195,36 +196,26 @@ public final class ScriptedProcess extends Process {
   }
 
   /**
-   * Stops the process as SIGSTOP does: it writes nothing, and takes neither a {@code q} nor a
-   * termination, until {@link #resumeBySignal}.
+   * Stops the process as SIGSTOP does: it writes nothing, and takes no termination, until {@link
+   * #resumeBySignal}. A kill still ends it.
    */
   public synchronized void pauseBySignal() {
     pausedBySignal = true;
     notifyAll();
   }
 
-  /**
-   * Continues the process as SIGCONT does, and acts on a termination or a {@code q} that arrived
-   * meanwhile.
-   */
+  /** Continues the process as SIGCONT does, and acts on a termination that arrived meanwhile. */
   public void resumeBySignal() {
     boolean terminate;
-    boolean quit;
     synchronized (this) {
       pausedBySignal = false;
       terminate = terminationPendingUntilResumed;
       terminationPendingUntilResumed = false;
-      quit = quitPendingUntilResumed;
-      quitPendingUntilResumed = false;
       notifyAll();
     }
 
     if (terminate) {
       terminate();
-    }
-
-    if (quit) {
-      quit();
     }
   }
 
@@ -251,13 +242,17 @@ public final class ScriptedProcess extends Process {
     }
   }
 
-  /** Whether {@code q} arrived while the process was stopped, when FFmpeg could not read it. */
-  public synchronized boolean quitArrivedWhilePausedBySignal() {
-    return quitArrivedWhilePausedBySignal;
-  }
-
-  /** Exits with the scripted exit code; the output keeps whatever the reader has not read. */
+  /**
+   * Exits with the scripted exit code; the output keeps whatever the reader has not read, unless
+   * the process was killed.
+   */
   public void exit() {
+    synchronized (this) {
+      if (destroyedForcibly) {
+        endOutput();
+      }
+    }
+
     exit.complete(exitCode);
   }
 
@@ -312,13 +307,13 @@ public final class ScriptedProcess extends Process {
     return lastReadCountedAtNanos;
   }
 
-  /** When the process was first asked to terminate, on System.nanoTime. */
-  public synchronized OptionalLong terminatedAtNanos() {
-    if (terminatedAtNanos == 0) {
+  /** When something first ended the process forcibly, on System.nanoTime. */
+  public synchronized OptionalLong killedAtNanos() {
+    if (killedAtNanos == 0) {
       return OptionalLong.empty();
     }
 
-    return OptionalLong.of(terminatedAtNanos);
+    return OptionalLong.of(killedAtNanos);
   }
 
   /** The bytes that the process has read so far: one for each count made while it read. */
@@ -355,6 +350,16 @@ public final class ScriptedProcess extends Process {
 
   public synchronized boolean wasDestroyedForcibly() {
     return destroyedForcibly;
+  }
+
+  /** Whether a signal had stopped the process when something first ended it forcibly. */
+  public synchronized boolean wasKilledWhilePausedBySignal() {
+    return killedWhilePausedBySignal;
+  }
+
+  /** Completes once something ends the process forcibly, before a process that lingers exits. */
+  public CompletableFuture<Void> killed() {
+    return killed.copy();
   }
 
   /** Everything written to standard input, as text. */
@@ -519,12 +524,8 @@ public final class ScriptedProcess extends Process {
   }
 
   private synchronized void terminate() {
-    if (!terminated) {
-      terminatedAtNanos = System.nanoTime();
-    }
-
     terminated = true;
-    if (ignoresTermination) {
+    if (ignoresTermination || destroyedForcibly) {
       return;
     }
 
@@ -538,11 +539,19 @@ public final class ScriptedProcess extends Process {
   }
 
   private synchronized void kill() {
-    destroyedForcibly = true;
-    endOutput();
-    if (!lingersAfterKill) {
-      exit.complete(FORCIBLY_DESTROYED_EXIT_CODE);
+    if (!destroyedForcibly) {
+      killedAtNanos = System.nanoTime();
+      killedWhilePausedBySignal = pausedBySignal;
     }
+
+    destroyedForcibly = true;
+    killed.complete(null);
+    if (lingersAfterKill) {
+      return;
+    }
+
+    endOutput();
+    exit.complete(FORCIBLY_DESTROYED_EXIT_CODE);
   }
 
   // Standard input closes first, and its close waits for a write in progress, as the JDK's does.
@@ -848,23 +857,11 @@ public final class ScriptedProcess extends Process {
         writing.unlock();
       }
 
-      if (value != 'q' || readsMediaFromStdin || deferQuitWhilePausedBySignal()) {
+      if (value != 'q' || readsMediaFromStdin) {
         return;
       }
 
       quit();
-    }
-
-    private boolean deferQuitWhilePausedBySignal() {
-      synchronized (ScriptedProcess.this) {
-        if (!pausedBySignal) {
-          return false;
-        }
-
-        quitArrivedWhilePausedBySignal = true;
-        quitPendingUntilResumed = true;
-        return true;
-      }
     }
 
     private void awaitRoom() throws IOException {

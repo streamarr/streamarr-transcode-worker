@@ -602,7 +602,8 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   private void makeRoom(Room room, CompletableFuture<AttemptOutcome> outcome) {
-    freeRoom(room, stop(room.leaving(), outcome)).ifPresent(TranscodeWorker::stopWhenOrphaned);
+    freeRoom(room, awaitOutcomeOfStop(room.leaving(), outcome))
+        .ifPresent(TranscodeWorker::stopWhenOrphaned);
   }
 
   // The place passes to the waiting start in the step that frees it, so no other start gets it. A
@@ -1227,19 +1228,18 @@ public final class TranscodeWorker implements AutoCloseable {
   }
 
   private void finishStop(ActiveAttempt attempt, CompletableFuture<AttemptOutcome> outcome) {
-    stop(attempt, outcome)
+    awaitOutcomeOfStop(attempt, outcome)
         .ifPresent(settled ->
             reportOutcome(
                 attempt, settled, JobAttemptStopReason.JOB_ATTEMPT_STOP_REASON_UNSPECIFIED));
   }
 
-  // Returns once FFmpeg has exited and its last output is delivered or discarded. The producer
-  // settles the stop unless it had already recorded another outcome, which the worker then reports
-  // instead: a failure recorded before the stop stays a failure.
-  private static Optional<AttemptOutcome> stop(
+  // The claim of the attempt has requested the stop. Returns once FFmpeg has exited and its last
+  // output is delivered or discarded. The producer settles the stop unless it had already recorded
+  // another outcome, which the worker then reports instead: a failure stays a failure.
+  private static Optional<AttemptOutcome> awaitOutcomeOfStop(
       ActiveAttempt attempt, CompletableFuture<AttemptOutcome> outcome) {
     try {
-      attempt.producer().stop();
       return Optional.of(outcome.join());
     } catch (RuntimeException e) {
       log.error("Stopping job attempt {} failed", attempt.start().jobAttemptId(), e);
@@ -1478,7 +1478,8 @@ public final class TranscodeWorker implements AutoCloseable {
 
   @Override
   public void close() {
-    // Stopping first lets FFmpeg quit while the sessions can still carry its uploads.
+    // A stop that a server commanded reports on its session, so every stop ends before the sessions
+    // close.
     stopAll(claimAttempts(_ -> true));
     awaitStopsInProgress();
     // Probe completion needs the worker monitor, so join only after closeSessions releases it.

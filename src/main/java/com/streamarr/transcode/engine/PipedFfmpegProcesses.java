@@ -25,10 +25,10 @@ import lombok.extern.slf4j.Slf4j;
  * itself. The copying FFmpeg also writes the framecrc of the copy's video packets to a {@link
  * VideoTimingChannel}, from which the mover restores each video sample's duration. The encoding
  * FFmpeg writes the attempt's output and the framecrc of the source's streams. It reads the
- * source's audio up to the source's end whatever happens to the copy, so a stop, a copy that the
- * mover refuses or that ends inside a unit, a copying FFmpeg that exits with an error after a copy
- * of whole units, a failed read of the copy and a transfer that fails unexpectedly terminate it. A
- * stop also asks the copying FFmpeg to quit; termination and destruction end both.
+ * source's audio up to the source's end whatever happens to the copy, so a copy that the mover
+ * refuses or that ends inside a unit, a copying FFmpeg that exits with an error after a copy of
+ * whole units, a failed read of the copy and a transfer that fails unexpectedly terminate it. The
+ * producer's termination and destruction end both.
  */
 @Slf4j
 final class PipedFfmpegProcesses implements FfmpegProcess {
@@ -169,7 +169,7 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
 
   // A failed copy ends the encoding FFmpeg while the producer may still wait on its output, which
   // a hung FFmpeg that ignores termination keeps open. So the copy's failure gives it the grace
-  // period and then ends it forcibly, as the producer does after its own termination.
+  // period and then ends it forcibly, as the producer does at the advertised end.
   private void endTheEncodingFfmpeg() {
     var handle = encode.toHandle();
     handle.destroy();
@@ -223,40 +223,13 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
     return encode.getInputStream();
   }
 
-  // The encoding FFmpeg reads media from its standard input, so only the copying FFmpeg takes q.
-  // FFmpeg treats termination as it treats q, and the attempt discards what follows a stop.
-  @Override
-  public void requestQuit() {
-    try {
-      var input = copy.getOutputStream();
-      input.write('q');
-      input.flush();
-    } catch (IOException _) {
-      // The copying FFmpeg has already closed its input; the exit wait observes it ending.
-    } finally {
-      encode.toHandle().destroy();
-    }
-  }
-
   // Process.destroy closes the process's standard input after signalling it, and that close waits
   // for any write in progress: the transfer's write to an encoding FFmpeg that reads nothing. Its
-  // handle only signals it, so the grace period and the forced end that follow stay reachable.
+  // handle only signals it, so the grace period and the kill that follow stay reachable.
   @Override
   public void requestTermination() {
     copy.destroy();
     encode.toHandle().destroy();
-  }
-
-  @Override
-  public void awaitExitEndingItOnInterrupt() {
-    try {
-      encode.waitFor();
-      copy.waitFor();
-    } catch (InterruptedException _) {
-      Thread.currentThread().interrupt();
-      copy.destroyForcibly();
-      encode.destroyForcibly();
-    }
   }
 
   // Both FFmpegs and the transfer between them end within one grace period.
@@ -277,10 +250,16 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
     return Math.max(0, deadline - System.nanoTime());
   }
 
+  // As in requestTermination, the handle only signals the encoding FFmpeg: closing its input would
+  // wait for the transfer's write until that FFmpeg has exited.
   @Override
-  public void endForcibly() {
+  public void kill() {
     copy.destroyForcibly();
-    encode.destroyForcibly();
+    encode.toHandle().destroyForcibly();
+  }
+
+  @Override
+  public void awaitExit() {
     copy.onExit().join();
     encode.onExit().join();
   }
@@ -377,21 +356,12 @@ final class PipedFfmpegProcesses implements FfmpegProcess {
   }
 
   @Override
-  public void discardRemainingOutput() {
-    try {
-      encode.getInputStream().transferTo(OutputStream.nullOutputStream());
-    } catch (IOException _) {
-      // Nothing read after the attempt's outcome was decided matters.
-    }
-  }
-
-  @Override
   public Optional<ChosenSourceStreams> chosenSourceStreams() {
     return encodeErrorOutput.chosenSourceStreams();
   }
 
   @Override
-  public void stopDrainingErrorOutput() {
+  public void closeErrorAndTimingReaders() {
     copyErrorOutput.close();
     encodeErrorOutput.close();
     videoTimings.close();

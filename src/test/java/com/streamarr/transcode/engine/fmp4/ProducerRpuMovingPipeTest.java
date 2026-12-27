@@ -50,6 +50,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -60,6 +61,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("UnitTest")
 @DisplayName("Producer RPU Moving Pipe Tests")
@@ -70,6 +72,7 @@ class ProducerRpuMovingPipeTest {
       new SourceEnd(List.of(), Optional.empty());
 
   private static final Duration OUTCOME_LIMIT = Duration.ofSeconds(10);
+  private static final Duration LONG_GRACE_PERIOD = Duration.ofMinutes(10);
   private static final Duration POLL_INTERVAL = Duration.ofMillis(5);
   private static final UUID JOB_ATTEMPT_ID =
       UUID.fromString("5b0f8a8e-29b5-4c48-9f0c-7f4f3c1a9d21");
@@ -320,29 +323,180 @@ class ProducerRpuMovingPipeTest {
     assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT);
   }
 
+  // An encoding FFmpeg that holds its last frame runs on after a request to terminate, as this one
+  // does.
   @Test
   @DisplayName(
-      "Should ask the copying FFmpeg to quit, and the encoding FFmpeg to terminate, when the attempt"
-          + " is stopped")
-  void shouldAskTheCopyingFfmpegToQuitAndTheEncodingFfmpegToTerminateWhenTheAttemptIsStopped() {
+      "Should end both FFmpegs and the transfer between them without waiting for the grace period"
+          + " when stopped while the transfer waits for the copying FFmpeg")
+  void
+      shouldEndBothFfmpegsAndTheTransferWithoutWaitingForTheGracePeriodWhenStoppedWhileTheTransferWaitsForTheCopyingFfmpeg()
+          throws InterruptedException {
     var copy =
         ScriptedProcess.builder()
             .output(COPIED_SOURCE)
             .pauseAfter(COPIED_SOURCE.length / 2)
-            .resumesOnQuit(true)
-            .exitTiming(ExitTiming.AT_END_OF_OUTPUT)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
-    var encode = encodingFfmpeg().pauseAfter(0).build();
+    var encode = encodingFfmpeg().pauseAfter(0).ignoresTermination(true).build();
+    var producer = producerOf(copy, encode).gracePeriod(LONG_GRACE_PERIOD).start();
+    assertThat(copy.pauseReached()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+    assertBothFfmpegsAndTheTransferHaveEnded(copy, encode);
+  }
+
+  @Test
+  @DisplayName(
+      "Should end both FFmpegs and the transfer between them without waiting for the grace period"
+          + " when stopped while the transfer waits for the encoding FFmpeg to read")
+  void
+      shouldEndBothFfmpegsAndTheTransferWithoutWaitingForTheGracePeriodWhenStoppedWhileTheTransferWaitsForTheEncodingFfmpegToRead()
+          throws InterruptedException {
+    var copy =
+        ScriptedProcess.builder()
+            .output(COPIED_SOURCE)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var encode = encodingFfmpeg().stdinCapacity(0).pauseAfter(0).ignoresTermination(true).build();
+    var producer = producerOf(copy, encode).gracePeriod(LONG_GRACE_PERIOD).start();
+    assertThat(encode.inputBlocked()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+    assertBothFfmpegsAndTheTransferHaveEnded(copy, encode);
+  }
+
+  // The transfer waits for the copying FFmpeg. The kill ends the other FFmpeg at once.
+  @ParameterizedTest(name = "the {0} FFmpeg exits last")
+  @ValueSource(strings = {"copying", "encoding"})
+  @DisplayName(
+      "Should settle the stop only once both FFmpegs have exited when one of them outlives its"
+          + " kill")
+  void shouldSettleTheStopOnlyOnceBothFfmpegsHaveExitedWhenOneOfThemOutlivesItsKill(
+      String exitingLast) throws InterruptedException {
+    var copy =
+        ScriptedProcess.builder()
+            .output(COPIED_SOURCE)
+            .pauseAfter(COPIED_SOURCE.length / 2)
+            .lingersAfterKill(exitingLast.equals("copying"))
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var encode =
+        encodingFfmpeg()
+            .pauseAfter(0)
+            .lingersAfterKill(exitingLast.equals("encoding"))
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
     var producer = producerOf(copy, encode).start();
     assertThat(copy.pauseReached()).succeedsWithin(OUTCOME_LIMIT);
 
-    producer.stop();
+    var stopping = Thread.ofVirtual().start(producer::stop);
 
+    assertThat(copy.killed()).succeedsWithin(OUTCOME_LIMIT);
+    assertThat(encode.killed()).succeedsWithin(OUTCOME_LIMIT);
+    assertThat(stopping.join(Duration.ofMillis(200))).as("the stop returned").isFalse();
+    assertThat(Stream.of(copy, encode).filter(Process::isAlive)).hasSize(1);
+    copy.exit();
+    encode.exit();
+    assertThat(stopping.join(OUTCOME_LIMIT)).isTrue();
     assertThat(producer.outcome()).isCompletedWithValue(new Stopped());
-    assertThat(copy.stdinText()).isEqualTo("q");
-    assertThat(encode.wasTerminated()).isTrue();
-    assertThat(copy.wasDestroyedForcibly()).isFalse();
-    assertThat(encode.wasDestroyedForcibly()).isFalse();
+  }
+
+  // The stop decides the attempt. While its cancellation of the delivery still runs, the encoding
+  // FFmpeg writes on, as a killed one can that waits for a file on a mount that hangs.
+  @Test
+  @DisplayName(
+      "Should stop reading FFmpeg's output before its end when stopped while the cancellation of"
+          + " the delivery in flight still runs")
+  void
+      shouldStopReadingFfmpegsOutputBeforeItsEndWhenStoppedWhileTheCancellationOfTheDeliveryInFlightStillRuns()
+          throws InterruptedException {
+    var copy =
+        ScriptedProcess.builder()
+            .output(COPIED_SOURCE)
+            .pauseAfter(COPIED_SOURCE.length / 2)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var encode =
+        encodingFfmpeg()
+            .pauseAfter(insideTheFirstMediaSegment())
+            .lingersAfterKill(true)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var cancellationMayEnd = new Semaphore(0);
+    sink.holding(0).cancellingWith(cancellationMayEnd::acquireUninterruptibly);
+    var producer = producerOf(copy, encode).start();
+    sink.awaitHeldDelivery();
+    assertThat(encode.pauseReached()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+
+    try {
+      assertThat(sink.cancellation()).succeedsWithin(OUTCOME_LIMIT);
+      encode.resume();
+      assertThat(encode.reader().orElseThrow().join(OUTCOME_LIMIT)).as("the reader ended").isTrue();
+      assertThat(encode.hasReadToEndOfOutput()).isFalse();
+      assertThat(producer.outcome()).isNotDone();
+    } finally {
+      cancellationMayEnd.release();
+      encode.exit();
+    }
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+  }
+
+  // A killed FFmpeg that waits for a file on a mount that hangs exits late. Until then the
+  // transfer's write to it waits, and so does whatever closes its input.
+  @Test
+  @DisplayName(
+      "Should cancel the delivery in flight before the encoding FFmpeg exits when stopped while the"
+          + " transfer waits for that FFmpeg to read")
+  void
+      shouldCancelTheDeliveryInFlightBeforeTheEncodingFfmpegExitsWhenStoppedWhileTheTransferWaitsForThatFfmpegToRead() {
+    var copy =
+        ScriptedProcess.builder()
+            .output(COPIED_SOURCE)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    var encode =
+        encodingFfmpeg()
+            .stdinCapacity(0)
+            .pauseAfter(insideTheFirstMediaSegment())
+            .lingersAfterKill(true)
+            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
+            .build();
+    sink.holding(0);
+    var producer = producerOf(copy, encode).start();
+    sink.awaitHeldDelivery();
+    assertThat(encode.inputBlocked()).succeedsWithin(OUTCOME_LIMIT);
+
+    producer.requestStop();
+
+    try {
+      assertThat(sink.cancellation()).succeedsWithin(OUTCOME_LIMIT);
+      assertThat(encode.killed()).succeedsWithin(OUTCOME_LIMIT);
+      assertThat(producer.outcome()).isNotDone();
+    } finally {
+      encode.exit();
+    }
+
+    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
+  }
+
+  private static int insideTheFirstMediaSegment() {
+    return recording(ENCODED_RECORDING).initializationSegment().byteLength() + 100;
+  }
+
+  // The transfer is the only reader of the copy.
+  private static void assertBothFfmpegsAndTheTransferHaveEnded(
+      ScriptedProcess copy, ScriptedProcess encode) throws InterruptedException {
+    assertThat(copy.isAlive()).as("the copying FFmpeg runs").isFalse();
+    assertThat(encode.isAlive()).as("the encoding FFmpeg runs").isFalse();
+    assertThat(copy.reader().orElseThrow().join(OUTCOME_LIMIT)).as("the transfer ended").isTrue();
   }
 
   @Test
@@ -414,26 +568,29 @@ class ProducerRpuMovingPipeTest {
   }
 
   @Test
-  @DisplayName("Should terminate both FFmpegs when the encoding FFmpeg writes nothing for too long")
-  void shouldTerminateBothFfmpegsWhenTheEncodingFfmpegWritesNothingForTooLong() {
+  @DisplayName(
+      "Should end both FFmpegs without waiting for the grace period when the encoding FFmpeg writes"
+          + " nothing for too long")
+  void
+      shouldEndBothFfmpegsWithoutWaitingForTheGracePeriodWhenTheEncodingFfmpegWritesNothingForTooLong() {
     var copy =
         ScriptedProcess.builder()
             .output(COPIED_SOURCE)
             .pauseAfter(COPIED_SOURCE.length / 2)
             .exitTiming(ExitTiming.WHEN_TEST_EXITS)
             .build();
-    var encode = encodingFfmpeg().pauseAfter(0).build();
+    var encode = encodingFfmpeg().pauseAfter(0).ignoresTermination(true).build();
 
     var producer =
         producerOf(copy, encode)
             .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
+            .gracePeriod(LONG_GRACE_PERIOD)
             .start();
 
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
-    assertThat(copy.wasTerminated()).isTrue();
-    assertThat(encode.wasTerminated()).isTrue();
+    assertThat(copy.wasDestroyedForcibly()).isTrue();
+    assertThat(encode.wasDestroyedForcibly()).isTrue();
   }
 
   // While the audio trails, the encoding FFmpeg holds the copy back and writes nothing, and the
@@ -494,7 +651,6 @@ class ProducerRpuMovingPipeTest {
         producerOf(copy, encode)
             .pipeline(READING_AHEAD)
             .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
             .start();
 
     var failure = failureOf(producer);
@@ -527,14 +683,13 @@ class ProducerRpuMovingPipeTest {
         producerOf(copy, encode)
             .pipeline(READING_AHEAD)
             .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
             .start();
     assertThat(encode.inputBlocked()).succeedsWithin(OUTCOME_LIMIT);
 
     copy.exit();
 
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
-    assertThat(encode.wasTerminated()).as("the encoding FFmpeg was asked to terminate").isTrue();
+    assertThat(encode.isAlive()).as("the encoding FFmpeg runs").isFalse();
   }
 
   @Test
@@ -877,38 +1032,12 @@ class ProducerRpuMovingPipeTest {
     assertThat(encode.wasTerminated()).isTrue();
   }
 
-  // A stop terminates the encoding FFmpeg, and a transfer that then meets its closed pipe
-  // terminates the copying FFmpeg. A copy that ignores termination is still running whenever the
-  // interrupt arrives.
   @Test
   @DisplayName(
-      "Should destroy the copying FFmpeg at once when the thread stopping the attempt is"
-          + " interrupted while it waits for that FFmpeg to exit")
-  void
-      shouldDestroyTheCopyingFfmpegAtOnceWhenTheThreadStoppingTheAttemptIsInterruptedWhileItWaitsForThatFfmpegToExit() {
-    var copy =
-        ScriptedProcess.builder()
-            .output(COPIED_SOURCE)
-            .ignoresTermination(true)
-            .exitTiming(ExitTiming.WHEN_TEST_EXITS)
-            .build();
-    var encode = encodingFfmpeg().build();
-    var producer = producerOf(copy, encode).gracePeriod(Duration.ofMinutes(10)).start();
-    var stopping = Thread.ofVirtual().start(producer::stop);
-    assertThat(copy.exitAwaited()).succeedsWithin(OUTCOME_LIMIT);
-
-    stopping.interrupt();
-
-    assertThat(producer.outcome()).succeedsWithin(OUTCOME_LIMIT).isEqualTo(new Stopped());
-    assertThat(copy.wasDestroyedForcibly()).isTrue();
-  }
-
-  @Test
-  @DisplayName(
-      "Should fail the attempt as a process that did not exit, and terminate the copying FFmpeg,"
+      "Should fail the attempt as a process that did not exit, and end the copying FFmpeg,"
           + " when it outlives the grace period after the encoding FFmpeg exits")
   void
-      shouldFailTheAttemptAsAProcessThatDidNotExitAndTerminateTheCopyingFfmpegWhenItOutlivesTheGracePeriodAfterTheEncodingFfmpegExits() {
+      shouldFailTheAttemptAsAProcessThatDidNotExitAndEndTheCopyingFfmpegWhenItOutlivesTheGracePeriodAfterTheEncodingFfmpegExits() {
     var copy =
         ScriptedProcess.builder()
             .output(COPIED_SOURCE)
@@ -920,7 +1049,7 @@ class ProducerRpuMovingPipeTest {
 
     var failure = failureOf(producer);
     assertThat(failure.reason()).isEqualTo(ProducerFailure.PROCESS_DID_NOT_EXIT);
-    assertThat(copy.wasTerminated()).isTrue();
+    assertThat(copy.wasDestroyedForcibly()).isTrue();
   }
 
   @Test
@@ -979,11 +1108,7 @@ class ProducerRpuMovingPipeTest {
           return copy;
         };
 
-    var producer =
-        producer(connectingAndStayingOpen)
-            .stallTimeout(Duration.ofMillis(200))
-            .gracePeriod(Duration.ofMillis(200))
-            .start();
+    var producer = producer(connectingAndStayingOpen).stallTimeout(Duration.ofMillis(200)).start();
 
     assertThat(failureOf(producer).reason()).isEqualTo(ProducerFailure.ENCODER_STALLED);
     try (var held = timingConnection.get()) {

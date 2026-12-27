@@ -43,14 +43,14 @@ public final class ScriptedProcessLauncher implements ProcessLauncher {
     return new ScriptedProcessLauncher(script);
   }
 
-  /** FFmpeg that writes nothing until it is asked to quit, and then exits cleanly. */
+  /** FFmpeg that writes nothing and runs until the worker ends it. */
   public static ScriptedProcessLauncher running() {
     return new ScriptedProcessLauncher(_ -> runningProcessBuilder().build());
   }
 
   /**
-   * FFmpeg that writes nothing until it is asked to quit, and then exits cleanly, but for a read
-   * check, which reads a keyframe at its seek position and shows its picture.
+   * FFmpeg that writes nothing and runs until the worker ends it, but for a read check, which reads
+   * a keyframe at its seek position and shows its picture.
    */
   public static ScriptedProcessLauncher runningFromAKeyframeAtEachSeek() {
     return forCommands((command, _) ->
@@ -65,13 +65,12 @@ public final class ScriptedProcessLauncher implements ProcessLauncher {
         _ -> ScriptedProcess.builder().output(FfmpegRecordings.bytesOf(recording)).build());
   }
 
-  /** A process that holds its whole output back until {@code q} arrives, then exits cleanly. */
+  /** A process that holds its whole output back and runs until the worker or the test ends it. */
   public static ScriptedProcess.ScriptedProcessBuilder runningProcessBuilder() {
     return ScriptedProcess.builder()
         .output(FfmpegRecordings.bytesOf(ENCODED_RECORDING))
         .pauseAfter(0)
-        .resumesOnQuit(true)
-        .exitTiming(ExitTiming.AT_QUIT);
+        .exitTiming(ExitTiming.WHEN_TEST_EXITS);
   }
 
   @Override
@@ -97,6 +96,19 @@ public final class ScriptedProcessLauncher implements ProcessLauncher {
   @Override
   public OptionalLong bytesRead(Process process) {
     return OptionalLong.of(((ScriptedProcess) process).countBytesRead());
+  }
+
+  /**
+   * Lets every FFmpeg launched so far exit once the scope closes. A test opens the scope after its
+   * worker, so that a failed assertion leaves no lingering FFmpeg that the worker's close waits
+   * for.
+   */
+  public ExitScope exitScope() {
+    return () ->
+        launches.values().stream()
+            .flatMap(List::stream)
+            .map(Launch::process)
+            .forEach(ScriptedProcess::exit);
   }
 
   public boolean hasLaunched(UUID jobAttemptId) {
@@ -153,6 +165,13 @@ public final class ScriptedProcessLauncher implements ProcessLauncher {
   @FunctionalInterface
   public interface CommandScript {
     ScriptedProcess launch(List<String> command, UUID jobAttemptId) throws IOException;
+  }
+
+  /** Ends with every launched FFmpeg's exit. */
+  @FunctionalInterface
+  public interface ExitScope extends AutoCloseable {
+    @Override
+    void close();
   }
 
   private record Launch(List<String> command, ScriptedProcess process) {}

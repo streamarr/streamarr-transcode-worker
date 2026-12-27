@@ -11,8 +11,9 @@ import lombok.Builder;
 import lombok.NonNull;
 
 /**
- * One job attempt's FFmpeg. The producer asks it to quit or to terminate and destroys it once it
- * outlives the grace period, because a hung FFmpeg can ignore termination. Its error output is
+ * One job attempt's FFmpeg. The producer destroys it once the attempt uses nothing more that it
+ * writes. Only at the advertised end does the producer first ask it to terminate and give it the
+ * grace period, because the attempt then uses what FFmpeg writes as it ends. Its error output is
  * drained throughout, so that a non-zero exit can be explained.
  */
 sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses {
@@ -21,8 +22,7 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
    * Starts FFmpeg for the job attempt.
    *
    * @param gracePeriod how long FFmpeg may take to exit once its output ends and the sink has
-   *     accepted the segment in delivery, after a stop asks it to quit, and after the producer asks
-   *     it to terminate
+   *     accepted the segment in delivery, and after a request to terminate it
    * @throws TranscodeException when FFmpeg cannot be started
    */
   @Builder(buildMethodName = "start")
@@ -78,8 +78,6 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
   /** The fragmented MP4 that the attempt writes. */
   InputStream output();
 
-  void requestQuit();
-
   /**
    * Sends FFmpeg SIGTERM. When FFmpeg's process has a handle, the error output that carries the
    * framecrc stays open until FFmpeg exits, so the drain holds what FFmpeg writes there as it ends.
@@ -87,21 +85,20 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
    */
   void requestTermination();
 
-  /** Waits for FFmpeg to exit; an interrupt of the waiting thread destroys FFmpeg at once. */
-  void awaitExitEndingItOnInterrupt();
-
-  /** Waits for FFmpeg to exit within the grace period, and destroys it when it has not. */
-  default void awaitExitWithinGracePeriod() {
-    if (!tryAwaitExitWithinGracePeriod()) {
-      endForcibly();
-    }
-  }
-
   /** False when FFmpeg has not exited within the grace period, or an interrupt ended the wait. */
   boolean tryAwaitExitWithinGracePeriod();
 
-  /** Destroys FFmpeg and returns once it has exited. */
-  void endForcibly();
+  /** Kills FFmpeg and returns at once, before it has exited. */
+  void kill();
+
+  /** Returns once FFmpeg has exited. An interrupt does not end the wait. */
+  void awaitExit();
+
+  /** Kills FFmpeg and returns once it has exited. */
+  default void endForcibly() {
+    kill();
+    awaitExit();
+  }
 
   /**
    * The failure that the exited FFmpeg's exit decides; empty after a clean exit. A non-zero exit
@@ -110,9 +107,6 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
    */
   Optional<Failed> failureAtExit();
 
-  /** Reads FFmpeg's output to the end, which lets FFmpeg flush its last fragment and exit. */
-  void discardRemainingOutput();
-
   /**
    * What the exited FFmpeg read of the chosen source streams, from the framecrc that the FFmpeg
    * that reads the source writes to its error output. The result is empty when the worker has not
@@ -120,5 +114,10 @@ sealed interface FfmpegProcess permits SingleFfmpegProcess, PipedFfmpegProcesses
    */
   Optional<ChosenSourceStreams> chosenSourceStreams();
 
-  void stopDrainingErrorOutput();
+  /**
+   * Closes what the worker reads beside FFmpeg's output: its error output and, for a profile 5
+   * source, the copy's video timing. A transfer of the copy that still waits for that timing then
+   * fails, which terminates both FFmpegs.
+   */
+  void closeErrorAndTimingReaders();
 }

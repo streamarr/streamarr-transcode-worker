@@ -64,8 +64,8 @@ import lombok.extern.slf4j.Slf4j;
  * that writes nothing while its audio's input reads ahead has stalled only once it has not read for
  * the stall timeout either. Once the output ends and the sink has accepted the segment in delivery,
  * FFmpeg must exit within the grace period, or the producer fails the attempt too, as a truncated
- * output when it was one. In both cases it asks FFmpeg to terminate and destroys it after the grace
- * period, because a hung FFmpeg can ignore termination.
+ * output when it was one. In both cases it destroys FFmpeg at once: the failure uses nothing that
+ * FFmpeg writes afterwards, and a hung FFmpeg can ignore termination.
  *
  * <p>The end of the output closes the segments still open, and those awaiting their audio, only
  * once FFmpeg has exited cleanly. The output of an FFmpeg that fails or does not exit ends where
@@ -161,8 +161,8 @@ public final class Producer {
    *
    * @param intervals the media segments' intervals, on which the producer groups the output
    * @param gracePeriod how long FFmpeg may take to exit once its output ends and the sink has
-   *     accepted the segment in delivery, after a stop asks it to quit, and after the producer asks
-   *     it to terminate
+   *     accepted the segment in delivery, and after the producer asks it to terminate at the
+   *     advertised end
    * @param stallTimeout how long FFmpeg may write nothing while the reader reads its output
    * @param encodedFrameRate the frame rate an attempt that encodes video forces on its output, so
    *     that the producer fails an output holding a video sample shorter than half a frame; empty
@@ -534,7 +534,7 @@ public final class Producer {
         || restEndsAtNanos.isPresent() && clock.nanoTime() - restEndsAtNanos.getAsLong() < 0;
   }
 
-  // FFmpeg must run to quit, to exit after its output ends and to be terminated.
+  // FFmpeg must run to exit after its output ends and to act on its termination.
   private void endPauses() {
     synchronized (lock) {
       pausesEnded = true;
@@ -551,9 +551,8 @@ public final class Producer {
   /**
    * Ends the attempt for good and returns at once. Unless the attempt already has an outcome, the
    * producer records the stop before it returns, so that it never reports a failure observed
-   * afterwards, and starts no further delivery. It then asks FFmpeg to quit, cancels the delivery
-   * in flight, discards the rest of FFmpeg's output, destroys FFmpeg when it has not exited within
-   * the grace period, and settles the stop after FFmpeg has exited.
+   * afterwards, and starts no further delivery. It then kills FFmpeg, cancels the delivery in
+   * flight and settles the stop after FFmpeg has exited and that delivery has ended.
    */
   public void requestStop() {
     if (!tryDecide()) {
@@ -562,27 +561,31 @@ public final class Producer {
 
     Thread.ofVirtual()
         .name(threadName + "-stop")
-        .uncaughtExceptionHandler(this::failStopUnexpectedly)
-        .start(this::settleStop);
+        .uncaughtExceptionHandler(Producer::logUnexpectedFailure)
+        .start(() -> killFfmpegAndSettle(new Stopped()));
   }
 
-  /**
-   * Requests the stop and returns once the attempt has an outcome. An interrupt of the waiting
-   * thread destroys FFmpeg at once instead of waiting out the grace period.
-   */
+  /** Requests the stop and returns once the attempt has an outcome. */
   public void stop() {
     requestStop();
-    ffmpeg.awaitExitEndingItOnInterrupt();
     // A thread that joins a future also runs what waits for that future, and that can wait for a
     // lock. Nothing but this stop waits for the copy.
     outcome().join();
   }
 
-  private void settleStop() {
-    ffmpeg.requestQuit();
-    cancelDeliveryInFlight();
-    ffmpeg.awaitExitWithinGracePeriod();
-    settle(new Stopped());
+  // The caller has decided the attempt, which uses nothing that FFmpeg writes from then on. FFmpeg
+  // would take a request to quit as the end of its source, and an encode that holds its last frame
+  // can then go on to encode that frame up to the advertised end. The kill comes first, because the
+  // sink's cancellation can block or throw. No other thread settles a decided attempt, so this one
+  // settles it even then, and the exception reaches the thread's handler afterwards.
+  private void killFfmpegAndSettle(AttemptOutcome decided) {
+    ffmpeg.kill();
+    try {
+      cancelDeliveryInFlight();
+    } finally {
+      ffmpeg.awaitExit();
+      settle(decided);
+    }
   }
 
   // Decides the attempt unless another caller already has; the caller that decides it settles it
@@ -662,7 +665,7 @@ public final class Producer {
 
   private void watchForStall() {
     if (watchdog.awaitStall()) {
-      failAndTerminateFfmpeg(new Failed(ProducerFailure.ENCODER_STALLED, stallDetail()));
+      killFfmpegAndFailUnlessDecided(new Failed(ProducerFailure.ENCODER_STALLED, stallDetail()));
     }
   }
 
@@ -674,17 +677,6 @@ public final class Producer {
     }
 
     return "FFmpeg wrote no output for " + stallTimeout + " while the producer read it";
-  }
-
-  private void failAndTerminateFfmpeg(Failed failure) {
-    if (!tryDecide()) {
-      return;
-    }
-
-    cancelDeliveryInFlight();
-    ffmpeg.requestTermination();
-    ffmpeg.awaitExitWithinGracePeriod();
-    settle(failure);
   }
 
   // The reader waits for the producer rather than FFmpeg, so the stall watchdog pauses meanwhile
@@ -715,7 +707,7 @@ public final class Producer {
       holdOnlyTheAssemblingSegment();
       conclude(ending);
     } finally {
-      ffmpeg.stopDrainingErrorOutput();
+      ffmpeg.closeErrorAndTimingReaders();
     }
   }
 
@@ -724,13 +716,13 @@ public final class Producer {
         switch (ending) {
           case EndOfOutput() -> this::settleCompleteOutputOnceAccepted;
           case EndOfOutputWithFailedExit(var failure) -> () -> settleUnlessDecided(failure);
-          case EndOfOutputWithoutExit() -> () -> failAndTerminateFfmpeg(notExited());
+          case EndOfOutputWithoutExit() -> () -> killFfmpegAndFailUnlessDecided(notExited());
           case AdvertisedEnd() -> this::completeAtAdvertisedEnd;
           case TruncatedOutput(var failure) -> () -> settleTruncatedOutputAtExit(failure);
           case MissingMovie(var failure) -> () -> settleMissingMovieAtExit(failure);
           case UnsizedBox(var failure) -> () -> settleUnsizedBoxAtExit(failure);
           case Abandoned(var failure) -> () -> abandon(failure);
-          case Decided() -> ffmpeg::discardRemainingOutput;
+          case Decided() -> () -> {};
         };
     conclusion.run();
   }
@@ -783,7 +775,7 @@ public final class Producer {
     }
 
     if (!ffmpeg.tryAwaitExitWithinGracePeriod()) {
-      failAndTerminateFfmpeg(truncation);
+      killFfmpegAndFailUnlessDecided(truncation);
       return;
     }
 
@@ -872,13 +864,9 @@ public final class Producer {
   // The segment already in delivery is complete, so the reader lets it finish before it ends a
   // failed attempt; a stop or another failure decided meanwhile takes over instead.
   private void abandon(Failed failure) {
-    if (!tryAwaitAcceptanceOfDeliveryInFlight() || !tryDecide()) {
-      ffmpeg.discardRemainingOutput();
-      return;
+    if (tryAwaitAcceptanceOfDeliveryInFlight()) {
+      killFfmpegAndFailUnlessDecided(failure);
     }
-
-    ffmpeg.endForcibly();
-    settle(failure);
   }
 
   // False when the attempt was decided while the delivery awaited acceptance.
@@ -890,21 +878,12 @@ public final class Producer {
   private void failReaderUnexpectedly(Thread readerThread, Throwable error) {
     logUnexpectedFailure(readerThread, error);
     discardHeldFragments();
-    if (!tryFailWithProcessEnded(unexpected(error))) {
-      ffmpeg.discardRemainingOutput();
-    }
+    killFfmpegAndFailUnlessDecided(unexpected(error));
   }
 
   private void failWatchdogUnexpectedly(Thread watchdogThread, Throwable error) {
     logUnexpectedFailure(watchdogThread, error);
-    tryFailWithProcessEnded(unexpected(error));
-  }
-
-  // The stop is already recorded, so it still settles, without waiting for FFmpeg to quit.
-  private void failStopUnexpectedly(Thread stopThread, Throwable error) {
-    logUnexpectedFailure(stopThread, error);
-    ffmpeg.endForcibly();
-    settle(new Stopped());
+    killFfmpegAndFailUnlessDecided(unexpected(error));
   }
 
   private void failDeliveryUnexpectedly(Thread deliveryThread, Throwable error) {
@@ -920,15 +899,11 @@ public final class Producer {
     return new Failed(ProducerFailure.UNEXPECTED_ERROR, error.toString());
   }
 
-  private boolean tryFailWithProcessEnded(Failed failure) {
-    if (!tryDecide()) {
-      return false;
+  // The failure is complete, so nothing that FFmpeg writes as it ends could add to it.
+  private void killFfmpegAndFailUnlessDecided(Failed failure) {
+    if (tryDecide()) {
+      killFfmpegAndSettle(failure);
     }
-
-    cancelDeliveryInFlight();
-    ffmpeg.endForcibly();
-    settle(failure);
-    return true;
   }
 
   private ReadingEnding readAndDeliver() {
