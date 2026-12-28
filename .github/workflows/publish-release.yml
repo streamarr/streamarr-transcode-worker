@@ -22,7 +22,7 @@ jobs:
     name: Validate release version and revision
     permissions:
       contents: read
-    uses: streamarr/streamarr-workflows/.github/workflows/validate-release.yml@f680a89af0248644a043afa8a421eebd9785fc04 # main
+    uses: streamarr/streamarr-workflows/.github/workflows/validate-release.yml@78afe45839460a88d9e1b7f6b1076b790ad28311 # main
     with:
       tag: ${{ inputs.tag || '' }}
 
@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Maven
-        uses: streamarr/streamarr-workflows/.github/actions/setup-maven@0773f7db3c57053b3c50dd92d633ed49b837e29e # main
+        uses: streamarr/streamarr-workflows/.github/actions/setup-maven@78afe45839460a88d9e1b7f6b1076b790ad28311 # main
       - uses: ./.github/actions/prepare-ffmpeg
       - name: Use Docker's classic image store
         run: .github/actions/pack-build/use-classic-image-store.sh /etc/docker/daemon.json
@@ -98,7 +98,7 @@ jobs:
     needs: [validate_release, build_release_images]
     permissions:
       contents: read
-    uses: streamarr/streamarr-workflows/.github/workflows/publish-image.yml@f680a89af0248644a043afa8a421eebd9785fc04 # main
+    uses: streamarr/streamarr-workflows/.github/workflows/publish-image.yml@78afe45839460a88d9e1b7f6b1076b790ad28311 # main
     with:
       image-repository: streamarr/streamarr-transcode-worker
       source-revision: ${{ needs.validate_release.outputs.revision }}

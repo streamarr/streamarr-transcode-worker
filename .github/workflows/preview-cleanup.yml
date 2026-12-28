@@ -11,7 +11,7 @@ jobs:
   delete_preview_tag:
     # Forks get no preview, and their pull requests get no secrets.
     if: github.event.pull_request.head.repo.full_name == github.repository
-    uses: streamarr/streamarr-workflows/.github/workflows/preview-cleanup.yml@f680a89af0248644a043afa8a421eebd9785fc04 # main
+    uses: streamarr/streamarr-workflows/.github/workflows/preview-cleanup.yml@78afe45839460a88d9e1b7f6b1076b790ad28311 # main
     secrets:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}

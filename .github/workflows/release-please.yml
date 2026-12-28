@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   release:
-    uses: streamarr/streamarr-workflows/.github/workflows/release-please.yml@0773f7db3c57053b3c50dd92d633ed49b837e29e # main
+    uses: streamarr/streamarr-workflows/.github/workflows/release-please.yml@78afe45839460a88d9e1b7f6b1076b790ad28311 # main
     secrets:
       app-client-id: ${{ secrets.ORG_STREAMARR_RELEASE_CLIENT_ID }}
       app-private-key: ${{ secrets.ORG_STREAMARR_RELEASE_PRIVATE_KEY }}

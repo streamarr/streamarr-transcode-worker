@@ -35,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Maven
-        uses: streamarr/streamarr-workflows/.github/actions/setup-maven@0773f7db3c57053b3c50dd92d633ed49b837e29e # main
+        uses: streamarr/streamarr-workflows/.github/actions/setup-maven@78afe45839460a88d9e1b7f6b1076b790ad28311 # main
       - name: Mutate the production classes under the unit tests
         env:
           SHARD: ${{ matrix.shard }}
